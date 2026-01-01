@@ -23,6 +23,14 @@ Both Burn authoring files embed `LiuKaiInstallerGuard.dll` as the WixStdBA BAFun
 
 Only bundles containing this new guard can coordinate through it; no already published EXE is retrofitted. `build-installer-guard.ps1` verifies the pinned SDK header manifest before compiling, and bundle verification checks the extracted registration, payload, source SHA-256 and x64 PE header. The native Win32 mutex tests are part of release preflight, but ordinary/elevated reentry, cancellation, real BA interruption, the parent lifetime through engine cleanup and historical `0x800700e8` behavior still require Root's separate real-bundle Sandbox validation.
 
+## 安裝失敗的本機回報（#26）
+
+同一個 BAFunctions DLL 也處理 `BA_FUNCTIONS_MESSAGE_ONAPPLYCOMPLETE`。只有 `hrStatus` 為失敗、介面為 `BOOTSTRAPPER_DISPLAY_FULL`、動作為安裝、修改、修復或解除安裝時，才詢問是否把安裝記錄存成本機回報；使用者取消（`ERROR_INSTALL_USEREXIT`）與需要重新啟動（3010、1641）不算失敗，靜默、被動、內嵌執行也不詢問。`BA_ONAPPLYCOMPLETE_ARGS` 的第一個欄位依官方標頭是 `dwApiVersion`（不是 `cbSize`），低於 `WIX_5_BOOTSTRAPPER_APPLICATION_API_VERSION` 時整個忽略；`results` 與回傳值（固定 `S_OK`）一律不動，所以重新啟動要求與安裝保護不受影響。回報流程的任何例外都在 DLL 內攔下。
+
+回報的「動作」以規劃時設定的 Burn 變數 `WixBundleAction` 為準（維護頁可在啟動後才選修復或解除安裝），讀不到或不是已知動作時才退回 BAFunctionsCreate 收到的 command 動作。
+
+記錄檔來自 Burn 變數 `WixBundleLog` 與 `WixBundleLog_LiuKaiMsi`，以共用讀寫方式一次讀入記憶體，詢問畫面與 ZIP 使用同一份快照。兩者合計超過 32 MiB 時說明原因並停止，不截斷。ZIP 只存放不壓縮，先寫同資料夾暫存檔再換名，失敗時刪除暫存檔。實作在 `installer-local-report.hpp`（刻意不引用 `doctor_store.hpp`，避免把 Doctor 的相依帶進安裝程式程序）；新增的系統 DLL 只有 `bcrypt` 與 `comdlg32`，沒有網路存取。
+
 ## Observed R63 issue on this machine
 
 Interactive launch and automation have the same user SID but observe different registry contents. The interactive R63 diagnostic reports absent TSF profile but an HKCU profile leaf and an owned profile marker; it returns 0x8007051A and refuses deployment. An earlier automated uninstall reported success in its own execution environment. Both runs reported the same user SID. The interactive history probe returned history_inspection=0; this verifies the machine-COM ledger classifier only, not all legacy histories. The source of the registry-view difference is not established. Do not clean or report success using only the automated view; collect and back up the real interactive view, verify transaction state and the exact owner before any recovery.

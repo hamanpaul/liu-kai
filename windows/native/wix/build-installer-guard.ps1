@@ -28,6 +28,6 @@ try {
     # Match the existing MSI action DLL: no external MinGW runtime DLLs.
     Invoke-Native 'Installer guard DLL compilation failed.' {
         & "$bin\g++.exe" @releaseFlags -shared '-Wl,--no-insert-timestamp' '-Wl,--exclude-all-symbols' "-I$sdk" `
-            "$PSScriptRoot\installer-bafunctions.cpp" -ladvapi32 -luser32 -o $output
+            "$PSScriptRoot\installer-bafunctions.cpp" -ladvapi32 -luser32 -lbcrypt -lcomdlg32 -o $output
     }
 } finally { $env:PATH = $oldPath }
