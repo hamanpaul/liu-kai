@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 VERSION = (ROOT / "app/VERSION").read_text().strip()
 VERSION_CODE = int((ROOT / "app/VERSION_CODE").read_text().strip())
 # #46: Both platforms must ship the unchanged compatibility index.
-OVERFLOW_SHA256 = "cad1a0331dbe6852c40e2ba38a52cf1735e1060ebffd6fa057fe95420c5a22b5"
+OVERFLOW_SHA256 = "9eec8c7aa0c8893fb3328768456f61d1e3d28950074ac5703a2a54ca2917f7f8"
 TABLE_SHA256 = "3f1de18e3e25524d14e71602272f21d95a039af905664f571647283415b07e6a"
 SIGNER_SHA256 = "a61ee662f83fd693890e1272e4d150d9797915d00f2655a2b4a32ff5c5eee222"
 

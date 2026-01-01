@@ -247,6 +247,7 @@ inline PrimaryCodes read_primaries(const Scope& scope, const fs::path& directory
             append_shortcuts(rows, rules, data, form, parts, code, last.size() == 2 ? last.back() : '?',
                              common.count(form) != 0, reading.used_components, overflow);
             append_projections(rows, rules, data, reader, form, reading, code);
+            append_root_cut(overflow, rules, data, reader, form, reading, code);
             styled += rules.styles.count(form);
             listed += rules.readings.count(form) + rules.projections.count(form);
         }
