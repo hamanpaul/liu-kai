@@ -6,6 +6,7 @@
 
 import argparse
 import csv
+from fractions import Fraction
 import importlib
 import json
 from pathlib import Path
@@ -24,11 +25,19 @@ HOSTS = ("wt-powershell", "wt-wsl", "notepad", "textbox")
 INTERVALS_MS = (100, 30)
 LONG_RUN_PROCESSES = ("WindowsTerminal", "ctfmon", "LiuKaiSettings")
 LONG_RUN_METRICS = ("private_bytes", "handles", "cpu_seconds")
+# 延遲門檻：啟動段以外看 p99，啟動段看單筆最大；剛好等於門檻算通過。
+REST_P99_LIMIT_US = 10_000
+STARTUP_MAX_LIMIT_US = 100_000
+# 成長門檻：每小時；cpu_seconds 不判定。取樣不足 MIN_GROWTH_MINUTES 時整段多半還在暖機，不評估。
+GROWTH_LIMITS_PER_HOUR = {"private_bytes": 1_048_576, "handles": 20}
+MIN_GROWTH_MINUTES = 120
+# 本腳本不使用慢事件清單；門檻設為 64 位元上限，避免大量按鍵變慢時被分析工具整份拒收。
+NO_SLOW_EVENTS_US = analysis.LONG_MAX
 
 
 def read_key_downs(zip_path):
     """回傳已通過分析工具驗證的報告與該 ZIP 內所有事件。"""
-    report = analysis._analyze_zip(Path(zip_path), analysis.DEFAULT_SLOW_THRESHOLD_US)
+    report = analysis._analyze_zip(Path(zip_path), NO_SLOW_EVENTS_US)
     with zipfile.ZipFile(zip_path) as archive:
         events = analysis._jsonl(archive.read(analysis.EVENTS_ENTRY), True)
     return report, events
@@ -70,6 +79,18 @@ def _doctor_failures(report, key_count, min_keys):
     return failures
 
 
+def _latency_failures(label, startup, rest):
+    """逐宿主逐間隔判定延遲；回傳 (失敗, 實測值)。"""
+    startup_max = max((k["durationUs"] for s in startup for k in s["keys"]), default=None)
+    p99 = shared.distribution(rest)["p99"] if rest else None
+    failures = []
+    if startup_max is not None and startup_max > STARTUP_MAX_LIMIT_US:
+        failures.append(f"{label} 啟動段最大 {startup_max} µs 超過門檻 {STARTUP_MAX_LIMIT_US} µs")
+    if p99 is not None and p99 > REST_P99_LIMIT_US:
+        failures.append(f"{label} 啟動段以外 p99 {p99} µs 超過門檻 {REST_P99_LIMIT_US} µs")
+    return failures, {"restP99Us": p99, "startupMaxUs": startup_max}
+
+
 def summarize_run(run, report, events):
     """單一宿主、單一按鍵間隔；任何失敗寫入 failures，不當成零延遲。"""
     failures = []
@@ -80,9 +101,17 @@ def summarize_run(run, report, events):
     if run["latency"]:
         startup, rest = _split_key_downs(events)
         key_count = sum(len(s["keys"]) for s in startup) + len(rest)
-        failures += _doctor_failures(report, key_count, run["min_keys"])
+        doctor_failures = _doctor_failures(report, key_count, run["min_keys"])
+        failures += doctor_failures
+        label = f"{run['host']}@{run['interval_ms']}ms"
+        latency_failures, measured = _latency_failures(label, startup, rest)
+        failures += latency_failures
+        if report is not None and key_count and not rest and not doctor_failures:
+            failures.append(f"{label} 沒有啟動段以外的樣本，無法判定 p99")
         result.update(latency="doctor", keyDownCount=key_count, startup=startup,
-                      rest={"N": len(rest), **shared.distribution(rest)})
+                      rest={"N": len(rest), **shared.distribution(rest)},
+                      thresholds={"restP99Us": REST_P99_LIMIT_US, "startupMaxUs": STARTUP_MAX_LIMIT_US},
+                      measured=measured)
     else:
         # 記事本沒有宣告欄位種類，Doctor 不留每鍵資料。
         result.update(latency="none", note="沒有延遲資料：只驗證全文正確")
@@ -110,14 +139,41 @@ def check_batches(batches, minutes):
     return failures
 
 
+def _growth(mine, intact):
+    """後半段成長：(末 10 分鐘中位數 − 第 T//2 分鐘起 10 分鐘中位數) ÷ 經過的小時數。
+
+    只用後半段是因為前段是暖機，首末相減會把暖機當成成長。
+    """
+    total = len(mine)
+    result = {}
+    for metric, limit in GROWTH_LIMITS_PER_HOUR.items():
+        entry = {"thresholdPerHour": limit}
+        if total < MIN_GROWTH_MINUTES:
+            entry.update(status="notEvaluated",
+                         reason=f"取樣只有 {total} 分鐘，少於 {MIN_GROWTH_MINUTES} 分鐘，暖機尚未結束，不評估成長")
+        elif not intact:
+            entry.update(status="notEvaluated", reason="取樣不連續、程序消失或 pid 改變，不計算成長")
+        else:
+            half = total // 2
+            early = Fraction(statistics.median(r[metric] for r in mine[half:half + MEDIAN_WINDOW]))
+            late = Fraction(statistics.median(r[metric] for r in mine[-MEDIAN_WINDOW:]))
+            per_hour = (late - early) * 60 / (total - MEDIAN_WINDOW - half)
+            entry.update(status="evaluated", windowStartMinute=half, windowMinutes=MEDIAN_WINDOW,
+                         halfMedian=float(early), lastMedian=float(late), perHour=float(per_hour),
+                         exceeds=per_hour > limit)
+        result[metric] = entry
+    return result
+
+
 def check_long_run(rows, minutes):
-    """逐程序檢查連續性、pid 與存活，並算首末視窗的中位數。"""
-    failures, medians = [], {}
+    """逐程序檢查連續性、pid 與存活，算首末視窗的中位數與後半段資源成長。"""
+    failures, medians, growth = [], {}, {}
     for name in LONG_RUN_PROCESSES:
         mine = sorted((r for r in rows if r["process"] == name), key=lambda r: r["minute"])
         if not mine:
             failures.append(f"{name} 沒有任何取樣")
             continue
+        before = len(failures)
         gone = [r["minute"] for r in mine if not r["present"]]
         if gone:
             failures.append(f"{name} 在第 {gone[0]} 分鐘消失")
@@ -128,13 +184,18 @@ def check_long_run(rows, minutes):
             failures.append(f"{name} 的取樣不連續，不得拼接多次執行")
         if len(mine) < minutes:
             failures.append(f"{name} 只有 {len(mine)} 分鐘取樣，少於 {minutes}")
+        growth[name] = _growth(mine, len(failures) == before)
+        for metric, entry in growth[name].items():
+            if entry.get("exceeds"):
+                failures.append(f"{name} {metric} 每小時成長 {entry['perHour']:.2f} "
+                                f"超過門檻 {entry['thresholdPerHour']}")
         window = min(MEDIAN_WINDOW, len(mine) // 2)
         medians[name] = {metric: {
             "window": window,
             "first": statistics.median(r[metric] for r in mine[:window]) if window else None,
             "last": statistics.median(r[metric] for r in mine[-window:]) if window else None,
         } for metric in LONG_RUN_METRICS}
-    return {"failures": failures, "medians": medians}
+    return {"failures": failures, "medians": medians, "growth": growth}
 
 
 def _load_csv(path):
