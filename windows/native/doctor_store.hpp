@@ -616,12 +616,14 @@ inline std::string make_zip(const std::vector<ZipEntry>& entries) {
     return archive.size() > std::numeric_limits<std::uint32_t>::max() ? std::string() : archive;
 }
 
-inline bool read_zip(std::string_view archive, std::map<std::string, std::string>* entries) {
+/** Doctor 匯出至少三項；其他用途（例如本機回報）可降低下限。 */
+inline bool read_zip(std::string_view archive, std::map<std::string, std::string>* entries,
+                     std::uint16_t minimum_entries = 3) {
     ZipEnd end;
     if (archive.size() < sizeof(end)) return false;
     const std::size_t directory_end = archive.size() - sizeof(end);
     if (!read_value(archive, directory_end, &end) || end.signature != ZipEnd{}.signature || end.disk != 0 ||
-        end.central_disk != 0 || end.disk_count != end.count || end.count < 3 ||
+        end.central_disk != 0 || end.disk_count != end.count || end.count < minimum_entries ||
         end.count > kMaximumZipEntries || end.comment_size != 0 ||
         std::uint64_t{end.central_offset} + end.central_size != directory_end)
         return false;

@@ -2,16 +2,20 @@
 #include <windows.h>
 #include <commctrl.h>
 
+#include "../build_info.hpp"
 #include "../doctor_host.hpp"
+#include "../doctor_local_report.hpp"
 #include "../tools/settings_window.hpp"
 
 #include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <iostream>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -558,6 +562,10 @@ static SettingsWindowOptions doctor_options(FakeDoctor &doctor) {
     SettingsWindowOptions options;
     options.initial_page = SettingsWindowPage::Doctor;
     options.doctor = doctor.hooks();
+    // 沒有要測回報的案例也不碰使用者真正的暫存位置。
+    options.doctor.report_directory = []() -> std::optional<fs::path> {
+        return fs::temp_directory_path() / L"liu-kai-doctor-settings-tests-unused-report";
+    };
     // Native confirmation/save dialogs run a nested message loop. A queued
     // status timer must not take the single request slot during that loop.
     const auto confirm = options.doctor.confirm;
@@ -1910,12 +1918,356 @@ static int test_existing_settings_save_and_cancel_still_work() {
     return 0;
 }
 
+// ---- 本機錯誤回報 ----
+
+static std::string fake_doctor_zip() {
+    return doctor_store_detail::make_zip({
+        {"doctor/manifest-v1.json", "{\"fake\":true}"},
+        {"doctor/mark-v1.json", "{}"},
+        {"doctor/events-v1.jsonl", std::string("a\0b\xff", 4)},
+    });
+}
+
+static DoctorHostClientResult storage_failure_reply(
+    DoctorStoreFailure failure, std::int32_t code) {
+    DoctorHostClientResult result;
+    result.reply.failure = failure;
+    result.reply.platform_result_code = code;
+    result.reply.status = doctor_state(true, true);
+    return result;
+}
+
+static std::string read_bytes(const fs::path &path) {
+    std::ifstream file(path, std::ios::binary);
+    return std::string(
+        std::istreambuf_iterator<char>(file),
+        std::istreambuf_iterator<char>());
+}
+
+struct ReportHarness {
+    OwnedTempDirectory temp;
+    FakeDoctor doctor;
+    fs::path report_dir = temp.path() / L"report-draft";
+    std::unique_ptr<SettingsWindow> window;
+    HWND hwnd = nullptr;
+
+    bool open() {
+        auto options = doctor_options(doctor);
+        options.doctor.report_directory =
+            [dir = report_dir]() -> std::optional<fs::path> { return dir; };
+        window = std::make_unique<SettingsWindow>(
+            GetModuleHandleW(nullptr), temp.path() / L"settings.conf",
+            SettingsWindow::CloseCallback{}, options);
+        if (!window->create()) return false;
+        hwnd = window->hwnd();
+        doctor.expect_owner(hwnd);
+        return pump_messages_until(
+            hwnd, [&] { return doctor_ready(*window, doctor); });
+    }
+    HWND ctl(int id) const { return window->control(id); }
+    std::wstring text(int id) const { return window_text(ctl(id)); }
+    bool enabled(int id) const { return IsWindowEnabled(ctl(id)) != FALSE; }
+    fs::path draft_file() const { return report_dir / L"local-report-draft.zip"; }
+    bool idle() const { return enabled(SettingsWindow::ID_DOCTOR_TOGGLE); }
+    bool wait_requests(std::size_t count) {
+        return pump_messages_until(hwnd, [&] {
+            return doctor.request_count() == count && idle();
+        });
+    }
+};
+
+/** 佇列：Status → 匯出至預覽 → 確認儲存並選位置 → 儲存以指定錯誤失敗。 */
+static void queue_failed_save(
+    FakeDoctor &doctor,
+    const fs::path &destination,
+    DoctorStoreFailure failure,
+    std::int32_t code) {
+    doctor.queue(DoctorHostCommand::Status, status_reply(doctor_state(true, true)));
+    queue_export_through_preview(doctor);
+    doctor.queue_confirmation(DoctorSettingsConfirmation::SaveExport, true);
+    doctor.queue_picker(destination);
+    doctor.queue(DoctorHostCommand::Save, storage_failure_reply(failure, code));
+}
+
+/** 再接上：同意建立回報 → 暫存的 Save 寫出 Doctor ZIP。 */
+static void queue_report_save(
+    FakeDoctor &doctor, const fs::path &draft_file, const std::string &zip) {
+    doctor.queue_confirmation(DoctorSettingsConfirmation::CreateReport, true);
+    doctor.queue(
+        DoctorHostCommand::Save,
+        [draft_file, zip](const DoctorHostRequest &request) {
+            if (request.destination == draft_file.wstring()) {
+                std::ofstream file(draft_file, std::ios::binary);
+                file.write(zip.data(), static_cast<std::streamsize>(zip.size()));
+            }
+            return status_reply(doctor_state(true, true));
+        });
+}
+
+static int run_failure_asks(DoctorStoreFailure failure, bool expect_ask) {
+    ReportHarness h;
+    queue_failed_save(h.doctor, h.temp.path() / L"user.zip", failure, 0x80070070);
+    if (expect_ask)
+        h.doctor.queue_confirmation(DoctorSettingsConfirmation::CreateReport, false);
+    h.doctor.queue(DoctorHostCommand::Cancel, status_reply(doctor_state(true, true)));
+    CHECK(h.open());
+    CHECK(click(h.ctl(SettingsWindow::ID_DOCTOR_EXPORT)));
+    CHECK(h.wait_requests(5));
+    CHECK(pump_probe(h.hwnd));
+    const auto asked = h.doctor.confirmation_kinds();
+    CHECK(asked.size() == (expect_ask ? 2u : 1u));
+    if (expect_ask)
+        CHECK(asked.back() == DoctorSettingsConfirmation::CreateReport);
+    // 選否或不詢問：預覽保留、沒有草稿、也沒有暫存檔。
+    CHECK(h.text(SettingsWindow::ID_DOCTOR_PREVIEW) != L"尚未建立匯出預覽。");
+    CHECK(contains(h.text(SettingsWindow::ID_DOCTOR_RESULT), L"預覽保留"));
+    CHECK(h.enabled(SettingsWindow::ID_DOCTOR_EXPORT_CANCEL));
+    CHECK(!h.enabled(SettingsWindow::ID_DOCTOR_REPORT_SAVE));
+    CHECK(!fs::exists(h.draft_file()));
+    CHECK(click(h.ctl(SettingsWindow::ID_DOCTOR_EXPORT_CANCEL)));
+    CHECK(h.wait_requests(6));
+    CHECK(h.doctor.callbacks_ran_on(GetCurrentThreadId()));
+    CHECK(h.doctor.valid());
+    return 0;
+}
+
+static int test_report_asked_only_for_storage_failures() {
+    CHECK(run_failure_asks(DoctorStoreFailure::DiskFull, true) == 0);
+    CHECK(run_failure_asks(DoctorStoreFailure::PermissionDenied, true) == 0);
+    CHECK(run_failure_asks(DoctorStoreFailure::IoError, true) == 0);
+    CHECK(run_failure_asks(DoctorStoreFailure::ExportLimit, false) == 0);
+    CHECK(run_failure_asks(DoctorStoreFailure::InvalidSchema, false) == 0);
+    return 0;
+}
+
+static int test_report_declined_keeps_retry() {
+    ReportHarness h;
+    const fs::path destination = h.temp.path() / L"user.zip";
+    queue_failed_save(h.doctor, destination, DoctorStoreFailure::IoError, 0x80070057);
+    h.doctor.queue_confirmation(DoctorSettingsConfirmation::CreateReport, false);
+    h.doctor.queue_confirmation(DoctorSettingsConfirmation::SaveExport, true);
+    h.doctor.queue_picker(destination);
+    h.doctor.queue(DoctorHostCommand::Save, status_reply(doctor_state(true, true)));
+    CHECK(h.open());
+    CHECK(click(h.ctl(SettingsWindow::ID_DOCTOR_EXPORT)));
+    CHECK(h.wait_requests(5));
+    CHECK(pump_probe(h.hwnd));
+    // 仍用同一份固定快照重試。
+    CHECK(click(h.ctl(SettingsWindow::ID_DOCTOR_EXPORT)));
+    CHECK(h.wait_requests(6));
+    const auto requests = h.doctor.requests();
+    CHECK(requests[5].command == DoctorHostCommand::Save);
+    CHECK(requests[5].snapshot.handle == requests[4].snapshot.handle);
+    CHECK(requests[5].destination == destination.wstring());
+    CHECK(contains(h.text(SettingsWindow::ID_DOCTOR_RESULT), L"已儲存"));
+    CHECK(h.doctor.valid());
+    return 0;
+}
+
+/** 走到有草稿：第 5 個要求失敗、第 6 個是暫存。 */
+static bool reach_draft(ReportHarness &h, const std::string &zip, std::int32_t code) {
+    queue_failed_save(h.doctor, h.temp.path() / L"user.zip", DoctorStoreFailure::DiskFull, code);
+    queue_report_save(h.doctor, h.draft_file(), zip);
+    if (!h.open()) return false;
+    return click(h.ctl(SettingsWindow::ID_DOCTOR_EXPORT)) && h.wait_requests(6) &&
+        pump_messages_until(h.hwnd, [&] {
+            return h.enabled(SettingsWindow::ID_DOCTOR_REPORT_SAVE);
+        });
+}
+
+static int test_report_summary_and_two_entry_zip() {
+    ReportHarness h;
+    const std::string zip = fake_doctor_zip();
+    const std::int32_t code = static_cast<std::int32_t>(0x80070070);
+    CHECK(reach_draft(h, zip, code));
+
+    const auto requests = h.doctor.requests();
+    CHECK(requests[5].command == DoctorHostCommand::Save);
+    CHECK(requests[5].snapshot.handle == requests[4].snapshot.handle);
+    CHECK(requests[5].snapshot.epoch == requests[4].snapshot.epoch);
+    CHECK(requests[5].destination == h.draft_file().wstring());
+    const auto kinds = h.doctor.confirmation_kinds();
+    CHECK(kinds.size() == 2);
+    CHECK(kinds[1] == DoctorSettingsConfirmation::CreateReport);
+
+    const auto sha = sha256_hex(zip);
+    CHECK(sha && sha->size() == 64);
+    const std::wstring summary = h.text(SettingsWindow::ID_DOCTOR_REPORT_SUMMARY);
+    for (const wchar_t *label :
+         {L"錯誤說明：匯出儲存失敗", L"原因與 HRESULT：", L"0x80070070", L"磁碟空間不足", L"問題時間：",
+          L"資料期次：305419896", L"產品版本與建置識別：", L"Windows 版本：", L"選窗：", L"筆數：12",
+          L"序列缺漏：3", L"診斷檔名：doctor-report-", L"大小：", L"SHA-256："})
+        CHECK(contains(summary, label));
+    CHECK(contains(summary, win32::to_wide(*sha)));
+    CHECK(contains(summary, win32::to_wide(build_info::product_version)));
+    CHECK(contains(summary, std::to_wstring(zip.size()) + L" bytes"));
+    // 隱私：沒有路徑或使用者名稱。
+    CHECK(!contains(summary, h.temp.path().wstring()));
+    CHECK(!contains(summary, L"\\"));
+    CHECK(!contains(summary, L":\\"));
+    CHECK(!h.enabled(SettingsWindow::ID_DOCTOR_EXPORT));
+    CHECK(h.enabled(SettingsWindow::ID_DOCTOR_REPORT_DISCARD));
+    CHECK(fs::exists(h.draft_file()));
+    CHECK(read_bytes(h.draft_file()) == zip);
+
+    // 取消選位置、另存失敗：草稿與暫存檔都還在。
+    h.doctor.queue_picker(std::nullopt);
+    CHECK(click(h.ctl(SettingsWindow::ID_DOCTOR_REPORT_SAVE)));
+    CHECK(pump_messages_until(h.hwnd, [&] { return h.doctor.picker_calls() == 2; }));
+    CHECK(pump_probe(h.hwnd));
+    CHECK(fs::exists(h.draft_file()));
+    CHECK(h.text(SettingsWindow::ID_DOCTOR_REPORT_SUMMARY) == summary);
+    h.doctor.queue_picker(h.temp.path() / L"missing" / L"report.zip");
+    CHECK(click(h.ctl(SettingsWindow::ID_DOCTOR_REPORT_SAVE)));
+    CHECK(pump_messages_until(h.hwnd, [&] { return h.doctor.picker_calls() == 3; }));
+    CHECK(pump_probe(h.hwnd));
+    CHECK(contains(h.text(SettingsWindow::ID_DOCTOR_RESULT), L"另存本機錯誤回報失敗"));
+    CHECK(fs::exists(h.draft_file()));
+    CHECK(h.enabled(SettingsWindow::ID_DOCTOR_REPORT_SAVE));
+    CHECK(h.text(SettingsWindow::ID_DOCTOR_REPORT_SUMMARY) == summary);
+
+    // 同一份草稿另存成功。
+    const fs::path report = h.temp.path() / L"report.zip";
+    h.doctor.queue_picker(report);
+    CHECK(click(h.ctl(SettingsWindow::ID_DOCTOR_REPORT_SAVE)));
+    CHECK(pump_messages_until(h.hwnd, [&] { return !fs::exists(h.draft_file()); }));
+    CHECK(pump_probe(h.hwnd));
+    std::map<std::string, std::string> entries;
+    CHECK(read_local_report_zip(read_bytes(report), &entries));
+    CHECK(entries.size() == 2);
+    CHECK(entries.at("summary.txt") == win32::to_utf8(summary));
+    CHECK(entries.at("doctor/doctor-report-" + *sha + ".zip") == zip);
+    CHECK(!fs::exists(h.temp.path() / L"report.zip.tmp"));
+    CHECK(contains(h.text(SettingsWindow::ID_DOCTOR_RESULT), L"已另存"));
+    CHECK(!h.enabled(SettingsWindow::ID_DOCTOR_REPORT_SAVE));
+    CHECK(!h.enabled(SettingsWindow::ID_DOCTOR_REPORT_DISCARD));
+    CHECK(h.text(SettingsWindow::ID_DOCTOR_REPORT_SUMMARY) == L"尚無本機錯誤回報草稿。");
+    CHECK(h.doctor.request_count() == 6);
+    CHECK(h.doctor.callbacks_ran_on(GetCurrentThreadId()));
+    CHECK(h.doctor.valid());
+    return 0;
+}
+
+static int test_report_discard_and_leftover_cleanup() {
+    ReportHarness h;
+    fs::create_directories(h.report_dir);
+    { std::ofstream(h.draft_file(), std::ios::binary) << "stale"; }
+    // 程式中途結束留下的原子寫入暫存檔也要清；樣式不符的檔案與子目錄內的檔案不得動。
+    const fs::path stale_tmp = h.report_dir / L"local-report-draft.zip.doctor-abc123.tmp";
+    const fs::path other_file = h.report_dir / L"other.tmp";
+    const fs::path other_prefix = h.report_dir / L"local-report-draft.zip.doctor-abc123.bak";
+    const fs::path nested = h.report_dir / L"nested" / L"local-report-draft.zip.doctor-x.tmp";
+    const fs::path outside = h.temp.path() / L"local-report-draft.zip.doctor-y.tmp";
+    fs::create_directories(nested.parent_path());
+    for (const auto& file : {stale_tmp, other_file, other_prefix, nested, outside})
+        std::ofstream(file, std::ios::binary) << "x";
+    CHECK(reach_draft(h, fake_doctor_zip(), 0x80070070));
+    CHECK(!fs::exists(stale_tmp));
+    CHECK(fs::exists(other_file) && fs::exists(other_prefix) && fs::exists(nested) && fs::exists(outside));
+    // 開啟設定時遺留檔已清掉，現在的檔案是這次的草稿。
+    CHECK(read_bytes(h.draft_file()) == fake_doctor_zip());
+    CHECK(click(h.ctl(SettingsWindow::ID_DOCTOR_REPORT_DISCARD)));
+    CHECK(pump_messages_until(h.hwnd, [&] { return !fs::exists(h.draft_file()); }));
+    CHECK(pump_probe(h.hwnd));
+    CHECK(h.text(SettingsWindow::ID_DOCTOR_REPORT_SUMMARY) == L"尚無本機錯誤回報草稿。");
+    CHECK(contains(h.text(SettingsWindow::ID_DOCTOR_RESULT), L"已捨棄"));
+    CHECK(!h.enabled(SettingsWindow::ID_DOCTOR_REPORT_SAVE));
+    CHECK(h.doctor.request_count() == 6);
+    CHECK(h.doctor.valid());
+    return 0;
+}
+
+static int test_report_failure_message_follows_snapshot_state() {
+    // 暫存的 Save 回報固定快照已過期：不得再說「預覽保留」。
+    ReportHarness h;
+    queue_failed_save(h.doctor, h.temp.path() / L"user.zip", DoctorStoreFailure::IoError, 0x80070057);
+    h.doctor.queue_confirmation(DoctorSettingsConfirmation::CreateReport, true);
+    h.doctor.queue(DoctorHostCommand::Save,
+                   storage_failure_reply(DoctorStoreFailure::ExportExpired, 0));
+    CHECK(h.open());
+    CHECK(click(h.ctl(SettingsWindow::ID_DOCTOR_EXPORT)));
+    CHECK(h.wait_requests(6));
+    CHECK(pump_probe(h.hwnd));
+    CHECK(contains(h.text(SettingsWindow::ID_DOCTOR_RESULT), L"建立本機錯誤回報失敗"));
+    CHECK(contains(h.text(SettingsWindow::ID_DOCTOR_RESULT), L"已失效"));
+    CHECK(!contains(h.text(SettingsWindow::ID_DOCTOR_RESULT), L"預覽保留"));
+    CHECK(!h.enabled(SettingsWindow::ID_DOCTOR_REPORT_SAVE));
+    CHECK(!fs::exists(h.draft_file()));
+    CHECK(h.doctor.valid());
+    return 0;
+}
+
+static int test_report_cleared_with_doctor_data() {
+    ReportHarness h;
+    CHECK(reach_draft(h, fake_doctor_zip(), 0x80070070));
+    h.doctor.queue_confirmation(DoctorSettingsConfirmation::Clear, true);
+    h.doctor.queue(DoctorHostCommand::Clear, status_reply(doctor_state(true, true)));
+    CHECK(h.enabled(SettingsWindow::ID_DOCTOR_CLEAR));
+    CHECK(click(h.ctl(SettingsWindow::ID_DOCTOR_CLEAR)));
+    CHECK(h.wait_requests(7));
+    CHECK(!fs::exists(h.draft_file()));
+    CHECK(h.text(SettingsWindow::ID_DOCTOR_REPORT_SUMMARY) == L"尚無本機錯誤回報草稿。");
+    CHECK(!h.enabled(SettingsWindow::ID_DOCTOR_REPORT_SAVE));
+    CHECK(h.doctor.valid());
+    return 0;
+}
+
+static int test_report_not_created_when_private_temp_fails() {
+    // 暫存的 Save 失敗（例如磁碟已滿）：不產生回報、預覽保留、不再詢問。
+    {
+        ReportHarness h;
+        queue_failed_save(h.doctor, h.temp.path() / L"user.zip", DoctorStoreFailure::IoError, 0x80070057);
+        h.doctor.queue_confirmation(DoctorSettingsConfirmation::CreateReport, true);
+        h.doctor.queue(DoctorHostCommand::Save,
+                       storage_failure_reply(DoctorStoreFailure::DiskFull, static_cast<std::int32_t>(0x80070070)));
+        h.doctor.queue(DoctorHostCommand::Cancel, status_reply(doctor_state(true, true)));
+        CHECK(h.open());
+        CHECK(click(h.ctl(SettingsWindow::ID_DOCTOR_EXPORT)));
+        CHECK(h.wait_requests(6));
+        CHECK(pump_probe(h.hwnd));
+        CHECK(h.doctor.confirmation_kinds().size() == 2);
+        CHECK(contains(h.text(SettingsWindow::ID_DOCTOR_RESULT), L"建立本機錯誤回報失敗"));
+        CHECK(contains(h.text(SettingsWindow::ID_DOCTOR_RESULT), L"磁碟空間不足"));
+        CHECK(!contains(h.text(SettingsWindow::ID_DOCTOR_RESULT), L"已建立"));
+        CHECK(h.text(SettingsWindow::ID_DOCTOR_PREVIEW) != L"尚未建立匯出預覽。");
+        CHECK(!h.enabled(SettingsWindow::ID_DOCTOR_REPORT_SAVE));
+        CHECK(!fs::exists(h.draft_file()));
+        CHECK(h.text(SettingsWindow::ID_DOCTOR_REPORT_SUMMARY) == L"尚無本機錯誤回報草稿。");
+        CHECK(click(h.ctl(SettingsWindow::ID_DOCTOR_EXPORT_CANCEL)));
+        CHECK(h.wait_requests(7));
+        CHECK(h.doctor.valid());
+    }
+    // 回報成功卻沒有寫出診斷檔：同樣不產生空回報。
+    {
+        ReportHarness h;
+        queue_failed_save(h.doctor, h.temp.path() / L"user.zip", DoctorStoreFailure::IoError, 0x80070057);
+        h.doctor.queue_confirmation(DoctorSettingsConfirmation::CreateReport, true);
+        h.doctor.queue(DoctorHostCommand::Save, status_reply(doctor_state(true, true)));
+        CHECK(h.open());
+        CHECK(click(h.ctl(SettingsWindow::ID_DOCTOR_EXPORT)));
+        CHECK(h.wait_requests(6));
+        CHECK(pump_probe(h.hwnd));
+        CHECK(contains(h.text(SettingsWindow::ID_DOCTOR_RESULT), L"建立本機錯誤回報失敗"));
+        CHECK(!h.enabled(SettingsWindow::ID_DOCTOR_REPORT_SAVE));
+        CHECK(!fs::exists(h.draft_file()));
+        CHECK(h.doctor.valid());
+    }
+    return 0;
+}
+
 struct TestCase {
     const char *name;
     int (*run)();
 };
 
 constexpr TestCase kTests[] = {
+    {"report-asked-only-for-storage-failures", test_report_asked_only_for_storage_failures},
+    {"report-declined-keeps-retry", test_report_declined_keeps_retry},
+    {"report-summary-and-two-entry-zip", test_report_summary_and_two_entry_zip},
+    {"report-discard-and-leftover-cleanup", test_report_discard_and_leftover_cleanup},
+    {"report-failure-message-follows-snapshot-state", test_report_failure_message_follows_snapshot_state},
+    {"report-cleared-with-doctor-data", test_report_cleared_with_doctor_data},
+    {"report-not-created-when-private-temp-fails", test_report_not_created_when_private_temp_fails},
     {"status-refresh-observes-collector-failure", test_status_refresh_observes_collector_failure},
     {
         "background-status-preserves-issue-editing",
