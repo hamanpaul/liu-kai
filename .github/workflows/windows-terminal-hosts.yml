@@ -1,0 +1,110 @@
+# 在真正的 Windows Terminal（PowerShell 與 WSL1 分頁）、記事本與文字框宿主，用已發布的安裝檔量測輸入（#13）。
+# 手動觸發可指定發行標籤與長跑分鐘數；PR 只在本 workflow 與量測腳本變更時跑短測。
+name: Windows Terminal hosts
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '要測的 Windows 發行標籤；留空表示最新的 windows-v*'
+        required: false
+        default: ''
+      minutes:
+        description: '長跑分鐘數；0 表示只跑短測（上限 330，長跑不含短測）'
+        required: false
+        default: '0'
+  pull_request:
+    paths:
+      - '.github/workflows/windows-terminal-hosts.yml'
+      - 'windows/native/tests/run-terminal-hosts.ps1'
+      - 'windows/native/tests/terminal_hosts_*'
+      - 'scripts/windows-terminal-hosts.py'
+      - 'scripts/tests/test_windows_terminal_hosts.py'
+permissions:
+  contents: read
+env:
+  TERMINAL_VERSION: '1.25.3551.0'
+  TERMINAL_SHA256: '46ec9ce3b2a5ab413bd16136302b8213fd56a2ea7d5f94a9f6a3866ff31ede52'
+  ALPINE_URL: 'https://dl-cdn.alpinelinux.org/alpine/v3.22/releases/x86_64/alpine-minirootfs-3.22.1-x86_64.tar.gz'
+  ALPINE_SHA256: '0e5cc5702ad72a4e151f219976ba946d50161c3acce210ef3b122a529aba1270'
+jobs:
+  measure:
+    runs-on: windows-latest
+    timeout-minutes: 360
+    env:
+      HOSTS_ROOT: C:\lk-hosts
+      MINUTES: ${{ github.event_name == 'workflow_dispatch' && inputs.minutes || '0' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: 驗證輸入
+        shell: pwsh
+        run: |
+          if ($env:MINUTES -notmatch '^\d+$' -or [int]$env:MINUTES -gt 330) { throw 'minutes 必須是 0 到 330 的整數。' }
+      - name: 下載並驗證安裝檔與宿主
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || '' }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dl = (New-Item -ItemType Directory -Force "$env:HOSTS_ROOT\dl").FullName
+          New-Item -ItemType Directory -Force "$env:HOSTS_ROOT\out" | Out-Null
+          $tag = $env:TAG
+          if (-not $tag) {
+            $tag = (gh release list --limit 50 --json tagName --jq '.[].tagName' | Where-Object { $_ -like 'windows-v*' } | Select-Object -First 1)
+          }
+          if ($tag -notmatch '^windows-v[0-9A-Za-z.+_-]+$') { throw "不是 Windows 發行標籤：$tag" }
+          "tag=$tag" | Out-File -Append $env:GITHUB_OUTPUT
+          gh release download $tag -p '*setup.exe' -p 'SHA256SUMS.txt' -D $dl
+          if ($LASTEXITCODE) { throw '下載發行檔失敗' }
+          $setup = Get-Item "$dl\*setup.exe"
+          if ($setup.Count -ne 1) { throw '應該剛好一個安裝檔' }
+          $line = Get-Content "$dl\SHA256SUMS.txt" | Where-Object { ($_ -split '\s+')[1] -replace '^\*', '' -ceq $setup.Name }
+          if (@($line).Count -ne 1) { throw "SHA256SUMS.txt 沒有唯一的 $($setup.Name) 條目" }
+          if ((Get-FileHash $setup.FullName).Hash -ne ($line -split '\s+')[0].ToUpper()) { throw '安裝檔雜湊不符' }
+          $terminal = "Microsoft.WindowsTerminal_${env:TERMINAL_VERSION}_x64.zip"
+          gh release download "v$env:TERMINAL_VERSION" -R microsoft/terminal -p $terminal -D $dl
+          if ($LASTEXITCODE) { throw '下載 Windows Terminal 失敗' }
+          if ((Get-FileHash "$dl\$terminal").Hash -ne $env:TERMINAL_SHA256.ToUpper()) { throw 'Windows Terminal 雜湊不符' }
+          Invoke-WebRequest $env:ALPINE_URL -OutFile "$dl\alpine-minirootfs-3.22.1-x86_64.tar.gz"
+          if ((Get-FileHash "$dl\alpine-minirootfs-3.22.1-x86_64.tar.gz").Hash -ne $env:ALPINE_SHA256.ToUpper()) { throw 'Alpine 雜湊不符' }
+        id: download
+      - uses: msys2/setup-msys2@v2
+        id: msys
+        with:
+          msystem: MINGW64
+          install: mingw-w64-x86_64-gcc
+      - name: 編譯輔助程式
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PATH = (Join-Path '${{ steps.msys.outputs.msys2-location }}' 'mingw64\bin') + ';' + $env:PATH
+          $tests = 'windows\native\tests'
+          g++ -std=c++17 -municode -static -O1 "$tests\terminal_hosts_medium.cpp" -o "$env:HOSTS_ROOT\dl\terminal_hosts_medium.exe" -ladvapi32
+          if ($LASTEXITCODE) { throw 'medium 啟動器編譯失敗' }
+          & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /target:winexe /r:System.Windows.Forms.dll /r:System.Drawing.dll `
+            "/out:$env:HOSTS_ROOT\dl\terminal_hosts_textbox.exe" "$tests\terminal_hosts_textbox.cs"
+          if ($LASTEXITCODE) { throw '文字框宿主編譯失敗' }
+      - name: 量測
+        shell: powershell
+        run: .\windows\native\tests\run-terminal-hosts.ps1 -Downloads "$env:HOSTS_ROOT\dl" -Output "$env:HOSTS_ROOT\out" -Minutes ([int]$env:MINUTES)
+      - name: 彙整與判定
+        if: always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = "$env:HOSTS_ROOT\out"
+          if ([int]$env:MINUTES -gt 0) {
+            python scripts/windows-terminal-hosts.py long-run --csv "$out\resources.csv" --batches "$out\batches.json" --minutes $env:MINUTES --out "$out\summary.json"
+          } else {
+            python scripts/windows-terminal-hosts.py summarize --runs "$out\runs.json" --out "$out\summary.json" --require-all
+          }
+          $code = $LASTEXITCODE
+          if (Test-Path "$out\summary.json") { Get-Content "$out\summary.json" -Raw | Out-File -Append $env:GITHUB_STEP_SUMMARY }
+          exit $code
+      - name: 上傳結果
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: terminal-hosts-${{ steps.download.outputs.tag }}
+          path: C:\lk-hosts\out
+          if-no-files-found: warn

@@ -132,6 +132,7 @@ $toolchain = 'C:\tools\w64devkit\bin'
 ```
 
 儲存、背景收集、設定畫面與安裝維護測試由 `native/run-doctor-tests.ps1` 串行執行，使用獨立輸出及暫存目錄。
+真實 Windows Terminal（PowerShell 與 WSL1 分頁）、記事本與文字框宿主的輸入量測及長跑資源觀測，只在 GitHub 代管執行機由 `native/tests/run-terminal-hosts.ps1` 與 `.github/workflows/windows-terminal-hosts.yml` 執行，見 [Windows Terminal 與 WSL 真實宿主](../docs/windows-input-performance.md#windows-terminal-與-wsl-真實宿主)。
 這些測試需要一般使用者權限；GitHub 的管理員 runner 透過明確的 `-DoctorEphemeralTestUser` 選項，
 在暫建的一般測試帳號中執行並於結束後移除帳號，不放寬產品的權限檢查。
 
