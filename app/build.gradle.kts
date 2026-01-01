@@ -151,6 +151,9 @@ abstract class BundleTableTask @Inject constructor(private val execOps: ExecOper
     abstract val noticeSources: ConfigurableFileCollection
 
     @get:InputFile
+    abstract val ruleReport: RegularFileProperty
+
+    @get:InputFile
     abstract val compiler: RegularFileProperty
 
     @get:InputFiles
@@ -167,6 +170,8 @@ abstract class BundleTableTask @Inject constructor(private val execOps: ExecOper
         val dir = outputDir.get().asFile
         dir.deleteRecursively()
         dir.mkdirs()
+        // 規則差異報告原樣帶進 APK，不論有沒有第一層 A2 索引。
+        ruleReport.get().asFile.copyTo(File(dir, "rule-report.tsv"), overwrite = true)
         if (base.isPresent) {
             execOps.exec {
                 executable = if (File.separatorChar == '\\') "python" else "python3"
@@ -210,6 +215,7 @@ val tableDir = providers.gradleProperty("liukai.tableDir")
 
 val bundleTable by tasks.registering(BundleTableTask::class) {
     compiler.set(rootProject.layout.projectDirectory.file("shared/decoder/compile_index.py"))
+    ruleReport.set(rootProject.layout.projectDirectory.file("shared/decoder/rule-report.tsv"))
     if (a2Base.isPresent) {
         sourceCommit.set(doctorGitHead)
         noticeSources.from(rootProject.files("shared/decoder/engine/build_notices.py",

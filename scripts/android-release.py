@@ -48,6 +48,12 @@ def check_signer(certs):
             "APK signer differs from the installed application")
 
 
+def check_rule_report(archive, source=ROOT / "shared/decoder/rule-report.tsv"):
+    name = "assets/rule-report.tsv"
+    require(archive.namelist().count(name) == 1, "Expected exactly one rule report in the distribution APK")
+    require(archive.read(name) == source.read_bytes(), "Packaged rule report differs from shared/decoder/rule-report.tsv")
+
+
 def verify(apk):
     with zipfile.ZipFile(apk) as archive:
         table = "assets/dictionary.a2"
@@ -58,6 +64,7 @@ def verify(apk):
         require(sha256(archive.read(table)).hexdigest() == TABLE_SHA256,
                 "Packaged dictionary differs from the approved release dictionary")
         require(archive.namelist().count("assets/THIRD_PARTY_NOTICES.md") == 1, "Missing license notices")
+        check_rule_report(archive)
         extra = "assets/overflow.a2"
         require(archive.namelist().count(extra) == 1 and sha256(archive.read(extra)).hexdigest() == OVERFLOW_SHA256,
                 "Missing or unapproved overflow index")
