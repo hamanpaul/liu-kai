@@ -2,16 +2,18 @@
 #define BOSHIAMY_SETTINGS_WINDOW_HPP
 #include "analysis_settings_ui.hpp"
 #include "doctor_settings_ui.hpp"
+#include "rule_report_ui.hpp"
 
 namespace boshiamy {
 struct SettingsWindowOptions {
     SettingsWindowPage initial_page = SettingsWindowPage::General;
     DoctorSettingsUiHooks doctor{};
     AnalysisSettingsUiHooks analysis{};
-    bool portable = false; // 免安裝版沒有診斷、輸入分析與系統狀態可繼承，這些項目不出現也不執行。
+    RuleReportHooks rule_report{};
+    bool portable = false; // 免安裝版沒有診斷、輸入分析與系統狀態可繼承，這些項目不出現也不執行；規則對照不需要它們，兩種版本都保留。
 };
 
-/** 設定視窗。控制項全部列在 kControls；「診斷」與「輸入分析」兩頁另有自己的物件。 */
+/** 設定視窗。控制項全部列在 kControls；「診斷」、「輸入分析」與「規則對照」三頁另有自己的物件。 */
 class SettingsWindow : public WindowBase, public SettingsControls {
 public:
     using CloseCallback = std::function<void()>;
@@ -47,6 +49,7 @@ private:
     bool valid_ = false; // 設定檔讀不懂時不能儲存，以免蓋掉使用者的內容。
     std::optional<DoctorPage> doctor_;
     std::optional<AnalysisPage> analysis_;
+    std::optional<RuleReportPage> rule_report_;
 
     LRESULT handle(UINT message, WPARAM wparam, LPARAM lparam) override {
         switch (message) {
@@ -82,6 +85,7 @@ private:
         }
         doctor_.emplace(hwnd(), options_.doctor);
         analysis_.emplace(hwnd(), options_.analysis);
+        rule_report_.emplace(hwnd(), options_.rule_report);
         bool created = true;
         HWND* created_control = controls_;
         for (const auto& [page, kind, text, box, id, field] : kControls) {
@@ -91,11 +95,11 @@ private:
             created = created && control;
             *created_control++ = control;
         }
-        for (const wchar_t* title : {L"一般", L"輔助/查詢", L"診斷", L"輸入分析"}) {
-            if (options_.portable && TabCtrl_GetItemCount(controls_[0]) == Doctor) break;
+        for (const Page page : {General, Auxiliary, Doctor, Analysis, RuleReport}) {
+            if (options_.portable && (page == Doctor || page == Analysis)) continue;
             TCITEMW item{};
             item.mask = TCIF_TEXT;
-            item.pszText = const_cast<wchar_t*>(title);
+            item.pszText = const_cast<wchar_t*>(kPageTitles[page]);
             send_message(controls_[0], TCM_INSERTITEMW, TabCtrl_GetItemCount(controls_[0]), &item);
         }
         choices(ID_DEFAULT_ENGLISH, {L"中文模式", L"英數模式"}, settings_.default_english);
@@ -116,7 +120,8 @@ private:
             analysis_->initialize();
         }
 
-        TabCtrl_SetCurSel(controls_[0], options_.initial_page);
+        rule_report_->initialize();
+        TabCtrl_SetCurSel(controls_[0], tab_of(options_.initial_page));
         show_page(options_.initial_page);
         update_general();
         if (!options_.portable) {
@@ -131,8 +136,14 @@ private:
         send_message(control(id), CB_SETCURSEL, selected);
     }
 
+    static constexpr const wchar_t* kPageTitles[] = {L"一般", L"輔助/查詢", L"診斷", L"輸入分析", L"規則對照"};
+    /** 免安裝版沒有診斷與輸入分析，分頁籤位置因此和 Page 的數值不同。 */
+    int tab_of(Page page) const { return options_.portable && page == RuleReport ? Doctor : page; }
+    Page page_of(int tab) const { return options_.portable && tab == Doctor ? RuleReport : static_cast<Page>(tab); }
+
     void show_page(Page page) {
-        if (page < General || page > Analysis) page = General;
+        if (page < General || page > RuleReport) page = General;
+        if (options_.portable && (page == Doctor || page == Analysis)) page = General;
         const HWND* control = controls_;
         for (const auto& description : kControls) {
             if (description.page != Always)
@@ -155,12 +166,13 @@ private:
         if (id == ID_OK) save();
         else if (id == ID_CANCEL) destroy();
         else if (id == ID_INHERIT) update_general();
+        else if (id >= ID_RULE_TITLE) rule_report_->press(id);
         else if (id >= ID_ANALYSIS_TOGGLE) analysis_->press(id);
         else if (id >= ID_DOCTOR_TOGGLE) doctor_->press(id);
     }
     LRESULT notify(NMHDR& header) {
         if (header.idFrom == ID_TAB && header.code == TCN_SELCHANGE)
-            show_page(static_cast<Page>(TabCtrl_GetCurSel(controls_[0])));
+            show_page(page_of(TabCtrl_GetCurSel(controls_[0])));
         else if (header.code == DTN_DATETIMECHANGE)
             doctor_->mark_changed();
         else

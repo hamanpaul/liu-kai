@@ -1,0 +1,2 @@
+// 內嵌規則與字表差異報告；內容與 shared/decoder/rule-report.tsv 的位元組相同，建置時以 -I 指到該資料夾。
+LIUKAI_RULE_REPORT RCDATA "rule-report.tsv"

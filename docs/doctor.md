@@ -52,3 +52,7 @@ Doctor 保留狀態、固定事件類別、時間、階段耗時與錯誤碼，�
 Windows Terminal 預設未提供欄位種類時只記健康狀態；需要輸入階段紀錄時的選用相容設定與密碼提示限制，見 [Windows 說明](../windows/README.md#terminal-的欄位資訊)。
 
 Android Doctor 已在 0.1.1 發布；Windows Doctor 正式包與宿主驗收仍待完成，兩端以同一[共用議題](https://github.com/hamanpaul/liu-kai/issues/11)追蹤。
+
+## 規則對照（與 Doctor 無關）
+
+Windows 設定視窗另有「規則對照」分頁，顯示拆字規則與現行字表差異的覆蓋率與準確率（四個模式與合計，文字取自報告檔頭），並可按「匯出差異清單」把整份報告原樣另存。這一頁只查閱與匯出，不含你的輸入內容，不需要啟用 Doctor，也不使用 Doctor 背景程序。匯出失敗時會顯示原因，不會顯示成功。
