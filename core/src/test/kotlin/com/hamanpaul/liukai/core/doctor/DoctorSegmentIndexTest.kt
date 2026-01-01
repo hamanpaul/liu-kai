@@ -68,6 +68,8 @@ class DoctorSegmentIndexTest {
         val context = filled(settled = false)
         assertFalse(index(context).exists())
         val segment = context.doctorRecordFiles().first()
+        // 前提：檔案在 open 時仍算「剛寫過」；設成未來時間，不受前面寫入耗時影響。
+        unsettle(context)
         val time = segment.getLastModifiedTime()
         val store = context.open()
         segment.writeBytes("{bad}\n".padStart(segment.fileSize().toInt()).toByteArray())
@@ -142,6 +144,7 @@ class DoctorSegmentIndexTest {
         assertTrue(outside.readText().startsWith("LIUKAI_DOCTOR_INDEX_V1 0\n"), "the link target is not ours to change")
 
         val nothingSettled = filled(settled = false)
+        unsettle(nothingSettled)
         index(nothingSettled).writeText(oversized("LIUKAI_DOCTOR_INDEX_V1 0\n0"))
         nothingSettled.open()
         assertFalse(index(nothingSettled).exists(), "an ignored index must not stay behind")
@@ -390,6 +393,12 @@ class DoctorSegmentIndexTest {
     }
 
     private fun index(context: DoctorStoreTestContext): Path = context.root.resolve("doctor-index-v1")
+
+    /** 把所有記錄檔的時間設成未來，讓「剛寫過」的前提不受前面寫入耗時影響。 */
+    private fun unsettle(context: DoctorStoreTestContext) {
+        val future = FileTime.fromMillis(System.currentTimeMillis() + 3_600_000L)
+        context.doctorRecordFiles().forEach { it.setLastModifiedTime(future) }
+    }
 
     /** 測試不等檔案靜止，直接把時間改到過去；每次都不同，才像真的又被改過。 */
     private fun settle(context: DoctorStoreTestContext) {
