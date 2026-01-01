@@ -305,6 +305,20 @@ python shared/decoder/engine/build_product_index.py --cache build/decoder/public
 
 Linux 可使用 `python3`。指令依[固定公開輸入清單](../shared/decoder/engine/public-inputs.json)下載、核對 SHA-256，並以核對過的原始檔填入本機快取。再次執行會重驗快取；缺檔才下載，雜湊不符會停止，移除損壞檔後可重跑。產表和排序在輸出目錄下的暫存目錄執行，完成後只留下通過核准雜湊 `3f1de18e3e25524d14e71602272f21d95a039af905664f571647283415b07e6a` 的第一層索引、同目錄的第二層索引和公開輸入快取。產品生成無須 `windows/assets/dictionary.tsv`、私有資料或相容重建例外表。
 
+### 規則差異報告
+
+產表後，`build_product_index.py` 以第一層 `rows.tsv`、`sources.tsv` 及 `data/exclude.tsv` 重新產生 [`shared/decoder/rule-report.tsv`](../shared/decoder/rule-report.tsv)，並與 repo 內的檔案逐位元組比對。報告過期或不存在時，腳本以訊息失敗且不寫出 a2。規則、字表或排除清單變動後，加上 `--update-report` 重跑，並把更新後的報告一併提交；只有這個旗標會改寫 repo 內的檔案。
+
+報告以 `# ` 開頭的摘要行起頭（一行說明、繁中、簡中、打繁出簡、日文各一行、合計、口徑說明），之後是以 Tab 分隔的差異清單，欄名為 `type`、`section`、`code`、`text`、`reason`。口徑如下：
+
+- 規則推得：第一層一列只要有任一來源的 `kind` 不是 `literal`。
+- 符號清單：全部來源都是 `literal`，且含 `literal.symbol`。
+- 例外：其餘全部來源都是 `literal`，原因取 `literal` 的 `rule_id`。
+- 多產：`exclude.tsv` 中 `reason` 不是 `converted-literal-absent-from-reference` 的列。
+- 覆蓋率＝規則推得 ÷ 字碼列數；準確率＝規則推得 ÷（規則推得＋多產）；分母為 0 時顯示「—」。第一層有列沒有來源時直接報錯。
+
+差異清單只列例外與多產，依 section（繁中、簡中、打繁出簡、日文）、type、code、text 的碼位排序，重複產生的結果逐位元組相同。
+
 兩端封裝的 `compile_index.py product --overflow` 會再核對兩個雜湊。第二層 `overflow.a2` 的 SHA-256 為 `9eec8c7aa0c8893fb3328768456f61d1e3d28950074ac5703a2a54ca2917f7f8`。兩端隨附的 `THIRD_PARTY_NOTICES.md` 由 `build_notices.py` 依提交、固定輸入和授權原文產生。Windows 建置另加 `--windows-installer`，在共用內容後附上 WiX Toolset 的授權與原始碼位置，Android 不含這一段。
 
 兩層合計每碼至多 20 字。繁中 `a` 依序列出「對、奪」，`aby` 可輸出「坐」。原有輔選優先。第二層缺失或損壞時仍可使用第一層，Windows 發出偵錯訊息，Android 在字表報告說明。共用契約資料見 [layers.tsv](../shared/testdata/decoder/layers.tsv)，`decoder-engine-release` 另核對全表與選字。

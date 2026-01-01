@@ -13,9 +13,13 @@ from tempfile import TemporaryDirectory
 from urllib.request import urlopen
 from zipfile import BadZipFile, ZipFile
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from rule_report import build_report  # noqa: E402
+
 
 ENGINE = Path(__file__).resolve().parent
 PUBLIC_INPUTS = ENGINE / "public-inputs.json"
+RULE_REPORT = ENGINE.parent / "rule-report.tsv"
 UNIHAN_FILES = ("Unihan_OtherMappings.txt", "Unihan_Readings.txt", "Unihan_Variants.txt")
 GEN_DATA = {"scope.tsv", "shortcuts.tsv", "exclude.tsv", "literal.tsv"}
 
@@ -101,7 +105,21 @@ def cached_input(cache, name, pin):
     return payload
 
 
-def build_product(cache, output):
+def check_report(out, update_report):
+    """比對規則差異報告；過期時除非要求更新，否則失敗。"""
+    report = build_report((out / "rows.tsv").read_bytes(), (out / "sources.tsv").read_bytes(),
+                          (ENGINE / "data/exclude.tsv").read_bytes())
+    current = RULE_REPORT.read_bytes() if RULE_REPORT.is_file() else None
+    # 只有換行不同（例如 Windows 以 CRLF 取出）不算過期。
+    if current is not None and current.replace(b"\r\n", b"\n") == report:
+        return
+    if not update_report:
+        raise ValueError("規則差異報告已過期或不存在，未寫出 a2；"
+                         "請加上 --update-report 重新產表，並提交更新後的 shared/decoder/rule-report.tsv")
+    RULE_REPORT.write_bytes(report)
+
+
+def build_product(cache, output, update_report=False):
     output = output.absolute()
     overflow = output.with_name("overflow.a2")
     if output == overflow:
@@ -132,6 +150,7 @@ def build_product(cache, output):
         # Verify both digests before replacing either published image.
         subprocess.run([*compiler, "product", "out/generated.a2", "out/approved.a2",
                         "--overflow", "out/generated-overflow.a2"], cwd=work, env=env, check=True)
+        check_report(work / "out", update_report)
         (work / "out/overflow.a2").replace(overflow)
         (work / "out/approved.a2").replace(output)
     return sha256(output.read_bytes()).hexdigest()
@@ -141,9 +160,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache", type=Path, required=True, help="directory for verified public inputs")
     parser.add_argument("--output", type=Path, required=True, help="base A2 path; also writes overflow.a2 beside it")
+    parser.add_argument("--update-report", action="store_true", help="報告過期時改寫 repo 內的 rule-report.tsv")
     args = parser.parse_args()
     try:
-        digest = build_product(args.cache, args.output)
+        digest = build_product(args.cache, args.output, args.update_report)
     except (ValueError, OSError, BadZipFile, subprocess.CalledProcessError) as error:
         parser.exit(1, f"{parser.prog}: {error}\n")
     print(f"{digest}  {args.output}")
