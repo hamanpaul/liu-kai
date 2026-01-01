@@ -232,12 +232,13 @@ class ImeView internal constructor(
         keyboard.addView(popupPanel, WRAP_CONTENT, WRAP_CONTENT)
         addView(keyboard, MATCH_PARENT, WRAP_CONTENT)
         applyPalette()
-        // 輸入法視窗在手勢導覽下會延伸到導覽列底下：以導覽列高度補底部 padding，避免最下排按鍵被遮住。
-        // 視窗剛附加時第一次 inset 通知的導覽列高度是 0（隨後才是實際值），若照單全收，視窗會以沒有
-        // padding 的高度排版，直到下一次重新排版才長高、鍵盤跳動；因此取視窗尺寸推算的導覽列高度為下限。
-        setPadding(0, 0, 0, navigationBarHeight(windowMetrics.windowInsets))
+        // 輸入法視窗在手勢導覽下會延伸到導覽列底下：以系統列高度補底部 padding，避免最下排按鍵被遮住。
+        // Android 14 起系統以 captionBar inset 回報視窗內「收起鍵盤」「切換輸入法」圖示的高度，與導覽列取聯集（較大者）。
+        // 視窗剛附加時第一次 inset 通知的高度是 0（隨後才是實際值），若照單全收，視窗會以沒有
+        // padding 的高度排版，直到下一次重新排版才長高、鍵盤跳動；因此取視窗尺寸推算的高度為下限。
+        setPadding(0, 0, 0, systemBarHeight(windowMetrics.windowInsets))
         setOnApplyWindowInsetsListener { v, insets ->
-            val height = maxOf(navigationBarHeight(insets), navigationBarHeight(windowMetrics.windowInsets))
+            val height = maxOf(systemBarHeight(insets), systemBarHeight(windowMetrics.windowInsets))
             v.setPadding(0, 0, 0, height)
             insets
         }
@@ -246,7 +247,7 @@ class ImeView internal constructor(
     private val windowMetrics: WindowMetrics
         get() = context.getSystemService(WindowManager::class.java).currentWindowMetrics
 
-    private fun navigationBarHeight(insets: WindowInsets) = insets.getInsets(WindowInsets.Type.navigationBars()).bottom
+    private fun systemBarHeight(insets: WindowInsets) = insets.getInsets(WindowInsets.Type.navigationBars() or WindowInsets.Type.captionBar()).bottom
 
     // ---- 給服務呼叫的介面 ----
 
