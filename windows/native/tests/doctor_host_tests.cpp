@@ -2729,12 +2729,51 @@ int test_stop_signal_ends_wait_for_client() {
     return 0;
 }
 
+static int test_take_edit_failure_command_keeps_pipe_messages_compatible() {
+    // 既有管線訊息的版本與大小不變；新命令只是一個新的命令值。
+    static_assert(sizeof(DoctorHostWireRequest) == 2132 && sizeof(DoctorHostWireReply) == 190);
+    CHECK(kDoctorHostProtocolVersion == 1);
+    CHECK(static_cast<std::uint32_t>(DoctorHostCommand::ResumeForUpgrade) == 12);
+    CHECK(static_cast<std::uint32_t>(DoctorHostCommand::TakeEditFailure) == 13);
+    CHECK(!doctor_host_test::maintenance_host_command(DoctorHostCommand::TakeEditFailure));
+    CHECK(doctor_host_test::maintenance_host_command(DoctorHostCommand::ResumeForUpgrade));
+
+    auto wire = wire_request(command(DoctorHostCommand::TakeEditFailure));
+    CHECK(wire.header.version == kDoctorHostProtocolVersion);
+    CHECK(wire.header.total_bytes == sizeof(wire));
+    DoctorHostRequest decoded;
+    CHECK(doctor_host_test::decode_request_wire(reinterpret_cast<const unsigned char *>(&wire), sizeof(wire), &decoded) ==
+        DoctorHostProtocolFailure::None);
+    CHECK(decoded.command == DoctorHostCommand::TakeEditFailure);
+    // 不帶標記、快照或路徑；多帶就拒絕。
+    auto invalid = wire;
+    invalid.mark.epoch = 1;
+    CHECK(doctor_host_test::request_failure(invalid) == DoctorHostProtocolFailure::Snapshot);
+    // 再後面的命令值仍是 Command 失敗，舊收集程式對 13 也是同一種回應。
+    invalid = wire;
+    invalid.command = 14;
+    CHECK(doctor_host_test::request_failure(invalid) == DoctorHostProtocolFailure::Command);
+
+    // 回覆沿用既有欄位：mark 的問題時間與 platform_result_code。
+    DoctorHostReply reply;
+    reply.mark.selected_issue_time_ms = 1'700'000'123'000;
+    reply.platform_result_code = static_cast<std::int32_t>(E_FAIL);
+    const auto bytes = doctor_host_test::encode_reply_wire(reply);
+    CHECK(bytes.size() == sizeof(DoctorHostWireReply));
+    DoctorHostReply round_trip;
+    CHECK(doctor_host_test::decode_reply_wire(bytes.data(), bytes.size(), &round_trip));
+    CHECK(round_trip.mark.selected_issue_time_ms == reply.mark.selected_issue_time_ms);
+    CHECK(round_trip.platform_result_code == reply.platform_result_code);
+    return 0;
+}
+
 struct TestCase {
     const char *name;
     int (*run)();
 };
 
 constexpr TestCase kTests[] = {
+    {"take-edit-failure-wire", test_take_edit_failure_command_keeps_pipe_messages_compatible},
     {"normal-medium-token", test_normal_medium_non_elevated_token},
     {"off-roundtrip", test_off_round_trip_never_enables},
     {
