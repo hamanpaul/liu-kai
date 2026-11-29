@@ -39,14 +39,25 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Platform release integrity checks
-        run: python -m unittest discover -s scripts/tests
+      - name: Setup Node for OpenSpec validation
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Validate OpenSpec changes and specs
+        env:
+          OPENSPEC_TELEMETRY: "0"
+          DO_NOT_TRACK: "1"
+        run: npx --yes @fission-ai/openspec@1.4.1 validate --all --strict --no-interactive
 
       - name: Install TestPilot core and plugin
         run: |
           python -m pip install --upgrade pip
           python -m pip install "testpilot-core @ https://github.com/hamanpaul/testpilot-core/releases/download/v0.3.9/testpilot_core-0.3.9-py3-none-any.whl"
           python -m pip install -e "testpilot[test]"
+
+      - name: Platform release integrity checks
+        run: python -m unittest discover -s scripts/tests
 
       - name: Plugin tests with 100% coverage gate
         working-directory: testpilot

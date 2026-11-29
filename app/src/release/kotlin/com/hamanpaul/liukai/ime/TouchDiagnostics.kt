@@ -24,5 +24,5 @@ internal object TouchDiagnostics {
     internal inline fun endRebuild(layer: String, startedNs: Long, keyCount: Int, pending: Boolean) = Unit
     internal inline fun gesture(key: String, phase: String, detail: String) = Unit
     internal inline fun candidateTap(index: Int, target: View, scroller: android.widget.HorizontalScrollView) = Unit
-    internal inline fun keyFrame(context: Context, key: String): FrameLayout = FrameLayout(context)
+    internal inline fun keyFrame(context: Context, key: String): FrameLayout = KeyFrame(context)
 }

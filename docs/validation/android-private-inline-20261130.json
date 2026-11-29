@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "source_base": "713a466b0c1c2ac9e4debf7ba801fcb0c337990a",
+  "candidate_apk_sha256": "fe3eb73a7aee02513d9f4daab4e4aec18192dafcbfd2b71404e86aa9c252ab00",
+  "kotlin": "2.0.20",
+  "jacoco": "0.8.15",
+  "scanned_app_classes": 234,
+  "javap_sha256": "9d6485bb4d80ed0d2f80f7ef3ac2876d5d12b8619a8f4a6016b21e34c90c2453",
+  "scope": "Static declaration/direct-call evidence only; current full coverage and acceptance are separate.",
+  "coverage_exception_approved": false,
+  "reproduction": "Build the debug candidate, run javap -p -c -l over every class in app/build/tmp/kotlin-classes/debug, inspect the retained private declarations, inline local markers and invoke references; compare name, class SHA-256 and JaCoCo CRC before reusing traces.",
+  "private_inline": [
+    {
+      "class_name": "com.hamanpaul.liukai.analysis.AnalysisStore",
+      "method": "withIoFailure",
+      "declaration": "private final <T> T withIoFailure(kotlin.jvm.functions.Function0<? extends T>);",
+      "class_sha256": "02c2f9174325a9115c1d6f22a11f12f5d389b32904bcdf184ada1048c3f332fc",
+      "jacoco_class_crc": "de5709f12b566f3e",
+      "direct_app_invoke_instructions": 0,
+      "inline_local_markers_in_owner_family": 3
+    },
+    {
+      "class_name": "com.hamanpaul.liukai.performance.InputPerformanceStore",
+      "method": "io",
+      "declaration": "private final <T> T io(kotlin.jvm.functions.Function0<? extends T>);",
+      "class_sha256": "cc0be437c830ed55c3fcc13a8c9395481e431beeca306c1472f65bbc0727acf5",
+      "jacoco_class_crc": "f1811eced2d72396",
+      "direct_app_invoke_instructions": 0,
+      "inline_local_markers_in_owner_family": 5
+    },
+    {
+      "class_name": "com.hamanpaul.liukai.performance.PerformanceRuntime",
+      "method": "collectionCall",
+      "declaration": "private final boolean collectionCall(kotlin.jvm.functions.Function0<kotlin.Unit>);",
+      "class_sha256": "317d44f4309995a6a874d67a8636805d158ad32b9ac770094ad35fcfe072d9b7",
+      "jacoco_class_crc": "43e3724a224d2a31",
+      "direct_app_invoke_instructions": 0,
+      "inline_local_markers_in_owner_family": 4
+    },
+    {
+      "class_name": "com.hamanpaul.liukai.ime.ImeView",
+      "method": "measureCandidateDraw",
+      "declaration": "private final void measureCandidateDraw(kotlin.jvm.functions.Function0<kotlin.Unit>);",
+      "class_sha256": "1d15f66d39eba6a281c61bb8be48bcb7749105030140909230a07e516da3fc4e",
+      "jacoco_class_crc": "37baec2d0912d749",
+      "direct_app_invoke_instructions": 0,
+      "inline_local_markers_in_owner_family": 2
+    },
+    {
+      "class_name": "com.hamanpaul.liukai.ime.LiuKaiImeService",
+      "method": "withDoctorOperation",
+      "declaration": "private final <T> T withDoctorOperation(kotlin.jvm.functions.Function0<? extends T>);",
+      "class_sha256": "046ddd19cc6cdf04d8b674906dfa2ded97607d2e9b3b17ed58659a2ed70b50f0",
+      "jacoco_class_crc": "de46b8d9a2ab47af",
+      "direct_app_invoke_instructions": 0,
+      "inline_local_markers_in_owner_family": 2
+    },
+    {
+      "class_name": "com.hamanpaul.liukai.doctor.DoctorInputProducer",
+      "method": "enqueue",
+      "declaration": "private final boolean enqueue(boolean, kotlin.jvm.functions.Function1<? super com.hamanpaul.liukai.doctor.DoctorQueueSlot, kotlin.Unit>);",
+      "class_sha256": "4ada62e2628bd6b26632c158aff0d89c42b3a62f05c321f403d83d3aded45046",
+      "jacoco_class_crc": "c659970d217bf477",
+      "direct_app_invoke_instructions": 0,
+      "inline_local_markers_in_owner_family": 5
+    }
+  ]
+}

@@ -2,9 +2,11 @@ package com.hamanpaul.liukai.testhost
 
 import android.app.Activity
 import android.os.Bundle
+import android.os.SystemClock
 import android.text.InputType
 import android.view.WindowInsets
 import android.view.inputmethod.InputConnection
+import android.view.inputmethod.InputConnectionWrapper
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -18,7 +20,19 @@ class HostActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        fun field(desc: String, type: Int) = EditText(this).apply {
+        fun field(desc: String, type: Int) = object : EditText(this) {
+            override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {
+                val original = super.onCreateInputConnection(outAttrs) ?: return null
+                // Fixed positive control, confined to this test APK and its ordinary field.
+                if (desc != "plain" || !intent.getBooleanExtra("performance_delay_read", false)) return original
+                return object : InputConnectionWrapper(original, false) {
+                    override fun getTextBeforeCursor(n: Int, flags: Int): CharSequence? {
+                        SystemClock.sleep(150L)
+                        return super.getTextBeforeCursor(n, flags)
+                    }
+                }
+            }
+        }.apply {
             id = root.childCount + 1
             contentDescription = desc
             inputType = type

@@ -41,6 +41,24 @@ class DoctorInstrumentationTest {
     }
 
     @Test
+    fun `ordinary hardware with Doctor off uses only the off histogram`() {
+        val instrumentation = DoctorInstrumentation()
+        instrumentation.recordHardware(ordinary = true, enabled = true, durationUs = 900L)
+        val before = instrumentation.snapshot()
+
+        instrumentation.recordHardware(ordinary = true, enabled = false, durationUs = 2_300L)
+
+        val ordinaryOff = instrumentation.snapshot()
+        assertEquals(1L, ordinaryOff.hardwareOff.sum())
+        assertEquals(1L, ordinaryOff.hardwareOff[23])
+        assertEquals(before.hardwareOn, ordinaryOff.hardwareOn)
+
+        instrumentation.recordHardware(ordinary = false, enabled = false, durationUs = 2_400L)
+        instrumentation.recordHardware(ordinary = false, enabled = true, durationUs = 2_500L)
+        assertEquals(ordinaryOff, instrumentation.snapshot())
+    }
+
+    @Test
     fun `commit booleans are measured from actual attempted and committed results`() {
         val instrumentation = DoctorInstrumentation()
 

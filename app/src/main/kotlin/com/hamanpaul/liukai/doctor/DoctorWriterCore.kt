@@ -44,6 +44,7 @@ internal data class DoctorPreparedExport(
 internal interface DoctorExportTarget {
     fun validate(): Boolean
     fun open(): OutputStream?
+    fun complete() = Unit
     fun discard()
 }
 
@@ -168,8 +169,95 @@ internal class DoctorWriterCore(
     }
 
     fun prepareExport(): DoctorStoreResult<DoctorPreparedExport> {
+        if (prepared?.purpose == ExportPurpose.REPORT) {
+            return DoctorStoreResult.Error(DoctorStoreFailure.EXPORT_EXISTS)
+        }
         val mark = lastMark ?: return DoctorStoreResult.Error(DoctorStoreFailure.INVALID_REQUEST)
         invalidatePrepared()
+        return prepareExport(mark, ExportPurpose.MANUAL)
+    }
+
+    fun prepareReportExport(mark: DoctorIssueMark): DoctorStoreResult<DoctorPreparedExport> {
+        if (prepared != null) {
+            return DoctorStoreResult.Error(DoctorStoreFailure.EXPORT_EXISTS)
+        }
+        return prepareExport(mark, ExportPurpose.REPORT)
+    }
+
+    fun prepareReportExport(
+        selectedIssueTimeMs: Long,
+        window: DoctorExportWindow,
+    ): DoctorStoreResult<DoctorPreparedExport> {
+        if (prepared != null) return DoctorStoreResult.Error(DoctorStoreFailure.EXPORT_EXISTS)
+        return when (val mark = store.markIssue(selectedIssueTimeMs, window)) {
+            is DoctorStoreResult.Error -> mark
+            is DoctorStoreResult.Ok -> prepareReportExport(mark.value)
+        }
+    }
+
+    fun hasPreparedExport(): Boolean = prepared != null
+
+    fun validateManualExport(handle: DoctorExportHandle): DoctorStoreResult<DoctorPreparedExport> =
+        validateExport(handle, ExportPurpose.MANUAL)
+
+    fun validateReportExport(handle: DoctorExportHandle): DoctorStoreResult<DoctorPreparedExport> =
+        validateExport(handle, ExportPurpose.REPORT)
+
+    private fun validateExport(
+        handle: DoctorExportHandle,
+        purpose: ExportPurpose,
+    ): DoctorStoreResult<DoctorPreparedExport> = when (val result = requireOwnedExport(handle, purpose)) {
+        is DoctorStoreResult.Ok -> previewOwnedExport(result.value)
+        is DoctorStoreResult.Error -> result
+    }
+
+    private fun previewOwnedExport(owned: OwnedExport): DoctorStoreResult<DoctorPreparedExport> =
+        when (val result = store.previewExport(owned.snapshot)) {
+            is DoctorStoreResult.Ok -> DoctorStoreResult.Ok(DoctorPreparedExport(owned.handle, result.value))
+            is DoctorStoreResult.Error -> {
+                refreshState()
+                result
+            }
+        }
+
+    fun hasFailedCommit(prepared: DoctorPreparedExport, operationId: Long): DoctorStoreResult<Boolean> {
+        val verified = when (val result = validateReportExport(prepared.handle)) {
+            is DoctorStoreResult.Ok -> result.value
+            is DoctorStoreResult.Error -> return result
+        }
+        if (verified != prepared || operationId <= 0L) {
+            return DoctorStoreResult.Error(DoctorStoreFailure.INVALID_SNAPSHOT)
+        }
+        return when (val result = store.readRecords(prepared.handle.epoch)) {
+            is DoctorStoreResult.Error -> result
+            is DoctorStoreResult.Ok -> DoctorStoreResult.Ok(result.value.any { event ->
+                event.producerId == producerId && event.sessionId == sessionId &&
+                    event.epoch == prepared.handle.epoch && event.operationId == operationId &&
+                    event.wallUtcMs in prepared.preview.windowStartMs..prepared.preview.windowEndMs &&
+                    event.scope == com.hamanpaul.liukai.core.doctor.DoctorInputScope.ORDINARY &&
+                    event.eventCode == com.hamanpaul.liukai.core.doctor.DoctorEventCode.EDIT_APPLIED &&
+                    event.phase == com.hamanpaul.liukai.core.doctor.DoctorEventPhase.COMMIT && !event.handled
+            })
+        }
+    }
+
+    fun handoffManualExportToReport(handle: DoctorExportHandle): DoctorStoreResult<DoctorPreparedExport> {
+        val owned = when (val result = requireOwnedExport(handle, ExportPurpose.MANUAL)) {
+            is DoctorStoreResult.Ok -> result.value
+            is DoctorStoreResult.Error -> return result
+        }
+        val validated = when (val result = previewOwnedExport(owned)) {
+            is DoctorStoreResult.Ok -> result.value
+            is DoctorStoreResult.Error -> return result
+        }
+        prepared = owned.copy(purpose = ExportPurpose.REPORT)
+        return DoctorStoreResult.Ok(validated)
+    }
+
+    private fun prepareExport(
+        mark: DoctorIssueMark,
+        purpose: ExportPurpose,
+    ): DoctorStoreResult<DoctorPreparedExport> {
         val snapshot = when (val result = store.prepareExport(mark)) {
             is DoctorStoreResult.Ok -> result.value
             is DoctorStoreResult.Error -> return result
@@ -184,22 +272,32 @@ internal class DoctorWriterCore(
         }
         nextHandle = if (nextHandle == Long.MAX_VALUE) 1L else nextHandle + 1L
         val handle = DoctorExportHandle(nextHandle, snapshot.epoch, snapshot.expiresAtMs)
-        prepared = OwnedExport(handle, snapshot)
+        prepared = OwnedExport(handle, snapshot, purpose)
         refreshState()
         return DoctorStoreResult.Ok(DoctorPreparedExport(handle, preview))
     }
 
+    fun saveReportExport(
+        handle: DoctorExportHandle,
+        target: DoctorExportTarget,
+    ): DoctorStoreResult<Unit> = saveExport(handle, target, ExportPurpose.REPORT)
+
+    fun cancelReportExport(handle: DoctorExportHandle): DoctorStoreResult<Unit> =
+        cancelExport(handle, ExportPurpose.REPORT)
+
     fun saveExport(
         handle: DoctorExportHandle,
         target: DoctorExportTarget,
+    ): DoctorStoreResult<Unit> = saveExport(handle, target, ExportPurpose.MANUAL)
+
+    private fun saveExport(
+        handle: DoctorExportHandle,
+        target: DoctorExportTarget,
+        purpose: ExportPurpose,
     ): DoctorStoreResult<Unit> {
-        val status = store.status()
-        if (handle.epoch != status.epoch) {
-            return DoctorStoreResult.Error(DoctorStoreFailure.EPOCH_MISMATCH)
-        }
-        val owned = prepared
-        if (owned == null || owned.handle != handle) {
-            return DoctorStoreResult.Error(DoctorStoreFailure.INVALID_SNAPSHOT)
+        val owned = when (val result = requireOwnedExport(handle, purpose)) {
+            is DoctorStoreResult.Ok -> result.value
+            is DoctorStoreResult.Error -> return result
         }
         if (store.previewExport(owned.snapshot) !is DoctorStoreResult.Ok) {
             invalidatePrepared()
@@ -221,6 +319,7 @@ internal class DoctorWriterCore(
                     it.flush()
                 }
             }
+            target.complete()
             copied = true
             val cleanup = store.cancelExport(owned.snapshot)
             if (cleanup !is DoctorStoreResult.Ok) return cleanup
@@ -244,19 +343,36 @@ internal class DoctorWriterCore(
         }
     }
 
-    fun cancelExport(handle: DoctorExportHandle): DoctorStoreResult<Unit> {
-        val status = store.status()
-        if (handle.epoch != status.epoch) {
-            return DoctorStoreResult.Error(DoctorStoreFailure.EPOCH_MISMATCH)
-        }
-        val owned = prepared
-        if (owned == null || owned.handle != handle) {
-            return DoctorStoreResult.Error(DoctorStoreFailure.INVALID_SNAPSHOT)
+    fun cancelExport(handle: DoctorExportHandle): DoctorStoreResult<Unit> =
+        cancelExport(handle, ExportPurpose.MANUAL)
+
+    private fun cancelExport(
+        handle: DoctorExportHandle,
+        purpose: ExportPurpose,
+    ): DoctorStoreResult<Unit> {
+        val owned = when (val result = requireOwnedExport(handle, purpose)) {
+            is DoctorStoreResult.Ok -> result.value
+            is DoctorStoreResult.Error -> return result
         }
         val result = store.cancelExport(owned.snapshot)
         if (result is DoctorStoreResult.Ok) prepared = null
         refreshState()
         return result
+    }
+
+    private fun requireOwnedExport(
+        handle: DoctorExportHandle,
+        purpose: ExportPurpose,
+    ): DoctorStoreResult<OwnedExport> {
+        val status = store.status()
+        if (handle.epoch != status.epoch) {
+            return DoctorStoreResult.Error(DoctorStoreFailure.EPOCH_MISMATCH)
+        }
+        val owned = prepared
+        if (owned == null || owned.handle != handle || owned.purpose != purpose) {
+            return DoctorStoreResult.Error(DoctorStoreFailure.INVALID_SNAPSHOT)
+        }
+        return DoctorStoreResult.Ok(owned)
     }
 
     fun refresh() {
@@ -338,9 +454,12 @@ internal class DoctorWriterCore(
             newestRetainedMs = null,
         )
 
+    private enum class ExportPurpose { MANUAL, REPORT }
+
     private data class OwnedExport(
         val handle: DoctorExportHandle,
         val snapshot: DoctorExportSnapshot,
+        val purpose: ExportPurpose,
     )
 
     companion object {

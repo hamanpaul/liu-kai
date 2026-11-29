@@ -4,6 +4,12 @@ import com.hamanpaul.liukai.doctor.AndroidDoctorBuildTest
 import com.hamanpaul.liukai.doctor.DoctorInputProducerAdditionalTest
 import com.hamanpaul.liukai.doctor.DoctorInputProducerTest
 import com.hamanpaul.liukai.doctor.DoctorInstrumentationTest
+import com.hamanpaul.liukai.doctor.DoctorReportArtifactTargetTest
+import com.hamanpaul.liukai.doctor.DoctorLocalReportArchiveTest
+import com.hamanpaul.liukai.doctor.DoctorLocalReportSessionTest
+import com.hamanpaul.liukai.doctor.DoctorLocalReportSessionAdditionalTest
+import com.hamanpaul.liukai.doctor.DoctorRingFunctionContractTest
+import com.hamanpaul.liukai.doctor.DoctorProducerFunctionContractTest
 import com.hamanpaul.liukai.doctor.DoctorSettingsPresentationAdditionalTest
 import com.hamanpaul.liukai.doctor.DoctorSettingsPresentationTest
 import com.hamanpaul.liukai.doctor.DoctorSpscRingTest
@@ -22,6 +28,12 @@ internal object DoctorUnitDeviceProbe {
             DoctorSettingsPresentationAdditionalTest::class.java,
             DoctorSpscRingTest::class.java,
             DoctorWriterCoreTest::class.java,
+            DoctorReportArtifactTargetTest::class.java,
+            DoctorLocalReportArchiveTest::class.java,
+            DoctorLocalReportSessionTest::class.java,
+            DoctorLocalReportSessionAdditionalTest::class.java,
+            DoctorRingFunctionContractTest::class.java,
+            DoctorProducerFunctionContractTest::class.java,
         )
         check(result.runCount > 0 && result.ignoreCount == 0 && result.wasSuccessful()) {
             "Doctor device regressions failed: " + result.failures.joinToString("\n")

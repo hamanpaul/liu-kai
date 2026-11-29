@@ -152,6 +152,20 @@ install_apps() {
     adb install -r -t "$install_path"
     log "已安裝 $(basename "$apk")"
   done
+}
+
+install_instrumentation() {
+  local apk="$ROOT/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
+  local install_path="$apk"
+  if [ -z "${LINUX_SDK:-}" ]; then
+    local stage="$WIN_HOME/AppData/Local/Temp/liu-kai-e2e"
+    cp "$apk" "$stage/"
+    install_path=$(wslpath -w "$stage/$(basename "$apk")")
+  fi
+  adb install -r -t "$install_path"
+}
+
+select_test_ime() {
   # 重新安裝會讓系統改回其他輸入法，重新啟用並切換
   adb shell ime enable com.hamanpaul.liukai/.ime.LiuKaiImeService >/dev/null
   adb shell ime set com.hamanpaul.liukai/.ime.LiuKaiImeService >/dev/null
@@ -177,6 +191,14 @@ boot_emulator
 write_testbed
 install_apps
 
+rm -rf "$COVERAGE_DIR"
+if [ ${#CASES[@]} -eq 0 ]; then
+  install_instrumentation
+  # 先驗證輸入分析 fixture，再執行可能透過 IME 改寫資料的 TestPilot 案例。
+  ADB_EXE="$ADB_EXE" bash "$ROOT/scripts/analysis-device-regressions.sh" "$SERIAL" "$COVERAGE_DIR"
+fi
+select_test_ime
+
 log "執行 TestPilot 案例"
 mkdir -p "$ROOT/e2e-out"
 touch "$ROOT/e2e-out/.run-start"
@@ -193,22 +215,12 @@ elif [ "$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["summa
   status=1
 fi
 
-rm -rf "$COVERAGE_DIR"
 (cd "$ROOT" && LIU_KAI_TESTBED="$ROOT/testpilot/testbed.yaml" "$VENV/bin/liu-kai-coverage" --out "$COVERAGE_DIR/e2e.ec")
 if [ ${#CASES[@]} -eq 0 ]; then
   log "執行 Android framework touch instrumentation"
-  instrumentation_apk="$ROOT/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
-  instrumentation_install_path="$instrumentation_apk"
-  if [ -z "${LINUX_SDK:-}" ]; then
-    instrumentation_stage="$WIN_HOME/AppData/Local/Temp/liu-kai-e2e"
-    mkdir -p "$instrumentation_stage"
-    cp "$instrumentation_apk" "$instrumentation_stage/"
-    instrumentation_install_path=$(wslpath -w "$instrumentation_stage/$(basename "$instrumentation_apk")")
-  fi
-  adb install -r -t "$instrumentation_install_path"
   adb shell run-as com.hamanpaul.liukai rm -f files/coverage.ec
   set +e
-  instrumentation_result=$(timeout -k 5s 60s "$ADB_EXE" -s "$SERIAL" shell am instrument -w -r \
+  instrumentation_result=$(timeout -k 5s 180s "$ADB_EXE" -s "$SERIAL" shell am instrument -w -r \
     com.hamanpaul.liukai.test/com.hamanpaul.liukai.ime.TouchDiagnosticsFrameworkTest 2>&1 | tr -d '\r')
   instrumentation_status=$?
   set -e
@@ -217,6 +229,7 @@ if [ ${#CASES[@]} -eq 0 ]; then
   if [ $instrumentation_status -ne 0 ] ||
     [ "$instrumentation_code" != "-1" ] ||
     [[ "$instrumentation_result" != *"Framework callback trace verified."* ]] ||
+    [[ "$instrumentation_result" != *"Key touch lifecycle verified: 37 cases"* ]] ||
     [[ "$instrumentation_result" != *"Doctor device regressions verified:"* ]] ||
     [[ "$instrumentation_result" != *"Doctor actions device probe verified:"* ]]; then
     log "Android framework touch instrumentation 失敗（exit=$instrumentation_status；需 success code 與 callback marker）"
@@ -230,6 +243,33 @@ if [ ${#CASES[@]} -eq 0 ]; then
     exit 1
   }
   log "已匯出獨立 instrumentation.ec；e2e.ec 保留原主程序資料"
+  # 本機回報與控制邊界使用真 Activity／DocumentsUI；每個模式另存 EC，避免被下次 instrumentation 覆蓋。
+  doctor_probe_count=0
+  while IFS='|' read -r mode marker; do
+    log "執行 $mode"
+    adb shell run-as com.hamanpaul.liukai rm -f files/coverage.ec </dev/null
+    set +e
+    probe_result=$(timeout -k 5s 180s "$ADB_EXE" -s "$SERIAL" shell am instrument -w -r -e mode "$mode" \
+      com.hamanpaul.liukai.test/com.hamanpaul.liukai.ime.TouchDiagnosticsFrameworkTest </dev/null 2>&1 | tr -d '\r')
+    probe_status=$?
+    set -e
+    printf '%s\n' "$probe_result"
+    probe_code=$(printf '%s\n' "$probe_result" | sed -n 's/^INSTRUMENTATION_CODE: //p')
+    if [ "$probe_status" -ne 0 ] || [ "$probe_code" != "-1" ] || [[ "$probe_result" != *"$marker"* ]]; then
+      log "$mode 失敗，保留日誌並停止"
+      exit 1
+    fi
+    "$ADB_EXE" -s "$SERIAL" exec-out run-as com.hamanpaul.liukai cat files/coverage.ec </dev/null > "$COVERAGE_DIR/$mode.ec"
+    [ -s "$COVERAGE_DIR/$mode.ec" ] || { log "$mode EC 為空"; exit 1; }
+    doctor_probe_count=$((doctor_probe_count + 1))
+  done <<'DOCTOR_PROBES'
+doctor-controller-boundaries|Doctor Controller real thread/queued consent/serial/recovery/provider boundaries verified:
+doctor-export-retry|Doctor export retry verified:
+doctor-local-report-manual|Doctor manual local report verified:
+doctor-local-report|Doctor local report verified:
+DOCTOR_PROBES
+  [ "$doctor_probe_count" -eq 4 ] || { log "Doctor 模式執行數不完整：$doctor_probe_count/4"; exit 1; }
+  ADB_EXE="$ADB_EXE" bash "$ROOT/scripts/performance-device-regressions.sh" "$SERIAL" "$COVERAGE_DIR"
 fi
 (cd "$ROOT" && ./gradlew --no-daemon -q :app:jacocoE2eReport)
 python3 "$ROOT/scripts/coverage-gaps.py" "$ROOT/app/build/reports/jacoco/jacocoE2eReport/jacocoE2eReport.xml" || true

@@ -7,6 +7,7 @@ import com.hamanpaul.liukai.core.doctor.DoctorEventMode
 import com.hamanpaul.liukai.core.doctor.DoctorEventPhase
 import com.hamanpaul.liukai.core.doctor.DoctorInputScope
 import com.hamanpaul.liukai.core.doctor.DoctorResultCode
+import com.hamanpaul.liukai.performance.InputPerformanceRecorder.DoctorLink
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -17,7 +18,12 @@ internal class DoctorInputProducer(
     private val clock: DoctorClock,
     private val producerThreadId: Long,
     private val wakeWriter: () -> Unit,
+    private val combinedClearPending: AtomicBoolean,
 ) {
+    constructor(ring: DoctorSpscRing, metrics: DoctorInstrumentation, clock: DoctorClock,
+        producerThreadId: Long, wakeWriter: () -> Unit) :
+        this(ring, metrics, clock, producerThreadId, wakeWriter, AtomicBoolean(false))
+
     private val collecting = AtomicBoolean(false)
     private val epoch = AtomicLong(0L)
     private val producerId = AtomicLong(0L)
@@ -42,16 +48,28 @@ internal class DoctorInputProducer(
     private var activePressed = false
 
     val isCollecting: Boolean
-        get() = collecting.get()
+        get() = collecting.get() && !combinedClearPending.get()
 
     val isOrdinaryCollecting: Boolean
-        get() = collecting.get() &&
+        get() = isCollecting &&
             producerId.get() > 0L &&
             sessionId.get() > 0L &&
             scope.get() == DoctorInputScope.ORDINARY.ordinal
 
     val activeOperationId: Long
         get() = activeOperation
+
+    /** An immutable link to the actual anonymous operation group, never a fabricated ID. */
+    fun performanceLink(operationId: Long): DoctorLink? {
+        if (operationId <= 0L || !isProducerThread() || !isOrdinaryCollecting || !focus.get()) return null
+        val generation = closeGeneration.get()
+        val currentEpoch = epoch.get()
+        val currentProducer = producerId.get()
+        val currentSession = sessionId.get()
+        if (!isOrdinaryCollecting || !focus.get() || generation != closeGeneration.get() ||
+            currentEpoch != epoch.get() || currentProducer <= 0L || currentSession <= 0L) return null
+        return DoctorLink(currentProducer, currentSession, currentEpoch, operationId)
+    }
 
     val activeGesture: Long
         get() = activeGestureToken
@@ -81,6 +99,7 @@ internal class DoctorInputProducer(
         sessionId: Long,
         timezoneOffsetMinutes: Int,
     ) {
+        if (combinedClearPending.get()) { close(); return }
         if (epoch < 0L || producerId <= 0L || sessionId <= 0L) {
             close()
             return
@@ -95,6 +114,7 @@ internal class DoctorInputProducer(
         this.sessionId.set(sessionId)
         this.timezoneOffsetMinutes.set(timezoneOffsetMinutes)
         collecting.set(true)
+        if (combinedClearPending.get()) close()
     }
 
     fun close() {
@@ -179,7 +199,7 @@ internal class DoctorInputProducer(
 
     fun finishTouchChain(handled: Boolean, durationUs: Long) {
         if (!staging) return
-        val active = collecting.get() &&
+        val active = isCollecting &&
             stagedEpoch == epoch.get() &&
             stagedCloseGeneration == closeGeneration.get() &&
             scope.get() == DoctorInputScope.ORDINARY.ordinal
@@ -298,7 +318,7 @@ internal class DoctorInputProducer(
         ordinaryDrop: Boolean,
         write: (DoctorQueueSlot) -> Unit,
     ): Boolean {
-        if (!collecting.get() || producerId.get() <= 0L || sessionId.get() <= 0L) return false
+        if (!isCollecting || producerId.get() <= 0L || sessionId.get() <= 0L) return false
         if (staging && stagedCloseGeneration != closeGeneration.get()) {
             clearStaging()
         }

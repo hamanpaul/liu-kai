@@ -594,6 +594,9 @@ internal object DoctorActionsDeviceProbe {
             restoreIdleStrip?.invoke()
             restoreIdleStrip = null
             stage("public-callback-privacy")
+            val rejectedCommitEpoch = controller.status().epoch
+            var rejectedCommitOperation = 0L
+            check(controller.localReportDraft() == null) { "unexpected report before owned commit rejection" }
             inst.runOnMainSync {
                 val ordinary=com.hamanpaul.liukai.core.doctor.DoctorEditorState(android.text.InputType.TYPE_CLASS_TEXT,0)
                 val password=com.hamanpaul.liukai.core.doctor.DoctorEditorState(android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD,0)
@@ -603,6 +606,7 @@ internal object DoctorActionsDeviceProbe {
                 controller.setPerformanceSamplingForTest(true)
                 controller.updateInputState(ordinary,com.hamanpaul.liukai.core.doctor.DoctorEventMode.LIU,true)
                 controller.recordInputStarted();val first=controller.beginOperation();check(first>0)
+                rejectedCommitOperation = first
                 check(controller.beginTouchChain(first,first,1,true))
                 controller.withOperation(first,first,1,true) {
                     controller.recordTouch(first,first,1,true,com.hamanpaul.liukai.core.doctor.DoctorCallbackSource.KEY_ACTION,true,1)
@@ -680,8 +684,61 @@ internal object DoctorActionsDeviceProbe {
             } catch (failure: AssertionError) {
                 throw AssertionError("${failure.message}; $callbackMetricsDiagnostic", failure)
             }
+            val rejectedCommitRaw = doctorRecordsSince(activity, cursor = emptyMap()).filter {
+                it.epoch == rejectedCommitEpoch && it.operationId == rejectedCommitOperation
+            }.toSet()
+            check(rejectedCommitRaw.any {
+                it.eventCode == DoctorEventCode.EDIT_APPLIED && it.phase == DoctorEventPhase.COMMIT && !it.handled
+            }) { "owned rejected commit record missing" }
+            fun discardOwnedRuntimeReport(causeHeader: String, operationId: Long?, requirePrepared: Boolean,
+                expectedEpoch: Long = rejectedCommitEpoch, preservedRaw: Set<DoctorEventRecord> = rejectedCommitRaw) {
+                waitUntil("owned-runtime-report-ready") {
+                    controller.localReportDraft()?.let { it.pendingOperation == null } == true
+                }
+                val draft = checkNotNull(controller.localReportDraft())
+                check(draft.reportOwned && draft.summaryText.startsWith(causeHeader) &&
+                    draft.summaryText.lineSequence().any { it == "Epoch：$expectedEpoch" } &&
+                    (operationId == null || draft.summaryText.lineSequence().any { it == "操作：$operationId" }) &&
+                    draft.lastResult?.operation == com.hamanpaul.liukai.doctor.DoctorLocalReportOperation.PREPARE) {
+                    "runtime report does not belong to the intentional fixture"
+                }
+                if (requirePrepared) check(draft.sourcePrepared != null && draft.lastResult?.failure == null)
+                draft.sourcePrepared?.let {
+                    check(it.handle.epoch == expectedEpoch && it.preview.epoch == expectedEpoch)
+                }
+                if (draft.lastResult?.failure == null) {
+                    dialogButton("取消")
+                    waitUntil("owned-report-prompt-cancelled") {
+                        allWindowNodes().none { it.isVisibleToUser && it.text?.toString() == "建立本機回報？" }
+                    }
+                    check(controller.localReportDraft() == draft && controller.status().tempBytes > 0L) {
+                        "cancelling report consent changed the fixed draft"
+                    }
+                }
+                button("捨棄回報草稿"); dialogButton("捨棄")
+                waitUntil("owned-report-discarded") {
+                    controller.localReportDraft() == null && controller.status().tempBytes == 0L
+                }
+                check(controller.awaitWriterIdleForTest(10000)) { "owned report cleanup writer idle timeout" }
+                check(doctorRecordsSince(activity, cursor = emptyMap()).toSet().containsAll(preservedRaw)) {
+                    "discarding a report removed original fixture raw records"
+                }
+            }
+            stage("owned-rejected-commit-report-cancel-discard")
+            discardOwnedRuntimeReport("本機錯誤回報\n提交文字失敗\n原因：COMMIT_REJECTED\n",
+                rejectedCommitOperation, requirePrepared = true)
+            Log.i("DoctorActionsDeviceProbe", "owned-commit-report=verified cancel-retained=true discard=true raw-preserved=true")
+            fun awaitMarked(label: String) {
+                // The page retains the previous MARK message while this dialog is open.
+                waitUntil("$label-dialog-dismissed") {
+                    allWindowNodes().none { it.isVisibleToUser && it.text?.toString() == "標記問題" }
+                }
+                check(controller.awaitWriterIdleForTest(10000)) { "stage=$label writer idle timeout" }
+                inst.waitForIdleSync()
+                waitUntil(label) { textPresent("已標記問題時間") }
+            }
             stage("mark-recent")
-            button("標記剛才的問題"); dialogButton("標記"); waitUntil("mark-result") { textPresent("已標記問題時間") }
+            button("標記剛才的問題"); dialogButton("標記"); awaitMarked("mark-result")
             stage("mark-invalid")
             button("標記剛才的問題")
             fun setMarkField(description: String, value: String) {
@@ -695,12 +752,39 @@ internal object DoctorActionsDeviceProbe {
             waitUntil("invalid-mark-message") { inst.uiAutomation.rootInActiveWindow?.let { r -> nodes(r).any { it.text?.toString()=="請輸入有效的非負時間。" } } == true }
             setMarkField("問題前幾分鐘", "5"); setMarkField("問題後幾秒", ""); dialogButton("標記")
             waitUntil("invalid-after-message") { inst.uiAutomation.rootInActiveWindow?.let { r -> nodes(r).any { it.text?.toString()=="請輸入有效的非負時間。" } } == true }
-            setMarkField("問題後幾秒", "30"); dialogButton("標記"); waitUntil("valid-mark") { textPresent("已標記問題時間") }
+            setMarkField("問題後幾秒", "30"); dialogButton("標記"); awaitMarked("valid-mark")
             stage("mark-specific")
-            button("標記剛才的問題"); dialogButton("改選問題時間"); systemPositive(inst.targetContext.packageName, "DatePicker"); systemPositive(inst.targetContext.packageName, "TimePicker"); dialogButton("標記"); waitUntil("specific-mark") { textPresent("已標記問題時間") }
+            button("標記剛才的問題"); dialogButton("改選問題時間"); systemPositive(inst.targetContext.packageName, "DatePicker"); systemPositive(inst.targetContext.packageName, "TimePicker"); dialogButton("標記"); awaitMarked("specific-mark")
             stage("preview-recreate-cancel")
             button("預覽與匯出")
-            waitUntil("preview-open") { inst.uiAutomation.rootInActiveWindow?.let { root -> nodes(root).any { it.text?.toString()=="診斷 ZIP 預覽" } } == true }
+            try {
+                waitUntil("preview-open") { inst.uiAutomation.rootInActiveWindow?.let { root -> nodes(root).any { it.text?.toString()=="診斷 ZIP 預覽" } } == true }
+            } catch (failure: AssertionError) {
+                val draft = controller.localReportDraft()
+                // Only fixed source labels are classified; never emit summary or field content.
+                val source = listOf(
+                    "MANUAL_SAVE" to "儲存診斷失敗",
+                    "STORE" to "診斷儲存發生錯誤",
+                    "COLLECTION" to "診斷收集中斷",
+                    "COMMIT" to "提交文字失敗",
+                ).singleOrNull { (_, label) -> draft?.summaryText?.startsWith("本機錯誤回報\n$label\n") == true }?.first
+                val knownMarkers = listOf(
+                    "診斷 ZIP 預覽", "標記問題", "處理中…", "已標記問題時間", "預覽已建立。",
+                    "已有待確認的匯出，請先儲存或取消。", "診斷操作未完成，請稍後重試。",
+                    "沒有檔案存取權限，請確認儲存位置。", "已達診斷容量上限，請縮小匯出區間或清除記錄。",
+                    "清除尚未完成；舊記錄已停止讀取與匯出，請重試清除。", "建立本機回報？", "本機回報預覽",
+                )
+                val visibleText = allWindowNodes().filter { it.isVisibleToUser }.mapNotNull { it.text?.toString() }
+                val markers = knownMarkers.filter { marker -> visibleText.any { it.startsWith(marker) } }
+                val diagnostic = "${failure.message}; markers=$markers status=${controller.status()} " +
+                    "draftPresent=${draft != null} draftId=${draft?.draftId} source=$source " +
+                    "reportOwned=${draft?.reportOwned} prepared=${draft?.sourcePrepared != null} " +
+                    "artifact=${draft?.artifactInfo != null} pending=${draft?.pendingOperation} " +
+                    "lastOperation=${draft?.lastResult?.operation} failure=${draft?.lastResult?.failure} " +
+                    "cleanupOnly=${draft?.cleanupOnly}"
+                Log.e("DoctorActionsDeviceProbe", diagnostic)
+                throw AssertionError(diagnostic, failure)
+            }
             val recreateMonitor=inst.addMonitor(SettingsActivity::class.java.name, null, false)
             inst.runOnMainSync { activity.recreate() }
             val recreated=recreateMonitor.waitForActivityWithTimeout(10000) as? SettingsActivity ?: throw AssertionError("recreate activity timeout")
@@ -812,6 +896,9 @@ internal object DoctorActionsDeviceProbe {
                 check(controller.status().tempBytes == 0L)
                 Log.i("DoctorActionsDeviceProbe", "preview-create-failure=PERMISSION_DENIED temp-empty=true")
             } finally { android.system.Os.chmod(protectedTemp.absolutePath,protectedMode) }
+            // This intentional PREPARE failure can finish report preparation before or after permissions recover.
+            discardOwnedRuntimeReport("本機錯誤回報\n診斷儲存發生錯誤\n原因：PERMISSION_DENIED\n",
+                operationId = null, requirePrepared = false)
             stage("preview-cancel-permission-failure")
             button("預覽與匯出")
             waitUntil("fault-preview-open") { inst.uiAutomation.rootInActiveWindow?.let { root -> nodes(root).any { it.text?.toString()=="診斷 ZIP 預覽" } } == true }
@@ -865,7 +952,8 @@ internal object DoctorActionsDeviceProbe {
                     clearResult.operation == com.hamanpaul.liukai.doctor.DoctorUiOperation.CLEAR &&
                         clearResult.success
                 ) { "clear while picker open failed: $clearResult" }
-                check(controller.status().epoch > clearEpoch)
+                // Result delivery and status publication are separate asynchronous callbacks.
+                waitUntil("clear-race-epoch-published") { controller.status().epoch > clearEpoch }
                 check(inst.uiAutomation.performGlobalAction(
                     android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK,
                 ))
@@ -887,9 +975,7 @@ internal object DoctorActionsDeviceProbe {
             stage("picker-clear-result-ok-stale")
             button("標記剛才的問題")
             dialogButton("標記")
-            waitUntil("result-ok-stale-marked") {
-                textPresent("已標記問題時間")
-            }
+            awaitMarked("result-ok-stale-marked")
             button("預覽與匯出")
             dialogButton("選擇儲存位置")
             ownsSafPicker = true
@@ -1020,7 +1106,7 @@ internal object DoctorActionsDeviceProbe {
                 staleResultSubscription.detach()
             }
             button("標記剛才的問題"); dialogButton("標記")
-            waitUntil("post-clear-race-mark") { textPresent("已標記問題時間") }
+            awaitMarked("post-clear-race-mark")
             inst.runOnMainSync { controller.recordInputStarted() }
             check(controller.awaitWriterIdleForTest(10000)) { "post-clear-race record idle timeout" }
             waitUntil("post-clear-race-record") {
@@ -1043,11 +1129,19 @@ internal object DoctorActionsDeviceProbe {
                 override fun onDoctorStatus(status: com.hamanpaul.liukai.doctor.DoctorRuntimeStatus) = Unit
                 override fun onDoctorResult(result: com.hamanpaul.liukai.doctor.DoctorUiResult) { results.add(result) }
             }
+            val expectedSaveReplay = controller.lastManualSave()?.result
             val subscription = controller.subscribe(listener)
+            if (expectedSaveReplay != null) {
+                val replay = results.poll(10, java.util.concurrent.TimeUnit.SECONDS)
+                    ?: throw AssertionError("completed SAVE replay timeout")
+                check(replay == expectedSaveReplay) { "new subscriber received an unexpected cached result" }
+            }
             controller.prepareExport(subscription)
             val prepared = results.poll(10, java.util.concurrent.TimeUnit.SECONDS)
                 ?: throw AssertionError("stale prepare timeout")
-            check(prepared.operation == com.hamanpaul.liukai.doctor.DoctorUiOperation.PREPARE && prepared.success && prepared.export != null)
+            check(prepared.operation == com.hamanpaul.liukai.doctor.DoctorUiOperation.PREPARE && prepared.success && prepared.export != null) {
+                "stale PREPARE returned operation=${prepared.operation} success=${prepared.success} failure=${prepared.failure}"
+            }
             val oldHandle = prepared.export!!.handle
             stage("deleted-saf-target-save")
             val deletedTargetUri = checkNotNull(staleResultUri) {
@@ -1125,6 +1219,18 @@ internal object DoctorActionsDeviceProbe {
                         "before=$tempBeforeDeletedSave " +
                         "after=${controller.status().tempBytes}"
                 }
+                if (deletedTargetSave.failure in setOf(
+                        com.hamanpaul.liukai.core.doctor.DoctorStoreFailure.IO_ERROR,
+                        com.hamanpaul.liukai.core.doctor.DoctorStoreFailure.PERMISSION_DENIED,
+                    )) {
+                    check(deletedTargetSave.export == prepared.export) { "failed SAVE replaced the original snapshot" }
+                    dialogButton("暫不回報")
+                    waitUntil("deleted-save-report-declined") { controller.lastManualSave() == null }
+                    check(controller.localReportDraft() == null &&
+                        controller.status().tempBytes == tempBeforeDeletedSave) {
+                        "declining report changed the original preview"
+                    }
+                }
                 keepDeletedTargetPreview = true
             } finally {
                 if (!keepDeletedTargetPreview) {
@@ -1175,9 +1281,27 @@ internal object DoctorActionsDeviceProbe {
                 Log.i("DoctorActionsDeviceProbe", "clear-failure=visible records-preserved=true consent=true collecting=false epoch-failure=true")
             } finally { android.system.Os.chmod(doctorRoot.absolutePath,originalRootMode) }
             stage("clear-confirm")
-            val epoch=controller.status().epoch
-            button("清除診斷記錄"); dialogButton("清除"); waitUntil("clear-result") { controller.status().epoch > epoch }
-            check(controller.status().enabled && controller.status().collecting) { "clear retry did not preserve consent" }
+            val epoch = controller.status().epoch
+            button("清除診斷記錄")
+            dialogButton("清除")
+            try {
+                // The writer can publish the new epoch before the combined clear resumes collection.
+                waitUntil("clear-result") {
+                    textPresent("診斷記錄已清除。") && controller.status().let { status ->
+                        status.epoch > epoch && status.enabled && status.collecting &&
+                            !status.pendingClear && !status.interrupted && status.failure == null
+                    }
+                }
+            } catch (timeout: AssertionError) {
+                val status = controller.status()
+                throw AssertionError(
+                    "clear retry did not preserve consent or resume collection " +
+                        "(epoch before=$epoch, epoch=${status.epoch}, enabled=${status.enabled}, " +
+                        "collecting=${status.collecting}, pendingClear=${status.pendingClear}, " +
+                        "interrupted=${status.interrupted}, failure=${status.failure})",
+                    timeout,
+                )
+            }
             Log.i("DoctorActionsDeviceProbe", "clear-retry=success consent=true collecting=true")
             stage("stale-save-after-clear")
             val uri = android.provider.DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Download/$exportName")
@@ -1199,12 +1323,21 @@ internal object DoctorActionsDeviceProbe {
             waitUntil("record-ready") { recordsDir.listFiles()?.any { it.name.startsWith("doctor-record-") && it.length()>0 } == true }
             val record=recordsDir.listFiles()!!.filter { it.name.startsWith("doctor-record-") }.maxByOrNull { it.name }!!
             val oldMode=android.system.Os.stat(record.absolutePath).st_mode and 511
+            check(controller.localReportDraft() == null) { "unexpected report before owned filesystem fault" }
+            val filesystemEpoch = controller.status().epoch
+            val filesystemRaw = doctorRecordsSince(activity, cursor = emptyMap()).filter { it.epoch == filesystemEpoch }.toSet()
+            check(filesystemRaw.isNotEmpty()) { "owned filesystem fixture has no persisted raw records" }
+            var filesystemFailure: com.hamanpaul.liukai.core.doctor.DoctorStoreFailure? = null
             try {
                 android.system.Os.chmod(record.absolutePath,256)
                 inst.runOnMainSync { controller.recordInputStarted() }
                 waitUntil("filesystem-interrupted") { controller.status().interrupted && !controller.status().collecting }
+                filesystemFailure = checkNotNull(controller.status().failure)
                 Log.i("DoctorActionsDeviceProbe", "real-io-failure=${controller.status().failure}")
             } finally { android.system.Os.chmod(record.absolutePath,oldMode) }
+            stage("owned-filesystem-report-discard")
+            discardOwnedRuntimeReport("本機錯誤回報\n診斷收集中斷\n原因：${checkNotNull(filesystemFailure).name}\n",
+                operationId = null, requirePrepared = false, expectedEpoch = filesystemEpoch, preservedRaw = filesystemRaw)
             stage("filesystem-recovery")
             if (controller.status().enabled) { button("關閉 Doctor 診斷"); waitUntil("fault-disabled") { !controller.status().enabled } }
             button("開啟 Doctor 診斷"); dialogButton("開啟"); waitUntil("fault-reenabled") { controller.status().enabled && controller.status().collecting && !controller.status().interrupted }
@@ -1214,7 +1347,7 @@ internal object DoctorActionsDeviceProbe {
             stage("disable")
             if (controller.status().enabled) { button("關閉 Doctor 診斷"); waitUntil("disabled") { !controller.status().enabled } }
             stage("complete")
-            return "Doctor actions device probe verified: quiet off metrics, real soft/hardware/candidate IME service chain, consent/actions, public callback privacy and quiescent numeric invariants, recent/specific/invalid mark, preview recreation/destroy/back cancel, picker cancellation and clear-race stale rejection, RESULT_OK stale return and deleted SAF target rejection, real export permission failure/recovery, SAF save, invalid and ungranted SAF targets, clear cancel/real permission failure/confirm, invalid destination/handles and stale epoch rejected, real filesystem failure/recovery, disable."
+            return "Doctor actions device probe verified: quiet off metrics, real soft/hardware/candidate IME service chain, consent/actions, public callback privacy and quiescent numeric invariants, owned rejected-commit report cancel retains draft and discard preserves raw, owned PREPARE and COLLECTION fault report cleanup and failed SAVE report decline, recent/specific/invalid mark, preview recreation/destroy/back cancel, picker cancellation and clear-race stale rejection, RESULT_OK stale return and deleted SAF target rejection, real export permission failure/recovery, SAF save, invalid and ungranted SAF targets, clear cancel/real permission failure/confirm, invalid destination/handles and stale epoch rejected, real filesystem failure/recovery, disable."
         } catch (failure: Throwable) {
             actionFailure = failure
             throw failure

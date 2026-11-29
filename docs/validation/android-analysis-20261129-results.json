@@ -1,0 +1,5116 @@
+{
+  "schemaVersion": 1,
+  "date": "2026-11-29",
+  "baseCommit": "713a466b0c1c2ac9e4debf7ba801fcb0c337990a",
+  "dirtyLocalCandidate": true,
+  "functionalCandidate": {
+    "appSha256": "22a0c7257144c0b5c32937f4061d4929de1250878e8498a990f9bfa4d944628f",
+    "analysisModesPassed": 12,
+    "testpilot": {
+      "total": 118,
+      "passed": 118,
+      "failed": 0,
+      "overall": "PASS"
+    },
+    "defaultFrameworkPassed": true,
+    "performanceModesPassed": 26,
+    "functionalCorpusPassed": true,
+    "singleFullCanonicalInvocationPassed": false,
+    "scope": "One updated Analysis UI data mode on the same product APK; other 11 Analysis and original 28 input/framework/performance EC retained, not one whole canonical invocation",
+    "actualCoverageInputCount": 40,
+    "strictApp100Passed": false,
+    "coverageCounters": {
+      "INSTRUCTION": {
+        "covered": 41064,
+        "missed": 1395
+      },
+      "BRANCH": {
+        "covered": 2924,
+        "missed": 403
+      },
+      "LINE": {
+        "covered": 5780,
+        "missed": 142
+      },
+      "COMPLEXITY": {
+        "covered": 2767,
+        "missed": 411
+      },
+      "METHOD": {
+        "covered": 1449,
+        "missed": 42
+      },
+      "CLASS": {
+        "covered": 159,
+        "missed": 0
+      }
+    },
+    "coverageXmlSha256": "54793a873fefb6dddcf4be3a6360b946f4ce9cd0f6bfddb73f48696e7b031bc6",
+    "analysisArtTests": 94,
+    "controllerJvmTests": 62,
+    "testApkSha256": "fc5101d2f008f6d1804929916fbc1ef3f051ce4e032288c2a0a27f00848ffad8",
+    "coverageInputsSha256": "4bd1408c566cc0ab44d255fdd4bb86db0a9ac7e03e2a04d8521d2b98664d413d",
+    "latestAnalysisModesRerun": [
+      "analysis-ui-data"
+    ],
+    "analysisArtTestsReusedFromTestApkSha256": "ae24424a505a72cfd7208bad419bf90dfd8ca8562e20dd5ca599d1975c1281c2",
+    "blankPairRejected": true,
+    "blankPairPriorBytesUnchanged": true,
+    "validPairRetryPassed": true
+  },
+  "costCandidate": {
+    "sourceInventorySha256": "1d87e61629b20f1e383fc2129445cf2fd5ace63f3da5449a50ffcbda32d8f48f",
+    "releaseProof": {
+      "kind": "dirty release-type local candidate, not a published release",
+      "sourceInventorySha256": "1d87e61629b20f1e383fc2129445cf2fd5ace63f3da5449a50ffcbda32d8f48f",
+      "metadataSourceCommit": "0000000",
+      "metadataSourceOrigin": "gradle-property",
+      "app": {
+        "sha256": "d9580d64320f22c1158b4f124ba3729298b139ce650bf3bb196611b16acd31b6",
+        "bytes": 3759988,
+        "certificateSha256": "a61ee662f83fd693890e1272e4d150d9797915d00f2655a2b4a32ff5c5eee222"
+      },
+      "test": {
+        "sha256": "4fc842c3dca29962ee372125066590d280192895711aec5e9a3711d555dffad5",
+        "bytes": 452451,
+        "certificateSha256": "a61ee662f83fd693890e1272e4d150d9797915d00f2655a2b4a32ff5c5eee222"
+      }
+    },
+    "cohort": {
+      "mode": "benchmark_off",
+      "cohort": "cold",
+      "doctor": "OFF",
+      "performanceObserver": "ON",
+      "workload": "analysis-cost",
+      "repetitions": 32,
+      "keys": 128,
+      "intervals": 127,
+      "requestedIntervalMs": 80,
+      "holdMs": 100,
+      "hashes": {
+        "hostHarnessSha256": "705ee235fca5507a8b28bbf57b81b3c53d3094200414e2ab5dc0a994a1385a1c",
+        "hostAnalyzerSha256": "70ec1acc9eeca01a0a2e8f0e0c9a533b2b6f2cbc2ff5c528357d9249b3102fd5",
+        "caseYamlSha256": "3da98aa44d35cf70119b11dcfd6321bad4c792b27518ece78c6365c748c1a7c2",
+        "inputSequenceSha256": "9fa0bf118ada01331bb41b53f9f414e78cc0dcc8edcf9e1a5ae29562956a6ae7"
+      },
+      "installedApks": {
+        "app": "d9580d64320f22c1158b4f124ba3729298b139ce650bf3bb196611b16acd31b6",
+        "test": "4fc842c3dca29962ee372125066590d280192895711aec5e9a3711d555dffad5",
+        "host": "1ed35787fc9e3a81a59ed3649788efab2ae43df6e397a83a92a868d903701af6"
+      },
+      "fixturePrepareReceiptSha256": "7fbad15c8d5e19bb9b3c632d2d295153737acdf8a86c01bf89e9d994b6c9f9f8"
+    },
+    "includedRounds": [
+      "analysis-cost-off5",
+      "analysis-cost-on5",
+      "analysis-cost-off6",
+      "analysis-cost-on6",
+      "analysis-cost-off7",
+      "analysis-cost-on7"
+    ],
+    "scope": "Three descriptive OFF/ON pairs on one emulator, cost4/source4 release-type local candidate; no SLA or full acceptance claim",
+    "quantileDifferenceDefinition": "ON per-round quantile minus OFF per-round quantile, then median/min/max of exactly three pair differences; not pooled quantiles or paired-key latencies",
+    "tailLimitation": "Only three pairs and the displayed per-phase eligibleCount. p99/max are low-N descriptive tails, not population estimates.",
+    "resourceLimitation": "Whole-process actual intervals/point samples only. Missing fields and unequal-window total differences are N/A. No exclusive attribution to Analysis or its background writer.",
+    "rounds": [
+      {
+        "label": "analysis-cost-off5",
+        "runId": "f9bb4ceaccbc49ebbd98e768eac4ef7f",
+        "analysisMode": "off",
+        "analysisWitness": {
+          "baseline": {
+            "bytes": 39,
+            "sha256": "67c95adfe195738b0de91598ed2825999513dcb36994b2bea460569c740332df",
+            "generation": 54,
+            "captureEnabled": false,
+            "consentVersion": 0
+          },
+          "snapshot": {
+            "bytes": 39,
+            "sha256": "67c95adfe195738b0de91598ed2825999513dcb36994b2bea460569c740332df",
+            "pairCount": 0,
+            "observationKeys": 0,
+            "dropped": 0,
+            "pruned": 0,
+            "clockRollback": 0,
+            "observation": null
+          },
+          "disabledGeneration": 55,
+          "clearedGeneration": 56
+        },
+        "phases": {
+          "dispatch": {
+            "count": 255,
+            "eligibleCount": 255,
+            "results": {
+              "ok": 255,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 191122,
+            "p95": 702623,
+            "p99": 1075691,
+            "max": 2741676
+          },
+          "queue_after_dispatch": {
+            "count": 128,
+            "eligibleCount": 128,
+            "results": {
+              "ok": 128,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 10470920,
+            "p95": 17508985,
+            "p99": 18738850,
+            "max": 27387670
+          },
+          "owned_post_queue": {
+            "count": 64,
+            "eligibleCount": 64,
+            "results": {
+              "ok": 64,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 10250045,
+            "p95": 16790877,
+            "p99": 27380287,
+            "max": 27380287
+          },
+          "engine_handle": {
+            "count": 128,
+            "eligibleCount": 128,
+            "results": {
+              "ok": 128,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 17193,
+            "p95": 66355,
+            "p99": 118204,
+            "max": 159753
+          },
+          "lookup": {
+            "count": 192,
+            "eligibleCount": 192,
+            "results": {
+              "ok": 192,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 2915,
+            "p95": 10891,
+            "p99": 26661,
+            "max": 61266
+          },
+          "candidate_build": {
+            "count": 64,
+            "eligibleCount": 64,
+            "results": {
+              "ok": 64,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 9979,
+            "p95": 47600,
+            "p99": 146568,
+            "max": 146568
+          },
+          "candidate_update": {
+            "count": 128,
+            "eligibleCount": 128,
+            "results": {
+              "ok": 128,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 2276934,
+            "p95": 6532472,
+            "p99": 8904092,
+            "max": 16260151
+          },
+          "candidate_draw": {
+            "count": 128,
+            "eligibleCount": 32,
+            "results": {
+              "ok": 32,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 96
+            },
+            "p50": 81695,
+            "p95": 251327,
+            "p99": 356076,
+            "max": 356076
+          },
+          "ic_read": {
+            "count": 64,
+            "eligibleCount": 64,
+            "results": {
+              "ok": 64,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 3165846,
+            "p95": 20876127,
+            "p99": 25956111,
+            "max": 25956111
+          },
+          "ic_write": {
+            "count": 384,
+            "eligibleCount": 384,
+            "results": {
+              "ok": 384,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 15189,
+            "p95": 80774,
+            "p99": 428302,
+            "max": 878136
+          },
+          "commit_return": {
+            "count": 64,
+            "eligibleCount": 64,
+            "results": {
+              "ok": 64,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 15360,
+            "p95": 39935,
+            "p99": 420678,
+            "max": 420678
+          },
+          "action_return": {
+            "count": 128,
+            "eligibleCount": 128,
+            "results": {
+              "ok": 128,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 4025596,
+            "p95": 21808693,
+            "p99": 27937809,
+            "max": 29199804
+          },
+          "table_load": {
+            "count": 0,
+            "eligibleCount": 0,
+            "results": {
+              "ok": 0,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": null,
+            "p95": null,
+            "p99": null,
+            "max": null
+          },
+          "focus_transition": {
+            "count": 0,
+            "eligibleCount": 0,
+            "results": {
+              "ok": 0,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": null,
+            "p95": null,
+            "p99": null,
+            "max": null
+          }
+        },
+        "performanceSummary": {
+          "sampleCount": 1727,
+          "episodeCount": 19,
+          "dropped": 1,
+          "droppedEpisodes": 0,
+          "contendedDropped": 1,
+          "rawBytes": 530234,
+          "fileCount": 94
+        },
+        "performanceSequenceGaps": 0,
+        "performanceResults": {
+          "ok": 1631,
+          "failed": 0,
+          "cancelled": 0,
+          "coalesced": 0,
+          "missing": 0,
+          "not_applicable": 96
+        },
+        "cadence": {
+          "downCount": 128,
+          "intervalCount": 127,
+          "requestedIntervalMs": 80,
+          "actualIntervalsMs": [
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            81,
+            79,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            81,
+            79,
+            80,
+            85,
+            75,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80
+          ],
+          "actualIntervalSummaryMs": {
+            "median": 80,
+            "min": 75,
+            "max": 85
+          }
+        },
+        "resources": {
+          "scope": "process",
+          "count": 17,
+          "observedDurationNs": 17528794825,
+          "firstIntervalStartNs": 7162272132642,
+          "lastIntervalEndNs": 7179800927467,
+          "gapPolls": 0,
+          "sequenceGaps": 0,
+          "metrics": {
+            "cpuMs": {
+              "knownCount": 17,
+              "missingCount": 0,
+              "value": 4492
+            },
+            "gcCount": {
+              "knownCount": 17,
+              "missingCount": 0,
+              "value": 16
+            },
+            "gcTimeMs": {
+              "knownCount": 17,
+              "missingCount": 0,
+              "value": 401
+            },
+            "pssKb": {
+              "knownCount": 17,
+              "missingCount": 0,
+              "value": {
+                "p50": 53455,
+                "p95": 77153,
+                "p99": 77153,
+                "max": 77153
+              }
+            }
+          },
+          "actualSamples": [
+            {
+              "sequence": 1,
+              "intervalStartNs": 7162272132642,
+              "intervalEndNs": 7163285928945,
+              "readStartNs": 7163277933312,
+              "readEndNs": 7163285928945,
+              "cpuMs": 14,
+              "pssKb": 70809,
+              "gcCount": 0,
+              "gcTimeMs": 0,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 2,
+              "intervalStartNs": 7163285928945,
+              "intervalEndNs": 7164319410971,
+              "readStartNs": 7164309276260,
+              "readEndNs": 7164319410971,
+              "cpuMs": 339,
+              "pssKb": 77153,
+              "gcCount": 0,
+              "gcTimeMs": 0,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 3,
+              "intervalStartNs": 7164319410971,
+              "intervalEndNs": 7165348972727,
+              "readStartNs": 7165334500001,
+              "readEndNs": 7165348972727,
+              "cpuMs": 390,
+              "pssKb": 50769,
+              "gcCount": 1,
+              "gcTimeMs": 44,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 4,
+              "intervalStartNs": 7165348972727,
+              "intervalEndNs": 7166385109888,
+              "readStartNs": 7166374353545,
+              "readEndNs": 7166385109888,
+              "cpuMs": 322,
+              "pssKb": 62587,
+              "gcCount": 0,
+              "gcTimeMs": 0,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 5,
+              "intervalStartNs": 7166385109888,
+              "intervalEndNs": 7167425795097,
+              "readStartNs": 7167415221374,
+              "readEndNs": 7167425795097,
+              "cpuMs": 362,
+              "pssKb": 57459,
+              "gcCount": 1,
+              "gcTimeMs": 24,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 6,
+              "intervalStartNs": 7167425795097,
+              "intervalEndNs": 7168466494426,
+              "readStartNs": 7168458153813,
+              "readEndNs": 7168466494426,
+              "cpuMs": 355,
+              "pssKb": 56767,
+              "gcCount": 1,
+              "gcTimeMs": 25,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 7,
+              "intervalStartNs": 7168466494426,
+              "intervalEndNs": 7169525709996,
+              "readStartNs": 7169499445827,
+              "readEndNs": 7169525709996,
+              "cpuMs": 385,
+              "pssKb": 60191,
+              "gcCount": 1,
+              "gcTimeMs": 31,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 8,
+              "intervalStartNs": 7169525709996,
+              "intervalEndNs": 7170532122987,
+              "readStartNs": 7170520294749,
+              "readEndNs": 7170532122987,
+              "cpuMs": 466,
+              "pssKb": 60503,
+              "gcCount": 1,
+              "gcTimeMs": 36,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 9,
+              "intervalStartNs": 7170532122987,
+              "intervalEndNs": 7171562800518,
+              "readStartNs": 7171553565029,
+              "readEndNs": 7171562800518,
+              "cpuMs": 429,
+              "pssKb": 46343,
+              "gcCount": 2,
+              "gcTimeMs": 58,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 10,
+              "intervalStartNs": 7171562800518,
+              "intervalEndNs": 7172579398605,
+              "readStartNs": 7172563929608,
+              "readEndNs": 7172579398605,
+              "cpuMs": 398,
+              "pssKb": 53455,
+              "gcCount": 1,
+              "gcTimeMs": 19,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 11,
+              "intervalStartNs": 7172579398605,
+              "intervalEndNs": 7173600145996,
+              "readStartNs": 7173587130014,
+              "readEndNs": 7173600145996,
+              "cpuMs": 462,
+              "pssKb": 48803,
+              "gcCount": 2,
+              "gcTimeMs": 56,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 12,
+              "intervalStartNs": 7173600145996,
+              "intervalEndNs": 7174604433277,
+              "readStartNs": 7174595399317,
+              "readEndNs": 7174604433277,
+              "cpuMs": 297,
+              "pssKb": 46223,
+              "gcCount": 2,
+              "gcTimeMs": 48,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 13,
+              "intervalStartNs": 7174604433277,
+              "intervalEndNs": 7175639471329,
+              "readStartNs": 7175628693964,
+              "readEndNs": 7175639471329,
+              "cpuMs": 50,
+              "pssKb": 45569,
+              "gcCount": 1,
+              "gcTimeMs": 13,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 14,
+              "intervalStartNs": 7175639471329,
+              "intervalEndNs": 7176681952507,
+              "readStartNs": 7176673549276,
+              "readEndNs": 7176681952507,
+              "cpuMs": 62,
+              "pssKb": 46240,
+              "gcCount": 1,
+              "gcTimeMs": 16,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 15,
+              "intervalStartNs": 7176681952507,
+              "intervalEndNs": 7177719835027,
+              "readStartNs": 7177712252172,
+              "readEndNs": 7177719835027,
+              "cpuMs": 58,
+              "pssKb": 46244,
+              "gcCount": 1,
+              "gcTimeMs": 12,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 16,
+              "intervalStartNs": 7177719835027,
+              "intervalEndNs": 7178759020910,
+              "readStartNs": 7178750325069,
+              "readEndNs": 7178759020910,
+              "cpuMs": 44,
+              "pssKb": 56431,
+              "gcCount": 0,
+              "gcTimeMs": 0,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 17,
+              "intervalStartNs": 7178759020910,
+              "intervalEndNs": 7179800927467,
+              "readStartNs": 7179790329545,
+              "readEndNs": 7179800927467,
+              "cpuMs": 59,
+              "pssKb": 52263,
+              "gcCount": 1,
+              "gcTimeMs": 19,
+              "missingMask": 0,
+              "gapPolls": 0
+            }
+          ]
+        }
+      },
+      {
+        "label": "analysis-cost-on5",
+        "runId": "8d2aad3f122f4333be7b93da26afcfcf",
+        "analysisMode": "on",
+        "analysisWitness": {
+          "baseline": {
+            "bytes": 39,
+            "sha256": "fc16d0ada663d6e9aaa56496e60da005482eb758c3604e7670ab76f911c1fe77",
+            "generation": 57,
+            "captureEnabled": true,
+            "consentVersion": 1
+          },
+          "snapshot": {
+            "bytes": 127,
+            "sha256": "39e91cc824fc40178691888f95041e5ea1ce75cb921df172ba7d0383225ef0eb",
+            "pairCount": 0,
+            "observationKeys": 1,
+            "dropped": 0,
+            "pruned": 0,
+            "clockRollback": 0,
+            "observation": {
+              "kind": "NO_MATCH",
+              "reason": "NO_MATCH_AT_CONFIRMATION",
+              "codeKind": "LIU",
+              "language": "TRADITIONAL",
+              "codeSnapshot": "v",
+              "unavailableReason": null,
+              "count": 32,
+              "firstSeenUtcMs": 1795944455501,
+              "lastSeenUtcMs": 1795944465419
+            }
+          },
+          "disabledGeneration": 58,
+          "clearedGeneration": 59
+        },
+        "phases": {
+          "dispatch": {
+            "count": 256,
+            "eligibleCount": 256,
+            "results": {
+              "ok": 256,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 192686,
+            "p95": 647037,
+            "p99": 901460,
+            "max": 2539180
+          },
+          "queue_after_dispatch": {
+            "count": 128,
+            "eligibleCount": 128,
+            "results": {
+              "ok": 128,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 10105780,
+            "p95": 15505744,
+            "p99": 16844120,
+            "max": 18345377
+          },
+          "owned_post_queue": {
+            "count": 64,
+            "eligibleCount": 64,
+            "results": {
+              "ok": 64,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 10099708,
+            "p95": 15398380,
+            "p99": 18314378,
+            "max": 18314378
+          },
+          "engine_handle": {
+            "count": 128,
+            "eligibleCount": 128,
+            "results": {
+              "ok": 128,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 21070,
+            "p95": 116240,
+            "p99": 396863,
+            "max": 1688009
+          },
+          "lookup": {
+            "count": 192,
+            "eligibleCount": 192,
+            "results": {
+              "ok": 192,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 2666,
+            "p95": 11181,
+            "p99": 34415,
+            "max": 35337
+          },
+          "candidate_build": {
+            "count": 64,
+            "eligibleCount": 64,
+            "results": {
+              "ok": 64,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 9368,
+            "p95": 31851,
+            "p99": 229916,
+            "max": 229916
+          },
+          "candidate_update": {
+            "count": 128,
+            "eligibleCount": 128,
+            "results": {
+              "ok": 128,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 2095094,
+            "p95": 4919028,
+            "p99": 6177578,
+            "max": 6607585
+          },
+          "candidate_draw": {
+            "count": 128,
+            "eligibleCount": 32,
+            "results": {
+              "ok": 32,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 96
+            },
+            "p50": 82797,
+            "p95": 174371,
+            "p99": 1917278,
+            "max": 1917278
+          },
+          "ic_read": {
+            "count": 64,
+            "eligibleCount": 64,
+            "results": {
+              "ok": 64,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 2970778,
+            "p95": 18326693,
+            "p99": 21239188,
+            "max": 21239188
+          },
+          "ic_write": {
+            "count": 384,
+            "eligibleCount": 384,
+            "results": {
+              "ok": 384,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 13526,
+            "p95": 67177,
+            "p99": 856515,
+            "max": 4829472
+          },
+          "commit_return": {
+            "count": 64,
+            "eligibleCount": 64,
+            "results": {
+              "ok": 64,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 14437,
+            "p95": 59994,
+            "p99": 2198721,
+            "max": 2198721
+          },
+          "action_return": {
+            "count": 128,
+            "eligibleCount": 128,
+            "results": {
+              "ok": 128,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 3980241,
+            "p95": 18943070,
+            "p99": 23605461,
+            "max": 24200666
+          },
+          "table_load": {
+            "count": 0,
+            "eligibleCount": 0,
+            "results": {
+              "ok": 0,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": null,
+            "p95": null,
+            "p99": null,
+            "max": null
+          },
+          "focus_transition": {
+            "count": 0,
+            "eligibleCount": 0,
+            "results": {
+              "ok": 0,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": null,
+            "p95": null,
+            "p99": null,
+            "max": null
+          }
+        },
+        "performanceSummary": {
+          "sampleCount": 1728,
+          "episodeCount": 12,
+          "dropped": 0,
+          "droppedEpisodes": 0,
+          "contendedDropped": 0,
+          "rawBytes": 385899,
+          "fileCount": 80
+        },
+        "performanceSequenceGaps": 0,
+        "performanceResults": {
+          "ok": 1632,
+          "failed": 0,
+          "cancelled": 0,
+          "coalesced": 0,
+          "missing": 0,
+          "not_applicable": 96
+        },
+        "cadence": {
+          "downCount": 128,
+          "intervalCount": 127,
+          "requestedIntervalMs": 80,
+          "actualIntervalsMs": [
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80
+          ],
+          "actualIntervalSummaryMs": {
+            "median": 80,
+            "min": 80,
+            "max": 80
+          }
+        },
+        "resources": {
+          "scope": "process",
+          "count": 17,
+          "observedDurationNs": 17462612488,
+          "firstIntervalStartNs": 7246599457976,
+          "lastIntervalEndNs": 7264062070464,
+          "gapPolls": 0,
+          "sequenceGaps": 0,
+          "metrics": {
+            "cpuMs": {
+              "knownCount": 17,
+              "missingCount": 0,
+              "value": 3970
+            },
+            "gcCount": {
+              "knownCount": 17,
+              "missingCount": 0,
+              "value": 11
+            },
+            "gcTimeMs": {
+              "knownCount": 17,
+              "missingCount": 0,
+              "value": 278
+            },
+            "pssKb": {
+              "knownCount": 17,
+              "missingCount": 0,
+              "value": {
+                "p50": 50584,
+                "p95": 76959,
+                "p99": 76959,
+                "max": 76959
+              }
+            }
+          },
+          "actualSamples": [
+            {
+              "sequence": 1,
+              "intervalStartNs": 7246599457976,
+              "intervalEndNs": 7247612299854,
+              "readStartNs": 7247604001857,
+              "readEndNs": 7247612299854,
+              "cpuMs": 15,
+              "pssKb": 70990,
+              "gcCount": 0,
+              "gcTimeMs": 0,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 2,
+              "intervalStartNs": 7247612299854,
+              "intervalEndNs": 7248642700771,
+              "readStartNs": 7248633497016,
+              "readEndNs": 7248642700771,
+              "cpuMs": 278,
+              "pssKb": 76959,
+              "gcCount": 0,
+              "gcTimeMs": 0,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 3,
+              "intervalStartNs": 7248642700771,
+              "intervalEndNs": 7249662125335,
+              "readStartNs": 7249652879355,
+              "readEndNs": 7249662125335,
+              "cpuMs": 406,
+              "pssKb": 50610,
+              "gcCount": 1,
+              "gcTimeMs": 41,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 4,
+              "intervalStartNs": 7249662125335,
+              "intervalEndNs": 7250688578444,
+              "readStartNs": 7250679846223,
+              "readEndNs": 7250688578444,
+              "cpuMs": 329,
+              "pssKb": 61504,
+              "gcCount": 0,
+              "gcTimeMs": 0,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 5,
+              "intervalStartNs": 7250688578444,
+              "intervalEndNs": 7251725499099,
+              "readStartNs": 7251716970740,
+              "readEndNs": 7251725499099,
+              "cpuMs": 381,
+              "pssKb": 56460,
+              "gcCount": 1,
+              "gcTimeMs": 24,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 6,
+              "intervalStartNs": 7251725499099,
+              "intervalEndNs": 7252762502103,
+              "readStartNs": 7252750075407,
+              "readEndNs": 7252762502103,
+              "cpuMs": 345,
+              "pssKb": 50392,
+              "gcCount": 1,
+              "gcTimeMs": 28,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 7,
+              "intervalStartNs": 7252762502103,
+              "intervalEndNs": 7253799019624,
+              "readStartNs": 7253787949000,
+              "readEndNs": 7253799019624,
+              "cpuMs": 346,
+              "pssKb": 50584,
+              "gcCount": 1,
+              "gcTimeMs": 18,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 8,
+              "intervalStartNs": 7253799019624,
+              "intervalEndNs": 7254845827566,
+              "readStartNs": 7254836518108,
+              "readEndNs": 7254845827566,
+              "cpuMs": 395,
+              "pssKb": 50548,
+              "gcCount": 1,
+              "gcTimeMs": 22,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 9,
+              "intervalStartNs": 7254845827566,
+              "intervalEndNs": 7255888287547,
+              "readStartNs": 7255880391699,
+              "readEndNs": 7255888287547,
+              "cpuMs": 364,
+              "pssKb": 49724,
+              "gcCount": 1,
+              "gcTimeMs": 32,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 10,
+              "intervalStartNs": 7255888287547,
+              "intervalEndNs": 7256899559015,
+              "readStartNs": 7256882303921,
+              "readEndNs": 7256899559015,
+              "cpuMs": 346,
+              "pssKb": 49048,
+              "gcCount": 1,
+              "gcTimeMs": 37,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 11,
+              "intervalStartNs": 7256899559015,
+              "intervalEndNs": 7257907589359,
+              "readStartNs": 7257898252251,
+              "readEndNs": 7257907589359,
+              "cpuMs": 366,
+              "pssKb": 50092,
+              "gcCount": 1,
+              "gcTimeMs": 19,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 12,
+              "intervalStartNs": 7257907589359,
+              "intervalEndNs": 7258919854159,
+              "readStartNs": 7258910894990,
+              "readEndNs": 7258919854159,
+              "cpuMs": 214,
+              "pssKb": 48924,
+              "gcCount": 1,
+              "gcTimeMs": 26,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 13,
+              "intervalStartNs": 7258919854159,
+              "intervalEndNs": 7259947650646,
+              "readStartNs": 7259939606726,
+              "readEndNs": 7259947650646,
+              "cpuMs": 30,
+              "pssKb": 56297,
+              "gcCount": 0,
+              "gcTimeMs": 0,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 14,
+              "intervalStartNs": 7259947650646,
+              "intervalEndNs": 7260974496175,
+              "readStartNs": 7260966694386,
+              "readEndNs": 7260974496175,
+              "cpuMs": 44,
+              "pssKb": 46902,
+              "gcCount": 1,
+              "gcTimeMs": 14,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 15,
+              "intervalStartNs": 7260974496175,
+              "intervalEndNs": 7262002382892,
+              "readStartNs": 7261994311170,
+              "readEndNs": 7262002382892,
+              "cpuMs": 33,
+              "pssKb": 54351,
+              "gcCount": 0,
+              "gcTimeMs": 0,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 16,
+              "intervalStartNs": 7262002382892,
+              "intervalEndNs": 7263034919486,
+              "readStartNs": 7263026668154,
+              "readEndNs": 7263034919486,
+              "cpuMs": 49,
+              "pssKb": 48205,
+              "gcCount": 1,
+              "gcTimeMs": 17,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 17,
+              "intervalStartNs": 7263034919486,
+              "intervalEndNs": 7264062070464,
+              "readStartNs": 7264053787050,
+              "readEndNs": 7264062070464,
+              "cpuMs": 29,
+              "pssKb": 55956,
+              "gcCount": 0,
+              "gcTimeMs": 0,
+              "missingMask": 0,
+              "gapPolls": 0
+            }
+          ]
+        }
+      },
+      {
+        "label": "analysis-cost-off6",
+        "runId": "6a4b04aae59a489991bdb18bc097fd24",
+        "analysisMode": "off",
+        "analysisWitness": {
+          "baseline": {
+            "bytes": 39,
+            "sha256": "4139223fba52cb61f3c13d702bfa112790033ddc8a7ac7985e173d4d27480419",
+            "generation": 60,
+            "captureEnabled": false,
+            "consentVersion": 0
+          },
+          "snapshot": {
+            "bytes": 39,
+            "sha256": "4139223fba52cb61f3c13d702bfa112790033ddc8a7ac7985e173d4d27480419",
+            "pairCount": 0,
+            "observationKeys": 0,
+            "dropped": 0,
+            "pruned": 0,
+            "clockRollback": 0,
+            "observation": null
+          },
+          "disabledGeneration": 61,
+          "clearedGeneration": 62
+        },
+        "phases": {
+          "dispatch": {
+            "count": 256,
+            "eligibleCount": 256,
+            "results": {
+              "ok": 256,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 177307,
+            "p95": 588406,
+            "p99": 1054290,
+            "max": 3017182
+          },
+          "queue_after_dispatch": {
+            "count": 128,
+            "eligibleCount": 128,
+            "results": {
+              "ok": 128,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 10184258,
+            "p95": 17214161,
+            "p99": 19062665,
+            "max": 19630069
+          },
+          "owned_post_queue": {
+            "count": 64,
+            "eligibleCount": 64,
+            "results": {
+              "ok": 64,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 9649455,
+            "p95": 16657673,
+            "p99": 19486808,
+            "max": 19486808
+          },
+          "engine_handle": {
+            "count": 128,
+            "eligibleCount": 128,
+            "results": {
+              "ok": 128,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 14007,
+            "p95": 39916,
+            "p99": 87556,
+            "max": 146848
+          },
+          "lookup": {
+            "count": 192,
+            "eligibleCount": 192,
+            "results": {
+              "ok": 192,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 2705,
+            "p95": 12824,
+            "p99": 22453,
+            "max": 26570
+          },
+          "candidate_build": {
+            "count": 64,
+            "eligibleCount": 64,
+            "results": {
+              "ok": 64,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 9508,
+            "p95": 29346,
+            "p99": 67819,
+            "max": 67819
+          },
+          "candidate_update": {
+            "count": 127,
+            "eligibleCount": 127,
+            "results": {
+              "ok": 127,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 2383793,
+            "p95": 5154131,
+            "p99": 6361371,
+            "max": 6549629
+          },
+          "candidate_draw": {
+            "count": 127,
+            "eligibleCount": 32,
+            "results": {
+              "ok": 32,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 95
+            },
+            "p50": 93808,
+            "p95": 621469,
+            "p99": 997332,
+            "max": 997332
+          },
+          "ic_read": {
+            "count": 62,
+            "eligibleCount": 62,
+            "results": {
+              "ok": 62,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 3181345,
+            "p95": 18443031,
+            "p99": 21359771,
+            "max": 21359771
+          },
+          "ic_write": {
+            "count": 384,
+            "eligibleCount": 384,
+            "results": {
+              "ok": 384,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 13646,
+            "p95": 60334,
+            "p99": 779729,
+            "max": 2272561
+          },
+          "commit_return": {
+            "count": 64,
+            "eligibleCount": 64,
+            "results": {
+              "ok": 64,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 14157,
+            "p95": 48893,
+            "p99": 774199,
+            "max": 774199
+          },
+          "action_return": {
+            "count": 127,
+            "eligibleCount": 127,
+            "results": {
+              "ok": 127,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 4341375,
+            "p95": 19634968,
+            "p99": 22846150,
+            "max": 23391810
+          },
+          "table_load": {
+            "count": 0,
+            "eligibleCount": 0,
+            "results": {
+              "ok": 0,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": null,
+            "p95": null,
+            "p99": null,
+            "max": null
+          },
+          "focus_transition": {
+            "count": 0,
+            "eligibleCount": 0,
+            "results": {
+              "ok": 0,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": null,
+            "p95": null,
+            "p99": null,
+            "max": null
+          }
+        },
+        "performanceSummary": {
+          "sampleCount": 1723,
+          "episodeCount": 16,
+          "dropped": 5,
+          "droppedEpisodes": 0,
+          "contendedDropped": 5,
+          "rawBytes": 473315,
+          "fileCount": 86
+        },
+        "performanceSequenceGaps": 0,
+        "performanceResults": {
+          "ok": 1628,
+          "failed": 0,
+          "cancelled": 0,
+          "coalesced": 0,
+          "missing": 0,
+          "not_applicable": 95
+        },
+        "cadence": {
+          "downCount": 128,
+          "intervalCount": 127,
+          "requestedIntervalMs": 80,
+          "actualIntervalsMs": [
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80
+          ],
+          "actualIntervalSummaryMs": {
+            "median": 80,
+            "min": 80,
+            "max": 80
+          }
+        },
+        "resources": {
+          "scope": "process",
+          "count": 16,
+          "observedDurationNs": 16458419836,
+          "firstIntervalStartNs": 7276877711345,
+          "lastIntervalEndNs": 7293336131181,
+          "gapPolls": 0,
+          "sequenceGaps": 0,
+          "metrics": {
+            "cpuMs": {
+              "knownCount": 16,
+              "missingCount": 0,
+              "value": 3926
+            },
+            "gcCount": {
+              "knownCount": 16,
+              "missingCount": 0,
+              "value": 13
+            },
+            "gcTimeMs": {
+              "knownCount": 16,
+              "missingCount": 0,
+              "value": 304
+            },
+            "pssKb": {
+              "knownCount": 16,
+              "missingCount": 0,
+              "value": {
+                "p50": 55938,
+                "p95": 79015,
+                "p99": 79015,
+                "max": 79015
+              }
+            }
+          },
+          "actualSamples": [
+            {
+              "sequence": 1,
+              "intervalStartNs": 7276877711345,
+              "intervalEndNs": 7277892538606,
+              "readStartNs": 7277882742934,
+              "readEndNs": 7277892538606,
+              "cpuMs": 17,
+              "pssKb": 71004,
+              "gcCount": 0,
+              "gcTimeMs": 0,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 2,
+              "intervalStartNs": 7277892538606,
+              "intervalEndNs": 7278919966504,
+              "readStartNs": 7278910287857,
+              "readEndNs": 7278919966504,
+              "cpuMs": 401,
+              "pssKb": 79015,
+              "gcCount": 0,
+              "gcTimeMs": 0,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 3,
+              "intervalStartNs": 7278919966504,
+              "intervalEndNs": 7279947861950,
+              "readStartNs": 7279939759204,
+              "readEndNs": 7279947861950,
+              "cpuMs": 342,
+              "pssKb": 49670,
+              "gcCount": 1,
+              "gcTimeMs": 45,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 4,
+              "intervalStartNs": 7279947861950,
+              "intervalEndNs": 7280974351006,
+              "readStartNs": 7280963249905,
+              "readEndNs": 7280974351006,
+              "cpuMs": 308,
+              "pssKb": 60466,
+              "gcCount": 0,
+              "gcTimeMs": 0,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 5,
+              "intervalStartNs": 7280974351006,
+              "intervalEndNs": 7282004229362,
+              "readStartNs": 7281996259342,
+              "readEndNs": 7282004229362,
+              "cpuMs": 347,
+              "pssKb": 55786,
+              "gcCount": 1,
+              "gcTimeMs": 21,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 6,
+              "intervalStartNs": 7282004229362,
+              "intervalEndNs": 7283041091246,
+              "readStartNs": 7283032653934,
+              "readEndNs": 7283041091246,
+              "cpuMs": 359,
+              "pssKb": 54518,
+              "gcCount": 1,
+              "gcTimeMs": 21,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 7,
+              "intervalStartNs": 7283041091246,
+              "intervalEndNs": 7284079557223,
+              "readStartNs": 7284067984909,
+              "readEndNs": 7284079557223,
+              "cpuMs": 351,
+              "pssKb": 56630,
+              "gcCount": 1,
+              "gcTimeMs": 25,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 8,
+              "intervalStartNs": 7284079557223,
+              "intervalEndNs": 7285126101239,
+              "readStartNs": 7285112227560,
+              "readEndNs": 7285126101239,
+              "cpuMs": 339,
+              "pssKb": 58586,
+              "gcCount": 1,
+              "gcTimeMs": 16,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 9,
+              "intervalStartNs": 7285126101239,
+              "intervalEndNs": 7286137852415,
+              "readStartNs": 7286129468537,
+              "readEndNs": 7286137852415,
+              "cpuMs": 345,
+              "pssKb": 60318,
+              "gcCount": 1,
+              "gcTimeMs": 32,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 10,
+              "intervalStartNs": 7286137852415,
+              "intervalEndNs": 7287176852385,
+              "readStartNs": 7287165392987,
+              "readEndNs": 7287176852385,
+              "cpuMs": 394,
+              "pssKb": 49454,
+              "gcCount": 2,
+              "gcTimeMs": 40,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 11,
+              "intervalStartNs": 7287176852385,
+              "intervalEndNs": 7288190447748,
+              "readStartNs": 7288181938917,
+              "readEndNs": 7288190447748,
+              "cpuMs": 385,
+              "pssKb": 48814,
+              "gcCount": 2,
+              "gcTimeMs": 49,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 12,
+              "intervalStartNs": 7288190447748,
+              "intervalEndNs": 7289200736407,
+              "readStartNs": 7289192214049,
+              "readEndNs": 7289200736407,
+              "cpuMs": 158,
+              "pssKb": 55938,
+              "gcCount": 1,
+              "gcTimeMs": 18,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 13,
+              "intervalStartNs": 7289200736407,
+              "intervalEndNs": 7290238657744,
+              "readStartNs": 7290230801300,
+              "readEndNs": 7290238657744,
+              "cpuMs": 60,
+              "pssKb": 50757,
+              "gcCount": 1,
+              "gcTimeMs": 20,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 14,
+              "intervalStartNs": 7290238657744,
+              "intervalEndNs": 7291270285860,
+              "readStartNs": 7291261345683,
+              "readEndNs": 7291270285860,
+              "cpuMs": 32,
+              "pssKb": 59814,
+              "gcCount": 0,
+              "gcTimeMs": 0,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 15,
+              "intervalStartNs": 7291270285860,
+              "intervalEndNs": 7292305894086,
+              "readStartNs": 7292298094884,
+              "readEndNs": 7292305894086,
+              "cpuMs": 55,
+              "pssKb": 49017,
+              "gcCount": 1,
+              "gcTimeMs": 17,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 16,
+              "intervalStartNs": 7292305894086,
+              "intervalEndNs": 7293336131181,
+              "readStartNs": 7293327752047,
+              "readEndNs": 7293336131181,
+              "cpuMs": 33,
+              "pssKb": 58070,
+              "gcCount": 0,
+              "gcTimeMs": 0,
+              "missingMask": 0,
+              "gapPolls": 0
+            }
+          ]
+        }
+      },
+      {
+        "label": "analysis-cost-on6",
+        "runId": "4ed147efb534498da2be45e1e270dfd7",
+        "analysisMode": "on",
+        "analysisWitness": {
+          "baseline": {
+            "bytes": 39,
+            "sha256": "02ebad83dbce4549ef67ec86a5ca4416163aa1f525756b726513570375d475ec",
+            "generation": 63,
+            "captureEnabled": true,
+            "consentVersion": 1
+          },
+          "snapshot": {
+            "bytes": 127,
+            "sha256": "09bd88ef8276762ebc91f584e252bda2ee3f8888cd9fdf4e6c072f8bf3aa225a",
+            "pairCount": 0,
+            "observationKeys": 1,
+            "dropped": 0,
+            "pruned": 0,
+            "clockRollback": 0,
+            "observation": {
+              "kind": "NO_MATCH",
+              "reason": "NO_MATCH_AT_CONFIRMATION",
+              "codeKind": "LIU",
+              "language": "TRADITIONAL",
+              "codeSnapshot": "v",
+              "unavailableReason": null,
+              "count": 32,
+              "firstSeenUtcMs": 1795944515989,
+              "lastSeenUtcMs": 1795944525867
+            }
+          },
+          "disabledGeneration": 64,
+          "clearedGeneration": 65
+        },
+        "phases": {
+          "dispatch": {
+            "count": 256,
+            "eligibleCount": 256,
+            "results": {
+              "ok": 256,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 189319,
+            "p95": 1310597,
+            "p99": 4279577,
+            "max": 15302770
+          },
+          "queue_after_dispatch": {
+            "count": 128,
+            "eligibleCount": 128,
+            "results": {
+              "ok": 128,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 11394035,
+            "p95": 21384082,
+            "p99": 31287454,
+            "max": 40877176
+          },
+          "owned_post_queue": {
+            "count": 64,
+            "eligibleCount": 64,
+            "results": {
+              "ok": 64,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 11003399,
+            "p95": 19761208,
+            "p99": 31299857,
+            "max": 31299857
+          },
+          "engine_handle": {
+            "count": 128,
+            "eligibleCount": 128,
+            "results": {
+              "ok": 128,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 22673,
+            "p95": 159612,
+            "p99": 439153,
+            "max": 600800
+          },
+          "lookup": {
+            "count": 192,
+            "eligibleCount": 192,
+            "results": {
+              "ok": 192,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 2875,
+            "p95": 15690,
+            "p99": 118435,
+            "max": 543650
+          },
+          "candidate_build": {
+            "count": 64,
+            "eligibleCount": 64,
+            "results": {
+              "ok": 64,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 9468,
+            "p95": 94650,
+            "p99": 161927,
+            "max": 161927
+          },
+          "candidate_update": {
+            "count": 128,
+            "eligibleCount": 128,
+            "results": {
+              "ok": 128,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 2132676,
+            "p95": 7380804,
+            "p99": 18062689,
+            "max": 37216350
+          },
+          "candidate_draw": {
+            "count": 128,
+            "eligibleCount": 31,
+            "results": {
+              "ok": 31,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 1,
+              "missing": 0,
+              "not_applicable": 96
+            },
+            "p50": 81965,
+            "p95": 212273,
+            "p99": 349644,
+            "max": 349644
+          },
+          "ic_read": {
+            "count": 64,
+            "eligibleCount": 64,
+            "results": {
+              "ok": 64,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 4729873,
+            "p95": 20661936,
+            "p99": 44371060,
+            "max": 44371060
+          },
+          "ic_write": {
+            "count": 384,
+            "eligibleCount": 384,
+            "results": {
+              "ok": 384,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 13926,
+            "p95": 161457,
+            "p99": 1041636,
+            "max": 3568790
+          },
+          "commit_return": {
+            "count": 64,
+            "eligibleCount": 64,
+            "results": {
+              "ok": 64,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 14087,
+            "p95": 100150,
+            "p99": 1037458,
+            "max": 1037458
+          },
+          "action_return": {
+            "count": 128,
+            "eligibleCount": 128,
+            "results": {
+              "ok": 128,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 4257326,
+            "p95": 22492883,
+            "p99": 43788377,
+            "max": 51159222
+          },
+          "table_load": {
+            "count": 0,
+            "eligibleCount": 0,
+            "results": {
+              "ok": 0,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": null,
+            "p95": null,
+            "p99": null,
+            "max": null
+          },
+          "focus_transition": {
+            "count": 0,
+            "eligibleCount": 0,
+            "results": {
+              "ok": 0,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": null,
+            "p95": null,
+            "p99": null,
+            "max": null
+          }
+        },
+        "performanceSummary": {
+          "sampleCount": 1728,
+          "episodeCount": 13,
+          "dropped": 0,
+          "droppedEpisodes": 0,
+          "contendedDropped": 0,
+          "rawBytes": 466718,
+          "fileCount": 80
+        },
+        "performanceSequenceGaps": 0,
+        "performanceResults": {
+          "ok": 1631,
+          "failed": 0,
+          "cancelled": 0,
+          "coalesced": 1,
+          "missing": 0,
+          "not_applicable": 96
+        },
+        "cadence": {
+          "downCount": 128,
+          "intervalCount": 127,
+          "requestedIntervalMs": 80,
+          "actualIntervalsMs": [
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            81,
+            79,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80
+          ],
+          "actualIntervalSummaryMs": {
+            "median": 80,
+            "min": 79,
+            "max": 81
+          }
+        },
+        "resources": {
+          "scope": "process",
+          "count": 17,
+          "observedDurationNs": 17430473157,
+          "firstIntervalStartNs": 7307012748640,
+          "lastIntervalEndNs": 7324443221797,
+          "gapPolls": 0,
+          "sequenceGaps": 0,
+          "metrics": {
+            "cpuMs": {
+              "knownCount": 17,
+              "missingCount": 0,
+              "value": 4501
+            },
+            "gcCount": {
+              "knownCount": 17,
+              "missingCount": 0,
+              "value": 12
+            },
+            "gcTimeMs": {
+              "knownCount": 17,
+              "missingCount": 0,
+              "value": 346
+            },
+            "pssKb": {
+              "knownCount": 17,
+              "missingCount": 0,
+              "value": {
+                "p50": 51251,
+                "p95": 74887,
+                "p99": 74887,
+                "max": 74887
+              }
+            }
+          },
+          "actualSamples": [
+            {
+              "sequence": 1,
+              "intervalStartNs": 7307012748640,
+              "intervalEndNs": 7308026359045,
+              "readStartNs": 7308017521139,
+              "readEndNs": 7308026359045,
+              "cpuMs": 20,
+              "pssKb": 70705,
+              "gcCount": 0,
+              "gcTimeMs": 0,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 2,
+              "intervalStartNs": 7308026359045,
+              "intervalEndNs": 7309036994125,
+              "readStartNs": 7309020659899,
+              "readEndNs": 7309036994125,
+              "cpuMs": 372,
+              "pssKb": 74887,
+              "gcCount": 0,
+              "gcTimeMs": 0,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 3,
+              "intervalStartNs": 7309036994125,
+              "intervalEndNs": 7310065317067,
+              "readStartNs": 7310050506279,
+              "readEndNs": 7310065317067,
+              "cpuMs": 618,
+              "pssKb": 49182,
+              "gcCount": 1,
+              "gcTimeMs": 80,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 4,
+              "intervalStartNs": 7310065317067,
+              "intervalEndNs": 7311070029916,
+              "readStartNs": 7311061653943,
+              "readEndNs": 7311070029916,
+              "cpuMs": 386,
+              "pssKb": 60507,
+              "gcCount": 0,
+              "gcTimeMs": 0,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 5,
+              "intervalStartNs": 7311070029916,
+              "intervalEndNs": 7312095833828,
+              "readStartNs": 7312087153215,
+              "readEndNs": 7312095833828,
+              "cpuMs": 342,
+              "pssKb": 56315,
+              "gcCount": 1,
+              "gcTimeMs": 22,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 6,
+              "intervalStartNs": 7312095833828,
+              "intervalEndNs": 7313130411619,
+              "readStartNs": 7313120772979,
+              "readEndNs": 7313130411619,
+              "cpuMs": 382,
+              "pssKb": 51251,
+              "gcCount": 1,
+              "gcTimeMs": 35,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 7,
+              "intervalStartNs": 7313130411619,
+              "intervalEndNs": 7314174813857,
+              "readStartNs": 7314162275666,
+              "readEndNs": 7314174813857,
+              "cpuMs": 354,
+              "pssKb": 50259,
+              "gcCount": 1,
+              "gcTimeMs": 31,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 8,
+              "intervalStartNs": 7314174813857,
+              "intervalEndNs": 7315176342928,
+              "readStartNs": 7315166118938,
+              "readEndNs": 7315176342928,
+              "cpuMs": 364,
+              "pssKb": 49115,
+              "gcCount": 1,
+              "gcTimeMs": 18,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 9,
+              "intervalStartNs": 7315176342928,
+              "intervalEndNs": 7316226968578,
+              "readStartNs": 7316215973850,
+              "readEndNs": 7316226968578,
+              "cpuMs": 382,
+              "pssKb": 50179,
+              "gcCount": 1,
+              "gcTimeMs": 17,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 10,
+              "intervalStartNs": 7316226968578,
+              "intervalEndNs": 7317248280032,
+              "readStartNs": 7317232913266,
+              "readEndNs": 7317248280032,
+              "cpuMs": 401,
+              "pssKb": 49687,
+              "gcCount": 1,
+              "gcTimeMs": 45,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 11,
+              "intervalStartNs": 7317248280032,
+              "intervalEndNs": 7318261019585,
+              "readStartNs": 7318252304077,
+              "readEndNs": 7318261019585,
+              "cpuMs": 378,
+              "pssKb": 57975,
+              "gcCount": 1,
+              "gcTimeMs": 21,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 12,
+              "intervalStartNs": 7318261019585,
+              "intervalEndNs": 7319306015839,
+              "readStartNs": 7319296756694,
+              "readEndNs": 7319306015839,
+              "cpuMs": 259,
+              "pssKb": 62115,
+              "gcCount": 1,
+              "gcTimeMs": 19,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 13,
+              "intervalStartNs": 7319306015839,
+              "intervalEndNs": 7320305674448,
+              "readStartNs": 7320297311638,
+              "readEndNs": 7320305674448,
+              "cpuMs": 72,
+              "pssKb": 50049,
+              "gcCount": 1,
+              "gcTimeMs": 23,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 14,
+              "intervalStartNs": 7320305674448,
+              "intervalEndNs": 7321349070748,
+              "readStartNs": 7321334957834,
+              "readEndNs": 7321349070748,
+              "cpuMs": 50,
+              "pssKb": 45738,
+              "gcCount": 1,
+              "gcTimeMs": 14,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 15,
+              "intervalStartNs": 7321349070748,
+              "intervalEndNs": 7322378464670,
+              "readStartNs": 7322369836392,
+              "readEndNs": 7322378464670,
+              "cpuMs": 33,
+              "pssKb": 54684,
+              "gcCount": 0,
+              "gcTimeMs": 0,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 16,
+              "intervalStartNs": 7322378464670,
+              "intervalEndNs": 7323411765158,
+              "readStartNs": 7323403844843,
+              "readEndNs": 7323411765158,
+              "cpuMs": 53,
+              "pssKb": 46010,
+              "gcCount": 1,
+              "gcTimeMs": 21,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 17,
+              "intervalStartNs": 7323411765158,
+              "intervalEndNs": 7324443221797,
+              "readStartNs": 7324434912955,
+              "readEndNs": 7324443221797,
+              "cpuMs": 35,
+              "pssKb": 55245,
+              "gcCount": 0,
+              "gcTimeMs": 0,
+              "missingMask": 0,
+              "gapPolls": 0
+            }
+          ]
+        }
+      },
+      {
+        "label": "analysis-cost-off7",
+        "runId": "b5257f2d201f4ec7bae6485513c4e5cc",
+        "analysisMode": "off",
+        "analysisWitness": {
+          "baseline": {
+            "bytes": 39,
+            "sha256": "496fff437287c98f87ae19fd51e22cfa39e2eec32856147e9c894090c06a3156",
+            "generation": 66,
+            "captureEnabled": false,
+            "consentVersion": 0
+          },
+          "snapshot": {
+            "bytes": 39,
+            "sha256": "496fff437287c98f87ae19fd51e22cfa39e2eec32856147e9c894090c06a3156",
+            "pairCount": 0,
+            "observationKeys": 0,
+            "dropped": 0,
+            "pruned": 0,
+            "clockRollback": 0,
+            "observation": null
+          },
+          "disabledGeneration": 67,
+          "clearedGeneration": 68
+        },
+        "phases": {
+          "dispatch": {
+            "count": 256,
+            "eligibleCount": 256,
+            "results": {
+              "ok": 256,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 213686,
+            "p95": 694948,
+            "p99": 1220225,
+            "max": 1748577
+          },
+          "queue_after_dispatch": {
+            "count": 128,
+            "eligibleCount": 128,
+            "results": {
+              "ok": 128,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 11493904,
+            "p95": 17245170,
+            "p99": 19555312,
+            "max": 23127714
+          },
+          "owned_post_queue": {
+            "count": 64,
+            "eligibleCount": 64,
+            "results": {
+              "ok": 64,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 11121149,
+            "p95": 16839808,
+            "p99": 18154636,
+            "max": 18154636
+          },
+          "engine_handle": {
+            "count": 128,
+            "eligibleCount": 128,
+            "results": {
+              "ok": 128,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 16582,
+            "p95": 70634,
+            "p99": 120479,
+            "max": 240206
+          },
+          "lookup": {
+            "count": 192,
+            "eligibleCount": 192,
+            "results": {
+              "ok": 192,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 2885,
+            "p95": 16572,
+            "p99": 67929,
+            "max": 102966
+          },
+          "candidate_build": {
+            "count": 64,
+            "eligibleCount": 64,
+            "results": {
+              "ok": 64,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 10500,
+            "p95": 40627,
+            "p99": 133684,
+            "max": 133684
+          },
+          "candidate_update": {
+            "count": 128,
+            "eligibleCount": 128,
+            "results": {
+              "ok": 128,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 2068834,
+            "p95": 4947265,
+            "p99": 6392527,
+            "max": 7795297
+          },
+          "candidate_draw": {
+            "count": 128,
+            "eligibleCount": 32,
+            "results": {
+              "ok": 32,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 96
+            },
+            "p50": 94089,
+            "p95": 318985,
+            "p99": 529094,
+            "max": 529094
+          },
+          "ic_read": {
+            "count": 64,
+            "eligibleCount": 64,
+            "results": {
+              "ok": 64,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 2630750,
+            "p95": 20242551,
+            "p99": 20318175,
+            "max": 20318175
+          },
+          "ic_write": {
+            "count": 384,
+            "eligibleCount": 384,
+            "results": {
+              "ok": 384,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 15530,
+            "p95": 97645,
+            "p99": 950774,
+            "max": 2710658
+          },
+          "commit_return": {
+            "count": 64,
+            "eligibleCount": 64,
+            "results": {
+              "ok": 64,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 15749,
+            "p95": 49964,
+            "p99": 1235915,
+            "max": 1235915
+          },
+          "action_return": {
+            "count": 128,
+            "eligibleCount": 128,
+            "results": {
+              "ok": 128,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 3869014,
+            "p95": 21599194,
+            "p99": 24084339,
+            "max": 24202366
+          },
+          "table_load": {
+            "count": 0,
+            "eligibleCount": 0,
+            "results": {
+              "ok": 0,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": null,
+            "p95": null,
+            "p99": null,
+            "max": null
+          },
+          "focus_transition": {
+            "count": 0,
+            "eligibleCount": 0,
+            "results": {
+              "ok": 0,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": null,
+            "p95": null,
+            "p99": null,
+            "max": null
+          }
+        },
+        "performanceSummary": {
+          "sampleCount": 1728,
+          "episodeCount": 15,
+          "dropped": 0,
+          "droppedEpisodes": 0,
+          "contendedDropped": 0,
+          "rawBytes": 492008,
+          "fileCount": 86
+        },
+        "performanceSequenceGaps": 0,
+        "performanceResults": {
+          "ok": 1632,
+          "failed": 0,
+          "cancelled": 0,
+          "coalesced": 0,
+          "missing": 0,
+          "not_applicable": 96
+        },
+        "cadence": {
+          "downCount": 128,
+          "intervalCount": 127,
+          "requestedIntervalMs": 80,
+          "actualIntervalsMs": [
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            81,
+            79,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            81,
+            79,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80
+          ],
+          "actualIntervalSummaryMs": {
+            "median": 80,
+            "min": 79,
+            "max": 81
+          }
+        },
+        "resources": {
+          "scope": "process",
+          "count": 17,
+          "observedDurationNs": 17401142937,
+          "firstIntervalStartNs": 7337659038064,
+          "lastIntervalEndNs": 7355060181001,
+          "gapPolls": 0,
+          "sequenceGaps": 0,
+          "metrics": {
+            "cpuMs": {
+              "knownCount": 17,
+              "missingCount": 0,
+              "value": 4236
+            },
+            "gcCount": {
+              "knownCount": 17,
+              "missingCount": 0,
+              "value": 13
+            },
+            "gcTimeMs": {
+              "knownCount": 17,
+              "missingCount": 0,
+              "value": 345
+            },
+            "pssKb": {
+              "knownCount": 17,
+              "missingCount": 0,
+              "value": {
+                "p50": 58995,
+                "p95": 76966,
+                "p99": 76966,
+                "max": 76966
+              }
+            }
+          },
+          "actualSamples": [
+            {
+              "sequence": 1,
+              "intervalStartNs": 7337659038064,
+              "intervalEndNs": 7338671571176,
+              "readStartNs": 7338663355965,
+              "readEndNs": 7338671571176,
+              "cpuMs": 15,
+              "pssKb": 70767,
+              "gcCount": 0,
+              "gcTimeMs": 0,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 2,
+              "intervalStartNs": 7338671571176,
+              "intervalEndNs": 7339702104108,
+              "readStartNs": 7339693323436,
+              "readEndNs": 7339702104108,
+              "cpuMs": 345,
+              "pssKb": 76966,
+              "gcCount": 0,
+              "gcTimeMs": 0,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 3,
+              "intervalStartNs": 7339702104108,
+              "intervalEndNs": 7340727962322,
+              "readStartNs": 7340717808960,
+              "readEndNs": 7340727962322,
+              "cpuMs": 394,
+              "pssKb": 50159,
+              "gcCount": 1,
+              "gcTimeMs": 31,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 4,
+              "intervalStartNs": 7340727962322,
+              "intervalEndNs": 7341752996021,
+              "readStartNs": 7341744240663,
+              "readEndNs": 7341752996021,
+              "cpuMs": 301,
+              "pssKb": 61712,
+              "gcCount": 0,
+              "gcTimeMs": 0,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 5,
+              "intervalStartNs": 7341752996021,
+              "intervalEndNs": 7342757441850,
+              "readStartNs": 7342744724356,
+              "readEndNs": 7342757441850,
+              "cpuMs": 364,
+              "pssKb": 57224,
+              "gcCount": 1,
+              "gcTimeMs": 20,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 6,
+              "intervalStartNs": 7342757441850,
+              "intervalEndNs": 7343790235985,
+              "readStartNs": 7343780950809,
+              "readEndNs": 7343790235985,
+              "cpuMs": 329,
+              "pssKb": 55340,
+              "gcCount": 1,
+              "gcTimeMs": 25,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 7,
+              "intervalStartNs": 7343790235985,
+              "intervalEndNs": 7344804157579,
+              "readStartNs": 7344794969719,
+              "readEndNs": 7344804157579,
+              "cpuMs": 354,
+              "pssKb": 59071,
+              "gcCount": 1,
+              "gcTimeMs": 21,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 8,
+              "intervalStartNs": 7344804157579,
+              "intervalEndNs": 7345818085347,
+              "readStartNs": 7345796159998,
+              "readEndNs": 7345818085347,
+              "cpuMs": 394,
+              "pssKb": 58995,
+              "gcCount": 1,
+              "gcTimeMs": 27,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 9,
+              "intervalStartNs": 7345818085347,
+              "intervalEndNs": 7346862108225,
+              "readStartNs": 7346844481566,
+              "readEndNs": 7346862108225,
+              "cpuMs": 440,
+              "pssKb": 61523,
+              "gcCount": 1,
+              "gcTimeMs": 38,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 10,
+              "intervalStartNs": 7346862108225,
+              "intervalEndNs": 7347858470073,
+              "readStartNs": 7347846018678,
+              "readEndNs": 7347858470073,
+              "cpuMs": 389,
+              "pssKb": 64723,
+              "gcCount": 1,
+              "gcTimeMs": 42,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 11,
+              "intervalStartNs": 7347858470073,
+              "intervalEndNs": 7348860429110,
+              "readStartNs": 7348852313490,
+              "readEndNs": 7348860429110,
+              "cpuMs": 406,
+              "pssKb": 48131,
+              "gcCount": 2,
+              "gcTimeMs": 42,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 12,
+              "intervalStartNs": 7348860429110,
+              "intervalEndNs": 7349879260102,
+              "readStartNs": 7349871084019,
+              "readEndNs": 7349879260102,
+              "cpuMs": 277,
+              "pssKb": 46127,
+              "gcCount": 2,
+              "gcTimeMs": 61,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 13,
+              "intervalStartNs": 7349879260102,
+              "intervalEndNs": 7350909625441,
+              "readStartNs": 7350901570821,
+              "readEndNs": 7350909625441,
+              "cpuMs": 39,
+              "pssKb": 55356,
+              "gcCount": 0,
+              "gcTimeMs": 0,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 14,
+              "intervalStartNs": 7350909625441,
+              "intervalEndNs": 7351953865744,
+              "readStartNs": 7351945399488,
+              "readEndNs": 7351953865744,
+              "cpuMs": 56,
+              "pssKb": 50838,
+              "gcCount": 1,
+              "gcTimeMs": 21,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 15,
+              "intervalStartNs": 7351953865744,
+              "intervalEndNs": 7352985873298,
+              "readStartNs": 7352977035700,
+              "readEndNs": 7352985873298,
+              "cpuMs": 36,
+              "pssKb": 60262,
+              "gcCount": 0,
+              "gcTimeMs": 0,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 16,
+              "intervalStartNs": 7352985873298,
+              "intervalEndNs": 7354025615712,
+              "readStartNs": 7354017183912,
+              "readEndNs": 7354025615712,
+              "cpuMs": 59,
+              "pssKb": 49576,
+              "gcCount": 1,
+              "gcTimeMs": 17,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 17,
+              "intervalStartNs": 7354025615712,
+              "intervalEndNs": 7355060181001,
+              "readStartNs": 7355051720911,
+              "readEndNs": 7355060181001,
+              "cpuMs": 38,
+              "pssKb": 59305,
+              "gcCount": 0,
+              "gcTimeMs": 0,
+              "missingMask": 0,
+              "gapPolls": 0
+            }
+          ]
+        }
+      },
+      {
+        "label": "analysis-cost-on7",
+        "runId": "a031136f3aae44f69e8158627462fd5b",
+        "analysisMode": "on",
+        "analysisWitness": {
+          "baseline": {
+            "bytes": 39,
+            "sha256": "d4f7071c28def7b0d25de23c032362ed99060dbac11431c71b186333730c0bb8",
+            "generation": 69,
+            "captureEnabled": true,
+            "consentVersion": 1
+          },
+          "snapshot": {
+            "bytes": 127,
+            "sha256": "bd59f59e2aaf667d3a700f2528bcf707687057073d25ae90d5355e7a99d65972",
+            "pairCount": 0,
+            "observationKeys": 1,
+            "dropped": 0,
+            "pruned": 0,
+            "clockRollback": 0,
+            "observation": {
+              "kind": "NO_MATCH",
+              "reason": "NO_MATCH_AT_CONFIRMATION",
+              "codeKind": "LIU",
+              "language": "TRADITIONAL",
+              "codeSnapshot": "v",
+              "unavailableReason": null,
+              "count": 32,
+              "firstSeenUtcMs": 1795944577436,
+              "lastSeenUtcMs": 1795944587354
+            }
+          },
+          "disabledGeneration": 70,
+          "clearedGeneration": 71
+        },
+        "phases": {
+          "dispatch": {
+            "count": 256,
+            "eligibleCount": 256,
+            "results": {
+              "ok": 256,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 211812,
+            "p95": 685621,
+            "p99": 1070381,
+            "max": 2519835
+          },
+          "queue_after_dispatch": {
+            "count": 128,
+            "eligibleCount": 128,
+            "results": {
+              "ok": 128,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 11391070,
+            "p95": 17216627,
+            "p99": 18295763,
+            "max": 18632488
+          },
+          "owned_post_queue": {
+            "count": 64,
+            "eligibleCount": 64,
+            "results": {
+              "ok": 64,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 11386331,
+            "p95": 17123224,
+            "p99": 18128751,
+            "max": 18128751
+          },
+          "engine_handle": {
+            "count": 128,
+            "eligibleCount": 128,
+            "results": {
+              "ok": 128,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 22583,
+            "p95": 127852,
+            "p99": 366255,
+            "max": 391443
+          },
+          "lookup": {
+            "count": 191,
+            "eligibleCount": 191,
+            "results": {
+              "ok": 191,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 2866,
+            "p95": 14267,
+            "p99": 53091,
+            "max": 67669
+          },
+          "candidate_build": {
+            "count": 64,
+            "eligibleCount": 64,
+            "results": {
+              "ok": 64,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 10049,
+            "p95": 50095,
+            "p99": 100932,
+            "max": 100932
+          },
+          "candidate_update": {
+            "count": 128,
+            "eligibleCount": 128,
+            "results": {
+              "ok": 128,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 2002449,
+            "p95": 5448320,
+            "p99": 7250980,
+            "max": 9123030
+          },
+          "candidate_draw": {
+            "count": 128,
+            "eligibleCount": 31,
+            "results": {
+              "ok": 31,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 1,
+              "missing": 0,
+              "not_applicable": 96
+            },
+            "p50": 97765,
+            "p95": 278479,
+            "p99": 761630,
+            "max": 761630
+          },
+          "ic_read": {
+            "count": 64,
+            "eligibleCount": 64,
+            "results": {
+              "ok": 64,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 3510195,
+            "p95": 17909716,
+            "p99": 20895730,
+            "max": 20895730
+          },
+          "ic_write": {
+            "count": 384,
+            "eligibleCount": 384,
+            "results": {
+              "ok": 384,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 14848,
+            "p95": 86163,
+            "p99": 507533,
+            "max": 2792838
+          },
+          "commit_return": {
+            "count": 64,
+            "eligibleCount": 64,
+            "results": {
+              "ok": 64,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 15469,
+            "p95": 69441,
+            "p99": 505399,
+            "max": 505399
+          },
+          "action_return": {
+            "count": 128,
+            "eligibleCount": 128,
+            "results": {
+              "ok": 128,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": 4255934,
+            "p95": 19632173,
+            "p99": 21537232,
+            "max": 22503660
+          },
+          "table_load": {
+            "count": 0,
+            "eligibleCount": 0,
+            "results": {
+              "ok": 0,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": null,
+            "p95": null,
+            "p99": null,
+            "max": null
+          },
+          "focus_transition": {
+            "count": 0,
+            "eligibleCount": 0,
+            "results": {
+              "ok": 0,
+              "failed": 0,
+              "cancelled": 0,
+              "coalesced": 0,
+              "missing": 0,
+              "not_applicable": 0
+            },
+            "p50": null,
+            "p95": null,
+            "p99": null,
+            "max": null
+          }
+        },
+        "performanceSummary": {
+          "sampleCount": 1727,
+          "episodeCount": 15,
+          "dropped": 1,
+          "droppedEpisodes": 0,
+          "contendedDropped": 1,
+          "rawBytes": 482307,
+          "fileCount": 84
+        },
+        "performanceSequenceGaps": 0,
+        "performanceResults": {
+          "ok": 1630,
+          "failed": 0,
+          "cancelled": 0,
+          "coalesced": 1,
+          "missing": 0,
+          "not_applicable": 96
+        },
+        "cadence": {
+          "downCount": 128,
+          "intervalCount": 127,
+          "requestedIntervalMs": 80,
+          "actualIntervalsMs": [
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            81,
+            79,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80,
+            80
+          ],
+          "actualIntervalSummaryMs": {
+            "median": 80,
+            "min": 79,
+            "max": 81
+          }
+        },
+        "resources": {
+          "scope": "process",
+          "count": 16,
+          "observedDurationNs": 16524332527,
+          "firstIntervalStartNs": 7368591995054,
+          "lastIntervalEndNs": 7385116327581,
+          "gapPolls": 0,
+          "sequenceGaps": 0,
+          "metrics": {
+            "cpuMs": {
+              "knownCount": 16,
+              "missingCount": 0,
+              "value": 4289
+            },
+            "gcCount": {
+              "knownCount": 16,
+              "missingCount": 0,
+              "value": 12
+            },
+            "gcTimeMs": {
+              "knownCount": 16,
+              "missingCount": 0,
+              "value": 355
+            },
+            "pssKb": {
+              "knownCount": 16,
+              "missingCount": 0,
+              "value": {
+                "p50": 50954,
+                "p95": 77841,
+                "p99": 77841,
+                "max": 77841
+              }
+            }
+          },
+          "actualSamples": [
+            {
+              "sequence": 1,
+              "intervalStartNs": 7368591995054,
+              "intervalEndNs": 7369606752871,
+              "readStartNs": 7369596642706,
+              "readEndNs": 7369606752871,
+              "cpuMs": 20,
+              "pssKb": 70901,
+              "gcCount": 0,
+              "gcTimeMs": 0,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 2,
+              "intervalStartNs": 7369606752871,
+              "intervalEndNs": 7370644145642,
+              "readStartNs": 7370630311562,
+              "readEndNs": 7370644145642,
+              "cpuMs": 354,
+              "pssKb": 77841,
+              "gcCount": 0,
+              "gcTimeMs": 0,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 3,
+              "intervalStartNs": 7370644145642,
+              "intervalEndNs": 7371669229609,
+              "readStartNs": 7371660648575,
+              "readEndNs": 7371669229609,
+              "cpuMs": 379,
+              "pssKb": 51434,
+              "gcCount": 1,
+              "gcTimeMs": 36,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 4,
+              "intervalStartNs": 7371669229609,
+              "intervalEndNs": 7372713131752,
+              "readStartNs": 7372703819146,
+              "readEndNs": 7372713131752,
+              "cpuMs": 347,
+              "pssKb": 62238,
+              "gcCount": 0,
+              "gcTimeMs": 0,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 5,
+              "intervalStartNs": 7372713131752,
+              "intervalEndNs": 7373748725897,
+              "readStartNs": 7373739459839,
+              "readEndNs": 7373748725897,
+              "cpuMs": 386,
+              "pssKb": 57334,
+              "gcCount": 1,
+              "gcTimeMs": 26,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 6,
+              "intervalStartNs": 7373748725897,
+              "intervalEndNs": 7374789567112,
+              "readStartNs": 7374780716861,
+              "readEndNs": 7374789567112,
+              "cpuMs": 363,
+              "pssKb": 50934,
+              "gcCount": 1,
+              "gcTimeMs": 20,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 7,
+              "intervalStartNs": 7374789567112,
+              "intervalEndNs": 7375790800595,
+              "readStartNs": 7375782517446,
+              "readEndNs": 7375790800595,
+              "cpuMs": 378,
+              "pssKb": 50954,
+              "gcCount": 1,
+              "gcTimeMs": 27,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 8,
+              "intervalStartNs": 7375790800595,
+              "intervalEndNs": 7376842776842,
+              "readStartNs": 7376831496917,
+              "readEndNs": 7376842776842,
+              "cpuMs": 368,
+              "pssKb": 49502,
+              "gcCount": 1,
+              "gcTimeMs": 20,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 9,
+              "intervalStartNs": 7376842776842,
+              "intervalEndNs": 7377878571696,
+              "readStartNs": 7377863834397,
+              "readEndNs": 7377878571696,
+              "cpuMs": 399,
+              "pssKb": 49878,
+              "gcCount": 1,
+              "gcTimeMs": 45,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 10,
+              "intervalStartNs": 7377878571696,
+              "intervalEndNs": 7378888625819,
+              "readStartNs": 7378879455578,
+              "readEndNs": 7378888625819,
+              "cpuMs": 429,
+              "pssKb": 49714,
+              "gcCount": 1,
+              "gcTimeMs": 26,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 11,
+              "intervalStartNs": 7378888625819,
+              "intervalEndNs": 7379920646334,
+              "readStartNs": 7379904980801,
+              "readEndNs": 7379920646334,
+              "cpuMs": 442,
+              "pssKb": 46114,
+              "gcCount": 2,
+              "gcTimeMs": 71,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 12,
+              "intervalStartNs": 7379920646334,
+              "intervalEndNs": 7380949407280,
+              "readStartNs": 7380937822218,
+              "readEndNs": 7380949407280,
+              "cpuMs": 202,
+              "pssKb": 54438,
+              "gcCount": 1,
+              "gcTimeMs": 35,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 13,
+              "intervalStartNs": 7380949407280,
+              "intervalEndNs": 7381994665477,
+              "readStartNs": 7381986082119,
+              "readEndNs": 7381994665477,
+              "cpuMs": 70,
+              "pssKb": 48823,
+              "gcCount": 1,
+              "gcTimeMs": 24,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 14,
+              "intervalStartNs": 7381994665477,
+              "intervalEndNs": 7383028266556,
+              "readStartNs": 7383017076588,
+              "readEndNs": 7383028266556,
+              "cpuMs": 38,
+              "pssKb": 58021,
+              "gcCount": 0,
+              "gcTimeMs": 0,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 15,
+              "intervalStartNs": 7383028266556,
+              "intervalEndNs": 7384066108149,
+              "readStartNs": 7384058085348,
+              "readEndNs": 7384066108149,
+              "cpuMs": 69,
+              "pssKb": 46204,
+              "gcCount": 1,
+              "gcTimeMs": 25,
+              "missingMask": 0,
+              "gapPolls": 0
+            },
+            {
+              "sequence": 16,
+              "intervalStartNs": 7384066108149,
+              "intervalEndNs": 7385116327581,
+              "readStartNs": 7385104742728,
+              "readEndNs": 7385116327581,
+              "cpuMs": 45,
+              "pssKb": 55415,
+              "gcCount": 0,
+              "gcTimeMs": 0,
+              "missingMask": 0,
+              "gapPolls": 0
+            }
+          ]
+        }
+      }
+    ],
+    "pairs": [
+      {
+        "off": "analysis-cost-off5",
+        "on": "analysis-cost-on5",
+        "phaseQuantileDifferencesNs": {
+          "dispatch": {
+            "p50": 1564,
+            "p95": -55586,
+            "p99": -174231,
+            "max": -202496
+          },
+          "queue_after_dispatch": {
+            "p50": -365140,
+            "p95": -2003241,
+            "p99": -1894730,
+            "max": -9042293
+          },
+          "owned_post_queue": {
+            "p50": -150337,
+            "p95": -1392497,
+            "p99": -9065909,
+            "max": -9065909
+          },
+          "engine_handle": {
+            "p50": 3877,
+            "p95": 49885,
+            "p99": 278659,
+            "max": 1528256
+          },
+          "lookup": {
+            "p50": -249,
+            "p95": 290,
+            "p99": 7754,
+            "max": -25929
+          },
+          "candidate_build": {
+            "p50": -611,
+            "p95": -15749,
+            "p99": 83348,
+            "max": 83348
+          },
+          "candidate_update": {
+            "p50": -181840,
+            "p95": -1613444,
+            "p99": -2726514,
+            "max": -9652566
+          },
+          "candidate_draw": {
+            "p50": 1102,
+            "p95": -76956,
+            "p99": 1561202,
+            "max": 1561202
+          },
+          "ic_read": {
+            "p50": -195068,
+            "p95": -2549434,
+            "p99": -4716923,
+            "max": -4716923
+          },
+          "ic_write": {
+            "p50": -1663,
+            "p95": -13597,
+            "p99": 428213,
+            "max": 3951336
+          },
+          "commit_return": {
+            "p50": -923,
+            "p95": 20059,
+            "p99": 1778043,
+            "max": 1778043
+          },
+          "action_return": {
+            "p50": -45355,
+            "p95": -2865623,
+            "p99": -4332348,
+            "max": -4999138
+          },
+          "table_load": {
+            "p50": null,
+            "p95": null,
+            "p99": null,
+            "max": null
+          },
+          "focus_transition": {
+            "p50": null,
+            "p95": null,
+            "p99": null,
+            "max": null
+          }
+        },
+        "resourceDifferences": {
+          "cpuMs": null,
+          "gcCount": null,
+          "gcTimeMs": null
+        },
+        "equalCompleteObservedResourceWindows": false,
+        "pssDifferenceKb": null,
+        "resourceLimitation": "CPU/GC totals differ only for equal duration/count and complete ungapped readings; otherwise N/A. PSS points are unmatched, so no paired PSS cost."
+      },
+      {
+        "off": "analysis-cost-off6",
+        "on": "analysis-cost-on6",
+        "phaseQuantileDifferencesNs": {
+          "dispatch": {
+            "p50": 12012,
+            "p95": 722191,
+            "p99": 3225287,
+            "max": 12285588
+          },
+          "queue_after_dispatch": {
+            "p50": 1209777,
+            "p95": 4169921,
+            "p99": 12224789,
+            "max": 21247107
+          },
+          "owned_post_queue": {
+            "p50": 1353944,
+            "p95": 3103535,
+            "p99": 11813049,
+            "max": 11813049
+          },
+          "engine_handle": {
+            "p50": 8666,
+            "p95": 119696,
+            "p99": 351597,
+            "max": 453952
+          },
+          "lookup": {
+            "p50": 170,
+            "p95": 2866,
+            "p99": 95982,
+            "max": 517080
+          },
+          "candidate_build": {
+            "p50": -40,
+            "p95": 65304,
+            "p99": 94108,
+            "max": 94108
+          },
+          "candidate_update": {
+            "p50": -251117,
+            "p95": 2226673,
+            "p99": 11701318,
+            "max": 30666721
+          },
+          "candidate_draw": {
+            "p50": -11843,
+            "p95": -409196,
+            "p99": -647688,
+            "max": -647688
+          },
+          "ic_read": {
+            "p50": 1548528,
+            "p95": 2218905,
+            "p99": 23011289,
+            "max": 23011289
+          },
+          "ic_write": {
+            "p50": 280,
+            "p95": 101123,
+            "p99": 261907,
+            "max": 1296229
+          },
+          "commit_return": {
+            "p50": -70,
+            "p95": 51257,
+            "p99": 263259,
+            "max": 263259
+          },
+          "action_return": {
+            "p50": -84049,
+            "p95": 2857915,
+            "p99": 20942227,
+            "max": 27767412
+          },
+          "table_load": {
+            "p50": null,
+            "p95": null,
+            "p99": null,
+            "max": null
+          },
+          "focus_transition": {
+            "p50": null,
+            "p95": null,
+            "p99": null,
+            "max": null
+          }
+        },
+        "resourceDifferences": {
+          "cpuMs": null,
+          "gcCount": null,
+          "gcTimeMs": null
+        },
+        "equalCompleteObservedResourceWindows": false,
+        "pssDifferenceKb": null,
+        "resourceLimitation": "CPU/GC totals differ only for equal duration/count and complete ungapped readings; otherwise N/A. PSS points are unmatched, so no paired PSS cost."
+      },
+      {
+        "off": "analysis-cost-off7",
+        "on": "analysis-cost-on7",
+        "phaseQuantileDifferencesNs": {
+          "dispatch": {
+            "p50": -1874,
+            "p95": -9327,
+            "p99": -149844,
+            "max": 771258
+          },
+          "queue_after_dispatch": {
+            "p50": -102834,
+            "p95": -28543,
+            "p99": -1259549,
+            "max": -4495226
+          },
+          "owned_post_queue": {
+            "p50": 265182,
+            "p95": 283416,
+            "p99": -25885,
+            "max": -25885
+          },
+          "engine_handle": {
+            "p50": 6001,
+            "p95": 57218,
+            "p99": 245776,
+            "max": 151237
+          },
+          "lookup": {
+            "p50": -19,
+            "p95": -2305,
+            "p99": -14838,
+            "max": -35297
+          },
+          "candidate_build": {
+            "p50": -451,
+            "p95": 9468,
+            "p99": -32752,
+            "max": -32752
+          },
+          "candidate_update": {
+            "p50": -66385,
+            "p95": 501055,
+            "p99": 858453,
+            "max": 1327733
+          },
+          "candidate_draw": {
+            "p50": 3676,
+            "p95": -40506,
+            "p99": 232536,
+            "max": 232536
+          },
+          "ic_read": {
+            "p50": 879445,
+            "p95": -2332835,
+            "p99": 577555,
+            "max": 577555
+          },
+          "ic_write": {
+            "p50": -682,
+            "p95": -11482,
+            "p99": -443241,
+            "max": 82180
+          },
+          "commit_return": {
+            "p50": -280,
+            "p95": 19477,
+            "p99": -730516,
+            "max": -730516
+          },
+          "action_return": {
+            "p50": 386920,
+            "p95": -1967021,
+            "p99": -2547107,
+            "max": -1698706
+          },
+          "table_load": {
+            "p50": null,
+            "p95": null,
+            "p99": null,
+            "max": null
+          },
+          "focus_transition": {
+            "p50": null,
+            "p95": null,
+            "p99": null,
+            "max": null
+          }
+        },
+        "resourceDifferences": {
+          "cpuMs": null,
+          "gcCount": null,
+          "gcTimeMs": null
+        },
+        "equalCompleteObservedResourceWindows": false,
+        "pssDifferenceKb": null,
+        "resourceLimitation": "CPU/GC totals differ only for equal duration/count and complete ungapped readings; otherwise N/A. PSS points are unmatched, so no paired PSS cost."
+      }
+    ],
+    "threePairDifferencesNs": {
+      "dispatch": {
+        "p50": {
+          "pairs": [
+            1564,
+            12012,
+            -1874
+          ],
+          "median": 1564,
+          "min": -1874,
+          "max": 12012
+        },
+        "p95": {
+          "pairs": [
+            -55586,
+            722191,
+            -9327
+          ],
+          "median": -9327,
+          "min": -55586,
+          "max": 722191
+        },
+        "p99": {
+          "pairs": [
+            -174231,
+            3225287,
+            -149844
+          ],
+          "median": -149844,
+          "min": -174231,
+          "max": 3225287
+        },
+        "max": {
+          "pairs": [
+            -202496,
+            12285588,
+            771258
+          ],
+          "median": 771258,
+          "min": -202496,
+          "max": 12285588
+        }
+      },
+      "queue_after_dispatch": {
+        "p50": {
+          "pairs": [
+            -365140,
+            1209777,
+            -102834
+          ],
+          "median": -102834,
+          "min": -365140,
+          "max": 1209777
+        },
+        "p95": {
+          "pairs": [
+            -2003241,
+            4169921,
+            -28543
+          ],
+          "median": -28543,
+          "min": -2003241,
+          "max": 4169921
+        },
+        "p99": {
+          "pairs": [
+            -1894730,
+            12224789,
+            -1259549
+          ],
+          "median": -1259549,
+          "min": -1894730,
+          "max": 12224789
+        },
+        "max": {
+          "pairs": [
+            -9042293,
+            21247107,
+            -4495226
+          ],
+          "median": -4495226,
+          "min": -9042293,
+          "max": 21247107
+        }
+      },
+      "owned_post_queue": {
+        "p50": {
+          "pairs": [
+            -150337,
+            1353944,
+            265182
+          ],
+          "median": 265182,
+          "min": -150337,
+          "max": 1353944
+        },
+        "p95": {
+          "pairs": [
+            -1392497,
+            3103535,
+            283416
+          ],
+          "median": 283416,
+          "min": -1392497,
+          "max": 3103535
+        },
+        "p99": {
+          "pairs": [
+            -9065909,
+            11813049,
+            -25885
+          ],
+          "median": -25885,
+          "min": -9065909,
+          "max": 11813049
+        },
+        "max": {
+          "pairs": [
+            -9065909,
+            11813049,
+            -25885
+          ],
+          "median": -25885,
+          "min": -9065909,
+          "max": 11813049
+        }
+      },
+      "engine_handle": {
+        "p50": {
+          "pairs": [
+            3877,
+            8666,
+            6001
+          ],
+          "median": 6001,
+          "min": 3877,
+          "max": 8666
+        },
+        "p95": {
+          "pairs": [
+            49885,
+            119696,
+            57218
+          ],
+          "median": 57218,
+          "min": 49885,
+          "max": 119696
+        },
+        "p99": {
+          "pairs": [
+            278659,
+            351597,
+            245776
+          ],
+          "median": 278659,
+          "min": 245776,
+          "max": 351597
+        },
+        "max": {
+          "pairs": [
+            1528256,
+            453952,
+            151237
+          ],
+          "median": 453952,
+          "min": 151237,
+          "max": 1528256
+        }
+      },
+      "lookup": {
+        "p50": {
+          "pairs": [
+            -249,
+            170,
+            -19
+          ],
+          "median": -19,
+          "min": -249,
+          "max": 170
+        },
+        "p95": {
+          "pairs": [
+            290,
+            2866,
+            -2305
+          ],
+          "median": 290,
+          "min": -2305,
+          "max": 2866
+        },
+        "p99": {
+          "pairs": [
+            7754,
+            95982,
+            -14838
+          ],
+          "median": 7754,
+          "min": -14838,
+          "max": 95982
+        },
+        "max": {
+          "pairs": [
+            -25929,
+            517080,
+            -35297
+          ],
+          "median": -25929,
+          "min": -35297,
+          "max": 517080
+        }
+      },
+      "candidate_build": {
+        "p50": {
+          "pairs": [
+            -611,
+            -40,
+            -451
+          ],
+          "median": -451,
+          "min": -611,
+          "max": -40
+        },
+        "p95": {
+          "pairs": [
+            -15749,
+            65304,
+            9468
+          ],
+          "median": 9468,
+          "min": -15749,
+          "max": 65304
+        },
+        "p99": {
+          "pairs": [
+            83348,
+            94108,
+            -32752
+          ],
+          "median": 83348,
+          "min": -32752,
+          "max": 94108
+        },
+        "max": {
+          "pairs": [
+            83348,
+            94108,
+            -32752
+          ],
+          "median": 83348,
+          "min": -32752,
+          "max": 94108
+        }
+      },
+      "candidate_update": {
+        "p50": {
+          "pairs": [
+            -181840,
+            -251117,
+            -66385
+          ],
+          "median": -181840,
+          "min": -251117,
+          "max": -66385
+        },
+        "p95": {
+          "pairs": [
+            -1613444,
+            2226673,
+            501055
+          ],
+          "median": 501055,
+          "min": -1613444,
+          "max": 2226673
+        },
+        "p99": {
+          "pairs": [
+            -2726514,
+            11701318,
+            858453
+          ],
+          "median": 858453,
+          "min": -2726514,
+          "max": 11701318
+        },
+        "max": {
+          "pairs": [
+            -9652566,
+            30666721,
+            1327733
+          ],
+          "median": 1327733,
+          "min": -9652566,
+          "max": 30666721
+        }
+      },
+      "candidate_draw": {
+        "p50": {
+          "pairs": [
+            1102,
+            -11843,
+            3676
+          ],
+          "median": 1102,
+          "min": -11843,
+          "max": 3676
+        },
+        "p95": {
+          "pairs": [
+            -76956,
+            -409196,
+            -40506
+          ],
+          "median": -76956,
+          "min": -409196,
+          "max": -40506
+        },
+        "p99": {
+          "pairs": [
+            1561202,
+            -647688,
+            232536
+          ],
+          "median": 232536,
+          "min": -647688,
+          "max": 1561202
+        },
+        "max": {
+          "pairs": [
+            1561202,
+            -647688,
+            232536
+          ],
+          "median": 232536,
+          "min": -647688,
+          "max": 1561202
+        }
+      },
+      "ic_read": {
+        "p50": {
+          "pairs": [
+            -195068,
+            1548528,
+            879445
+          ],
+          "median": 879445,
+          "min": -195068,
+          "max": 1548528
+        },
+        "p95": {
+          "pairs": [
+            -2549434,
+            2218905,
+            -2332835
+          ],
+          "median": -2332835,
+          "min": -2549434,
+          "max": 2218905
+        },
+        "p99": {
+          "pairs": [
+            -4716923,
+            23011289,
+            577555
+          ],
+          "median": 577555,
+          "min": -4716923,
+          "max": 23011289
+        },
+        "max": {
+          "pairs": [
+            -4716923,
+            23011289,
+            577555
+          ],
+          "median": 577555,
+          "min": -4716923,
+          "max": 23011289
+        }
+      },
+      "ic_write": {
+        "p50": {
+          "pairs": [
+            -1663,
+            280,
+            -682
+          ],
+          "median": -682,
+          "min": -1663,
+          "max": 280
+        },
+        "p95": {
+          "pairs": [
+            -13597,
+            101123,
+            -11482
+          ],
+          "median": -11482,
+          "min": -13597,
+          "max": 101123
+        },
+        "p99": {
+          "pairs": [
+            428213,
+            261907,
+            -443241
+          ],
+          "median": 261907,
+          "min": -443241,
+          "max": 428213
+        },
+        "max": {
+          "pairs": [
+            3951336,
+            1296229,
+            82180
+          ],
+          "median": 1296229,
+          "min": 82180,
+          "max": 3951336
+        }
+      },
+      "commit_return": {
+        "p50": {
+          "pairs": [
+            -923,
+            -70,
+            -280
+          ],
+          "median": -280,
+          "min": -923,
+          "max": -70
+        },
+        "p95": {
+          "pairs": [
+            20059,
+            51257,
+            19477
+          ],
+          "median": 20059,
+          "min": 19477,
+          "max": 51257
+        },
+        "p99": {
+          "pairs": [
+            1778043,
+            263259,
+            -730516
+          ],
+          "median": 263259,
+          "min": -730516,
+          "max": 1778043
+        },
+        "max": {
+          "pairs": [
+            1778043,
+            263259,
+            -730516
+          ],
+          "median": 263259,
+          "min": -730516,
+          "max": 1778043
+        }
+      },
+      "action_return": {
+        "p50": {
+          "pairs": [
+            -45355,
+            -84049,
+            386920
+          ],
+          "median": -45355,
+          "min": -84049,
+          "max": 386920
+        },
+        "p95": {
+          "pairs": [
+            -2865623,
+            2857915,
+            -1967021
+          ],
+          "median": -1967021,
+          "min": -2865623,
+          "max": 2857915
+        },
+        "p99": {
+          "pairs": [
+            -4332348,
+            20942227,
+            -2547107
+          ],
+          "median": -2547107,
+          "min": -4332348,
+          "max": 20942227
+        },
+        "max": {
+          "pairs": [
+            -4999138,
+            27767412,
+            -1698706
+          ],
+          "median": -1698706,
+          "min": -4999138,
+          "max": 27767412
+        }
+      },
+      "table_load": {
+        "p50": {
+          "pairs": [
+            null,
+            null,
+            null
+          ],
+          "median": null,
+          "min": null,
+          "max": null
+        },
+        "p95": {
+          "pairs": [
+            null,
+            null,
+            null
+          ],
+          "median": null,
+          "min": null,
+          "max": null
+        },
+        "p99": {
+          "pairs": [
+            null,
+            null,
+            null
+          ],
+          "median": null,
+          "min": null,
+          "max": null
+        },
+        "max": {
+          "pairs": [
+            null,
+            null,
+            null
+          ],
+          "median": null,
+          "min": null,
+          "max": null
+        }
+      },
+      "focus_transition": {
+        "p50": {
+          "pairs": [
+            null,
+            null,
+            null
+          ],
+          "median": null,
+          "min": null,
+          "max": null
+        },
+        "p95": {
+          "pairs": [
+            null,
+            null,
+            null
+          ],
+          "median": null,
+          "min": null,
+          "max": null
+        },
+        "p99": {
+          "pairs": [
+            null,
+            null,
+            null
+          ],
+          "median": null,
+          "min": null,
+          "max": null
+        },
+        "max": {
+          "pairs": [
+            null,
+            null,
+            null
+          ],
+          "median": null,
+          "min": null,
+          "max": null
+        }
+      }
+    },
+    "privateSummarySha256": "2fbeab33bbccbb4cc525c33ef62684f36cbcf4f7b2fa67426171a9d0ae70f564"
+  },
+  "cleanup": {
+    "originalPerformanceDirectoryIdentityRestored": true,
+    "originalMarkerIdentityAndBytesRestored": true,
+    "originalDoctorAndImeSettingsRestored": true,
+    "testAppStopped": true,
+    "emulatorsConnected": 0,
+    "wslRetained": true,
+    "resourceMonitorSamples": 2600,
+    "resourceAlerts": 0,
+    "latestAnalysisRunRestored": true,
+    "latestTargetedAnalysisRunRestored": true,
+    "latestTargetedResourceMonitorSamples": 149,
+    "latestTargetedResourceAlerts": 0
+  },
+  "previousFunctionalCoverage": {
+    "coverageCounters": {
+      "INSTRUCTION": {
+        "covered": 40976,
+        "missed": 1483
+      },
+      "BRANCH": {
+        "covered": 2914,
+        "missed": 413
+      },
+      "LINE": {
+        "covered": 5767,
+        "missed": 155
+      },
+      "COMPLEXITY": {
+        "covered": 2757,
+        "missed": 421
+      },
+      "METHOD": {
+        "covered": 1447,
+        "missed": 44
+      },
+      "CLASS": {
+        "covered": 159,
+        "missed": 0
+      }
+    },
+    "coverageXmlSha256": "3ff0e0149e7570334cf7ff3e74326c6a22ae1dcde6fa161fbd59a731ea1d16c0"
+  },
+  "bytecodeAttributionArtifact": "android-analysis-20261129-bytecode.json",
+  "previousAnalysis12Candidate": {
+    "appSha256": "22a0c7257144c0b5c32937f4061d4929de1250878e8498a990f9bfa4d944628f",
+    "analysisModesPassed": 12,
+    "testpilot": {
+      "total": 118,
+      "passed": 118,
+      "failed": 0,
+      "overall": "PASS"
+    },
+    "defaultFrameworkPassed": true,
+    "performanceModesPassed": 26,
+    "functionalCorpusPassed": true,
+    "singleFullCanonicalInvocationPassed": false,
+    "scope": "Updated Analysis12 on same product APK; original TestPilot118/framework/performance26 retained, not one whole canonical invocation",
+    "actualCoverageInputCount": 40,
+    "strictApp100Passed": false,
+    "coverageCounters": {
+      "INSTRUCTION": {
+        "covered": 41062,
+        "missed": 1397
+      },
+      "BRANCH": {
+        "covered": 2923,
+        "missed": 404
+      },
+      "LINE": {
+        "covered": 5779,
+        "missed": 143
+      },
+      "COMPLEXITY": {
+        "covered": 2766,
+        "missed": 412
+      },
+      "METHOD": {
+        "covered": 1449,
+        "missed": 42
+      },
+      "CLASS": {
+        "covered": 159,
+        "missed": 0
+      }
+    },
+    "coverageXmlSha256": "a2e77af60e1e19ce018fd990d4a91e6029e220858fab56fd6f170c9cf6775b86",
+    "analysisArtTests": 94,
+    "controllerJvmTests": 62,
+    "testApkSha256": "ae24424a505a72cfd7208bad419bf90dfd8ca8562e20dd5ca599d1975c1281c2",
+    "coverageInputsSha256": "f3512188e0e621a129aec6590988c3cd31e802a25f09676f76dc3f708c11ae77"
+  },
+  "preflight": {
+    "priorExactSourceWipSelectedGatesPassed": true,
+    "selectedTestsSkipped": false,
+    "finalNonWipAcceptancePassed": false,
+    "newTargetedTestAndDocumentationFollowedThatSnapshot": true,
+    "strictApp100Waived": false
+  }
+}

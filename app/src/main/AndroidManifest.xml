@@ -47,5 +47,11 @@
             android:exported="false"
             android:label="加字加詞"
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar" />
+        <activity
+            android:name=".settings.AnalysisActivity"
+            android:exported="false"
+            android:label="輸入分析"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
+            android:windowSoftInputMode="adjustResize" />
     </application>
 </manifest>

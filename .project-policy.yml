@@ -27,9 +27,14 @@ doc_paths:
   - "windows/native/INSTALL-DIAGNOSTICS.md"
 preflight:
   steps:
+    - name: openspec
+      kind: validation
+      argv: ["env", "OPENSPEC_TELEMETRY=0", "DO_NOT_TRACK=1", "openspec", "validate", "--all", "--strict", "--no-interactive"]
+      when_path_exists: "openspec"
+      timeout_seconds: 120
     - name: gradle-test
       kind: tests
-      argv: ["./gradlew", "--no-daemon", ":core:check", ":cli:check", ":app:testDebugUnitTest", "assembleDebug"]
+      argv: ["env", "LC_ALL=C.UTF-8", "LANG=C.UTF-8", "./gradlew", "--no-daemon", "--max-workers=2", ":core:check", ":cli:check", ":app:testDebugUnitTest", "assembleDebug"]
       when_path_exists: "gradlew"
       timeout_seconds: 1800
     - name: release-integrity-tests

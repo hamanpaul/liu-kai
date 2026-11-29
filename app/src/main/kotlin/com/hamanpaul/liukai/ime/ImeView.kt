@@ -16,6 +16,7 @@ import android.media.AudioManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.Handler
+import android.os.Bundle
 import android.os.Looper
 import android.os.SystemClock
 import android.text.SpannableStringBuilder
@@ -27,10 +28,14 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.WindowInsets
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.FrameLayout
+import com.hamanpaul.liukai.performance.InputPerformanceRecorder
+import com.hamanpaul.liukai.performance.InputPerformanceRecorder.Phase as PerformancePhase
+import com.hamanpaul.liukai.performance.InputPerformanceRecorder.Result as PerformanceResult
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -127,6 +132,15 @@ class ImeView internal constructor(
 ) : LinearLayout(context) {
     private val density = resources.displayMetrics.density
     private fun dp(v: Float) = (v * density).toInt()
+    private var accessibilityClickDepth = 0
+    private val doctorAccessibility = object : View.AccessibilityDelegate() {
+        override fun performAccessibilityAction(host: View, action: Int, args: Bundle?): Boolean {
+            if (action != AccessibilityNodeInfo.ACTION_CLICK) return super.performAccessibilityAction(host, action, args)
+            accessibilityClickDepth++
+            return try { super.performAccessibilityAction(host, action, args) }
+            finally { accessibilityClickDepth-- }
+        }
+    }
 
     private enum class Layer { LETTERS, SYMBOLS, ALT, ZHUYIN }
 
@@ -135,7 +149,9 @@ class ImeView internal constructor(
 
     private val bar = LinearLayout(context)
     private val composingView = TextView(context)
-    private val candidateRow = LinearLayout(context)
+    private val candidateRow = object : LinearLayout(context) {
+        override fun dispatchDraw(canvas: Canvas) = measureCandidateDraw { super.dispatchDraw(canvas) }
+    }
     private val candidateScroll = HorizontalScrollView(context)
     private val contextKey = TextView(context)
     private val keyboard = FrameLayout(context)
@@ -200,8 +216,9 @@ class ImeView internal constructor(
         keyboard.addView(rowsView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT))
         popupCatcher.visibility = GONE
         popupCatcher.contentDescription = "popup_catcher"
-        popupCatcher.setOnClickListener {
-            doctorKeyAction { dismissPopup(); true }
+        trackDoctorClick(popupCatcher)
+        popupCatcher.setOnClickListener { clicked ->
+            doctorClickAction(clicked) { dismissPopup(); true }
         }
         keyboard.addView(popupCatcher, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, 0))
         popupPanel.orientation = VERTICAL
@@ -295,6 +312,7 @@ class ImeView internal constructor(
     }
 
     fun render(state: UiState) {
+        refreshDoctorStatus(doctor.status())
         foreground = if (state.failed) failureFrame else null
         val stageChanged = lastState?.zhuyinStage != state.zhuyinStage
         lastState = state
@@ -338,6 +356,64 @@ class ImeView internal constructor(
         }
         refreshBar()
         candidateScroll.post { candidateScroll.scrollTo(0, 0) }
+        queuePerformanceDraw()
+    }
+
+    private data class PerformanceDraw(val action: InputPerformanceRecorder.Action, val revision: Long)
+    private data class CandidateAppearance(val candidates: List<Candidate>, val pageStart: Int, val idlePunctuation: Boolean)
+    private var performanceRevision = 0L
+    private var pendingPerformanceDraw: PerformanceDraw? = null
+    private var performanceAppearance: CandidateAppearance? = null
+
+    private fun queuePerformanceDraw() {
+        val state = lastState ?: return
+        val appearance = CandidateAppearance(state.candidates, state.pageStart,
+            settings.idleStrip && state.candidates.isEmpty() && state.composing.isEmpty() && layer == Layer.LETTERS)
+        val action = doctor.performanceAction
+        if (appearance == performanceAppearance) {
+            // A normal selection notification may render identical candidates before the next
+            // frame. It must not steal the pending revision from the input that changed them.
+            if (action != null && action !== pendingPerformanceDraw?.action) {
+                doctor.recordPerformanceStatus(action, PerformancePhase.CANDIDATE_DRAW, PerformanceResult.NOT_APPLICABLE)
+            }
+            return
+        }
+        performanceAppearance = appearance
+        pendingPerformanceDraw?.let {
+            doctor.recordPerformanceStatus(it.action, PerformancePhase.CANDIDATE_DRAW, PerformanceResult.COALESCED)
+        }
+        performanceRevision++
+        pendingPerformanceDraw = if (action != null && doctor.performance.isCurrent(action) && candidateRow.childCount > 0) {
+            PerformanceDraw(action, performanceRevision)
+        } else null
+        if (action != null && candidateRow.childCount == 0) {
+            doctor.recordPerformanceStatus(action, PerformancePhase.CANDIDATE_DRAW, PerformanceResult.NOT_APPLICABLE)
+        }
+    }
+
+    private inline fun measureCandidateDraw(draw: () -> Unit) {
+        val pending = pendingPerformanceDraw
+        if (pending == null) { draw(); return }
+        val startedNs = SystemClock.elapsedRealtimeNanos()
+        var result = PerformanceResult.FAILED
+        try { draw(); result = PerformanceResult.OK }
+        finally {
+            if (pending.revision == performanceRevision) {
+                pendingPerformanceDraw = null
+                doctor.recordPerformance(pending.action, PerformancePhase.CANDIDATE_DRAW,
+                    startedNs, SystemClock.elapsedRealtimeNanos() - startedNs, result)
+            }
+        }
+    }
+
+    internal fun cancelPerformanceUi() {
+        pendingPerformanceDraw?.let {
+            doctor.recordPerformanceStatus(it.action, PerformancePhase.CANDIDATE_DRAW, PerformanceResult.CANCELLED)
+        }
+        pendingPerformanceDraw = null
+        performanceAppearance = null
+        doctor.performance.setUiActive(false)
+        doctorClickGeneration++
     }
 
     /** 同音查碼的顯示文字，例如「忠 qa」（多個字碼以／分隔）。 */
@@ -359,14 +435,14 @@ class ImeView internal constructor(
         val contextAction = if (contextActionAllowed) {
             when {
                 state.zhuyinStage == ZhuyinStage.ENTRY -> {
-                    contextKey.setOnClickListener {
-                        doctorKeyAction { actions.onSoftKey(SoftKey.Zhuyin); true }
+                    contextKey.setOnClickListener { clicked ->
+                        doctorClickAction(clicked) { actions.onSoftKey(SoftKey.Zhuyin); true }
                     }
                     "zhuyin"
                 }
                 state.zhuyinStage == ZhuyinStage.INACTIVE && !state.engineIsComposing -> {
-                    contextKey.setOnClickListener {
-                        doctorKeyAction { actions.onSoftKey(SoftKey.Homophone); true }
+                    contextKey.setOnClickListener { clicked ->
+                        doctorClickAction(clicked) { actions.onSoftKey(SoftKey.Homophone); true }
                     }
                     "homophone"
                 }
@@ -408,8 +484,9 @@ class ImeView internal constructor(
         tv.minWidth = dp(38f)
         tv.contentDescription = "key:punct:$p"
         tv.isClickable = true
-        tv.setOnClickListener {
-            doctorKeyAction { actions.onPunctuation(p); true }
+        trackDoctorClick(tv)
+        tv.setOnClickListener { clicked ->
+            doctorClickAction(clicked) { actions.onPunctuation(p); true }
         }
         tv.background = pressedBackground()
         punctViews["punct:$p"] = tv
@@ -493,6 +570,9 @@ class ImeView internal constructor(
     private data class DoctorClickDispatch(
         val generation: Long,
         val context: DoctorTouchContext,
+        val performance: InputPerformanceRecorder.Action?,
+        var returnedNs: Long = 0L,
+        var releaseTarget: View? = null,
     )
     private var doctorOperation = 0L
     private var doctorGestureToken = 0L
@@ -500,19 +580,34 @@ class ImeView internal constructor(
     private var doctorPressed = false
     private var doctorClickGeneration = 0L
     private var postedDoctorClick: DoctorClickDispatch? = null
-    private var postedDoctorClickContext: DoctorTouchContext? = null
+    private var dispatchDoctorClick: DoctorClickDispatch? = null
+    private var dispatchPerformanceAction: InputPerformanceRecorder.Action? = null
     private var doctorSubscription: DoctorRuntimeSubscription? = null
     private val doctorListener = object : DoctorRuntimeListener {
         override fun onDoctorStatus(status: DoctorRuntimeStatus) {
-            val label = when {
-                status.collecting -> "Doctor 收集中"
-                status.enabled -> "Doctor 中斷"
-                else -> "Doctor 關閉"
-            }
-            if (!TextUtils.equals(doctorStatus.text, label)) doctorStatus.text = label
+            refreshDoctorStatus(status)
         }
 
         override fun onDoctorResult(result: DoctorUiResult) = Unit
+
+        override fun onLocalReportChanged(draft: com.hamanpaul.liukai.doctor.DoctorLocalReportDraft?) {
+            refreshDoctorStatus(doctor.status())
+        }
+    }
+
+    private fun refreshDoctorStatus(status: DoctorRuntimeStatus) {
+        val draft = if (doctor.isOrdinaryInputField()) doctor.localReportDraft() else null
+        val completed = draft?.lastResult?.operation == com.hamanpaul.liukai.doctor.DoctorLocalReportOperation.LOCAL_SAVE &&
+            draft.lastResult.failure == null
+        val label = when {
+            draft != null && !completed && draft.pendingOperation != null -> "診斷準備中"
+            draft != null && !completed -> "問題回報，點此查看"
+            status.collecting -> "Doctor 收集中"
+            status.enabled -> "Doctor 中斷"
+            else -> "Doctor 關閉"
+        }
+        if (!TextUtils.equals(doctorStatus.text, label)) doctorStatus.text = label
+        doctorStatus.isClickable = draft != null && !completed
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
@@ -524,6 +619,9 @@ class ImeView internal constructor(
         }
         doctorPointerCount = if (doctorOperation > 0L) ev.pointerCount else 0
         doctorPressed = action != MotionEvent.ACTION_UP && action != MotionEvent.ACTION_CANCEL
+        val performanceAction = doctor.beginPerformanceAction(InputPerformanceRecorder.Source.UI, doctorOperation)
+        val previousPerformanceDispatch = dispatchPerformanceAction
+        dispatchPerformanceAction = performanceAction
         var handled = false
         val chainStarted = doctor.beginTouchChain(
             doctorOperation,
@@ -533,7 +631,8 @@ class ImeView internal constructor(
         )
         // View schedules performClick during ACTION_UP. Post its context first so its queue slot
         // precedes that callback and cannot be overwritten by a later gesture dispatched in between.
-        val postedClick = if (action == MotionEvent.ACTION_UP && doctorOperation > 0L) {
+        val postedClick = if ((action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP) &&
+            (doctorOperation > 0L || performanceAction != null)) {
             DoctorClickDispatch(
                 doctorClickGeneration,
                 DoctorTouchContext(
@@ -542,18 +641,19 @@ class ImeView internal constructor(
                     doctorPointerCount,
                     doctorPressed,
                 ),
+                performanceAction,
             ).also { click ->
                 post {
                     postedDoctorClick = click
-                    postedDoctorClickContext =
-                        click.context.takeIf { click.generation == doctorClickGeneration }
                 }
             }
         } else {
             null
         }
+        val previousDoctorDispatch = dispatchDoctorClick
+        dispatchDoctorClick = postedClick
         try {
-            return doctor.withOperation(
+            return doctor.withPerformanceAction(performanceAction) { doctor.withOperation(
                 doctorOperation,
                 doctorGestureToken,
                 doctorPointerCount,
@@ -567,27 +667,28 @@ class ImeView internal constructor(
                 }
                 val dispatchStartedNs = TouchDiagnostics.startDispatch()
                 handled = super.dispatchTouchEvent(ev)
-                if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                    touching = false
+                if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP || action == MotionEvent.ACTION_CANCEL) {
+                    if (action != MotionEvent.ACTION_POINTER_UP) touching = false
                     // 放開時的點擊（performClick）另外排入佇列執行；延後的重建與觸控計數排在它之後才算處理完
                     post {
                         postedClick?.let { click ->
                             if (postedDoctorClick === click) {
                                 postedDoctorClick = null
-                                postedDoctorClickContext = null
                             }
                         }
-                        if (rebuildPending) {
+                        if (action != MotionEvent.ACTION_POINTER_UP && rebuildPending) {
                             rebuildPending = false
                             rebuildKeyboard(force = true)
                         }
-                        touchesHandled++
+                        if (action != MotionEvent.ACTION_POINTER_UP) touchesHandled++
                     }
                 }
                 TouchDiagnostics.endDispatch(ev, dispatchStartedNs, handled)
                 handled
-            }
+            } }
         } finally {
+            dispatchPerformanceAction = previousPerformanceDispatch
+            dispatchDoctorClick = previousDoctorDispatch
             if (chainStarted) {
                 doctor.finishTouchChain(handled, elapsedUs(sampleStartedNs))
             }
@@ -595,27 +696,59 @@ class ImeView internal constructor(
             if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
                 clearDoctorTouchContext()
             }
+            // Include the existing synchronous Doctor finalization. Only this final observer
+            // emission is outside the dispatch measurement, rather than calling it queue wait.
+            val returnedNs = SystemClock.elapsedRealtimeNanos()
+            postedClick?.returnedNs = returnedNs
+            performanceAction?.let {
+                doctor.recordPerformance(it, PerformancePhase.DISPATCH, sampleStartedNs,
+                    returnedNs - sampleStartedNs, if (handled) PerformanceResult.OK else PerformanceResult.FAILED)
+            }
         }
     }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        doctor.performance.setUiActive(true)
         doctorSubscription?.detach()
         doctorSubscription = doctor.subscribe(doctorListener)
     }
 
     override fun onDetachedFromWindow() {
+        cancelPerformanceUi()
         doctorSubscription?.detach()
         doctorSubscription = null
         doctorClickGeneration++
-        postedDoctorClickContext = null
+        postedDoctorClick = null
         clearDoctorTouchContext()
         super.onDetachedFromWindow()
     }
 
-    private inline fun doctorKeyAction(action: () -> Boolean): Boolean {
-        val context = if (postedDoctorClick != null) {
-            postedDoctorClickContext
+    @SuppressLint("ClickableViewAccessibility")
+    private fun trackDoctorClick(view: View) {
+        view.accessibilityDelegate = doctorAccessibility
+        view.setOnTouchListener { target, event ->
+            if (event.actionMasked == MotionEvent.ACTION_UP) dispatchDoctorClick?.releaseTarget = target
+            false
+        }
+    }
+
+    private fun doctorClickAction(view: View, action: () -> Boolean): Boolean = doctorKeyAction(
+        postedDoctorClick?.takeIf { it.releaseTarget === view && accessibilityClickDepth == 0 }, action,
+    )
+
+    private fun doctorKeyAction(queued: DoctorClickDispatch? = null, action: () -> Boolean): Boolean {
+        val performance = if (queued != null) queued.performance else dispatchPerformanceAction
+        if (performance != null && queued != null && queued.returnedNs > 0L) {
+            doctor.recordPerformance(performance, PerformancePhase.QUEUE_AFTER_DISPATCH, queued.returnedNs,
+                SystemClock.elapsedRealtimeNanos() - queued.returnedNs, PerformanceResult.OK)
+        }
+        return doctor.withPerformanceAction(performance, queued != null) { doctorKeyActionBody(queued, action) }
+    }
+
+    private fun doctorKeyActionBody(queued: DoctorClickDispatch?, action: () -> Boolean): Boolean {
+        val context = if (queued != null) {
+            queued.context.takeIf { queued.generation == doctorClickGeneration }
         } else {
             if (doctorOperation <= 0L) return action()
             DoctorTouchContext(
@@ -714,13 +847,15 @@ class ImeView internal constructor(
             background = pressedBackground()
         }
         contextKey.visibility = GONE
+        trackDoctorClick(contextKey)
         bar.addView(contextKey, LayoutParams(dp(54f), LayoutParams.MATCH_PARENT))
         voiceKey.setImageResource(R.drawable.liukai_ic_mic)
         voiceKey.scaleType = ImageView.ScaleType.CENTER
         voiceKey.contentDescription = "key:voice"
         voiceKey.isClickable = true
-        voiceKey.setOnClickListener {
-            doctorKeyAction { actions.onVoice(); true }
+        trackDoctorClick(voiceKey)
+        voiceKey.setOnClickListener { clicked ->
+            doctorClickAction(clicked) { actions.onVoice(); true }
         }
         voiceKey.background = pressedBackground()
         bar.addView(voiceKey, LayoutParams(dp(44f), LayoutParams.MATCH_PARENT))
@@ -729,6 +864,9 @@ class ImeView internal constructor(
             isSingleLine = true
             contentDescription = "doctor_status"
             text = "Doctor 關閉"
+            setOnClickListener {
+                if (doctor.isOrdinaryInputField() && doctor.localReportDraft() != null) actions.onOpenSettings()
+            }
         }
         bar.addView(
             doctorStatus,
@@ -757,9 +895,10 @@ class ImeView internal constructor(
         tv.setPadding(dp(14.5f), 0, dp(14.5f), 0)
         tv.contentDescription = "cand:$index:${cand.text}"
         tv.isClickable = true
-        tv.setOnClickListener {
+        trackDoctorClick(tv)
+        tv.setOnClickListener { clicked ->
             TouchDiagnostics.candidateTap(index, tv, candidateScroll)
-            doctorKeyAction { actions.onCandidateTap(index); true }
+            doctorClickAction(clicked) { actions.onCandidateTap(index); true }
         }
         tv.background = pressedBackground()
         return tv
@@ -895,6 +1034,7 @@ class ImeView internal constructor(
             slot.setOnTouchListener { _, event ->
                 val forwarded = MotionEvent.obtain(event)
                 forwarded.offsetLocation(-key.left.toFloat(), -key.top.toFloat())
+                if (forwarded.actionMasked == MotionEvent.ACTION_UP) dispatchDoctorClick?.releaseTarget = key
                 val startedForDoctorNs = SystemClock.elapsedRealtimeNanos()
                 var doctorHandled = false
                 try {
@@ -934,6 +1074,7 @@ class ImeView internal constructor(
      */
     private fun buildKey(def: KeyDef): View {
         val frame = TouchDiagnostics.keyFrame(context, def.id)
+        frame.accessibilityDelegate = doctorAccessibility
         frame.contentDescription = "key:${def.id}"
         frame.isClickable = true
         frame.isFocusable = false
@@ -963,7 +1104,7 @@ class ImeView internal constructor(
                     false
                 } else {
                     try {
-                        doctorKeyAction { action(); true }
+                        doctorKeyAction(queued = null) { action(); true }
                     } finally {
                         TouchDiagnostics.gesture(def.id, "long_press_end", "kind=$kind handled=true")
                     }
@@ -975,19 +1116,19 @@ class ImeView internal constructor(
             "backspace" -> attachRepeat(frame)
             "space" -> attachSpace(frame, def)
             else -> {
-                frame.setOnClickListener {
+                frame.setOnClickListener { clicked ->
                     val isBlank = blank(def)
                     val startedNs = TouchDiagnostics.beginKeyAction(def.id, isBlank)
                     var handled = false
                     try {
                         if (!isBlank) {
-                            handled = doctorKeyAction { onKey(def); true }
+                            handled = doctorClickAction(clicked) { onKey(def); true }
                         }
                     } finally {
                         TouchDiagnostics.endKeyAction(def.id, isBlank, startedNs, handled)
                     }
                 }
-                if (def.id !in NO_PREVIEW) attachPreview(frame, def)
+                if (def.id !in NO_PREVIEW) attachPreview(frame, def) else trackDoctorClick(frame)
             }
         }
         decorate(frame, def)
@@ -1139,6 +1280,7 @@ class ImeView internal constructor(
     @SuppressLint("ClickableViewAccessibility")
     private fun attachPreview(key: View, def: KeyDef) {
         key.setOnTouchListener { v, ev ->
+            if (ev.actionMasked == MotionEvent.ACTION_UP) dispatchDoctorClick?.releaseTarget = v
             when (ev.actionMasked) {
                 MotionEvent.ACTION_DOWN -> if (settings.keyPreview && !blank(def)) showPreview(v, def)
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> hidePreview()
@@ -1207,8 +1349,14 @@ class ImeView internal constructor(
                     } else {
                         // Match ordinary key clicks: queue the action so overlapping pointers commit in
                         // UP order. Running this from the space touch listener can overtake a pending key click.
+                        val performance = doctor.performanceAction
+                        val click = dispatchDoctorClick
+                        val enqueuedNs = if (performance != null) SystemClock.elapsedRealtimeNanos() else 0L
                         v.post {
-                            doctorKeyAction {
+                            if (performance != null) doctor.recordPerformance(performance,
+                                PerformancePhase.OWNED_POST_QUEUE, enqueuedNs,
+                                SystemClock.elapsedRealtimeNanos() - enqueuedNs, PerformanceResult.OK)
+                            doctorKeyAction(queued = click) {
                                 TouchDiagnostics.gesture(def.id, "space_click", "dx=$dx")
                                 onKey(def)
                                 true
@@ -1364,8 +1512,9 @@ class ImeView internal constructor(
                 cell.contentDescription = "key:popup:${p.id}"
                 cell.isClickable = true
                 cell.background = gradientStates(pal.popupKeyTop, pal.popupKeyBottom, pal.pressedTop, pal.pressedBottom)
-                cell.setOnClickListener {
-                    doctorKeyAction {
+                trackDoctorClick(cell)
+                cell.setOnClickListener { clicked ->
+                    doctorClickAction(clicked) {
                         dismissPopup()
                         when (p.id) {
                             SETTINGS -> actions.onOpenSettings()
@@ -1421,7 +1570,8 @@ class ImeView internal constructor(
                 TouchDiagnostics.gesture("backspace", "repeat_start", "delayMs=400 intervalMs=60")
                 v.isPressed = true
                 actions.onSoftKey(SoftKey.Backspace)
-                repeatHandler.postDelayed(repeat, 400)
+                // The synchronous action may cancel/detach this key; do not revive its repeat.
+                if (v.isPressed) repeatHandler.postDelayed(repeat, 400)
             } else if (action != MotionEvent.ACTION_MOVE) {
                 // UP 或 CANCEL：放開即停止連續刪除
                 TouchDiagnostics.gesture("backspace", if (action == MotionEvent.ACTION_CANCEL) "repeat_cancel" else "repeat_stop", "")

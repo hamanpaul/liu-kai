@@ -1,6 +1,28 @@
 # 螢幕鍵盤觸控診斷
 
-## 結論與範圍
+## 2026-11-29：issue 22 修正與驗證進度
+
+本輪以主線 `713a466b0c1c2ac9e4debf7ba801fcb0c337990a` 為基線，僅使用一台 API 35 AVD（E 槽既有 `LiuKaiDoctor35`，4 GiB／兩核心）。獨立建置使用 JDK 17、TestPilot core v0.3.9 `855fc1c18090553a16cbe5612110f659ace5cc85`。功能回歸已執行，整體覆蓋 gate 仍失敗；不可據此宣稱完整驗收。
+
+- 產品碼未改時，新框架回歸以真正 DOWN→UP→DOWN 和主迴圈 callback 重現：上一筆 queued reset 清掉第二筆 pressed，instrumentation 明確回報失敗。最早主執行緒斷言造成的測試程序 crash 另保留，後以安全轉送得到相同語意 RED，不將測試啟動錯誤當成產品 RED。
+- 同一未修 APK 的既有 `soft-chinese-fast-order-control`／`real-chinese-fast-order-control` 均 FAIL。真實字表 read-40 出現「中 中後…」；合成字表出現遺漏的字與空白。read-80 為累積欄位，包含 read-40 的錯誤，不將其誤稱為另一筆獨立 80 ms 漏字。
+- 最小修正由 debug／release 共用 `KeyFrame`：有效觸控期間隔離 dispatch 外的舊 pressed reset；不依賴輸入法視窗具有焦點。MOVE／CANCEL 與明確生命週期取消仍交給框架，並傳 CANCEL 給空白／退格 listener；取消後的舊 UP 不可出字。
+- 獨立審查另找出退格的同步取消重入：原 DOWN callback 返回後無條件排 repeat，實測 500 ms 有三次 action。加入按壓仍有效才排程的條件後，對應 RED→GREEN。重複 tick 本來的「先排下一次、再執行刪除」順序不變。
+- 最初 36 項裝置生命週期案例通過：三筆連續、不同鍵交錯、真正 NOT_FOCUSABLE PopupWindow、滑出、九種取消／恢復、disabled DOWN、長按 true／false、一般／無障礙 click、實際 ImeView 空白及退格 listener、同步取消重入。其後補上 orphan UP 的 click-only／long-click-only／無 handler 契約，共 37 項再次通過。生命週期入口已先取消 activeTouch，因此移除重複的 enabled／attached／shown 短路判斷；目前新 KeyFrame 的 50 行、26 分支、11 方法均覆蓋，沒有排除類別或改門檻。
+- debug tracer 原本只記實際 pressed 改變，會漏掉已成功隔離的請求；舊 framework trace 契約先實測 RED，再改為如實記錄 `requested=false / to=true`，並以實際框架 callback 驗證 GREEN。這是 debug 診斷，release 不增加原始觸控記錄。
+- 候選 debug APK SHA-256 `f307a394d3148107655d3bb7f00ccf39505724591eef6f007ac343ce29a3a7bb` 已核對實際安裝檔；上述兩個既有快打控制連續三輪、共六案皆 PASS。每輪 40／80 ms 的完整原字串與既有時序條件均保留，沒有放寬預期。unsigned release 亦已建置，但這不是正式發布或實機面板驗收。
+
+完整 core／cli／app unit、22 項 release integrity 及 189 項 plugin 測試通過，plugin 行／分支覆蓋 100%。上述 f307 候選的完整 TestPilot 118／118 PASS，框架、36 項生命週期、68 項 Doctor-on-ART、Actions／Status 亦 PASS；整體 app gate 實際 exit 1，LINE 97.3%（91 missed）、BRANCH 89.7%（129 missed）。最後的 guard 簡化與第 37 案後，重新建置並通過框架／37 案／68 Doctor／Actions／Status；合併相符執行資料的整體報告為 LINE 3246 covered／91 missed，BRANCH 1119 covered／122 missed，仍未通過 100% gate。這次 targeted 結果不冒稱重新跑過整套 118 案。
+
+重跑曾實際抓到既有 Actions 探針的非同步競態：CLEAR 成功 result 可先於 Controller 的 runtime status 發布，立刻檢查 epoch 會偶發失敗；現在保留成功 result 斷言，再以既有有界 waitUntil 等待 epoch 更新。前次失敗留下的 task 也會干擾框架 ActivityMonitor，框架探針改成同步建立自身的全新 activity task。最後一次原生 instrumentation code -1；外層收據檢查原先誤寫 Status 成功 marker 而 exit 1，已對保留的原始成功結果核對正確 marker 後取得 EC，沒有為此重新執行測試或改寫原收據。
+
+最後一份候選 debug APK SHA-256 `bcda670d0ae4d65fc7af13acae29144ec321e2027529cde9f5558c419ab3d460` 已再次核對實際安裝檔；37 案與簡化 guard 後的相同兩個快打控制重新跑三輪，6／6 PASS，40／80 ms 原文字與時序條件未改。
+
+既有 Doctor 缺口已獨立開 [issue 31](https://github.com/hamanpaul/liu-kai/issues/31)，詳細條件沿用 [Doctor 覆蓋對帳](doctor-coverage.md)。目前待完成：整體行／分支 100% gate、最終對抗審查及本機提交；OpenSpec 尚未 archive。原始報告、APK 與觸控資料留在本機 ignored 診斷，不進 repo。流程見 [Android 快打計畫](superpowers/plans/2026-11-29-android-fast-input.md)。
+
+以下保留先前調查與原始限制，不能用歷史狀態推翻上方最新實測，也不能用針對性 GREEN 代替尚未完成的完整驗收。
+
+## 先前調查的結論與範圍
 
 調查確認兩個已修正原因，並保留一個尚未修正的快速中文重疊觸控 race。固定螢幕邊緣與按鍵間隙原本會送達 IME window，但沒有命中原按鍵 View；將比例槽內事件副本轉送至原按鍵 View 後，相同座標可輸入預期字元，視覺按鍵和無障礙 bounds 不變。另一個獨立 race 是普通空白鍵在 ACTION_UP 同步執行 `onKey`，可能超過較早放開但仍排隊的字母 `performClick`；現在普通空白鍵 click 也排入 View queue，保留 ACTION_UP 順序。第三個 race 的 trace 顯示 Android `UnsetPressedState.run` 在另一個指標仍按住時清除字母鍵 pressed 狀態；嘗試的 production guard 無法安全判斷 IME window focus，已撤回，未宣稱這項已修正。
 

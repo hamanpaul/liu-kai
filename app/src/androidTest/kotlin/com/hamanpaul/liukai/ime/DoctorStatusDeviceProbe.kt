@@ -161,17 +161,24 @@ internal object DoctorStatusDeviceProbe {
             }
             val normal = controller.subscribe(normalListener).also { subscriptions.add(it) }
             waitUntil("normal subscription initial status") { delivery.get() > 0 }
-            normal.detach()
-            normal.detach()
-            val detachedStatus = delivery.get()
-            normal.deliverStatus(controller.status())
-            normal.deliverResult(DoctorUiResult(DoctorUiOperation.DISABLE, true, null))
+            inst.waitForIdleSync()
+            var detachedStatus = 0
+            var detachedResults = 0
+            inst.runOnMainSync {
+                normal.detach()
+                normal.detach()
+                detachedStatus = delivery.get()
+                detachedResults = resultDelivery.get()
+                normal.deliverStatus(controller.status())
+                normal.deliverResult(DoctorUiResult(DoctorUiOperation.DISABLE, true, null))
+            }
             controller.setEnabled(false, normal)
             check(controller.awaitWriterIdleForTest(10000)) { "detached subscription writer idle timeout" }
-            check(delivery.get() == detachedStatus && resultDelivery.get() == 0) {
+            inst.runOnMainSync { }
+            check(delivery.get() == detachedStatus && resultDelivery.get() == detachedResults) {
                 "detached subscription accepted status=${
                     delivery.get() - detachedStatus
-                } results=${resultDelivery.get()}"
+                } results=${resultDelivery.get() - detachedResults}"
             }
 
             val throwing = AtomicBoolean(false)
@@ -221,9 +228,10 @@ internal object DoctorStatusDeviceProbe {
             }
             isolated.detach()
             isolatedResult.detach()
+            val healthyResultsBefore = deliveredResults.get()
             controller.setEnabled(false, sub)
             check(controller.awaitWriterIdleForTest(10000)) { "listener recovery writer idle timeout" }
-            waitUntil("healthy listener recovery") { deliveredResults.get() > 0 }
+            waitUntil("healthy listener recovery") { deliveredResults.get() > healthyResultsBefore }
             check(statusFailure == null && resultFailure == null) {
                 "listener failure escaped: status=${statusFailure?.javaClass?.simpleName} " +
                     "result=${resultFailure?.javaClass?.simpleName}"
@@ -752,6 +760,11 @@ internal object DoctorStatusDeviceProbe {
                     focus = true,
                 )
             }
+            check(controller.awaitWriterIdleForTest(10000)) { "ordinary field label baseline writer idle timeout" }
+            inst.waitForIdleSync()
+            waitUntil("ordinary collecting label baseline") {
+                controller.localReportDraft() == null && controller.status().collecting && label() == "Doctor 收集中"
+            }
             val before = controller.status().rawBytes
             waitUntil("initial status delivered") { deliveredBytes.get() == before }
             inst.runOnMainSync { changes.set(0); controller.recordInputStarted() }
@@ -767,16 +780,38 @@ internal object DoctorStatusDeviceProbe {
                     ?.maxByOrNull { it.name },
             ) { "no Doctor record for interruption probe" }
             val originalMode = android.system.Os.stat(activeRecord.absolutePath).st_mode and 511
+            check(controller.localReportDraft() == null) { "unexpected report before owned status fault" }
+            val faultEpoch = controller.status().epoch
+            val faultRaw = DoctorActionsDeviceProbe.doctorRecordsSince(activity, cursor = emptyMap())
+                .filter { it.epoch == faultEpoch }.toSet()
+            check(faultRaw.isNotEmpty()) { "owned status fault has no persisted raw records" }
+            var ownedReportId = 0L
             try {
                 android.system.Os.chmod(activeRecord.absolutePath, 256)
                 inst.runOnMainSync { controller.recordInputStarted() }
-                waitUntil("interrupted keyboard label") {
-                    controller.status().interrupted &&
-                        !controller.status().collecting &&
-                        label() == "Doctor 中斷"
+                waitUntil("interrupted collection") {
+                    controller.status().interrupted && !controller.status().collecting
                 }
+                val fault = checkNotNull(controller.status().failure)
+                waitUntil("interrupted collection report hint") {
+                    controller.localReportDraft()?.let { draft ->
+                        draft.reportOwned && draft.pendingOperation == null &&
+                            draft.lastResult?.operation == com.hamanpaul.liukai.doctor.DoctorLocalReportOperation.PREPARE &&
+                            draft.summaryText.startsWith("本機錯誤回報\n診斷收集中斷\n原因：${fault.name}\n") &&
+                            draft.summaryText.lineSequence().any { it == "Epoch：$faultEpoch" }
+                    } == true && label() == "問題回報，點此查看"
+                }
+                ownedReportId = checkNotNull(controller.localReportDraft()).draftId
             } finally {
                 android.system.Os.chmod(activeRecord.absolutePath, originalMode)
+            }
+            controller.discardLocalReport(ownedReportId, sub)
+            waitUntil("interrupted keyboard label after owned report discard") {
+                controller.localReportDraft() == null && controller.status().tempBytes == 0L &&
+                    controller.status().interrupted && !controller.status().collecting && label() == "Doctor 中斷"
+            }
+            check(DoctorActionsDeviceProbe.doctorRecordsSince(activity, cursor = emptyMap()).toSet().containsAll(faultRaw)) {
+                "discarding status fault report removed original raw records"
             }
             controller.setEnabled(false, sub)
             waitUntil("interrupted collection disabled") {
@@ -787,7 +822,7 @@ internal object DoctorStatusDeviceProbe {
                 controller.status().collecting && label() == "Doctor 收集中"
             }
             return "Doctor status stable text, weak listener collection, real ImeView " +
-                "popup/actions, touch/privacy, and interruption recovery verified."
+                "popup/actions, touch/privacy, collection-report priority and raw-preserving discard, and interruption recovery verified."
         } catch (failure: Throwable) {
             primaryFailure = failure
             throw failure
