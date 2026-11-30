@@ -1,0 +1,5 @@
+id: analysis-cost
+sequence: [v, space, q, space]
+repetitions: 32
+interval_ms: 80
+hold_ms: 100

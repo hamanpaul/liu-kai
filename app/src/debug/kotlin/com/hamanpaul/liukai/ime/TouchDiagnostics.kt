@@ -115,7 +115,7 @@ internal object TouchDiagnostics {
         )
     }
 
-private class TracedKeyFrame(context: Context, key: String) : FrameLayout(context) {
+private class TracedKeyFrame(context: Context, key: String) : KeyFrame(context) {
     private val diagnosticKey: String = key
     private var lastAction = "NONE"
     private var lastEventTimeMs = 0L
@@ -168,7 +168,7 @@ private class TracedKeyFrame(context: Context, key: String) : FrameLayout(contex
         }
         super.setPressed(pressed)
         val after = isPressed
-        if (before != after) {
+        if (before != after || pressed != after) {
             TouchDiagnostics.recordKeyPressed(
                 keyId,
                 before,

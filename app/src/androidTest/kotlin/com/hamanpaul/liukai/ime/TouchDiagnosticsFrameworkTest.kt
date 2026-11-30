@@ -21,6 +21,39 @@ class TouchDiagnosticsFrameworkTest : Instrumentation() {
     private var doctorSafLifetime = false
     private var doctorStatus = false
     private var doctorUnit = false
+    private var touchLifecycle = false
+    private var frameworkReset = false
+    private var performanceChain = false
+    private var performanceChainDelay = false
+    private var performanceMatrix = false
+    private var performanceExportInput = false
+    private var performanceStore = false
+    private var performanceStoreCase: String? = null
+    private var performanceRuntime = false
+    private var performanceWriter = false
+    private var performanceUi = false
+    private var performanceUiState = false
+    private var performanceUiErrors = false
+    private var performanceUiStateErrors = false
+    private var performanceUiLifecycleCase: String? = null
+    private var performanceUiExport = false
+    private var performanceUiDestroy = false
+    private var performanceUnit = false
+    private var performanceView = false
+    private var performanceViewDelay = false
+    private var performanceViewLifecycle = false
+    private var performanceResourceWriter = false
+    private var performanceViewAccessibility = false
+    private var performanceViewAccessibilitySame = false
+    private var performanceBenchmark = false
+    private var performanceWriterPending = false
+    private var performanceWriterRecovery = false
+    private var analysisMode: String? = null
+    private var analysisFixtureId: String? = null
+    private var doctorExportRetry = false
+    private var doctorLocalReport = false
+    private var doctorControllerBoundaries = false
+    private var doctorManualLocalReport = false
 
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
@@ -29,13 +62,114 @@ class TouchDiagnosticsFrameworkTest : Instrumentation() {
         doctorSafLifetime = arguments?.getString("mode") == "doctor-saf-lifetime"
         doctorStatus = arguments?.getString("mode") == "doctor-status"
         doctorUnit = arguments?.getString("mode") == "doctor-unit"
+        touchLifecycle = arguments?.getString("mode") == "touch-lifecycle"
+        frameworkReset = arguments?.getString("mode") == "framework-reset"
+        performanceChain = arguments?.getString("mode") == "performance-chain"
+        performanceChainDelay = arguments?.getString("mode") == "performance-chain-delay"
+        performanceMatrix = arguments?.getString("mode") == "performance-matrix"
+        performanceExportInput = arguments?.getString("mode") == "performance-export-input"
+        performanceStore = arguments?.getString("mode") == "performance-store"
+        performanceStoreCase = arguments?.getString("case")
+        performanceRuntime = arguments?.getString("mode") == "performance-runtime"
+        performanceWriter = arguments?.getString("mode") == "performance-writer"
+        performanceUi = arguments?.getString("mode") == "performance-ui"
+        performanceUiState = arguments?.getString("mode") == "performance-ui-state"
+        performanceUiErrors = arguments?.getString("mode") == "performance-ui-errors"
+        performanceUiStateErrors = arguments?.getString("mode") == "performance-ui-state-errors"
+        performanceUiLifecycleCase = when (arguments?.getString("mode")) {
+            "performance-ui-return-foreign" -> "foreign"
+            "performance-ui-return-expired" -> "expired"
+            "performance-ui-save-rotation" -> "save-rotation"
+            else -> null
+        }
+        performanceUiExport = arguments?.getString("mode") == "performance-ui-export"
+        performanceUiDestroy = arguments?.getString("mode") == "performance-ui-destroy"
+        performanceUnit = arguments?.getString("mode") == "performance-unit"
+        performanceView = arguments?.getString("mode") == "performance-view"
+        performanceViewDelay = arguments?.getString("mode") == "performance-view-delay"
+        performanceViewLifecycle = arguments?.getString("mode") == "performance-view-lifecycle"
+        performanceResourceWriter = arguments?.getString("mode") == "performance-resource-writer"
+        performanceViewAccessibility = arguments?.getString("mode") == "performance-view-accessibility"
+        performanceViewAccessibilitySame = arguments?.getString("mode") == "performance-view-accessibility-same"
+        performanceBenchmark = arguments?.getString("mode") == "performance-benchmark"
+        performanceWriterPending = arguments?.getString("mode") == "performance-writer-pending"
+        performanceWriterRecovery = arguments?.getString("mode") == "performance-writer-recovery"
+        analysisMode = arguments?.getString("mode")?.takeIf { it.startsWith("analysis-") }
+        analysisFixtureId = arguments?.getString("analysisFixtureId")
+        doctorExportRetry = arguments?.getString("mode") == "doctor-export-retry"
+        doctorLocalReport = arguments?.getString("mode") == "doctor-local-report"
+        doctorControllerBoundaries = arguments?.getString("mode") == "doctor-controller-boundaries"
+        doctorManualLocalReport = arguments?.getString("mode") == "doctor-local-report-manual"
         start()
     }
 
     override fun onStart() {
         super.onStart()
         try {
-            val message = if (doctorUnit) {
+            val message = if (analysisMode != null) {
+                AnalysisDeviceProbe.run(this, checkNotNull(analysisMode), analysisFixtureId)
+            } else if (performanceUiLifecycleCase != null) {
+                PerformanceUiLifecycleDeviceProbe.run(this, checkNotNull(performanceUiLifecycleCase))
+            } else if (performanceRuntime) {
+                PerformanceRuntimeDeviceProbe.run(this)
+            } else if (performanceUiErrors) {
+                PerformanceUiErrorDeviceProbe.run(this)
+            } else if (performanceUiStateErrors) {
+                PerformanceUiErrorDeviceProbe.runSavedStateErrors(this)
+            } else if (performanceMatrix) {
+                InputPerformanceMatrixDeviceProbe.run(this)
+            } else if (performanceExportInput) {
+                InputPerformanceMatrixDeviceProbe.run(this, blockedExport = true)
+            } else if (performanceBenchmark) {
+                InputPerformanceBenchmarkDeviceProbe.run(this)
+            } else if (performanceViewAccessibilitySame) {
+                InputPerformanceViewDeviceProbe.runAccessibility(this, sameKey = true)
+            } else if (performanceViewAccessibility) {
+                InputPerformanceViewDeviceProbe.runAccessibility(this)
+            } else if (performanceResourceWriter) {
+                InputPerformanceResourceWriterDeviceProbe.run(this)
+            } else if (performanceViewDelay) {
+                InputPerformanceViewDeviceProbe.run(this, slowControl = true)
+            } else if (performanceViewLifecycle) {
+                InputPerformanceViewDeviceProbe.runDrawLifecycle(this)
+            } else if (performanceView) {
+                InputPerformanceViewDeviceProbe.run(this)
+            } else if (performanceUnit) {
+                InputPerformanceUnitDeviceProbe.run()
+            } else if (performanceUiDestroy) {
+                InputPerformanceUiDeviceProbe.runExportLifecycle(this, destroyWhileChoosing = true)
+            } else if (performanceUiExport) {
+                InputPerformanceUiDeviceProbe.runExportLifecycle(this)
+            } else if (performanceWriterRecovery) {
+                InputPerformanceWriterDeviceProbe.recoverPendingClear(this)
+            } else if (performanceWriterPending) {
+                InputPerformanceWriterDeviceProbe.run(this, leavePendingClear = true)
+            } else if (performanceUiState) {
+                InputPerformanceUiDeviceProbe.runSavedStatePolicy(this)
+            } else if (performanceUi) {
+                InputPerformanceUiDeviceProbe.run(this)
+            } else if (performanceWriter) {
+                InputPerformanceWriterDeviceProbe.run(this)
+            } else if (performanceStore) {
+                InputPerformanceStoreDeviceProbe.run(this, performanceStoreCase)
+            } else if (performanceChainDelay) {
+                InputPerformanceDeviceProbe.run(this, delayedRead = true)
+            } else if (performanceChain) {
+                InputPerformanceDeviceProbe.run(this)
+            } else if (touchLifecycle) {
+                KeyTouchLifecycleDeviceProbe.run(this)
+            } else if (frameworkReset) {
+                exerciseFrameworkUnsetPressedCallback()
+                "Framework callback trace verified."
+            } else if (doctorManualLocalReport) {
+                DoctorExportRetryDeviceProbe.run(this, acceptReport = true)
+            } else if (doctorLocalReport) {
+                DoctorLocalReportDeviceProbe.run(this)
+            } else if (doctorControllerBoundaries) {
+                DoctorControllerBoundaryDeviceProbe.run(this)
+            } else if (doctorExportRetry) {
+                DoctorExportRetryDeviceProbe.run(this)
+            } else if (doctorUnit) {
                 DoctorUnitDeviceProbe.run()
             } else if (doctorStatus) {
                 DoctorStatusDeviceProbe.run(this)
@@ -47,7 +181,7 @@ class TouchDiagnosticsFrameworkTest : Instrumentation() {
                 DoctorProjectionDeviceProbe.run(targetContext) { action -> runOnMainSync(action) }
             } else {
                 exerciseFrameworkUnsetPressedCallback()
-                "Framework callback trace verified. " + DoctorUnitDeviceProbe.run() + " " + DoctorActionsDeviceProbe.run(this) + " " + DoctorStatusDeviceProbe.run(this)
+                "Framework callback trace verified. " + KeyTouchLifecycleDeviceProbe.run(this) + " " + DoctorUnitDeviceProbe.run() + " " + DoctorActionsDeviceProbe.run(this) + " " + DoctorStatusDeviceProbe.run(this)
             }
             if (com.hamanpaul.liukai.BuildConfig.DEBUG) dumpCoverage()
             finish(Activity.RESULT_OK, Bundle().apply { putString("stream", message) })
@@ -75,14 +209,11 @@ class TouchDiagnosticsFrameworkTest : Instrumentation() {
         )
 
         stage(keyId, "launch_activity")
-        val monitor = addMonitor(SettingsActivity::class.java.name, null, false)
-        targetContext.startActivity(
+        // A failed earlier probe may leave a task behind; start an owned fresh fixture.
+        val targetActivity = startActivitySync(
             Intent(targetContext, SettingsActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
         )
-        val activity = monitor.waitForActivityWithTimeout(5000) as? SettingsActivity
-        removeMonitor(monitor)
-        val targetActivity = activity ?: throw AssertionError("run=$keyId stage=launch_activity timed out after 5000ms")
 
         lateinit var keyFrame: FrameLayout
         val attached = CountDownLatch(1)
@@ -141,6 +272,7 @@ class TouchDiagnosticsFrameworkTest : Instrumentation() {
         val callbackLine = trace.lineSequence().firstOrNull {
             it.contains("phase=key_pressed") &&
                 it.contains("action=ACTION_DOWN") &&
+                it.contains("from=true requested=false to=true") &&
                 it.contains("source=android.view.View\$UnsetPressedState.run")
         }
         val inDispatchLine = trace.lineSequence().firstOrNull {

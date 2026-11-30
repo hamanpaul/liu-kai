@@ -1,5 +1,10 @@
 package com.hamanpaul.liukai.core.engine
 
+import com.hamanpaul.liukai.core.analysis.CodeKind
+import com.hamanpaul.liukai.core.analysis.ObservationKey
+import com.hamanpaul.liukai.core.analysis.ObservationKind
+import com.hamanpaul.liukai.core.analysis.ObservationReason
+import com.hamanpaul.liukai.core.analysis.analysisTextProblem
 import com.hamanpaul.liukai.core.reading.Readings
 import com.hamanpaul.liukai.core.reading.ZhuyinKeyboard
 import com.hamanpaul.liukai.core.table.CompiledTable
@@ -64,6 +69,12 @@ class LiuEngine(
     private var readings: Readings = Readings.EMPTY,
     val config: EngineConfig = EngineConfig(),
 ) {
+    /** Null keeps the normal engine path free of performance clock/sink calls. */
+    var timing: EngineTiming? = null
+
+    /** 只接收引擎拒絕／明確查詢無匹配的內容事實；null 為預設關閉。 */
+    var analysisObserver: ((ObservationKey) -> Unit)? = null
+
     var mode: InputMode = InputMode.CHINESE
         private set
     var composing: String = ""
@@ -116,8 +127,8 @@ class LiuEngine(
         get() {
             if (!isComposing || homophoneOf != null || zhuyinInput || zhuyinLookup || hasWildcard()) return null
             val table = currentTable()!!
-            val next = table.nextChars(composing).toMutableSet()
-            if (table.isCode(composing)) {
+            val next = timed(EngineTimingPhase.LOOKUP) { table.nextChars(composing) }.toMutableSet()
+            if (timed(EngineTimingPhase.LOOKUP) { table.isCode(composing) }) {
                 for ((key, index) in config.vrsf) if (index < candidates.size) next += key
             }
             return next
@@ -174,16 +185,25 @@ class LiuEngine(
         failed = false
     }
 
-    fun handle(event: EngineEvent): EngineResult {
+    fun handle(event: EngineEvent): EngineResult = timed(EngineTimingPhase.ENGINE_HANDLE, { failed }) {
         failed = false
         codeHint = null
-        return when (event) {
+        when (event) {
             EngineEvent.ToggleEnglish -> toggleEnglish()
             is ImeEvent -> {
                 val table = currentTable()
                 if (mode == InputMode.ENGLISH || table == null) EngineResult.PASS else handleIme(event, table)
             }
         }
+    }
+
+    private inline fun <T> timed(
+        phase: EngineTimingPhase,
+        failed: () -> Boolean = { false },
+        action: () -> T,
+    ): T {
+        val active = timing ?: return action()
+        return active.measure(phase, failed, action)
     }
 
     private fun toggleEnglish(): EngineResult {
@@ -231,7 +251,7 @@ class LiuEngine(
 
         // Shift＋字母：沒有組字時直接輸出大寫英文；組字中為組字失敗。
         if (c.isLetter() && c.isUpperCase()) {
-            return if (isComposing) fail() else EngineResult.PASS
+            return if (isComposing) fail(ObservationReason.SHIFT_UPPERCASE) else EngineResult.PASS
         }
 
         if (homophoneOf != null || zhuyinLookup) {
@@ -239,26 +259,28 @@ class LiuEngine(
                 isAsciiDigit(c) -> selectDigit(c, table)
                 c in config.pageDownKeys -> page(+1)
                 c in config.pageUpKeys -> page(-1)
-                else -> fail()
+                else -> fail(ObservationReason.UNEXPECTED_CANDIDATE_KEY)
             }
         }
 
         if (isComposing) {
             // 自訂字詞的拆碼可含數字：接得上字碼時當字根，否則為選字
-            if (isAsciiDigit(c) && !table.hasPrefix(composing + c)) return selectDigit(c, table)
+            if (isAsciiDigit(c) && !timed(EngineTimingPhase.LOOKUP) { table.hasPrefix(composing + c) }) return selectDigit(c, table)
             if (c == config.homophoneKey) return homophone(pageStart, table)
             val vrsfIndex = config.vrsf[lower]
             // 含萬用字元的組字不可能是合法字碼，isCode 已排除，不必另外判斷
             if (vrsfIndex != null) {
                 val extended = composing + lower
-                if (!table.hasPrefix(extended) && table.isCode(composing) && vrsfIndex < candidates.size) {
+                if (!timed(EngineTimingPhase.LOOKUP) { table.hasPrefix(extended) } &&
+                    timed(EngineTimingPhase.LOOKUP) { table.isCode(composing) } && vrsfIndex < candidates.size
+                ) {
                     return commitAt(vrsfIndex, table)
                 }
             }
             if (lower !in table.alphabet && c != config.wildcard) {
                 if (c in config.pageDownKeys) return page(+1)
                 if (c in config.pageUpKeys) return page(-1)
-                return fail()
+                return fail(ObservationReason.INVALID_CODE_KEY)
             }
         } else if ((lower !in table.alphabet && c != config.wildcard) || isAsciiDigit(c)) {
             // 沒有組字時數字交給 App（自訂拆碼的第一碼不會是數字）
@@ -267,7 +289,7 @@ class LiuEngine(
 
         // 打滿最長碼後再打字根：組字失敗（不自動上屏）
         if (!hasWildcard() && c != config.wildcard && composing.length >= table.maxCodeLength) {
-            return fail()
+            return fail(ObservationReason.MAX_CODE_LENGTH)
         }
         composing += if (c == config.wildcard) c else lower
         refreshCandidates(table)
@@ -280,6 +302,9 @@ class LiuEngine(
         if (zhuyinInput) return lookupZhuyin(table)
         if (!isComposing) return EngineResult.PASS
         if (candidates.isEmpty()) {
+            if (analysisObserver != null && composing.isNotEmpty()) {
+                observe(ObservationKind.NO_MATCH, ObservationReason.NO_MATCH_AT_CONFIRMATION)
+            }
             // 空碼：清除組字，直接出空白
             reset()
             return EngineResult(true, " ")
@@ -343,7 +368,7 @@ class LiuEngine(
     private fun selectDigit(c: Char, table: CompiledTable): EngineResult {
         val offset = c - '0'
         val index = pageStart + offset
-        return if (offset < config.pageSize && index < candidates.size) commitAt(index, table) else fail()
+        return if (offset < config.pageSize && index < candidates.size) commitAt(index, table) else fail(ObservationReason.INVALID_CANDIDATE_DIGIT)
     }
 
     private fun select(index: Int, table: CompiledTable): EngineResult =
@@ -356,34 +381,55 @@ class LiuEngine(
         val fromHomophones = homophoneOf != null || zhuyinLookup
         reset()
         // codesOf 已依碼長、字碼排序（短碼在前）
-        if (fromHomophones) codeHint = CodeHint(text, table.codesOf(text))
+        if (fromHomophones) codeHint = CodeHint(text, timed(EngineTimingPhase.LOOKUP) { table.codesOf(text) })
         return EngineResult(true, text)
     }
 
     /** 組字失敗：清除組字、不出字，按鍵也不交給 App；畫面依 failed 提示。 */
-    private fun fail(): EngineResult {
+    private fun fail(reason: ObservationReason): EngineResult {
+        observe(ObservationKind.REJECTED, reason)
         reset()
         failed = true
         return EngineResult.CONSUMED
     }
 
+    /** 僅由既有拒絕／無匹配分支呼叫；關閉時不讀原碼、不做驗證或配置 DTO。 */
+    private fun observe(kind: ObservationKind, reason: ObservationReason) {
+        val observer = analysisObserver ?: return
+        try {
+            val codeKind = when {
+                zhuyinInput || zhuyinLookup -> CodeKind.ZHUYIN
+                homophonePrefix || homophoneOf != null -> CodeKind.HOMOPHONE
+                hasWildcard() -> CodeKind.WILDCARD
+                else -> CodeKind.LIU
+            }
+            val raw = if (zhuyinInput || zhuyinLookup) zhuyinKeys else composing
+            val problem = analysisTextProblem(raw)
+            observer(ObservationKey(kind, reason, codeKind, language, if (problem == null) raw else null, problem))
+        } catch (_: Throwable) {
+            analysisObserver = null
+        }
+    }
+
     private fun homophone(index: Int, table: CompiledTable): EngineResult {
         val target = candidates.getOrNull(index)?.text ?: return EngineResult.CONSUMED
-        val ch = target.substring(0, target.offsetByCodePoints(0, 1))
-        val own = readings.of(ch)
-        val list = ArrayList<Candidate>()
-        list += Candidate(ch, own.joinToString("／").ifEmpty { "無讀音資料" })
-        for (h in readings.homophones(ch, table)) {
-            if (h != ch) list += Candidate(h, readings.of(h).firstOrNull())
+        return timed(EngineTimingPhase.CANDIDATE_BUILD) {
+            val ch = target.substring(0, target.offsetByCodePoints(0, 1))
+            val own = timed(EngineTimingPhase.LOOKUP) { readings.of(ch) }
+            val list = ArrayList<Candidate>()
+            list += Candidate(ch, own.joinToString("／").ifEmpty { "無讀音資料" })
+            for (h in timed(EngineTimingPhase.LOOKUP) { readings.homophones(ch, table) }) {
+                if (h != ch) list += Candidate(h, timed(EngineTimingPhase.LOOKUP) { readings.of(h) }.firstOrNull())
+            }
+            homophoneOf = ch
+            candidates = list
+            pageStart = 0
+            EngineResult.CONSUMED
         }
-        homophoneOf = ch
-        candidates = list
-        pageStart = 0
-        return EngineResult.CONSUMED
     }
 
     private fun onZhuyinKey(key: Char, table: CompiledTable): EngineResult {
-        if (!ZhuyinKeyboard.isSymbol(key) && !ZhuyinKeyboard.isTone(key)) return fail()
+        if (!ZhuyinKeyboard.isSymbol(key) && !ZhuyinKeyboard.isTone(key)) return fail(ObservationReason.INVALID_ZHUYIN_KEY)
         val next = ZhuyinKeyboard.appendCanonical(zhuyinKeys, key)
         val confirmsReading = ZhuyinKeyboard.isTone(key) && key != '7'
         if (next == zhuyinKeys) return if (confirmsReading) lookupZhuyin(table) else EngineResult.CONSUMED
@@ -397,28 +443,33 @@ class LiuEngine(
     /** Confirm the current reading. A first-tone Space or neutral-tone Space only lists candidates. */
     private fun lookupZhuyin(table: CompiledTable): EngineResult {
         val reading = ZhuyinKeyboard.reading(zhuyinKeys) ?: return EngineResult.CONSUMED
-        val matches = readings.homophonesByReading(reading, table)
-        if (matches.isEmpty()) return EngineResult.CONSUMED
+        val matches = timed(EngineTimingPhase.LOOKUP) { readings.homophonesByReading(reading, table) }
+        if (matches.isEmpty()) {
+            observe(ObservationKind.NO_MATCH, ObservationReason.ZHUYIN_NO_MATCH)
+            return EngineResult.CONSUMED
+        }
 
         zhuyinInput = false
         zhuyinLookup = true
-        candidates = matches.map { Candidate(it, readings.of(it).firstOrNull()) }
+        candidates = timed(EngineTimingPhase.CANDIDATE_BUILD) {
+            matches.map { Candidate(it, timed(EngineTimingPhase.LOOKUP) { readings.of(it) }.firstOrNull()) }
+        }
         pageStart = 0
         return EngineResult.CONSUMED
     }
 
-    private fun refreshCandidates(table: CompiledTable) {
+    private fun refreshCandidates(table: CompiledTable): Unit = timed(EngineTimingPhase.CANDIDATE_BUILD) {
         pageStart = 0
         if (composing.isEmpty()) {
             candidates = emptyList()
-            return
+            return@timed
         }
         candidates = if (hasWildcard()) {
-            table.wildcard(composing, config.wildcardLimit, config.wildcard)
+            timed(EngineTimingPhase.LOOKUP) { table.wildcard(composing, config.wildcardLimit, config.wildcard) }
                 .map { (text, code) -> Candidate(text, code) }
         } else {
             // 假名字碼（羅馬拼音＋, 為平假名、＋. 為片假名）已於匯入時併入，候選順序照字表。
-            table.candidates(composing).map { Candidate(it) }
+            timed(EngineTimingPhase.LOOKUP) { table.candidates(composing) }.map { Candidate(it) }
         }
     }
 }

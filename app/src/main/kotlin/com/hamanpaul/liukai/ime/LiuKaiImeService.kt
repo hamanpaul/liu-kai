@@ -14,9 +14,14 @@ import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
+import com.hamanpaul.liukai.analysis.AnalysisRuntime
+import com.hamanpaul.liukai.analysis.AndroidAnalysisController
 import com.hamanpaul.liukai.core.engine.InputMode
 import com.hamanpaul.liukai.core.engine.Language
 import com.hamanpaul.liukai.core.engine.LiuEngine
+import com.hamanpaul.liukai.core.engine.EngineTiming
+import com.hamanpaul.liukai.core.engine.EngineTimingPhase
+import com.hamanpaul.liukai.core.engine.EngineTimingResult
 import com.hamanpaul.liukai.core.doctor.DoctorEditorState
 import com.hamanpaul.liukai.core.doctor.DoctorEventMode
 import com.hamanpaul.liukai.core.ime.EditorPolicy
@@ -31,7 +36,12 @@ import com.hamanpaul.liukai.data.TableStore
 import com.hamanpaul.liukai.doctor.AndroidDoctorController
 import com.hamanpaul.liukai.doctor.doctorEditorState
 import com.hamanpaul.liukai.doctor.doctorInputScope
+import com.hamanpaul.liukai.doctor.DoctorLocalReportCause
+import com.hamanpaul.liukai.doctor.DoctorLocalReportSource
 import com.hamanpaul.liukai.settings.SettingsActivity
+import com.hamanpaul.liukai.performance.InputPerformanceRecorder.Phase as PerformancePhase
+import com.hamanpaul.liukai.performance.InputPerformanceRecorder.Result as PerformanceResult
+import com.hamanpaul.liukai.performance.InputPerformanceRecorder.Source as PerformanceSource
 import org.json.JSONObject
 import java.io.FileDescriptor
 import java.io.PrintWriter
@@ -49,18 +59,25 @@ class LiuKaiImeService : InputMethodService(), ImeActions {
     private var settings = KeyboardSettings()
     private lateinit var doctor: AndroidDoctorController
     private var doctorEditor: DoctorEditorState? = null
+    private lateinit var analysis: AndroidAnalysisController
 
     override fun onCreate() {
         super.onCreate()
         doctor = AndroidDoctorController.get(this)
+        analysis = AnalysisRuntime.get(this)
         view = ImeView(this, this, doctor)
         reloadTables()
         // 還原上次選的語言模式（字表沒有該模式時維持繁中）
         controller.engine.selectLanguage(ImePrefs.language(this))
     }
 
+    override fun onDestroy() {
+        analysis.finishInput()
+        super.onDestroy()
+    }
+
     private fun reloadTables() {
-        val loaded = runCatching { TableStore.load(this) }
+        val loaded = runCatching { measurePerformance(PerformancePhase.TABLE_LOAD) { TableStore.load(this) } }
             .onFailure { Log.e(TAG, "字表載入失敗", it) }
             .getOrNull()
         controller.tableLoaded = loaded != null
@@ -98,16 +115,26 @@ class LiuKaiImeService : InputMethodService(), ImeActions {
 
     override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
-        reloadTables()
-        controller.startInput(attribute.inputType)
         doctorEditor = attribute.doctorEditorState()
+        analysis.editorChanged(doctorEditor, focused = true)
+        doctor.performanceFieldChanged(doctorEditor, focused = true)
         updateDoctorInputState(focused = true)
-        doctor.recordInputStarted()
+        withInputPerformance(PerformanceSource.HARDWARE) {
+            measurePerformance(PerformancePhase.FOCUS_TRANSITION) {
+                reloadTables()
+                controller.startInput(attribute.inputType)
+                doctor.recordInputStarted()
+            }
+        }
     }
 
     override fun onStartInputView(info: EditorInfo, restarting: Boolean) {
         super.onStartInputView(info, restarting)
-        doctorEditor = info.doctorEditorState()
+        val editor = info.doctorEditorState()
+        if (editor != doctorEditor) doctor.performanceFieldChanged(editor, focused = true)
+        doctorEditor = editor
+        analysis.editorChanged(editor, focused = true)
+        doctor.performance.setUiActive(true)
         updateDoctorInputState(focused = true)
         // 換到新的輸入欄：軟鍵盤回到字母層並放開 Shift；Enter 標籤依欄位動作
         view.setEnterAction(EditorPolicy.enterAction(info.imeOptions, info.inputType))
@@ -124,9 +151,13 @@ class LiuKaiImeService : InputMethodService(), ImeActions {
      * 繼續組字（打字會重新顯示畫面）；若收起通知晚於接著打的字碼抵達，預設行為會把新的組字定案、與引擎狀態脫節
      * （點候選後欄位變成「ba月」）。因此收起畫面時保留組字，由引擎決定何時上屏或清除。
      */
-    override fun onFinishInputView(finishingInput: Boolean) = Unit
+    override fun onFinishInputView(finishingInput: Boolean) {
+        view.cancelPerformanceUi()
+    }
 
     override fun onFinishInput() {
+        analysis.finishInput()
+        doctor.performanceFieldChanged(null, focused = false)
         super.onFinishInput()
         updateDoctorInputState(focused = false)
         doctor.recordInputFinished()
@@ -148,14 +179,18 @@ class LiuKaiImeService : InputMethodService(), ImeActions {
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         val sampleStartedNs = SystemClock.elapsedRealtimeNanos()
         return try {
-            withDoctorOperation {
+            withInputPerformance(PerformanceSource.HARDWARE) {
                 val compositionStartedNs = SystemClock.elapsedRealtimeNanos()
                 var consumed = false
                 try {
-                    val outcome = controller.keyDown(
-                        keyCode, event.repeatCount, event.getUnicodeChar(event.metaState),
-                        event.isCtrlPressed, event.isAltPressed, event.isMetaPressed,
-                    )
+                    val repeatCount = event.repeatCount
+                    val unicodeChar = event.getUnicodeChar(event.metaState)
+                    val ctrl = event.isCtrlPressed
+                    val alt = event.isAltPressed
+                    val meta = event.isMetaPressed
+                    val outcome = analysis.withEngineObservation(controller.engine) {
+                        controller.keyDown(keyCode, repeatCount, unicodeChar, ctrl, alt, meta)
+                    }
                     consumed = outcome.consumed
                     handled(outcome, event) || super.onKeyDown(keyCode, event)
                 } finally {
@@ -168,8 +203,10 @@ class LiuKaiImeService : InputMethodService(), ImeActions {
         }
     }
 
-    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean =
-        handled(controller.keyUp(keyCode), event) || super.onKeyUp(keyCode, event)
+    override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean = withInputPerformance(PerformanceSource.HARDWARE) {
+        val outcome = analysis.withEngineObservation(controller.engine) { controller.keyUp(keyCode) }
+        handled(outcome, event) || super.onKeyUp(keyCode, event)
+    }
 
     private fun handled(outcome: ImeOutcome, event: KeyEvent): Boolean {
         execute(outcome.ops, event)
@@ -179,12 +216,14 @@ class LiuKaiImeService : InputMethodService(), ImeActions {
     // ---- 軟鍵盤與候選列 ----
 
     override fun onSoftKey(key: SoftKey) {
-        withDoctorOperation {
+        withInputPerformance(PerformanceSource.UI) {
             val startedNs = SystemClock.elapsedRealtimeNanos()
             var handled = false
             try {
                 val info = currentInputEditorInfo
-                val ops = controller.softKey(key, info.imeOptions, info.inputType)
+                val imeOptions = info.imeOptions
+                val inputType = info.inputType
+                val ops = analysis.withEngineObservation(controller.engine) { controller.softKey(key, imeOptions, inputType) }
                 execute(ops)
                 handled = ops.isNotEmpty()
             } finally {
@@ -195,11 +234,11 @@ class LiuKaiImeService : InputMethodService(), ImeActions {
     }
 
     override fun onCandidateTap(index: Int) {
-        withDoctorOperation {
+        withInputPerformance(PerformanceSource.UI) {
             val startedNs = SystemClock.elapsedRealtimeNanos()
             var handled = false
             try {
-                val ops = controller.tapCandidate(index)
+                val ops = analysis.withEngineObservation(controller.engine) { controller.tapCandidate(index) }
                 execute(ops)
                 handled = ops.isNotEmpty()
             } finally {
@@ -237,7 +276,7 @@ class LiuKaiImeService : InputMethodService(), ImeActions {
     /** 中文模式左右滑動空白鍵：切換語言模式並記住。 */
     override fun onLanguage(language: Language) {
         ImePrefs.setLanguage(this, language)
-        execute(controller.selectLanguage(language))
+        withInputPerformance(PerformanceSource.UI) { execute(controller.selectLanguage(language)) }
     }
 
     /** 退出鍵盤鍵：收起輸入法。 */
@@ -245,7 +284,7 @@ class LiuKaiImeService : InputMethodService(), ImeActions {
 
     /** 閒置時候選列的常用標點（選用設定）：直接上屏（只在沒有組字時顯示）。 */
     override fun onPunctuation(text: String) {
-        withDoctorOperation {
+        withInputPerformance(PerformanceSource.UI) {
             execute(listOf(IcOp.Commit(text)))
         }
     }
@@ -256,23 +295,29 @@ class LiuKaiImeService : InputMethodService(), ImeActions {
     /** 依序執行操作；event 為目前的實體鍵事件（只有 ForwardKey 會用到，軟鍵盤與候選列不會產生 ForwardKey）。 */
     private fun execute(ops: List<IcOp>, event: KeyEvent? = null) {
         val ic = currentInputConnection
-        ic.beginBatchEdit()
+        measurePerformance(PerformancePhase.IC_WRITE) { ic.beginBatchEdit() }
         doctor.updateMode(doctorMode())
-        for (op in ops) {
+        try { for (op in ops) {
             when (op) {
-                is IcOp.Commit -> commitTextWithDoctor(ic, doctor, op.text)
-                is IcOp.SetComposing -> ic.setComposingText(op.text, 1)
-                IcOp.ClearComposing -> {
-                    ic.setComposingText("", 1)
-                    ic.finishComposingText()
+                is IcOp.Commit -> measurePerformance(PerformancePhase.IC_WRITE) {
+                    measurePerformance(PerformancePhase.COMMIT_RETURN) {
+                        try { commitTextWithDoctor(ic, doctor, op.text) }
+                        catch (_: RuntimeException) { false }
+                    }
                 }
-                IcOp.FinishComposing -> ic.finishComposingText()
-                is IcOp.SendKey -> sendDownUpKeyEvents(op.keyCode)
-                is IcOp.EditorAction -> ic.performEditorAction(op.actionId)
-                IcOp.ForwardKey -> ic.sendKeyEvent(event!!)
+                is IcOp.SetComposing -> measurePerformance(PerformancePhase.IC_WRITE) { ic.setComposingText(op.text, 1) }
+                IcOp.ClearComposing -> {
+                    measurePerformance(PerformancePhase.IC_WRITE) { ic.setComposingText("", 1) }
+                    measurePerformance(PerformancePhase.IC_WRITE) { ic.finishComposingText() }
+                }
+                IcOp.FinishComposing -> measurePerformance(PerformancePhase.IC_WRITE) { ic.finishComposingText() }
+                is IcOp.SendKey -> measurePerformance(PerformancePhase.IC_WRITE) { sendDownUpKeyEvents(op.keyCode) }
+                is IcOp.EditorAction -> measurePerformance(PerformancePhase.IC_WRITE) { ic.performEditorAction(op.actionId) }
+                IcOp.ForwardKey -> measurePerformance(PerformancePhase.IC_WRITE) { ic.sendKeyEvent(event!!) }
             }
+        } } finally {
+            measurePerformance(PerformancePhase.IC_WRITE) { ic.endBatchEdit() }
         }
-        ic.endBatchEdit()
         // 實體鍵盤直接打字時輸入畫面可能尚未顯示；開始組字就主動顯示候選列。
         if (controller.needsCandidates && !isInputViewShown) requestShowSelf(0)
         render()
@@ -284,6 +329,42 @@ class LiuKaiImeService : InputMethodService(), ImeActions {
         val operation = doctor.beginOperation()
         if (operation <= 0L) return block()
         return doctor.withOperation(operation, operation, 0, false, block)
+    }
+
+    private fun <T> withInputPerformance(source: PerformanceSource, block: () -> T): T = withDoctorOperation {
+        if (!doctor.performanceCapturing) return@withDoctorOperation block()
+        val action = doctor.performanceAction ?: doctor.beginPerformanceAction(source)
+        if (action == null) return@withDoctorOperation block()
+        if (!doctor.performance.isCurrent(action)) return@withDoctorOperation block()
+        val queued = doctor.performanceQueued
+        if (!queued) doctor.recordPerformanceStatus(action, PerformancePhase.QUEUE_AFTER_DISPATCH, PerformanceResult.NOT_APPLICABLE)
+        val previousTiming = controller.engine.timing
+        controller.engine.timing = EngineTiming(SystemClock::elapsedRealtimeNanos) { phase, start, duration, result ->
+            val mapped = when (phase) {
+                EngineTimingPhase.ENGINE_HANDLE -> PerformancePhase.ENGINE_HANDLE
+                EngineTimingPhase.LOOKUP -> PerformancePhase.LOOKUP
+                EngineTimingPhase.CANDIDATE_BUILD -> PerformancePhase.CANDIDATE_BUILD
+            }
+            doctor.recordPerformance(action, mapped, start, duration,
+                if (result == EngineTimingResult.OK) PerformanceResult.OK else PerformanceResult.FAILED)
+        }
+        return@withDoctorOperation try {
+            doctor.withPerformanceAction(action, queued) { measurePerformance(PerformancePhase.ACTION_RETURN, block) }
+        } finally { controller.engine.timing = previousTiming }
+    }
+
+    private fun <T> measurePerformance(phase: PerformancePhase, block: () -> T): T {
+        val action = doctor.performanceAction ?: return block()
+        val start = SystemClock.elapsedRealtimeNanos()
+        var result = PerformanceResult.FAILED
+        return try {
+            block().also { value ->
+                result = if ((phase == PerformancePhase.IC_WRITE || phase == PerformancePhase.COMMIT_RETURN) &&
+                    value is Boolean && !value) PerformanceResult.FAILED else PerformanceResult.OK
+            }
+        } finally {
+            doctor.recordPerformance(action, phase, start, SystemClock.elapsedRealtimeNanos() - start, result)
+        }
     }
 
     private fun updateDoctorInputState(focused: Boolean) {
@@ -325,12 +406,15 @@ class LiuKaiImeService : InputMethodService(), ImeActions {
     private fun render() {
         val ic = currentInputConnection
         fieldHasText = controller.engine.isComposing ||
-            !TextUtils.isEmpty(ic.getTextBeforeCursor(1, 0)) || !TextUtils.isEmpty(ic.getTextAfterCursor(1, 0))
-        view.render(uiState())
+            !TextUtils.isEmpty(measurePerformance(PerformancePhase.IC_READ) { ic.getTextBeforeCursor(1, 0) }) ||
+            !TextUtils.isEmpty(measurePerformance(PerformancePhase.IC_READ) { ic.getTextAfterCursor(1, 0) })
+        measurePerformance(PerformancePhase.CANDIDATE_UPDATE) { view.render(uiState()) }
         // 英文自動大寫（設定「自動大寫」）：依欄位的大寫設定與游標位置（句首、欄位開頭等）決定
         val english = controller.engine.mode == InputMode.ENGLISH || !controller.tableLoaded
         val caps = english && settings.autoCap &&
-            currentInputConnection.getCursorCapsMode(currentInputEditorInfo.inputType) != 0
+            measurePerformance(PerformancePhase.IC_READ) {
+                currentInputConnection.getCursorCapsMode(currentInputEditorInfo.inputType)
+            } != 0
         view.setAutoCaps(caps)
     }
 
@@ -371,6 +455,8 @@ internal fun commitTextWithDoctor(
     text: CharSequence,
 ): Boolean {
     val startedNs = SystemClock.elapsedRealtimeNanos()
+    val reportEpoch = if (doctor.canReportInputError()) doctor.status().epoch else -1L
+    val operationId = doctor.activeOperationId
     var committed = false
     return try {
         connection.commitText(text, 1).also { committed = it }
@@ -379,5 +465,11 @@ internal fun commitTextWithDoctor(
             committed = committed,
             durationUs = ((SystemClock.elapsedRealtimeNanos() - startedNs) / 1_000L).coerceAtLeast(0L),
         )
+        if (!committed && reportEpoch >= 0L && operationId > 0L) {
+            val cause = DoctorLocalReportCause(DoctorLocalReportSource.COMMIT, null,
+                System.currentTimeMillis(), reportEpoch, operationId)
+            // Let the current touch/operation finally blocks publish before fixing the window.
+            android.os.Handler(android.os.Looper.getMainLooper()).post { doctor.offerRuntimeError(cause) }
+        }
     }
 }

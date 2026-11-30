@@ -1,0 +1,22 @@
+{
+  "format": "liukai-android-performance",
+  "schemaVersion": 1,
+  "clockDomain": "elapsedRealtimeNanos",
+  "mode": "benchmark_off",
+  "build": {
+    "version": "0.0.0",
+    "sourceCommit": "0000000",
+    "sourceOrigin": "development-synthetic"
+  },
+  "samples": [
+    {"sequence": 10, "actionSequence": 1, "doctorLink": null, "phase": "lookup", "startNs": 140, "durationNs": 10, "result": "ok"},
+    {"sequence": 11, "actionSequence": 1, "doctorLink": null, "phase": "lookup", "startNs": 130, "durationNs": 30, "result": "failed"},
+    {"sequence": 12, "actionSequence": 1, "doctorLink": null, "phase": "engine_handle", "startNs": 100, "durationNs": 100, "result": "ok"},
+    {"sequence": 13, "actionSequence": 1, "doctorLink": null, "phase": "action_return", "startNs": 90, "durationNs": 120, "result": "ok"},
+    {"sequence": 15, "actionSequence": 1, "doctorLink": null, "phase": "candidate_draw", "startNs": 210, "durationNs": null, "result": "coalesced"},
+    {"sequence": 16, "actionSequence": 2, "doctorLink": null, "phase": "candidate_draw", "startNs": 310, "durationNs": null, "result": "missing"},
+    {"sequence": 17, "actionSequence": 2, "doctorLink": null, "phase": "queue_after_dispatch", "startNs": 300, "durationNs": null, "result": "not_applicable"},
+    {"sequence": 18, "actionSequence": 2, "doctorLink": null, "phase": "ic_write", "startNs": 320, "durationNs": null, "result": "cancelled"}
+  ],
+  "dropped": 2
+}

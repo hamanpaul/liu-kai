@@ -47,6 +47,7 @@ class SettingsActivity : Activity() {
         status = TextView(this).apply { setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f) }
         root.addView(status)
         button("加字加詞") { startActivity(Intent(this, UserPhrasesActivity::class.java)) }
+        button("輸入分析") { startActivity(Intent(this, AnalysisActivity::class.java)) }
         button("1. 在系統設定啟用 liu-kai") { startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) }
         button("2. 切換輸入法") { getSystemService(InputMethodManager::class.java).showInputMethodPicker() }
         button("嘸蝦米鍵盤設定") { startActivity(Intent(this, KeyboardSettingsActivity::class.java)) }
@@ -80,6 +81,7 @@ class SettingsActivity : Activity() {
     override fun onResume() {
         super.onResume()
         refresh()
+        doctorSettings.refreshPerformance()
     }
 
     /** 結束背景執行緒，避免 Activity 重建（例如旋轉）時累積。 */

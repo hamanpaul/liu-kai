@@ -1,0 +1,5357 @@
+{
+  "schema": 1,
+  "date": "2026-11-29",
+  "scope": "Android debug app; actual same-app functional run plus passing supplemental EC only",
+  "baseCommit": "713a466b0c1c2ac9e4debf7ba801fcb0c337990a",
+  "candidate": "uncommitted feature/13-android-input-performance; not a published release",
+  "appSha256": "a86cf429d63e1320e036a29a93c7c47ba86e6ef7c240f7ec7f2ff965979946dd",
+  "jacocoXmlSha256": "7429bbc2500f1910e5b5a265b0ce5c639ab0319eacea7d41457340c0bfdf3114",
+  "strictCoverageExit": 1,
+  "strictCoveragePassed": false,
+  "testpilot": {
+    "total": 118,
+    "passed": 118,
+    "failed": 0,
+    "overall": "PASS"
+  },
+  "originalPerformanceModesPassed": 19,
+  "canonicalConfiguredPerformanceModes": 26,
+  "executionNote": "19 original modes in one complete functional run; six additional modes and four strengthened original modes passed separately on the identical app APK. A later actual View draw-lifecycle mode passed two component cases. The report uses 36 attested same-APK EC inputs. Not one 26-mode invocation; not the later combined analysis app. Timed-out probes have no accepted EC.",
+  "sourceLineNote": "Source lines are unique per sourcefile; method/class line counts may overlap and must not be summed as unique lines. The gap lists select LINE or BRANCH misses; instruction-only gaps are not selected.",
+  "counters": {
+    "INSTRUCTION": {
+      "covered": 34800,
+      "missed": 985
+    },
+    "BRANCH": {
+      "covered": 2445,
+      "missed": 266
+    },
+    "LINE": {
+      "covered": 4874,
+      "missed": 115
+    },
+    "COMPLEXITY": {
+      "covered": 2367,
+      "missed": 280
+    },
+    "METHOD": {
+      "covered": 1233,
+      "missed": 39
+    },
+    "CLASS": {
+      "covered": 128,
+      "missed": 0
+    }
+  },
+  "sourcesWithGaps": [
+    {
+      "source": "com/hamanpaul/liukai/doctor/AndroidDoctorController.kt",
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 3341,
+          "missed": 114
+        },
+        "BRANCH": {
+          "covered": 297,
+          "missed": 72
+        },
+        "LINE": {
+          "covered": 637,
+          "missed": 11
+        },
+        "COMPLEXITY": {
+          "covered": 293,
+          "missed": 78
+        },
+        "METHOD": {
+          "covered": 178,
+          "missed": 8
+        },
+        "CLASS": {
+          "covered": 22,
+          "missed": 0
+        }
+      },
+      "missedLines": [
+        96,
+        447,
+        723,
+        743,
+        797,
+        798,
+        799,
+        823,
+        824,
+        830,
+        831
+      ],
+      "partialOrMissedBranches": [
+        {
+          "number": 265,
+          "missed": 1,
+          "covered": 3
+        },
+        {
+          "number": 266,
+          "missed": 1,
+          "covered": 3
+        },
+        {
+          "number": 267,
+          "missed": 1,
+          "covered": 3
+        },
+        {
+          "number": 292,
+          "missed": 1,
+          "covered": 3
+        },
+        {
+          "number": 293,
+          "missed": 1,
+          "covered": 3
+        },
+        {
+          "number": 301,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 311,
+          "missed": 1,
+          "covered": 3
+        },
+        {
+          "number": 312,
+          "missed": 2,
+          "covered": 2
+        },
+        {
+          "number": 314,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 320,
+          "missed": 1,
+          "covered": 5
+        },
+        {
+          "number": 321,
+          "missed": 2,
+          "covered": 4
+        },
+        {
+          "number": 323,
+          "missed": 2,
+          "covered": 4
+        },
+        {
+          "number": 324,
+          "missed": 1,
+          "covered": 3
+        },
+        {
+          "number": 371,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 394,
+          "missed": 1,
+          "covered": 3
+        },
+        {
+          "number": 398,
+          "missed": 1,
+          "covered": 3
+        },
+        {
+          "number": 399,
+          "missed": 3,
+          "covered": 5
+        },
+        {
+          "number": 621,
+          "missed": 5,
+          "covered": 5
+        },
+        {
+          "number": 625,
+          "missed": 2,
+          "covered": 4
+        },
+        {
+          "number": 629,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 667,
+          "missed": 1,
+          "covered": 3
+        },
+        {
+          "number": 670,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 671,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 727,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 742,
+          "missed": 2,
+          "covered": 2
+        },
+        {
+          "number": 744,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 746,
+          "missed": 2,
+          "covered": 4
+        },
+        {
+          "number": 748,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 788,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 798,
+          "missed": 2,
+          "covered": 0
+        },
+        {
+          "number": 800,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 805,
+          "missed": 2,
+          "covered": 4
+        },
+        {
+          "number": 809,
+          "missed": 1,
+          "covered": 3
+        },
+        {
+          "number": 821,
+          "missed": 2,
+          "covered": 2
+        },
+        {
+          "number": 822,
+          "missed": 2,
+          "covered": 2
+        },
+        {
+          "number": 826,
+          "missed": 2,
+          "covered": 4
+        },
+        {
+          "number": 827,
+          "missed": 3,
+          "covered": 3
+        },
+        {
+          "number": 828,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 829,
+          "missed": 1,
+          "covered": 3
+        },
+        {
+          "number": 849,
+          "missed": 1,
+          "covered": 3
+        },
+        {
+          "number": 885,
+          "missed": 2,
+          "covered": 4
+        },
+        {
+          "number": 887,
+          "missed": 2,
+          "covered": 6
+        },
+        {
+          "number": 888,
+          "missed": 1,
+          "covered": 3
+        },
+        {
+          "number": 891,
+          "missed": 1,
+          "covered": 5
+        },
+        {
+          "number": 893,
+          "missed": 1,
+          "covered": 3
+        },
+        {
+          "number": 905,
+          "missed": 3,
+          "covered": 3
+        },
+        {
+          "number": 933,
+          "missed": 1,
+          "covered": 3
+        },
+        {
+          "number": 950,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 1015,
+          "missed": 1,
+          "covered": 1
+        }
+      ]
+    },
+    {
+      "source": "com/hamanpaul/liukai/doctor/DoctorInputProducer.kt",
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 1171,
+          "missed": 195
+        },
+        "BRANCH": {
+          "covered": 124,
+          "missed": 34
+        },
+        "LINE": {
+          "covered": 232,
+          "missed": 38
+        },
+        "COMPLEXITY": {
+          "covered": 86,
+          "missed": 26
+        },
+        "METHOD": {
+          "covered": 30,
+          "missed": 3
+        },
+        "CLASS": {
+          "covered": 1,
+          "missed": 0
+        }
+      },
+      "missedLines": [
+        287,
+        288,
+        289,
+        290,
+        291,
+        292,
+        293,
+        294,
+        295,
+        296,
+        298,
+        299,
+        300,
+        301,
+        321,
+        322,
+        323,
+        325,
+        326,
+        327,
+        328,
+        329,
+        331,
+        333,
+        334,
+        335,
+        336,
+        337,
+        339,
+        340,
+        341,
+        342,
+        343,
+        344,
+        345,
+        346,
+        348,
+        349
+      ],
+      "partialOrMissedBranches": [
+        {
+          "number": 55,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 56,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 69,
+          "missed": 3,
+          "covered": 3
+        },
+        {
+          "number": 70,
+          "missed": 3,
+          "covered": 3
+        },
+        {
+          "number": 117,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 135,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 206,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 226,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 321,
+          "missed": 6,
+          "covered": 0
+        },
+        {
+          "number": 322,
+          "missed": 4,
+          "covered": 0
+        },
+        {
+          "number": 325,
+          "missed": 2,
+          "covered": 0
+        },
+        {
+          "number": 326,
+          "missed": 2,
+          "covered": 0
+        },
+        {
+          "number": 327,
+          "missed": 2,
+          "covered": 0
+        },
+        {
+          "number": 344,
+          "missed": 4,
+          "covered": 0
+        },
+        {
+          "number": 348,
+          "missed": 2,
+          "covered": 0
+        }
+      ]
+    },
+    {
+      "source": "com/hamanpaul/liukai/doctor/DoctorInstrumentation.kt",
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 459,
+          "missed": 0
+        },
+        "BRANCH": {
+          "covered": 19,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 99,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 43,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 34,
+          "missed": 0
+        },
+        "CLASS": {
+          "covered": 2,
+          "missed": 0
+        }
+      },
+      "missedLines": [],
+      "partialOrMissedBranches": [
+        {
+          "number": 56,
+          "missed": 1,
+          "covered": 1
+        }
+      ]
+    },
+    {
+      "source": "com/hamanpaul/liukai/doctor/DoctorSafExportTarget.kt",
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 90,
+          "missed": 1
+        },
+        "BRANCH": {
+          "covered": 6,
+          "missed": 2
+        },
+        "LINE": {
+          "covered": 23,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 6,
+          "missed": 2
+        },
+        "METHOD": {
+          "covered": 4,
+          "missed": 0
+        },
+        "CLASS": {
+          "covered": 1,
+          "missed": 0
+        }
+      },
+      "missedLines": [],
+      "partialOrMissedBranches": [
+        {
+          "number": 29,
+          "missed": 2,
+          "covered": 2
+        }
+      ]
+    },
+    {
+      "source": "com/hamanpaul/liukai/doctor/DoctorSpscRing.kt",
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 616,
+          "missed": 109
+        },
+        "BRANCH": {
+          "covered": 12,
+          "missed": 4
+        },
+        "LINE": {
+          "covered": 82,
+          "missed": 13
+        },
+        "COMPLEXITY": {
+          "covered": 56,
+          "missed": 10
+        },
+        "METHOD": {
+          "covered": 50,
+          "missed": 8
+        },
+        "CLASS": {
+          "covered": 2,
+          "missed": 0
+        }
+      },
+      "missedLines": [
+        105,
+        106,
+        107,
+        108,
+        109,
+        110,
+        114,
+        115,
+        116,
+        117,
+        118,
+        122,
+        123
+      ],
+      "partialOrMissedBranches": [
+        {
+          "number": 106,
+          "missed": 2,
+          "covered": 0
+        },
+        {
+          "number": 115,
+          "missed": 2,
+          "covered": 0
+        }
+      ]
+    },
+    {
+      "source": "com/hamanpaul/liukai/doctor/DoctorWriterCore.kt",
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 1064,
+          "missed": 9
+        },
+        "BRANCH": {
+          "covered": 93,
+          "missed": 9
+        },
+        "LINE": {
+          "covered": 231,
+          "missed": 1
+        },
+        "COMPLEXITY": {
+          "covered": 85,
+          "missed": 9
+        },
+        "METHOD": {
+          "covered": 43,
+          "missed": 0
+        },
+        "CLASS": {
+          "covered": 5,
+          "missed": 0
+        }
+      },
+      "missedLines": [
+        158
+      ],
+      "partialOrMissedBranches": [
+        {
+          "number": 84,
+          "missed": 1,
+          "covered": 3
+        },
+        {
+          "number": 96,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 156,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 185,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 218,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 241,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 264,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 305,
+          "missed": 1,
+          "covered": 3
+        },
+        {
+          "number": 311,
+          "missed": 1,
+          "covered": 3
+        }
+      ]
+    },
+    {
+      "source": "com/hamanpaul/liukai/ime/ImeView.kt",
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 8180,
+          "missed": 116
+        },
+        "BRANCH": {
+          "covered": 556,
+          "missed": 27
+        },
+        "LINE": {
+          "covered": 1136,
+          "missed": 12
+        },
+        "COMPLEXITY": {
+          "covered": 454,
+          "missed": 36
+        },
+        "METHOD": {
+          "covered": 179,
+          "missed": 11
+        },
+        "CLASS": {
+          "covered": 17,
+          "missed": 0
+        }
+      },
+      "missedLines": [
+        394,
+        395,
+        396,
+        397,
+        398,
+        400,
+        401,
+        402,
+        403,
+        406,
+        595,
+        725
+      ],
+      "partialOrMissedBranches": [
+        {
+          "number": 138,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 368,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 375,
+          "missed": 1,
+          "covered": 5
+        },
+        {
+          "number": 385,
+          "missed": 1,
+          "covered": 5
+        },
+        {
+          "number": 395,
+          "missed": 2,
+          "covered": 0
+        },
+        {
+          "number": 400,
+          "missed": 2,
+          "covered": 0
+        },
+        {
+          "number": 620,
+          "missed": 1,
+          "covered": 3
+        },
+        {
+          "number": 660,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 690,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 698,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 704,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 727,
+          "missed": 2,
+          "covered": 4
+        },
+        {
+          "number": 736,
+          "missed": 2,
+          "covered": 2
+        },
+        {
+          "number": 746,
+          "missed": 2,
+          "covered": 2
+        },
+        {
+          "number": 921,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 989,
+          "missed": 3,
+          "covered": 7
+        },
+        {
+          "number": 1019,
+          "missed": 1,
+          "covered": 3
+        },
+        {
+          "number": 1074,
+          "missed": 1,
+          "covered": 3
+        },
+        {
+          "number": 1378,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 1469,
+          "missed": 1,
+          "covered": 1
+        }
+      ]
+    },
+    {
+      "source": "com/hamanpaul/liukai/ime/LiuKaiImeService.kt",
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 1518,
+          "missed": 173
+        },
+        "BRANCH": {
+          "covered": 89,
+          "missed": 28
+        },
+        "LINE": {
+          "covered": 233,
+          "missed": 5
+        },
+        "COMPLEXITY": {
+          "covered": 97,
+          "missed": 23
+        },
+        "METHOD": {
+          "covered": 60,
+          "missed": 1
+        },
+        "CLASS": {
+          "covered": 2,
+          "missed": 0
+        }
+      },
+      "missedLines": [
+        302,
+        303,
+        304,
+        305,
+        306
+      ],
+      "partialOrMissedBranches": [
+        {
+          "number": 122,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 222,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 303,
+          "missed": 2,
+          "covered": 0
+        },
+        {
+          "number": 305,
+          "missed": 2,
+          "covered": 0
+        },
+        {
+          "number": 310,
+          "missed": 3,
+          "covered": 3
+        },
+        {
+          "number": 311,
+          "missed": 4,
+          "covered": 2
+        },
+        {
+          "number": 312,
+          "missed": 4,
+          "covered": 2
+        },
+        {
+          "number": 313,
+          "missed": 4,
+          "covered": 2
+        },
+        {
+          "number": 315,
+          "missed": 4,
+          "covered": 2
+        },
+        {
+          "number": 324,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 338,
+          "missed": 2,
+          "covered": 2
+        }
+      ]
+    },
+    {
+      "source": "com/hamanpaul/liukai/performance/InputPerformanceRecorder.kt",
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 3463,
+          "missed": 26
+        },
+        "BRANCH": {
+          "covered": 380,
+          "missed": 24
+        },
+        "LINE": {
+          "covered": 358,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 327,
+          "missed": 25
+        },
+        "METHOD": {
+          "covered": 149,
+          "missed": 1
+        },
+        "CLASS": {
+          "covered": 18,
+          "missed": 0
+        }
+      },
+      "missedLines": [],
+      "partialOrMissedBranches": [
+        {
+          "number": 167,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 176,
+          "missed": 1,
+          "covered": 3
+        },
+        {
+          "number": 177,
+          "missed": 1,
+          "covered": 3
+        },
+        {
+          "number": 186,
+          "missed": 1,
+          "covered": 3
+        },
+        {
+          "number": 191,
+          "missed": 1,
+          "covered": 3
+        },
+        {
+          "number": 208,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 224,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 226,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 241,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 243,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 266,
+          "missed": 1,
+          "covered": 7
+        },
+        {
+          "number": 276,
+          "missed": 1,
+          "covered": 3
+        },
+        {
+          "number": 290,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 328,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 342,
+          "missed": 1,
+          "covered": 3
+        },
+        {
+          "number": 352,
+          "missed": 1,
+          "covered": 3
+        },
+        {
+          "number": 355,
+          "missed": 1,
+          "covered": 3
+        },
+        {
+          "number": 360,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 382,
+          "missed": 1,
+          "covered": 5
+        },
+        {
+          "number": 405,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 428,
+          "missed": 1,
+          "covered": 3
+        },
+        {
+          "number": 433,
+          "missed": 1,
+          "covered": 5
+        },
+        {
+          "number": 455,
+          "missed": 1,
+          "covered": 3
+        },
+        {
+          "number": 505,
+          "missed": 1,
+          "covered": 1
+        }
+      ]
+    },
+    {
+      "source": "com/hamanpaul/liukai/performance/InputPerformanceResources.kt",
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 503,
+          "missed": 0
+        },
+        "BRANCH": {
+          "covered": 54,
+          "missed": 2
+        },
+        "LINE": {
+          "covered": 69,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 54,
+          "missed": 2
+        },
+        "METHOD": {
+          "covered": 28,
+          "missed": 0
+        },
+        "CLASS": {
+          "covered": 4,
+          "missed": 0
+        }
+      },
+      "missedLines": [],
+      "partialOrMissedBranches": [
+        {
+          "number": 65,
+          "missed": 1,
+          "covered": 3
+        },
+        {
+          "number": 78,
+          "missed": 1,
+          "covered": 3
+        }
+      ]
+    },
+    {
+      "source": "com/hamanpaul/liukai/performance/InputPerformanceStore.kt",
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 4019,
+          "missed": 59
+        },
+        "BRANCH": {
+          "covered": 295,
+          "missed": 13
+        },
+        "LINE": {
+          "covered": 379,
+          "missed": 6
+        },
+        "COMPLEXITY": {
+          "covered": 235,
+          "missed": 16
+        },
+        "METHOD": {
+          "covered": 94,
+          "missed": 3
+        },
+        "CLASS": {
+          "covered": 13,
+          "missed": 0
+        }
+      },
+      "missedLines": [
+        175,
+        376,
+        422,
+        423,
+        424,
+        425
+      ],
+      "partialOrMissedBranches": [
+        {
+          "number": 137,
+          "missed": 1,
+          "covered": 5
+        },
+        {
+          "number": 138,
+          "missed": 1,
+          "covered": 5
+        },
+        {
+          "number": 139,
+          "missed": 1,
+          "covered": 5
+        },
+        {
+          "number": 169,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 185,
+          "missed": 1,
+          "covered": 3
+        },
+        {
+          "number": 194,
+          "missed": 1,
+          "covered": 3
+        },
+        {
+          "number": 213,
+          "missed": 2,
+          "covered": 2
+        },
+        {
+          "number": 224,
+          "missed": 2,
+          "covered": 2
+        },
+        {
+          "number": 375,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 404,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 475,
+          "missed": 1,
+          "covered": 3
+        }
+      ]
+    },
+    {
+      "source": "com/hamanpaul/liukai/performance/PerformanceRuntime.kt",
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 1119,
+          "missed": 68
+        },
+        "BRANCH": {
+          "covered": 82,
+          "missed": 10
+        },
+        "LINE": {
+          "covered": 167,
+          "missed": 14
+        },
+        "COMPLEXITY": {
+          "covered": 92,
+          "missed": 10
+        },
+        "METHOD": {
+          "covered": 54,
+          "missed": 2
+        },
+        "CLASS": {
+          "covered": 7,
+          "missed": 0
+        }
+      },
+      "missedLines": [
+        117,
+        121,
+        220,
+        221,
+        222,
+        223,
+        224,
+        225,
+        226,
+        227,
+        228,
+        229,
+        233,
+        234
+      ],
+      "partialOrMissedBranches": [
+        {
+          "number": 67,
+          "missed": 1,
+          "covered": 3
+        },
+        {
+          "number": 116,
+          "missed": 3,
+          "covered": 3
+        },
+        {
+          "number": 120,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 232,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 233,
+          "missed": 4,
+          "covered": 0
+        }
+      ]
+    },
+    {
+      "source": "com/hamanpaul/liukai/settings/DoctorSettingsSection.kt",
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 1293,
+          "missed": 25
+        },
+        "BRANCH": {
+          "covered": 73,
+          "missed": 14
+        },
+        "LINE": {
+          "covered": 178,
+          "missed": 1
+        },
+        "COMPLEXITY": {
+          "covered": 69,
+          "missed": 14
+        },
+        "METHOD": {
+          "covered": 37,
+          "missed": 0
+        },
+        "CLASS": {
+          "covered": 1,
+          "missed": 0
+        }
+      },
+      "missedLines": [
+        205
+      ],
+      "partialOrMissedBranches": [
+        {
+          "number": 39,
+          "missed": 1,
+          "covered": 5
+        },
+        {
+          "number": 69,
+          "missed": 1,
+          "covered": 3
+        },
+        {
+          "number": 81,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 102,
+          "missed": 1,
+          "covered": 3
+        },
+        {
+          "number": 169,
+          "missed": 1,
+          "covered": 3
+        },
+        {
+          "number": 181,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 201,
+          "missed": 1,
+          "covered": 3
+        },
+        {
+          "number": 202,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 204,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 240,
+          "missed": 1,
+          "covered": 3
+        },
+        {
+          "number": 248,
+          "missed": 4,
+          "covered": 4
+        }
+      ]
+    },
+    {
+      "source": "com/hamanpaul/liukai/settings/PerformanceSettingsSection.kt",
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 1519,
+          "missed": 69
+        },
+        "BRANCH": {
+          "covered": 158,
+          "missed": 26
+        },
+        "LINE": {
+          "covered": 220,
+          "missed": 14
+        },
+        "COMPLEXITY": {
+          "covered": 102,
+          "missed": 26
+        },
+        "METHOD": {
+          "covered": 33,
+          "missed": 0
+        },
+        "CLASS": {
+          "covered": 1,
+          "missed": 0
+        }
+      },
+      "missedLines": [
+        120,
+        121,
+        122,
+        123,
+        124,
+        135,
+        167,
+        168,
+        169,
+        182,
+        183,
+        184,
+        322,
+        325
+      ],
+      "partialOrMissedBranches": [
+        {
+          "number": 34,
+          "missed": 1,
+          "covered": 7
+        },
+        {
+          "number": 65,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 73,
+          "missed": 3,
+          "covered": 3
+        },
+        {
+          "number": 81,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 95,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 105,
+          "missed": 2,
+          "covered": 2
+        },
+        {
+          "number": 115,
+          "missed": 1,
+          "covered": 3
+        },
+        {
+          "number": 133,
+          "missed": 1,
+          "covered": 3
+        },
+        {
+          "number": 134,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 143,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 157,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 166,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 181,
+          "missed": 4,
+          "covered": 4
+        },
+        {
+          "number": 225,
+          "missed": 1,
+          "covered": 1
+        },
+        {
+          "number": 239,
+          "missed": 1,
+          "covered": 5
+        },
+        {
+          "number": 263,
+          "missed": 1,
+          "covered": 5
+        },
+        {
+          "number": 319,
+          "missed": 4,
+          "covered": 5
+        }
+      ]
+    }
+  ],
+  "methodsWithGaps": [
+    {
+      "class": "com/hamanpaul/liukai/doctor/AndroidDoctorController",
+      "method": "performanceStatus",
+      "descriptor": "()Lcom/hamanpaul/liukai/performance/PerformanceStatus;",
+      "line": 264,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 50,
+          "missed": 0
+        },
+        "BRANCH": {
+          "covered": 9,
+          "missed": 3
+        },
+        "LINE": {
+          "covered": 4,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 4,
+          "missed": 3
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/AndroidDoctorController",
+      "method": "beginPerformanceBenchmark$app_debug",
+      "descriptor": "(Lcom/hamanpaul/liukai/performance/InputPerformanceRecorder$Mode;)Lcom/hamanpaul/liukai/doctor/AndroidDoctorController$BenchmarkLease;",
+      "line": 292,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 79,
+          "missed": 1
+        },
+        "BRANCH": {
+          "covered": 7,
+          "missed": 3
+        },
+        "LINE": {
+          "covered": 15,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 3,
+          "missed": 3
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/AndroidDoctorController",
+      "method": "endPerformanceBenchmark$app_debug",
+      "descriptor": "(Lcom/hamanpaul/liukai/doctor/AndroidDoctorController$BenchmarkLease;)Z",
+      "line": 311,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 34,
+          "missed": 1
+        },
+        "BRANCH": {
+          "covered": 6,
+          "missed": 4
+        },
+        "LINE": {
+          "covered": 5,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 2,
+          "missed": 4
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/AndroidDoctorController",
+      "method": "benchmarkReady",
+      "descriptor": "(Lcom/hamanpaul/liukai/performance/InputPerformanceRecorder$Mode;)Z",
+      "line": 319,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 59,
+          "missed": 0
+        },
+        "BRANCH": {
+          "covered": 19,
+          "missed": 6
+        },
+        "LINE": {
+          "covered": 7,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 8,
+          "missed": 6
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/AndroidDoctorController",
+      "method": "recordPerformanceStatus$app_debug",
+      "descriptor": "(Lcom/hamanpaul/liukai/performance/InputPerformanceRecorder$Action;Lcom/hamanpaul/liukai/performance/InputPerformanceRecorder$Phase;Lcom/hamanpaul/liukai/performance/InputPerformanceRecorder$Result;)V",
+      "line": 371,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 21,
+          "missed": 0
+        },
+        "BRANCH": {
+          "covered": 1,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 2,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 1,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/AndroidDoctorController",
+      "method": "synchronizePerformanceState",
+      "descriptor": "()V",
+      "line": 391,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 90,
+          "missed": 0
+        },
+        "BRANCH": {
+          "covered": 19,
+          "missed": 5
+        },
+        "LINE": {
+          "covered": 18,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 8,
+          "missed": 5
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/AndroidDoctorController",
+      "method": "withOperation",
+      "descriptor": "(JJIZLkotlin/jvm/functions/Function0;)Ljava/lang/Object;",
+      "line": 447,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 0,
+          "missed": 11
+        },
+        "LINE": {
+          "covered": 0,
+          "missed": 1
+        },
+        "COMPLEXITY": {
+          "covered": 0,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 0,
+          "missed": 1
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/AndroidDoctorController",
+      "method": "writerLoop",
+      "descriptor": "()V",
+      "line": 587,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 191,
+          "missed": 5
+        },
+        "BRANCH": {
+          "covered": 15,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 47,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 8,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/AndroidDoctorController",
+      "method": "writerLoop$lambda$11$gc",
+      "descriptor": "(Ljava/lang/String;)Ljava/lang/Long;",
+      "line": 620,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 33,
+          "missed": 9
+        },
+        "BRANCH": {
+          "covered": 5,
+          "missed": 5
+        },
+        "LINE": {
+          "covered": 3,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 1,
+          "missed": 5
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/AndroidDoctorController",
+      "method": "writerLoop$lambda$12",
+      "descriptor": "(Lcom/hamanpaul/liukai/doctor/AndroidDoctorController;)Lcom/hamanpaul/liukai/performance/InputPerformanceRecorder$ResourceLease;",
+      "line": 625,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 18,
+          "missed": 0
+        },
+        "BRANCH": {
+          "covered": 4,
+          "missed": 2
+        },
+        "LINE": {
+          "covered": 3,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 2,
+          "missed": 2
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/AndroidDoctorController",
+      "method": "execute",
+      "descriptor": "(Lcom/hamanpaul/liukai/doctor/DoctorWriterCore;Lcom/hamanpaul/liukai/performance/PerformanceRuntime;Lcom/hamanpaul/liukai/doctor/AndroidDoctorController$WriterCommand;)V",
+      "line": 660,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 450,
+          "missed": 18
+        },
+        "BRANCH": {
+          "covered": 61,
+          "missed": 9
+        },
+        "LINE": {
+          "covered": 94,
+          "missed": 2
+        },
+        "COMPLEXITY": {
+          "covered": 27,
+          "missed": 9
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/AndroidDoctorController",
+      "method": "execute$lambda$13",
+      "descriptor": "(Lcom/hamanpaul/liukai/doctor/AndroidDoctorController$WriterCommand;Lcom/hamanpaul/liukai/doctor/AndroidDoctorController;)V",
+      "line": 727,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 28,
+          "missed": 0
+        },
+        "BRANCH": {
+          "covered": 1,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 4,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 1,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/AndroidDoctorController",
+      "method": "drainPerformanceQueued",
+      "descriptor": "(Lcom/hamanpaul/liukai/performance/PerformanceRuntime;)V",
+      "line": 788,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 13,
+          "missed": 0
+        },
+        "BRANCH": {
+          "covered": 3,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 3,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 2,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/AndroidDoctorController",
+      "method": "discardPendingDoctor",
+      "descriptor": "()I",
+      "line": 794,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 13,
+          "missed": 19
+        },
+        "BRANCH": {
+          "covered": 1,
+          "missed": 3
+        },
+        "LINE": {
+          "covered": 5,
+          "missed": 3
+        },
+        "COMPLEXITY": {
+          "covered": 1,
+          "missed": 2
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/AndroidDoctorController",
+      "method": "drainPerformance",
+      "descriptor": "(Lcom/hamanpaul/liukai/performance/PerformanceRuntime;Z)Z",
+      "line": 805,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 179,
+          "missed": 14
+        },
+        "BRANCH": {
+          "covered": 34,
+          "missed": 14
+        },
+        "LINE": {
+          "covered": 21,
+          "missed": 4
+        },
+        "COMPLEXITY": {
+          "covered": 11,
+          "missed": 14
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/AndroidDoctorController",
+      "method": "cachePerformance",
+      "descriptor": "(Lcom/hamanpaul/liukai/performance/PerformanceRuntime;)V",
+      "line": 847,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 27,
+          "missed": 0
+        },
+        "BRANCH": {
+          "covered": 3,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 4,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 2,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/AndroidDoctorController",
+      "method": "publish",
+      "descriptor": "(Lcom/hamanpaul/liukai/doctor/DoctorWriterState;Z)V",
+      "line": 883,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 130,
+          "missed": 10
+        },
+        "BRANCH": {
+          "covered": 34,
+          "missed": 10
+        },
+        "LINE": {
+          "covered": 26,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 14,
+          "missed": 9
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/AndroidDoctorController",
+      "method": "ordinaryMetricsAllowed",
+      "descriptor": "()Z",
+      "line": 932,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 15,
+          "missed": 0
+        },
+        "BRANCH": {
+          "covered": 5,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 2,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 3,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/AndroidDoctorController",
+      "method": "positiveId",
+      "descriptor": "(Ljava/security/SecureRandom;)J",
+      "line": 947,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 13,
+          "missed": 0
+        },
+        "BRANCH": {
+          "covered": 1,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 4,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 1,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/AndroidDoctorController$Companion",
+      "method": "get",
+      "descriptor": "(Landroid/content/Context;)Lcom/hamanpaul/liukai/doctor/AndroidDoctorController;",
+      "line": 1014,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 36,
+          "missed": 0
+        },
+        "BRANCH": {
+          "covered": 3,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 3,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 2,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/DoctorInputProducer",
+      "method": "getRing$app_debug",
+      "descriptor": "()Lcom/hamanpaul/liukai/doctor/DoctorSpscRing;",
+      "line": 16,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 0,
+          "missed": 3
+        },
+        "LINE": {
+          "covered": 0,
+          "missed": 1
+        },
+        "COMPLEXITY": {
+          "covered": 0,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 0,
+          "missed": 1
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/DoctorInputProducer",
+      "method": "isOrdinaryCollecting",
+      "descriptor": "()Z",
+      "line": 54,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 25,
+          "missed": 0
+        },
+        "BRANCH": {
+          "covered": 6,
+          "missed": 2
+        },
+        "LINE": {
+          "covered": 4,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 3,
+          "missed": 2
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/DoctorInputProducer",
+      "method": "performanceLink",
+      "descriptor": "(J)Lcom/hamanpaul/liukai/performance/InputPerformanceRecorder$DoctorLink;",
+      "line": 64,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 67,
+          "missed": 2
+        },
+        "BRANCH": {
+          "covered": 14,
+          "missed": 6
+        },
+        "LINE": {
+          "covered": 8,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 5,
+          "missed": 6
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/DoctorInputProducer",
+      "method": "activate",
+      "descriptor": "(JJJI)V",
+      "line": 102,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 65,
+          "missed": 2
+        },
+        "BRANCH": {
+          "covered": 11,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 15,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 6,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/DoctorInputProducer",
+      "method": "beginOperation",
+      "descriptor": "()J",
+      "line": 133,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 27,
+          "missed": 2
+        },
+        "BRANCH": {
+          "covered": 5,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 5,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 3,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/DoctorInputProducer",
+      "method": "finishTouchChain",
+      "descriptor": "(ZJ)V",
+      "line": 201,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 104,
+          "missed": 0
+        },
+        "BRANCH": {
+          "covered": 24,
+          "missed": 2
+        },
+        "LINE": {
+          "covered": 24,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 12,
+          "missed": 2
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/DoctorInputProducer",
+      "method": "withOperation",
+      "descriptor": "(JJIZLkotlin/jvm/functions/Function0;)Ljava/lang/Object;",
+      "line": 287,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 0,
+          "missed": 51
+        },
+        "LINE": {
+          "covered": 0,
+          "missed": 14
+        },
+        "COMPLEXITY": {
+          "covered": 0,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 0,
+          "missed": 1
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/DoctorInputProducer",
+      "method": "enqueue",
+      "descriptor": "(ZLkotlin/jvm/functions/Function1;)Z",
+      "line": 321,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 0,
+          "missed": 108
+        },
+        "BRANCH": {
+          "covered": 0,
+          "missed": 22
+        },
+        "LINE": {
+          "covered": 0,
+          "missed": 24
+        },
+        "COMPLEXITY": {
+          "covered": 0,
+          "missed": 12
+        },
+        "METHOD": {
+          "covered": 0,
+          "missed": 1
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/DoctorInstrumentation",
+      "method": "recordWritten",
+      "descriptor": "(J)V",
+      "line": 55,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 14,
+          "missed": 0
+        },
+        "BRANCH": {
+          "covered": 1,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 3,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 1,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/DoctorNumericSnapshot",
+      "method": "getSequenceGap",
+      "descriptor": "()J",
+      "line": 68,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 0,
+          "missed": 3
+        },
+        "LINE": {
+          "covered": 0,
+          "missed": 1
+        },
+        "COMPLEXITY": {
+          "covered": 0,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 0,
+          "missed": 1
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/DoctorNumericSnapshot",
+      "method": "getIgnoredLines",
+      "descriptor": "()J",
+      "line": 69,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 0,
+          "missed": 3
+        },
+        "LINE": {
+          "covered": 0,
+          "missed": 1
+        },
+        "COMPLEXITY": {
+          "covered": 0,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 0,
+          "missed": 1
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/DoctorNumericSnapshot",
+      "method": "getProducerViolations",
+      "descriptor": "()J",
+      "line": 71,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 0,
+          "missed": 3
+        },
+        "LINE": {
+          "covered": 0,
+          "missed": 1
+        },
+        "COMPLEXITY": {
+          "covered": 0,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 0,
+          "missed": 1
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/DoctorNumericSnapshot",
+      "method": "getLastCommitAttempted",
+      "descriptor": "()I",
+      "line": 82,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 0,
+          "missed": 3
+        },
+        "LINE": {
+          "covered": 0,
+          "missed": 1
+        },
+        "COMPLEXITY": {
+          "covered": 0,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 0,
+          "missed": 1
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/DoctorNumericSnapshot",
+      "method": "getDurationBucketWidthUs",
+      "descriptor": "()J",
+      "line": 84,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 0,
+          "missed": 3
+        },
+        "LINE": {
+          "covered": 0,
+          "missed": 1
+        },
+        "COMPLEXITY": {
+          "covered": 0,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 0,
+          "missed": 1
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/DoctorNumericSnapshot",
+      "method": "getDurationOverflowUs",
+      "descriptor": "()J",
+      "line": 85,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 0,
+          "missed": 3
+        },
+        "LINE": {
+          "covered": 0,
+          "missed": 1
+        },
+        "COMPLEXITY": {
+          "covered": 0,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 0,
+          "missed": 1
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/DoctorQueueSlot",
+      "method": "getMonotonicNs",
+      "descriptor": "()J",
+      "line": 16,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 0,
+          "missed": 3
+        },
+        "LINE": {
+          "covered": 0,
+          "missed": 1
+        },
+        "COMPLEXITY": {
+          "covered": 0,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 0,
+          "missed": 1
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/DoctorQueueSlot",
+      "method": "getWallUtcMs",
+      "descriptor": "()J",
+      "line": 17,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 0,
+          "missed": 3
+        },
+        "LINE": {
+          "covered": 0,
+          "missed": 1
+        },
+        "COMPLEXITY": {
+          "covered": 0,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 0,
+          "missed": 1
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/DoctorQueueSlot",
+      "method": "getTimezoneOffsetMinutes",
+      "descriptor": "()I",
+      "line": 18,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 0,
+          "missed": 3
+        },
+        "LINE": {
+          "covered": 0,
+          "missed": 1
+        },
+        "COMPLEXITY": {
+          "covered": 0,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 0,
+          "missed": 1
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/DoctorQueueSlot",
+      "method": "getResultCode",
+      "descriptor": "()Lcom/hamanpaul/liukai/core/doctor/DoctorResultCode;",
+      "line": 26,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 0,
+          "missed": 3
+        },
+        "LINE": {
+          "covered": 0,
+          "missed": 1
+        },
+        "COMPLEXITY": {
+          "covered": 0,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 0,
+          "missed": 1
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/DoctorQueueSlot",
+      "method": "getDurationUs",
+      "descriptor": "()J",
+      "line": 27,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 0,
+          "missed": 3
+        },
+        "LINE": {
+          "covered": 0,
+          "missed": 1
+        },
+        "COMPLEXITY": {
+          "covered": 0,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 0,
+          "missed": 1
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/DoctorSafExportTarget",
+      "method": "validate",
+      "descriptor": "()Z",
+      "line": 19,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 51,
+          "missed": 1
+        },
+        "BRANCH": {
+          "covered": 6,
+          "missed": 2
+        },
+        "LINE": {
+          "covered": 13,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 3,
+          "missed": 2
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/DoctorSpscRing",
+      "method": "tryWrite",
+      "descriptor": "(Lkotlin/jvm/functions/Function1;)Z",
+      "line": 105,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 0,
+          "missed": 45
+        },
+        "BRANCH": {
+          "covered": 0,
+          "missed": 2
+        },
+        "LINE": {
+          "covered": 0,
+          "missed": 6
+        },
+        "COMPLEXITY": {
+          "covered": 0,
+          "missed": 2
+        },
+        "METHOD": {
+          "covered": 0,
+          "missed": 1
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/DoctorSpscRing",
+      "method": "poll",
+      "descriptor": "(Lkotlin/jvm/functions/Function1;)Z",
+      "line": 114,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 0,
+          "missed": 38
+        },
+        "BRANCH": {
+          "covered": 0,
+          "missed": 2
+        },
+        "LINE": {
+          "covered": 0,
+          "missed": 5
+        },
+        "COMPLEXITY": {
+          "covered": 0,
+          "missed": 2
+        },
+        "METHOD": {
+          "covered": 0,
+          "missed": 1
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/DoctorSpscRing",
+      "method": "discard",
+      "descriptor": "(Lkotlin/jvm/functions/Function1;)V",
+      "line": 122,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 0,
+          "missed": 11
+        },
+        "LINE": {
+          "covered": 0,
+          "missed": 2
+        },
+        "COMPLEXITY": {
+          "covered": 0,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 0,
+          "missed": 1
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/DoctorUiOperation",
+      "method": "getEntries",
+      "descriptor": "()Lkotlin/enums/EnumEntries;",
+      "line": 96,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 0,
+          "missed": 2
+        },
+        "LINE": {
+          "covered": 0,
+          "missed": 1
+        },
+        "COMPLEXITY": {
+          "covered": 0,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 0,
+          "missed": 1
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/DoctorWriterCore",
+      "method": "enable",
+      "descriptor": "()Lcom/hamanpaul/liukai/core/doctor/DoctorStoreResult;",
+      "line": 78,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 33,
+          "missed": 0
+        },
+        "BRANCH": {
+          "covered": 5,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 9,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 3,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/DoctorWriterCore",
+      "method": "disable",
+      "descriptor": "()Lcom/hamanpaul/liukai/core/doctor/DoctorStoreResult;",
+      "line": 93,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 28,
+          "missed": 0
+        },
+        "BRANCH": {
+          "covered": 1,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 9,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 1,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/DoctorWriterCore",
+      "method": "encodedLineBytes",
+      "descriptor": "(Lcom/hamanpaul/liukai/core/doctor/DoctorBuildMetadata;Lcom/hamanpaul/liukai/core/doctor/DoctorEventRecord;)J",
+      "line": 155,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 22,
+          "missed": 4
+        },
+        "BRANCH": {
+          "covered": 1,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 4,
+          "missed": 1
+        },
+        "COMPLEXITY": {
+          "covered": 1,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/DoctorWriterCore",
+      "method": "prepareExport",
+      "descriptor": "()Lcom/hamanpaul/liukai/core/doctor/DoctorStoreResult;",
+      "line": 171,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 103,
+          "missed": 2
+        },
+        "BRANCH": {
+          "covered": 7,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 16,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 4,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/DoctorWriterCore",
+      "method": "saveExport",
+      "descriptor": "(Lcom/hamanpaul/liukai/doctor/DoctorExportHandle;Lcom/hamanpaul/liukai/doctor/DoctorExportTarget;)Lcom/hamanpaul/liukai/core/doctor/DoctorStoreResult;",
+      "line": 196,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 235,
+          "missed": 0
+        },
+        "BRANCH": {
+          "covered": 18,
+          "missed": 2
+        },
+        "LINE": {
+          "covered": 40,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 9,
+          "missed": 2
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/DoctorWriterCore",
+      "method": "refresh",
+      "descriptor": "()V",
+      "line": 263,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 11,
+          "missed": 3
+        },
+        "BRANCH": {
+          "covered": 1,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 3,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 1,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/doctor/DoctorWriterCore",
+      "method": "refreshState",
+      "descriptor": "(Z)V",
+      "line": 296,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 94,
+          "missed": 0
+        },
+        "BRANCH": {
+          "covered": 20,
+          "missed": 2
+        },
+        "LINE": {
+          "covered": 25,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 10,
+          "missed": 2
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/ime/ImeView",
+      "method": "queuePerformanceDraw",
+      "descriptor": "()V",
+      "line": 368,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 129,
+          "missed": 2
+        },
+        "BRANCH": {
+          "covered": 29,
+          "missed": 3
+        },
+        "LINE": {
+          "covered": 19,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 14,
+          "missed": 3
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/ime/ImeView",
+      "method": "measureCandidateDraw",
+      "descriptor": "(Lkotlin/jvm/functions/Function0;)V",
+      "line": 394,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 0,
+          "missed": 46
+        },
+        "BRANCH": {
+          "covered": 0,
+          "missed": 4
+        },
+        "LINE": {
+          "covered": 0,
+          "missed": 10
+        },
+        "COMPLEXITY": {
+          "covered": 0,
+          "missed": 3
+        },
+        "METHOD": {
+          "covered": 0,
+          "missed": 1
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/ime/ImeView",
+      "method": "dispatchTouchEvent",
+      "descriptor": "(Landroid/view/MotionEvent;)Z",
+      "line": 599,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 202,
+          "missed": 1
+        },
+        "BRANCH": {
+          "covered": 24,
+          "missed": 2
+        },
+        "LINE": {
+          "covered": 47,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 12,
+          "missed": 2
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/ime/ImeView",
+      "method": "dispatchTouchEvent$lambda$34$lambda$33$lambda$32",
+      "descriptor": "(Lcom/hamanpaul/liukai/ime/ImeView$DoctorClickDispatch;ILcom/hamanpaul/liukai/ime/ImeView;)V",
+      "line": 659,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 41,
+          "missed": 0
+        },
+        "BRANCH": {
+          "covered": 9,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 9,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 5,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/ime/ImeView",
+      "method": "onAttachedToWindow",
+      "descriptor": "()V",
+      "line": 696,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 21,
+          "missed": 2
+        },
+        "BRANCH": {
+          "covered": 1,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 5,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 1,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/ime/ImeView",
+      "method": "onDetachedFromWindow",
+      "descriptor": "()V",
+      "line": 703,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 27,
+          "missed": 1
+        },
+        "BRANCH": {
+          "covered": 1,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 8,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 1,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/ime/ImeView",
+      "method": "doctorKeyAction$default",
+      "descriptor": "(Lcom/hamanpaul/liukai/ime/ImeView;Lcom/hamanpaul/liukai/ime/ImeView$DoctorClickDispatch;Lkotlin/jvm/functions/Function0;ILjava/lang/Object;)Z",
+      "line": 725,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 0,
+          "missed": 10
+        },
+        "LINE": {
+          "covered": 0,
+          "missed": 1
+        },
+        "COMPLEXITY": {
+          "covered": 0,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 0,
+          "missed": 1
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/ime/ImeView",
+      "method": "doctorKeyAction",
+      "descriptor": "(Lcom/hamanpaul/liukai/ime/ImeView$DoctorClickDispatch;Lkotlin/jvm/functions/Function0;)Z",
+      "line": 726,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 46,
+          "missed": 0
+        },
+        "BRANCH": {
+          "covered": 8,
+          "missed": 2
+        },
+        "LINE": {
+          "covered": 5,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 4,
+          "missed": 2
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/ime/ImeView",
+      "method": "doctorKeyActionBody",
+      "descriptor": "(Lcom/hamanpaul/liukai/ime/ImeView$DoctorClickDispatch;Lkotlin/jvm/functions/Function0;)Z",
+      "line": 735,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 101,
+          "missed": 8
+        },
+        "BRANCH": {
+          "covered": 8,
+          "missed": 4
+        },
+        "LINE": {
+          "covered": 26,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 3,
+          "missed": 4
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/ime/ImeView",
+      "method": "rowsFor",
+      "descriptor": "(Lcom/hamanpaul/liukai/ime/ImeView$Layer;)Ljava/util/List;",
+      "line": 916,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 56,
+          "missed": 6
+        },
+        "BRANCH": {
+          "covered": 7,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 8,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 5,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/ime/ImeView",
+      "method": "blank",
+      "descriptor": "(Lcom/hamanpaul/liukai/ime/ImeView$KeyDef;)Z",
+      "line": 983,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 83,
+          "missed": 3
+        },
+        "BRANCH": {
+          "covered": 21,
+          "missed": 3
+        },
+        "LINE": {
+          "covered": 8,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 10,
+          "missed": 3
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/ime/ImeView",
+      "method": "buildRow$lambda$61$lambda$60",
+      "descriptor": "(Landroid/view/View;Lcom/hamanpaul/liukai/ime/ImeView;Lcom/hamanpaul/liukai/ime/ImeView$KeyDef;Landroid/widget/FrameLayout;Landroid/view/View;Landroid/view/MotionEvent;)Z",
+      "line": 1017,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 88,
+          "missed": 3
+        },
+        "BRANCH": {
+          "covered": 3,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 26,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 2,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/ime/ImeView",
+      "method": "buildKey",
+      "descriptor": "(Lcom/hamanpaul/liukai/ime/ImeView$KeyDef;)Landroid/view/View;",
+      "line": 1058,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 141,
+          "missed": 0
+        },
+        "BRANCH": {
+          "covered": 17,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 25,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 9,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/ime/ImeView",
+      "method": "labelFor",
+      "descriptor": "(Lcom/hamanpaul/liukai/ime/ImeView$KeyDef;)Ljava/lang/String;",
+      "line": 1370,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 74,
+          "missed": 2
+        },
+        "BRANCH": {
+          "covered": 23,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 12,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 13,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/ime/ImeView",
+      "method": "restoreModeAfterSymbols",
+      "descriptor": "()V",
+      "line": 1467,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 20,
+          "missed": 0
+        },
+        "BRANCH": {
+          "covered": 3,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 4,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 2,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/ime/ImeView$CandidateAppearance",
+      "method": "getCandidates",
+      "descriptor": "()Ljava/util/List;",
+      "line": 362,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 0,
+          "missed": 3
+        },
+        "LINE": {
+          "covered": 0,
+          "missed": 1
+        },
+        "COMPLEXITY": {
+          "covered": 0,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 0,
+          "missed": 1
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/ime/ImeView$CandidateAppearance",
+      "method": "getIdlePunctuation",
+      "descriptor": "()Z",
+      "line": 362,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 0,
+          "missed": 3
+        },
+        "LINE": {
+          "covered": 0,
+          "missed": 1
+        },
+        "COMPLEXITY": {
+          "covered": 0,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 0,
+          "missed": 1
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/ime/ImeView$CandidateAppearance",
+      "method": "getPageStart",
+      "descriptor": "()I",
+      "line": 362,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 0,
+          "missed": 3
+        },
+        "LINE": {
+          "covered": 0,
+          "missed": 1
+        },
+        "COMPLEXITY": {
+          "covered": 0,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 0,
+          "missed": 1
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/ime/ImeView$Layer",
+      "method": "getEntries",
+      "descriptor": "()Lkotlin/enums/EnumEntries;",
+      "line": 145,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 0,
+          "missed": 2
+        },
+        "LINE": {
+          "covered": 0,
+          "missed": 1
+        },
+        "COMPLEXITY": {
+          "covered": 0,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 0,
+          "missed": 1
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/ime/ImeView$PreviewDrawable",
+      "method": "getText",
+      "descriptor": "()Ljava/lang/String;",
+      "line": 1609,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 0,
+          "missed": 3
+        },
+        "LINE": {
+          "covered": 0,
+          "missed": 1
+        },
+        "COMPLEXITY": {
+          "covered": 0,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 0,
+          "missed": 1
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/ime/ImeView$PreviewDrawable",
+      "method": "getIcon",
+      "descriptor": "()Landroid/graphics/drawable/Drawable;",
+      "line": 1610,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 0,
+          "missed": 3
+        },
+        "LINE": {
+          "covered": 0,
+          "missed": 1
+        },
+        "COMPLEXITY": {
+          "covered": 0,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 0,
+          "missed": 1
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/ime/ImeView$PreviewDrawable",
+      "method": "getIconOffset",
+      "descriptor": "()I",
+      "line": 1612,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 0,
+          "missed": 3
+        },
+        "LINE": {
+          "covered": 0,
+          "missed": 1
+        },
+        "COMPLEXITY": {
+          "covered": 0,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 0,
+          "missed": 1
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/ime/ImeView$Shift",
+      "method": "getEntries",
+      "descriptor": "()Lkotlin/enums/EnumEntries;",
+      "line": 148,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 0,
+          "missed": 2
+        },
+        "LINE": {
+          "covered": 0,
+          "missed": 1
+        },
+        "COMPLEXITY": {
+          "covered": 0,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 0,
+          "missed": 1
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/ime/ImeView$doctorAccessibility$1",
+      "method": "performAccessibilityAction",
+      "descriptor": "(Landroid/view/View;ILandroid/os/Bundle;)Z",
+      "line": 138,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 35,
+          "missed": 6
+        },
+        "BRANCH": {
+          "covered": 1,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 4,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 1,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/ime/ImeView$doctorListener$1",
+      "method": "onDoctorResult",
+      "descriptor": "(Lcom/hamanpaul/liukai/doctor/DoctorUiResult;)V",
+      "line": 595,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 0,
+          "missed": 4
+        },
+        "LINE": {
+          "covered": 0,
+          "missed": 1
+        },
+        "COMPLEXITY": {
+          "covered": 0,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 0,
+          "missed": 1
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/ime/LiuKaiImeService",
+      "method": "onStartInputView",
+      "descriptor": "(Landroid/view/inputmethod/EditorInfo;Z)V",
+      "line": 120,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 62,
+          "missed": 6
+        },
+        "BRANCH": {
+          "covered": 1,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 13,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 1,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/ime/LiuKaiImeService",
+      "method": "onCandidateTap$lambda$9",
+      "descriptor": "(Lcom/hamanpaul/liukai/ime/LiuKaiImeService;I)Lkotlin/Unit;",
+      "line": 217,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 39,
+          "missed": 1
+        },
+        "BRANCH": {
+          "covered": 1,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 9,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 1,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/ime/LiuKaiImeService",
+      "method": "withDoctorOperation",
+      "descriptor": "(Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;",
+      "line": 302,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 0,
+          "missed": 37
+        },
+        "BRANCH": {
+          "covered": 0,
+          "missed": 4
+        },
+        "LINE": {
+          "covered": 0,
+          "missed": 5
+        },
+        "COMPLEXITY": {
+          "covered": 0,
+          "missed": 3
+        },
+        "METHOD": {
+          "covered": 0,
+          "missed": 1
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/ime/LiuKaiImeService",
+      "method": "withInputPerformance",
+      "descriptor": "(Lcom/hamanpaul/liukai/performance/InputPerformanceRecorder$Source;Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;",
+      "line": 309,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 155,
+          "missed": 114
+        },
+        "BRANCH": {
+          "covered": 11,
+          "missed": 19
+        },
+        "LINE": {
+          "covered": 13,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 1,
+          "missed": 15
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/ime/LiuKaiImeService",
+      "method": "withInputPerformance$lambda$26$lambda$24",
+      "descriptor": "(Lcom/hamanpaul/liukai/ime/LiuKaiImeService;Lcom/hamanpaul/liukai/performance/InputPerformanceRecorder$Action;Lcom/hamanpaul/liukai/core/engine/EngineTimingPhase;JJLcom/hamanpaul/liukai/core/engine/EngineTimingResult;)Lkotlin/Unit;",
+      "line": 318,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 34,
+          "missed": 1
+        },
+        "BRANCH": {
+          "covered": 4,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 7,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 3,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/ime/LiuKaiImeService",
+      "method": "measurePerformance",
+      "descriptor": "(Lcom/hamanpaul/liukai/performance/InputPerformanceRecorder$Phase;Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;",
+      "line": 332,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 57,
+          "missed": 14
+        },
+        "BRANCH": {
+          "covered": 8,
+          "missed": 2
+        },
+        "LINE": {
+          "covered": 10,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 4,
+          "missed": 2
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/performance/InputPerformanceRecorder",
+      "method": "start",
+      "descriptor": "(Lcom/hamanpaul/liukai/performance/InputPerformanceRecorder$Mode;)V",
+      "line": 162,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 70,
+          "missed": 0
+        },
+        "BRANCH": {
+          "covered": 1,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 8,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 1,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/performance/InputPerformanceRecorder",
+      "method": "onFieldChanged",
+      "descriptor": "(ZZ)V",
+      "line": 173,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 49,
+          "missed": 0
+        },
+        "BRANCH": {
+          "covered": 6,
+          "missed": 2
+        },
+        "LINE": {
+          "covered": 6,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 3,
+          "missed": 2
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/performance/InputPerformanceRecorder",
+      "method": "setUiActive",
+      "descriptor": "(Z)V",
+      "line": 183,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 39,
+          "missed": 0
+        },
+        "BRANCH": {
+          "covered": 5,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 5,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 3,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/performance/InputPerformanceRecorder",
+      "method": "beginAction",
+      "descriptor": "(Lcom/hamanpaul/liukai/performance/InputPerformanceRecorder$Source;Lcom/hamanpaul/liukai/performance/InputPerformanceRecorder$DoctorLink;)Lcom/hamanpaul/liukai/performance/InputPerformanceRecorder$Action;",
+      "line": 190,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 65,
+          "missed": 0
+        },
+        "BRANCH": {
+          "covered": 7,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 7,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 4,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/performance/InputPerformanceRecorder",
+      "method": "recordSpan",
+      "descriptor": "(Lcom/hamanpaul/liukai/performance/InputPerformanceRecorder$Action;Lcom/hamanpaul/liukai/performance/InputPerformanceRecorder$Phase;JLcom/hamanpaul/liukai/performance/InputPerformanceRecorder$Result;)Z",
+      "line": 203,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 131,
+          "missed": 4
+        },
+        "BRANCH": {
+          "covered": 23,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 11,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 12,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/performance/InputPerformanceRecorder",
+      "method": "recordStatus",
+      "descriptor": "(Lcom/hamanpaul/liukai/performance/InputPerformanceRecorder$Action;Lcom/hamanpaul/liukai/performance/InputPerformanceRecorder$Phase;Lcom/hamanpaul/liukai/performance/InputPerformanceRecorder$Result;)Z",
+      "line": 220,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 116,
+          "missed": 8
+        },
+        "BRANCH": {
+          "covered": 18,
+          "missed": 2
+        },
+        "LINE": {
+          "covered": 10,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 9,
+          "missed": 2
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/performance/InputPerformanceRecorder",
+      "method": "recordMeasured",
+      "descriptor": "(Lcom/hamanpaul/liukai/performance/InputPerformanceRecorder$Action;Lcom/hamanpaul/liukai/performance/InputPerformanceRecorder$Phase;JJLcom/hamanpaul/liukai/performance/InputPerformanceRecorder$Result;)Z",
+      "line": 236,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 86,
+          "missed": 8
+        },
+        "BRANCH": {
+          "covered": 12,
+          "missed": 2
+        },
+        "LINE": {
+          "covered": 10,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 6,
+          "missed": 2
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/performance/InputPerformanceRecorder",
+      "method": "drainBatch",
+      "descriptor": "(Z)Lcom/hamanpaul/liukai/performance/InputPerformanceRecorder$Batch;",
+      "line": 262,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 287,
+          "missed": 2
+        },
+        "BRANCH": {
+          "covered": 55,
+          "missed": 3
+        },
+        "LINE": {
+          "covered": 33,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 27,
+          "missed": 3
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/performance/InputPerformanceRecorder",
+      "method": "clear",
+      "descriptor": "()V",
+      "line": 323,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 67,
+          "missed": 0
+        },
+        "BRANCH": {
+          "covered": 1,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 8,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 1,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/performance/InputPerformanceRecorder",
+      "method": "snapshot",
+      "descriptor": "()Lcom/hamanpaul/liukai/performance/InputPerformanceRecorder$Snapshot;",
+      "line": 339,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 67,
+          "missed": 0
+        },
+        "BRANCH": {
+          "covered": 3,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 6,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 2,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/performance/InputPerformanceRecorder",
+      "method": "isActive",
+      "descriptor": "(Lcom/hamanpaul/liukai/performance/InputPerformanceRecorder$Action;Lcom/hamanpaul/liukai/performance/InputPerformanceRecorder$Gate;)Z",
+      "line": 351,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 39,
+          "missed": 0
+        },
+        "BRANCH": {
+          "covered": 11,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 3,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 6,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/performance/InputPerformanceRecorder",
+      "method": "sameRun",
+      "descriptor": "(Lcom/hamanpaul/liukai/performance/InputPerformanceRecorder$Gate;Lcom/hamanpaul/liukai/performance/InputPerformanceRecorder$Gate;)Z",
+      "line": 355,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 13,
+          "missed": 0
+        },
+        "BRANCH": {
+          "covered": 3,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 1,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 2,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/performance/InputPerformanceRecorder",
+      "method": "countContention",
+      "descriptor": "(Lcom/hamanpaul/liukai/performance/InputPerformanceRecorder$Gate;Lcom/hamanpaul/liukai/performance/InputPerformanceRecorder$Action;)Z",
+      "line": 360,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 28,
+          "missed": 0
+        },
+        "BRANCH": {
+          "covered": 1,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 3,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 1,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/performance/InputPerformanceRecorder",
+      "method": "noteBatchPending",
+      "descriptor": "(Ljava/lang/Long;)V",
+      "line": 382,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 14,
+          "missed": 0
+        },
+        "BRANCH": {
+          "covered": 5,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 2,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 3,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/performance/InputPerformanceRecorder",
+      "method": "dropAttempt",
+      "descriptor": "(Ljava/lang/Long;)Z",
+      "line": 405,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 28,
+          "missed": 0
+        },
+        "BRANCH": {
+          "covered": 1,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 5,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 1,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/performance/InputPerformanceRecorder",
+      "method": "record",
+      "descriptor": "(Lcom/hamanpaul/liukai/performance/InputPerformanceRecorder$Action;Lcom/hamanpaul/liukai/performance/InputPerformanceRecorder$Phase;JLjava/lang/Long;Lcom/hamanpaul/liukai/performance/InputPerformanceRecorder$Result;J)Z",
+      "line": 425,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 316,
+          "missed": 0
+        },
+        "BRANCH": {
+          "covered": 39,
+          "missed": 3
+        },
+        "LINE": {
+          "covered": 40,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 19,
+          "missed": 3
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/performance/InputPerformanceRecorder$Companion",
+      "method": "increment",
+      "descriptor": "(J)J",
+      "line": 505,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 8,
+          "missed": 2
+        },
+        "BRANCH": {
+          "covered": 1,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 1,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 1,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/performance/InputPerformanceRecorder$Source",
+      "method": "getEntries",
+      "descriptor": "()Lkotlin/enums/EnumEntries;",
+      "line": 34,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 0,
+          "missed": 2
+        },
+        "LINE": {
+          "covered": 0,
+          "missed": 1
+        },
+        "COMPLEXITY": {
+          "covered": 0,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 0,
+          "missed": 1
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/performance/InputPerformanceResources",
+      "method": "poll",
+      "descriptor": "()Lcom/hamanpaul/liukai/performance/InputPerformanceResources$Sample;",
+      "line": 44,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 292,
+          "missed": 0
+        },
+        "BRANCH": {
+          "covered": 42,
+          "missed": 2
+        },
+        "LINE": {
+          "covered": 39,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 21,
+          "missed": 2
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/performance/InputPerformanceStore",
+      "method": "summarize",
+      "descriptor": "(Ljava/util/List;)Lcom/hamanpaul/liukai/performance/InputPerformanceStore$Summary;",
+      "line": 133,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 285,
+          "missed": 12
+        },
+        "BRANCH": {
+          "covered": 23,
+          "missed": 3
+        },
+        "LINE": {
+          "covered": 8,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 11,
+          "missed": 3
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/performance/InputPerformanceStore",
+      "method": "clear",
+      "descriptor": "()V",
+      "line": 168,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 53,
+          "missed": 4
+        },
+        "BRANCH": {
+          "covered": 3,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 10,
+          "missed": 1
+        },
+        "COMPLEXITY": {
+          "covered": 2,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/performance/InputPerformanceStore",
+      "method": "encode",
+      "descriptor": "(Lcom/hamanpaul/liukai/performance/InputPerformanceRecorder$Batch;Lcom/hamanpaul/liukai/performance/InputPerformanceRecorder$SlowEpisode;JLjava/util/List;)Lcom/hamanpaul/liukai/performance/InputPerformanceStore$PairDocument;",
+      "line": 182,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 273,
+          "missed": 0
+        },
+        "BRANCH": {
+          "covered": 16,
+          "missed": 2
+        },
+        "LINE": {
+          "covered": 20,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 8,
+          "missed": 2
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/performance/InputPerformanceStore",
+      "method": "readPairs",
+      "descriptor": "()Ljava/util/List;",
+      "line": 205,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 172,
+          "missed": 1
+        },
+        "BRANCH": {
+          "covered": 12,
+          "missed": 2
+        },
+        "LINE": {
+          "covered": 12,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 6,
+          "missed": 2
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/performance/InputPerformanceStore",
+      "method": "readDocument",
+      "descriptor": "(Ljava/io/File;)[B",
+      "line": 221,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 54,
+          "missed": 3
+        },
+        "BRANCH": {
+          "covered": 10,
+          "missed": 2
+        },
+        "LINE": {
+          "covered": 5,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 5,
+          "missed": 2
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/performance/InputPerformanceStore",
+      "method": "makeRoom",
+      "descriptor": "(Ljava/util/List;Lcom/hamanpaul/liukai/performance/InputPerformanceStore$Kind;JI)V",
+      "line": 371,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 85,
+          "missed": 6
+        },
+        "BRANCH": {
+          "covered": 9,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 6,
+          "missed": 1
+        },
+        "COMPLEXITY": {
+          "covered": 5,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/performance/InputPerformanceStore",
+      "method": "writePair",
+      "descriptor": "(Lcom/hamanpaul/liukai/performance/InputPerformanceStore$PairDocument;)V",
+      "line": 388,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 157,
+          "missed": 4
+        },
+        "BRANCH": {
+          "covered": 1,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 21,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 1,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/performance/InputPerformanceStore",
+      "method": "io",
+      "descriptor": "(Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;",
+      "line": 422,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 0,
+          "missed": 24
+        },
+        "LINE": {
+          "covered": 0,
+          "missed": 4
+        },
+        "COMPLEXITY": {
+          "covered": 0,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 0,
+          "missed": 1
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/performance/InputPerformanceStore$Companion",
+      "method": "sampleJson",
+      "descriptor": "(Lcom/hamanpaul/liukai/performance/InputPerformanceRecorder$Sample;)Lorg/json/JSONObject;",
+      "line": 473,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 72,
+          "missed": 0
+        },
+        "BRANCH": {
+          "covered": 5,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 6,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 3,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/performance/InputPerformanceStore$Failure",
+      "method": "getEntries",
+      "descriptor": "()Lkotlin/enums/EnumEntries;",
+      "line": 33,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 0,
+          "missed": 2
+        },
+        "LINE": {
+          "covered": 0,
+          "missed": 1
+        },
+        "COMPLEXITY": {
+          "covered": 0,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 0,
+          "missed": 1
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/performance/InputPerformanceStore$Span",
+      "method": "getMode",
+      "descriptor": "()Lcom/hamanpaul/liukai/performance/InputPerformanceRecorder$Mode;",
+      "line": 60,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 0,
+          "missed": 3
+        },
+        "LINE": {
+          "covered": 0,
+          "missed": 1
+        },
+        "COMPLEXITY": {
+          "covered": 0,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 0,
+          "missed": 1
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/performance/PerformanceOperation",
+      "method": "getEntries",
+      "descriptor": "()Lkotlin/enums/EnumEntries;",
+      "line": 15,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 0,
+          "missed": 2
+        },
+        "LINE": {
+          "covered": 0,
+          "missed": 1
+        },
+        "COMPLEXITY": {
+          "covered": 0,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 0,
+          "missed": 1
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/performance/PerformanceRuntime",
+      "method": "getCollectionFailed",
+      "descriptor": "()Z",
+      "line": 67,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 10,
+          "missed": 0
+        },
+        "BRANCH": {
+          "covered": 3,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 1,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 2,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/performance/PerformanceRuntime",
+      "method": "prepare",
+      "descriptor": "(JZ)Lcom/hamanpaul/liukai/performance/PerformanceResult;",
+      "line": 108,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 117,
+          "missed": 10
+        },
+        "BRANCH": {
+          "covered": 8,
+          "missed": 4
+        },
+        "LINE": {
+          "covered": 23,
+          "missed": 2
+        },
+        "COMPLEXITY": {
+          "covered": 3,
+          "missed": 4
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/performance/PerformanceRuntime",
+      "method": "collectionCall",
+      "descriptor": "(Lkotlin/jvm/functions/Function0;)Z",
+      "line": 220,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 0,
+          "missed": 33
+        },
+        "LINE": {
+          "covered": 0,
+          "missed": 10
+        },
+        "COMPLEXITY": {
+          "covered": 0,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 0,
+          "missed": 1
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/performance/PerformanceRuntime",
+      "method": "storeFailure",
+      "descriptor": "(Ljava/lang/Exception;)Lcom/hamanpaul/liukai/performance/InputPerformanceStore$Failure;",
+      "line": 231,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 10,
+          "missed": 9
+        },
+        "BRANCH": {
+          "covered": 1,
+          "missed": 5
+        },
+        "LINE": {
+          "covered": 3,
+          "missed": 2
+        },
+        "COMPLEXITY": {
+          "covered": 1,
+          "missed": 3
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/settings/DoctorSettingsSection",
+      "method": "<init>",
+      "descriptor": "(Landroid/app/Activity;Landroid/widget/LinearLayout;Landroid/os/Bundle;)V",
+      "line": 27,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 192,
+          "missed": 2
+        },
+        "BRANCH": {
+          "covered": 10,
+          "missed": 2
+        },
+        "LINE": {
+          "covered": 23,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 5,
+          "missed": 2
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/settings/DoctorSettingsSection",
+      "method": "request",
+      "descriptor": "(Lkotlin/jvm/functions/Function0;)V",
+      "line": 81,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 24,
+          "missed": 1
+        },
+        "BRANCH": {
+          "covered": 1,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 6,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 1,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/settings/DoctorSettingsSection",
+      "method": "onDoctorStatus",
+      "descriptor": "(Lcom/hamanpaul/liukai/doctor/DoctorRuntimeStatus;)V",
+      "line": 89,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 101,
+          "missed": 0
+        },
+        "BRANCH": {
+          "covered": 13,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 15,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 7,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/settings/DoctorSettingsSection",
+      "method": "mark$lambda$29$lambda$28",
+      "descriptor": "(Landroid/widget/EditText;Landroid/widget/EditText;Lkotlin/jvm/internal/Ref$LongRef;Landroid/widget/TextView;Lcom/hamanpaul/liukai/settings/DoctorSettingsSection;Landroid/app/AlertDialog;Landroid/view/View;)V",
+      "line": 168,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 30,
+          "missed": 0
+        },
+        "BRANCH": {
+          "covered": 3,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 5,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 2,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/settings/DoctorSettingsSection",
+      "method": "preview",
+      "descriptor": "()V",
+      "line": 181,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 37,
+          "missed": 2
+        },
+        "BRANCH": {
+          "covered": 1,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 7,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 1,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/settings/DoctorSettingsSection",
+      "method": "onActivityResult",
+      "descriptor": "(IILandroid/content/Intent;)Z",
+      "line": 196,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 50,
+          "missed": 12
+        },
+        "BRANCH": {
+          "covered": 11,
+          "missed": 3
+        },
+        "LINE": {
+          "covered": 11,
+          "missed": 1
+        },
+        "COMPLEXITY": {
+          "covered": 5,
+          "missed": 3
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/settings/DoctorSettingsSection",
+      "method": "detach",
+      "descriptor": "(Z)V",
+      "line": 237,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 26,
+          "missed": 0
+        },
+        "BRANCH": {
+          "covered": 5,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 5,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 3,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/settings/DoctorSettingsSection",
+      "method": "restore",
+      "descriptor": "(Landroid/os/Bundle;)Lcom/hamanpaul/liukai/doctor/DoctorPreparedExport;",
+      "line": 244,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 108,
+          "missed": 8
+        },
+        "BRANCH": {
+          "covered": 6,
+          "missed": 4
+        },
+        "LINE": {
+          "covered": 6,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 2,
+          "missed": 4
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/settings/PerformanceSettingsSection",
+      "method": "<init>",
+      "descriptor": "(Landroid/app/Activity;Landroid/widget/LinearLayout;Landroid/os/Bundle;)V",
+      "line": 23,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 265,
+          "missed": 2
+        },
+        "BRANCH": {
+          "covered": 25,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 28,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 13,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/settings/PerformanceSettingsSection",
+      "method": "_init_$lambda$6",
+      "descriptor": "(Lcom/hamanpaul/liukai/settings/PerformanceSettingsSection;)V",
+      "line": 65,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 6,
+          "missed": 0
+        },
+        "BRANCH": {
+          "covered": 1,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 2,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 1,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/settings/PerformanceSettingsSection",
+      "method": "button$lambda$8$lambda$7",
+      "descriptor": "(Lcom/hamanpaul/liukai/settings/PerformanceSettingsSection;Lkotlin/jvm/functions/Function0;Landroid/view/View;)V",
+      "line": 73,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 13,
+          "missed": 0
+        },
+        "BRANCH": {
+          "covered": 3,
+          "missed": 3
+        },
+        "LINE": {
+          "covered": 1,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 1,
+          "missed": 3
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/settings/PerformanceSettingsSection",
+      "method": "refresh",
+      "descriptor": "()V",
+      "line": 81,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 37,
+          "missed": 1
+        },
+        "BRANCH": {
+          "covered": 9,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 8,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 5,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/settings/PerformanceSettingsSection",
+      "method": "diagnosticsCleared",
+      "descriptor": "()V",
+      "line": 92,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 25,
+          "missed": 2
+        },
+        "BRANCH": {
+          "covered": 1,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 8,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 1,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/settings/PerformanceSettingsSection",
+      "method": "request",
+      "descriptor": "(Lcom/hamanpaul/liukai/performance/PerformanceOperation;Lkotlin/jvm/functions/Function1;)V",
+      "line": 105,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 36,
+          "missed": 17
+        },
+        "BRANCH": {
+          "covered": 2,
+          "missed": 2
+        },
+        "LINE": {
+          "covered": 10,
+          "missed": 5
+        },
+        "COMPLEXITY": {
+          "covered": 1,
+          "missed": 2
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/settings/PerformanceSettingsSection",
+      "method": "request$lambda$11",
+      "descriptor": "(Ljava/lang/ref/WeakReference;Lcom/hamanpaul/liukai/doctor/AndroidDoctorController;Lcom/hamanpaul/liukai/performance/PerformanceResult;)Lkotlin/Unit;",
+      "line": 114,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 30,
+          "missed": 0
+        },
+        "BRANCH": {
+          "covered": 5,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 5,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 3,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/settings/PerformanceSettingsSection",
+      "method": "onResult",
+      "descriptor": "(Lcom/hamanpaul/liukai/performance/PerformanceResult;)V",
+      "line": 129,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 91,
+          "missed": 12
+        },
+        "BRANCH": {
+          "covered": 9,
+          "missed": 4
+        },
+        "LINE": {
+          "covered": 23,
+          "missed": 1
+        },
+        "COMPLEXITY": {
+          "covered": 4,
+          "missed": 4
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/settings/PerformanceSettingsSection",
+      "method": "preview",
+      "descriptor": "()V",
+      "line": 165,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 50,
+          "missed": 8
+        },
+        "BRANCH": {
+          "covered": 5,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 10,
+          "missed": 3
+        },
+        "COMPLEXITY": {
+          "covered": 3,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/settings/PerformanceSettingsSection",
+      "method": "chooseDestination",
+      "descriptor": "(Lcom/hamanpaul/liukai/performance/PerformancePreparedExport;)V",
+      "line": 181,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 61,
+          "missed": 12
+        },
+        "BRANCH": {
+          "covered": 4,
+          "missed": 4
+        },
+        "LINE": {
+          "covered": 13,
+          "missed": 3
+        },
+        "COMPLEXITY": {
+          "covered": 1,
+          "missed": 4
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/settings/PerformanceSettingsSection",
+      "method": "cancelPrepared",
+      "descriptor": "(Ljava/lang/String;)V",
+      "line": 222,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 21,
+          "missed": 8
+        },
+        "BRANCH": {
+          "covered": 1,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 7,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 1,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/settings/PerformanceSettingsSection",
+      "method": "enableButtons",
+      "descriptor": "()V",
+      "line": 239,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 21,
+          "missed": 0
+        },
+        "BRANCH": {
+          "covered": 5,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 2,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 3,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/settings/PerformanceSettingsSection",
+      "method": "detach",
+      "descriptor": "(Z)V",
+      "line": 259,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 25,
+          "missed": 0
+        },
+        "BRANCH": {
+          "covered": 7,
+          "missed": 1
+        },
+        "LINE": {
+          "covered": 5,
+          "missed": 0
+        },
+        "COMPLEXITY": {
+          "covered": 4,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/settings/PerformanceSettingsSection",
+      "method": "failure",
+      "descriptor": "(Lcom/hamanpaul/liukai/performance/InputPerformanceStore$Failure;)Ljava/lang/String;",
+      "line": 319,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 17,
+          "missed": 7
+        },
+        "BRANCH": {
+          "covered": 5,
+          "missed": 4
+        },
+        "LINE": {
+          "covered": 6,
+          "missed": 2
+        },
+        "COMPLEXITY": {
+          "covered": 4,
+          "missed": 4
+        },
+        "METHOD": {
+          "covered": 1,
+          "missed": 0
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/settings/SettingsActivity",
+      "method": "onActivityResult$lambda$30$lambda$27$lambda$26$lambda$25",
+      "descriptor": "(Ljava/lang/String;)Ljava/io/FileNotFoundException;",
+      "line": 141,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 0,
+          "missed": 6
+        },
+        "LINE": {
+          "covered": 0,
+          "missed": 1
+        },
+        "COMPLEXITY": {
+          "covered": 0,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 0,
+          "missed": 1
+        }
+      }
+    },
+    {
+      "class": "com/hamanpaul/liukai/settings/SettingsUi",
+      "method": "getRoot",
+      "descriptor": "()Landroid/widget/LinearLayout;",
+      "line": 23,
+      "counters": {
+        "INSTRUCTION": {
+          "covered": 0,
+          "missed": 3
+        },
+        "LINE": {
+          "covered": 0,
+          "missed": 1
+        },
+        "COMPLEXITY": {
+          "covered": 0,
+          "missed": 1
+        },
+        "METHOD": {
+          "covered": 0,
+          "missed": 1
+        }
+      }
+    }
+  ],
+  "selectedExecutionDataCount": 36,
+  "actualCoverageTaskInputsVerified": true,
+  "supplementalDrawComponentCasesPassed": 2
+}

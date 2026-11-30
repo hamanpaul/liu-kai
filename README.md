@@ -75,10 +75,14 @@ Doctor 在使用者開啟後，把不含輸入文字的診斷保存在本機；�
 原始紀錄最多 32 MiB、最長 7 天，容量先滿時會提早淘汰。停用會保留已落盤資料，清除才會刪除紀錄與待確認的匯出。
 敏感及未知欄位只保留健康狀態與生命週期，不產生逐鍵事件。判定依應用程式提供的欄位資訊，無法辨識未宣告的密碼提示。
 Android 不要求網路權限；Debug `TouchDiagnostics` 的按鍵與座標資料仍只供原測試，不進 Doctor。
+Android 開發候選在有對應診斷的儲存／收集或文字提交錯誤後提供本機回報：先確認固定的摘要、版本、檔名、大小與 SHA，再另存包含完整原 Doctor ZIP 的回報包。沒有登入、上傳或 GitHub 建單；操作與限制見 [本機回報](docs/local-error-report.md)。
+Android 效能診斷的獨立 ZIP、程序資源、保存限制與具名裝置測試見 [輸入效能診斷](docs/input-performance-diagnosis.md)；該頁另列尚待完成的 release 基準與驗收。
 
 Android 與 Windows 的 0.1.1 已分別正式發布，下載入口見 [發行版本](RELEASES.md)。Windows 從右下角圖示的右鍵選單開啟版本、Doctor 路徑及設定。
 Android 測試來源與重跑方式見 [Doctor 驗證](docs/doctor-validation.md)；Windows 的成品雜湊、本機宿主與安裝／卸載範圍見 [Windows 驗證紀錄](windows/VALIDATION.md)。一小時穩定性與八小時非阻擋觀測分開記錄，不將未完成的長跑寫成通過。
 操作、匯出與保存範圍見 [Doctor 使用說明](docs/doctor.md)。
+
+Android 開發候選另提供「輸入分析」設定頁，預設關閉、獨立取得同意後，保存明確確認的錯字配對及一般欄位的引擎拒絕／查無匹配事實。可檢視次數、編輯分類、刪除、停止保存或清除並撤回同意；停止後仍可管理既有資料。TSV 先完整預覽，再由使用者選擇位置儲存，內容保留原字元與空格。敏感及未知欄位不收集，此資料獨立於 Doctor。尚未發布，已測範圍與未過 gates 見 [分析驗證紀錄](docs/input-analysis-validation.md)。
 
 端對端測試由 `testpilot/` 內的 TestPilot plugin（`liu_kai`）執行：案例為 `testpilot/liu_kai_testpilot/cases/*.yaml`（環境前置條件、步驟、通過條件），以 adb 驅動模擬器上的 liu-kai 與 testhost，報告輸出到 `testpilot/reports/<時間>/report.{md,json}`。測試環境設定見 `testpilot/liu_kai_testpilot/testbed.yaml.example`（`scripts/emulator-e2e.sh` 會依此範本自動產生實際使用的設定檔）。`real-*` 案例需要 `~/prj_pri/liu-kai-data/` 內的真實字表。
 

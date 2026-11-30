@@ -12,9 +12,13 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.hamanpaul.liukai.core.doctor.DoctorExportPreview
+import com.hamanpaul.liukai.core.doctor.DoctorStoreFailure
 import com.hamanpaul.liukai.doctor.AndroidDoctorController
 import com.hamanpaul.liukai.doctor.DoctorExportHandle
 import com.hamanpaul.liukai.doctor.DoctorPreparedExport
+import com.hamanpaul.liukai.doctor.DoctorLocalReportDraft
+import com.hamanpaul.liukai.doctor.DoctorReportResult
+import com.hamanpaul.liukai.doctor.DoctorReportOperation
 import com.hamanpaul.liukai.doctor.DoctorRuntimeListener
 import com.hamanpaul.liukai.doctor.DoctorRuntimeStatus
 import com.hamanpaul.liukai.doctor.DoctorSafExportTarget
@@ -38,6 +42,8 @@ internal class DoctorSettingsSection(
     private var prepared: DoctorPreparedExport? = restore(savedState?.getBundle(STATE))
     private var choosingDestination = savedState?.getBundle(STATE)?.getBoolean("choosing") == true
     private var dialog: AlertDialog? = null
+    private lateinit var performanceSettings: PerformanceSettingsSection
+    private lateinit var localReports: DoctorLocalReportSection
     private val toggle: Button
     private val subscription = controller.subscribe(this)
 
@@ -45,18 +51,21 @@ internal class DoctorSettingsSection(
         root.addView(TextView(activity).apply { text = "Doctor 診斷"; textSize = 18f })
         root.addView(summary)
         root.addView(TextView(activity).apply {
-            text = "只在本機保留狀態與耗時，不記錄輸入文字、按鍵內容或座標。密碼、私密與未知欄位不保留逐鍵事件。記錄最多 32 MiB、最長 7 天；沒有自動上傳。"
+            text = "只在本機保留狀態、匿名耗時與程序 CPU／PSS 記憶體／GC 統計，不記錄輸入文字、按鍵內容或座標。密碼、私密與未知欄位不保留逐鍵事件或程序資源樣本。Doctor 原始記錄最多 32 MiB，效能記錄另限 8 MiB，皆最長 7 天；沒有自動上傳。"
         })
         toggle = button(root, "開啟 Doctor 診斷") {
             if (enabled) request { controller.setEnabled(false, subscription) }
             else AlertDialog.Builder(activity).setTitle("開啟本機診斷？")
-                .setMessage("啟用後會記住選擇，輸入法重新開啟後續記。你可以隨時停用、預覽匯出或清除記錄。")
+                .setMessage("在可安全辨識的一般欄位收集狀態、匿名耗時，以及程序 CPU、PSS 記憶體、GC 次數與耗時；不含輸入文字、字碼或座標，沒有自動上傳。啟用後會記住選擇，輸入法重新開啟後續記。你可以隨時停用、分別預覽匯出 Doctor／效能資料或清除記錄。")
                 .setNegativeButton("取消", null)
                 .setPositiveButton("開啟") { _, _ -> request { controller.setEnabled(true, subscription) } }
                 .show()
         }
         button(root, "標記剛才的問題", ::mark)
-        button(root, "預覽與匯出") { request { controller.prepareExport(subscription) } }
+        button(root, "預覽與匯出") {
+            if (prepared != null) preview()
+            else request { controller.prepareExport(subscription) }
+        }
         button(root, "清除診斷記錄") {
             AlertDialog.Builder(activity).setTitle("清除診斷記錄？")
                 .setMessage("刪除本機原始記錄及待確認的匯出；你已另存的 ZIP 由你自行管理。")
@@ -64,6 +73,8 @@ internal class DoctorSettingsSection(
                 .setPositiveButton("清除") { _, _ -> request { controller.clear(subscription) } }.show()
         }
         root.addView(message)
+        localReports = DoctorLocalReportSection(activity, root, savedState, controller, subscription)
+        performanceSettings = PerformanceSettingsSection(activity, root, savedState)
         if (prepared != null && !choosingDestination) root.post { preview() }
     }
 
@@ -98,21 +109,32 @@ internal class DoctorSettingsSection(
             "原始記錄 ${status.rawBytes / 1024} KiB；暫存 ${status.tempBytes / 1024} KiB\n" +
             "缺段提示 ${status.sequenceGap}；背景丟筆 ${status.dropped}；略過損毀記錄 ${status.ignoredLines}" +
             (status.failure?.let { "\n${DoctorSettingsPresentation.failure(it)}" } ?: "")
+        performanceSettings.refresh()
+        localReports.refresh()
     }
 
     override fun onDoctorResult(result: DoctorUiResult) {
         busy = false
         actions.forEach { it.isEnabled = true }
+        localReports.refresh()
         if (!result.success) {
             message.text = DoctorSettingsPresentation.failure(result.failure)
-            if (result.operation == DoctorUiOperation.SAVE) cancelPrepared()
+            if (result.operation == DoctorUiOperation.SAVE) {
+                // Destination failures keep the same preview available for an explicit retry.
+                when (result.failure) {
+                    DoctorStoreFailure.EPOCH_MISMATCH,
+                    DoctorStoreFailure.INVALID_SNAPSHOT,
+                    DoctorStoreFailure.EXPORT_EXPIRED -> prepared = null
+                    else -> Unit
+                }
+            }
             return
         }
         message.text = when (result.operation) {
             DoctorUiOperation.ENABLE -> "已開啟本機診斷。"
             DoctorUiOperation.DISABLE -> "已停止新記錄，既有記錄仍保留。"
             DoctorUiOperation.MARK -> "已標記問題時間與區間，可以預覽匯出。"
-            DoctorUiOperation.CLEAR -> { prepared = null; "診斷記錄已清除。" }
+            DoctorUiOperation.CLEAR -> { prepared = null; performanceSettings.diagnosticsCleared(); "診斷記錄已清除。" }
             DoctorUiOperation.SAVE -> { prepared = null; "診斷 ZIP 已儲存。" }
             DoctorUiOperation.CANCEL_EXPORT -> "已取消匯出。"
             DoctorUiOperation.PREPARE -> {
@@ -121,6 +143,16 @@ internal class DoctorSettingsSection(
                 "預覽已建立。"
             }
         }
+    }
+
+    override fun onLocalReportChanged(draft: DoctorLocalReportDraft?) {
+        if (draft?.reportOwned == true && draft.sourcePrepared?.handle == prepared?.handle) prepared = null
+        localReports.changed(draft)
+    }
+
+    override fun onDoctorReportResult(result: DoctorReportResult) {
+        if (result.operation == DoctorReportOperation.HANDOFF && result.prepared?.handle == prepared?.handle) prepared = null
+        localReports.result(result)
     }
 
     private fun mark() {
@@ -165,7 +197,10 @@ internal class DoctorSettingsSection(
                 val window = DoctorSettingsPresentation.window(before.text.toString(), after.text.toString())
                 if (window == null || selected < 0) error.text = "請輸入有效的非負時間。"
                 else {
-                    request { controller.markIssue(selected, subscription, window) }
+                    request {
+                        cancelPrepared()
+                        controller.markIssue(selected, subscription, window)
+                    }
                     markDialog.dismiss()
                 }
             }
@@ -190,6 +225,8 @@ internal class DoctorSettingsSection(
     }
 
     fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
+        if (localReports.onActivityResult(requestCode, resultCode, data)) return true
+        if (performanceSettings.onActivityResult(requestCode, resultCode, data)) return true
         if (requestCode != EXPORT_REQUEST) return false
         choosingDestination = false
         val snapshot = prepared
@@ -215,6 +252,8 @@ internal class DoctorSettingsSection(
     }
 
     fun saveState(out: Bundle) {
+        localReports.saveState(out)
+        performanceSettings.saveState(out)
         val snapshot = prepared ?: return
         val p = snapshot.preview
         out.putBundle(STATE, Bundle().apply {
@@ -226,7 +265,11 @@ internal class DoctorSettingsSection(
         })
     }
 
+    fun refreshPerformance() = performanceSettings.refresh()
+
     fun detach(changingConfiguration: Boolean) {
+        localReports.detach()
+        performanceSettings.detach(changingConfiguration)
         subscription.detach()
         dialog?.dismiss()
         if (!changingConfiguration && !choosingDestination) cancelPrepared()

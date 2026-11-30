@@ -1,4 +1,5 @@
 import javax.inject.Inject
+import org.jetbrains.kotlin.gradle.dsl.KotlinAndroidProjectExtension
 
 plugins {
     id("com.android.application")
@@ -8,6 +9,11 @@ plugins {
 
 val doctorSourceProperty = providers.gradleProperty("liukai.doctorSourceCommit")
 val distributionBuild = providers.gradleProperty("liukai.signForDistribution")
+val performanceInstrumentation = providers.gradleProperty("liukai.performanceInstrumentation").orNull
+if (performanceInstrumentation != null && performanceInstrumentation != "release") {
+    throw GradleException("liukai.performanceInstrumentation must be release when specified")
+}
+val releasePerformanceTests = performanceInstrumentation == "release"
 val doctorGitHead = providers.exec {
     workingDir(rootDir)
     commandLine("git", "rev-parse", "HEAD")
@@ -38,7 +44,11 @@ android {
         targetSdk = 35
         versionCode = file("VERSION_CODE").readText().trim().toInt()
         versionName = file("VERSION").readText().trim()
-        testInstrumentationRunner = "com.hamanpaul.liukai.ime.TouchDiagnosticsFrameworkTest"
+        testInstrumentationRunner = if (releasePerformanceTests) {
+            "com.hamanpaul.liukai.performance.PerformanceReleaseInstrumentation"
+        } else {
+            "com.hamanpaul.liukai.ime.TouchDiagnosticsFrameworkTest"
+        }
         buildConfigField("String", "DOCTOR_SOURCE_COMMIT", "\"$doctorSourceCommit\"")
         buildConfigField("String", "DOCTOR_SOURCE_COMMIT_ORIGIN", "\"$doctorSourceCommitOrigin\"")
     }
@@ -77,8 +87,31 @@ android {
 
     // debug 版內建合成字表（與 core 單元測試共用同一份 fixture），供模擬器 E2E 使用。
     sourceSets["debug"].assets.srcDir("../core/src/test/resources/fixtures")
-    // Run the same pure Doctor regression tests on ART for device coverage.
-    sourceSets["androidTest"].java.srcDir("src/test/kotlin")
+    if (releasePerformanceTests) {
+        testBuildType = "release"
+        sourceSets.getByName("androidTest").apply {
+            // Isolate debug-only probes and their shared JVM tests from the release target.
+            java.setSrcDirs(emptyList<String>())
+            kotlin.setSrcDirs(listOf("src/performanceAndroidTest/kotlin"))
+            assets.setSrcDirs(listOf("../core/src/test/resources/fixtures"))
+            manifest.srcFile("src/performanceAndroidTest/AndroidManifest.xml")
+        }
+    } else {
+        // Run the same pure Doctor regression tests on ART for device coverage.
+        sourceSets["test"].java.srcDir("src/test/kotlin")
+        sourceSets["androidTest"].java.srcDir("src/test/kotlin")
+    }
+}
+
+if (releasePerformanceTests) {
+    // KGP 2.0 also owns Kotlin roots; AGP's AndroidSourceSet.kotlin alone leaves its defaults.
+    extensions.configure<KotlinAndroidProjectExtension> {
+        sourceSets.configureEach {
+            if (name == "androidTest") {
+                kotlin.setSrcDirs(listOf("src/performanceAndroidTest/kotlin"))
+            }
+        }
+    }
 }
 
 // 內建字表：本機有使用者自建字表時（預設 ~/prj_pri/liu-kai-data，可用 -Pliukai.tableDir 或環境變數

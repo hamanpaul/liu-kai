@@ -4,9 +4,11 @@ import com.hamanpaul.liukai.core.doctor.DoctorBuildMetadata
 import com.hamanpaul.liukai.core.doctor.DoctorCallbackSource
 import com.hamanpaul.liukai.core.doctor.DoctorClock
 import com.hamanpaul.liukai.core.doctor.DoctorEventMode
+import com.hamanpaul.liukai.core.doctor.DoctorExportWindow
 import com.hamanpaul.liukai.core.doctor.DoctorInputScope
 import com.hamanpaul.liukai.core.doctor.DoctorIoFaults
 import com.hamanpaul.liukai.core.doctor.DoctorIoOperation
+import com.hamanpaul.liukai.core.doctor.DoctorIssueMark
 import com.hamanpaul.liukai.core.doctor.DoctorStore
 import com.hamanpaul.liukai.core.doctor.DoctorStoreLimits
 import com.hamanpaul.liukai.core.doctor.DoctorStoreFailure
@@ -17,11 +19,13 @@ import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
+import java.security.MessageDigest
 import java.util.zip.ZipInputStream
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class DoctorWriterCoreTest {
@@ -278,6 +282,48 @@ class DoctorWriterCoreTest {
     }
 
     @Test
+    fun `discarded queued touches annotate only the next persisted same epoch record`() {
+        withFixture { fixture ->
+            fixture.writer.enable().okValue()
+            val epoch = fixture.writer.state().epoch
+            fixture.enqueueTouch()
+            fixture.enqueueTouch()
+            assertEquals(2L, fixture.ring.depth)
+            assertTrue(fixture.records().isEmpty())
+
+            fixture.writer.disable().okValue()
+
+            assertEquals(0L, fixture.ring.depth)
+            assertFalse(fixture.producer.isCollecting)
+            assertEquals(2L, fixture.metrics.snapshot().dropped)
+            assertTrue(fixture.records().isEmpty())
+
+            fixture.writer.enable().okValue()
+            assertEquals(epoch, fixture.writer.state().epoch)
+            fixture.enqueueTouch()
+            assertEquals(1, fixture.writer.pumpOneBatch())
+
+            val afterDiscard = fixture.records().single()
+            assertEquals(epoch, afterDiscard.epoch)
+            assertEquals(2L, afterDiscard.sequence)
+            assertEquals(1L, afterDiscard.gapFromSequence)
+            assertEquals(null, afterDiscard.dropCount)
+            assertEquals(2L, fixture.metrics.snapshot().dropped)
+
+            fixture.enqueueTouch()
+            assertEquals(1, fixture.writer.pumpOneBatch())
+
+            val persisted = fixture.records()
+            assertEquals(listOf(2L, 3L), persisted.map { it.sequence })
+            assertEquals(1L, persisted.first().gapFromSequence)
+            assertEquals(null, persisted.last().gapFromSequence)
+            assertEquals(null, persisted.last().dropCount)
+            assertEquals(2L, fixture.metrics.snapshot().written)
+            assertEquals(2L, fixture.metrics.snapshot().dropped)
+        }
+    }
+
+    @Test
     fun `disable preserves retained history and permits a fixed snapshot export`() {
         withFixture { fixture ->
             fixture.writer.enable().okValue()
@@ -384,6 +430,436 @@ class DoctorWriterCoreTest {
                 fixture.writer.saveExport(prepared.handle, RecordingTarget()) is
                     DoctorStoreResult.Ok,
             )
+        }
+    }
+
+    @Test
+    fun `active previews reject another purpose and report replacement without changing source bytes`() {
+        for ((owner, requester) in listOf(
+            ExportOwner.MANUAL to ExportOwner.REPORT,
+            ExportOwner.REPORT to ExportOwner.MANUAL,
+            ExportOwner.REPORT to ExportOwner.REPORT,
+        )) {
+            withFixture { fixture ->
+                fixture.writer.enable().okValue()
+                fixture.enqueueTouch()
+                fixture.writer.pumpOneBatch()
+                fixture.writer.markIssue(fixture.clock.wall).okValue()
+                val reportMark = fixture.store.markIssue(
+                    fixture.clock.wall - 1_000L,
+                    DoctorExportWindow(beforeMs = 100L, afterMs = 50L),
+                ).okValue()
+                val prepared = fixture.prepare(owner, reportMark).okValue()
+                val source = fixture.preparedArchive()
+                val sourceBytes = Files.readAllBytes(source)
+                val tempBytes = fixture.writer.state().tempBytes
+                val history = fixture.records()
+
+                assertEquals(
+                    DoctorStoreResult.Error(DoctorStoreFailure.EXPORT_EXISTS),
+                    fixture.prepare(requester, reportMark),
+                    "$requester must preserve the active $owner preview",
+                )
+
+                assertTrue(sourceBytes.contentEquals(Files.readAllBytes(source)))
+                assertEquals(source, fixture.preparedArchive())
+                assertEquals(tempBytes, fixture.writer.state().tempBytes)
+                assertEquals(history, fixture.records())
+                val target = RecordingTarget()
+                assertEquals(DoctorStoreResult.Ok(Unit), fixture.save(owner, prepared.handle, target))
+                assertTrue(sourceBytes.contentEquals(target.bytes))
+                assertEquals(1, target.completed)
+                assertFalse(Files.exists(source))
+            }
+        }
+    }
+
+    @Test
+    fun `runtime report creation preserves the manual marker and does not invent one`() {
+        for (hasManualMark in listOf(false, true)) {
+            withFixture { fixture ->
+                fixture.writer.enable().okValue()
+                fixture.enqueueTouch()
+                fixture.writer.pumpOneBatch()
+                val manualTime = fixture.clock.wall
+                val manualWindow = DoctorExportWindow(beforeMs = 200L, afterMs = 300L)
+                if (hasManualMark) fixture.writer.markIssue(manualTime, manualWindow).okValue()
+                assertEquals(DoctorStoreResult.Error(DoctorStoreFailure.INVALID_REQUEST),
+                    fixture.writer.prepareReportExport(-1L, DoctorExportWindow.DEFAULT))
+                val reportTime = manualTime - 5_000L
+                val report = fixture.writer.prepareReportExport(reportTime,
+                    DoctorExportWindow(beforeMs = 17L, afterMs = 29L)).okValue()
+                assertEquals(reportTime - 17L, report.preview.windowStartMs)
+                assertEquals(reportTime + 29L, report.preview.windowEndMs)
+                assertEquals(DoctorStoreResult.Error(DoctorStoreFailure.EXPORT_EXISTS),
+                    fixture.writer.prepareReportExport(manualTime, DoctorExportWindow.DEFAULT))
+                assertEquals(report, fixture.writer.validateReportExport(report.handle).okValue())
+                fixture.writer.cancelReportExport(report.handle).okValue()
+                val manual = fixture.writer.prepareExport()
+                if (hasManualMark) {
+                    val prepared = manual.okValue()
+                    assertEquals(manualTime - 200L, prepared.preview.windowStartMs)
+                    assertEquals(manualTime + 300L, prepared.preview.windowEndMs)
+                    assertEquals(1, prepared.preview.recordCount)
+                    fixture.writer.cancelExport(prepared.handle).okValue()
+                } else {
+                    assertEquals(DoctorStoreResult.Error(DoctorStoreFailure.INVALID_REQUEST), manual)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `report preparation uses only its explicit mark and leaves the manual mark unchanged`() {
+        for (hasManualMark in listOf(false, true)) {
+            withFixture { fixture ->
+                fixture.writer.enable().okValue()
+                fixture.enqueueTouch()
+                fixture.writer.pumpOneBatch()
+                val manualTime = fixture.clock.wall
+                val manualWindow = DoctorExportWindow(beforeMs = 200L, afterMs = 300L)
+                if (hasManualMark) fixture.writer.markIssue(manualTime, manualWindow).okValue()
+                fixture.clock.wall += 10L
+                val reportMark = fixture.store.markIssue(
+                    manualTime - 5_000L,
+                    DoctorExportWindow(beforeMs = 17L, afterMs = 29L),
+                ).okValue()
+                fixture.clock.wall += 10L
+
+                val result = fixture.writer.prepareReportExport(reportMark)
+
+                assertTrue(result is DoctorStoreResult.Ok, "report preparation needs no manual mark")
+                val report = result.okValue()
+                assertEquals(reportMark.selectedIssueTimeMs - 17L, report.preview.windowStartMs)
+                assertEquals(reportMark.selectedIssueTimeMs + 29L, report.preview.windowEndMs)
+                assertEquals(0, report.preview.recordCount)
+                ZipInputStream(Files.newInputStream(fixture.preparedArchive())).use { zip ->
+                    var markText: String? = null
+                    while (true) {
+                        val entry = zip.nextEntry ?: break
+                        if (entry.name == "doctor/mark-v1.json") {
+                            markText = zip.readBytes().toString(Charsets.UTF_8)
+                        }
+                        zip.closeEntry()
+                    }
+                    assertTrue(markText.orEmpty().contains("\"actionTimeMs\":${reportMark.actionTimeMs}"))
+                }
+                fixture.writer.cancelReportExport(report.handle).okValue()
+
+                val manual = fixture.writer.prepareExport()
+                if (hasManualMark) {
+                    val prepared = manual.okValue()
+                    assertEquals(manualTime - 200L, prepared.preview.windowStartMs)
+                    assertEquals(manualTime + 300L, prepared.preview.windowEndMs)
+                    assertEquals(1, prepared.preview.recordCount)
+                    fixture.writer.cancelExport(prepared.handle).okValue()
+                } else {
+                    assertEquals(DoctorStoreResult.Error(DoctorStoreFailure.INVALID_REQUEST), manual)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `failed manual save hands off the same fixed preview and complete ZIP for report pin`() {
+        withFixture { fixture ->
+            fixture.writer.enable().okValue()
+            val selected = fixture.clock.wall + 10_000L
+            val window = DoctorExportWindow(beforeMs = 200L, afterMs = 300L)
+            for (offset in listOf(-201L, -200L, 0L, 300L, 301L)) {
+                fixture.clock.wall = selected + offset
+                fixture.enqueueTouch()
+                assertEquals(1, fixture.writer.pumpOneBatch())
+            }
+            fixture.clock.wall = selected + 500L
+            fixture.writer.markIssue(selected, window).okValue()
+            val manual = fixture.writer.prepareExport().okValue()
+            val source = fixture.preparedArchive()
+            val original = Files.readAllBytes(source)
+            val originalTempBytes = fixture.writer.state().tempBytes
+            assertEquals(selected - 200L, manual.preview.windowStartMs)
+            assertEquals(selected + 300L, manual.preview.windowEndMs)
+            assertEquals(3, manual.preview.recordCount)
+            val failedTarget = RecordingTarget(failDuring = OutputFailure.WRITE)
+            assertEquals(DoctorStoreResult.Error(DoctorStoreFailure.IO_ERROR),
+                fixture.writer.saveExport(manual.handle, failedTarget))
+            assertEquals(1, failedTarget.discarded)
+            assertEquals(0, failedTarget.completed)
+            assertTrue(original.contentEquals(Files.readAllBytes(source)))
+
+            // New collection and a different mark must not become the report snapshot.
+            val nextSelected = selected + 10_000L
+            val nextWindow = DoctorExportWindow(beforeMs = 7L, afterMs = 11L)
+            fixture.clock.wall = nextSelected
+            fixture.enqueueTouch()
+            assertEquals(1, fixture.writer.pumpOneBatch())
+            fixture.writer.markIssue(nextSelected, nextWindow).okValue()
+            val history = fixture.records()
+            val rawBytes = fixture.writer.state().rawBytes
+
+            val handedOff = fixture.writer.handoffManualExportToReport(manual.handle)
+
+            assertEquals(DoctorStoreResult.Ok(manual), handedOff,
+                "handoff must preserve the exact handle, expiry and public preview")
+            assertEquals(source, fixture.preparedArchive())
+            assertTrue(original.contentEquals(Files.readAllBytes(source)))
+            assertEquals(originalTempBytes, fixture.writer.state().tempBytes)
+            assertEquals(rawBytes, fixture.writer.state().rawBytes)
+            assertEquals(history, fixture.records())
+            val manualTarget = RecordingTarget()
+            assertEquals(DoctorStoreResult.Error(DoctorStoreFailure.INVALID_SNAPSHOT),
+                fixture.writer.saveExport(manual.handle, manualTarget))
+            manualTarget.assertUntouched()
+            assertEquals(DoctorStoreResult.Error(DoctorStoreFailure.INVALID_SNAPSHOT),
+                fixture.writer.cancelExport(manual.handle))
+            assertEquals(DoctorStoreResult.Error(DoctorStoreFailure.INVALID_SNAPSHOT),
+                fixture.writer.handoffManualExportToReport(manual.handle))
+            assertEquals(DoctorStoreResult.Error(DoctorStoreFailure.EXPORT_EXISTS),
+                fixture.writer.prepareExport())
+            assertTrue(original.contentEquals(Files.readAllBytes(source)))
+
+            val reportDirectory = fixture.root.resolve("reports")
+            val target = DoctorReportArtifactTarget(reportDirectory)
+            assertEquals(DoctorStoreResult.Ok(Unit),
+                fixture.writer.saveReportExport(manual.handle, target))
+            val info = assertNotNull(target.committedInfo)
+            val expectedHash = MessageDigest.getInstance("SHA-256").digest(original)
+                .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            assertEquals(expectedHash, info.sha256)
+            assertEquals(original.size.toLong(), info.byteCount)
+            assertTrue(original.contentEquals(Files.readAllBytes(reportDirectory.resolve(info.fileName))))
+            assertEquals(info, DoctorReportArtifactTarget.inspect(reportDirectory, info.sha256).okValue())
+            assertFalse(Files.exists(source))
+            assertEquals(0L, fixture.writer.state().tempBytes)
+            assertEquals(rawBytes, fixture.writer.state().rawBytes)
+            assertEquals(history, fixture.records())
+
+            val nextManual = fixture.writer.prepareExport().okValue()
+            assertEquals(nextSelected - 7L, nextManual.preview.windowStartMs)
+            assertEquals(nextSelected + 11L, nextManual.preview.windowEndMs)
+            assertEquals(1, nextManual.preview.recordCount, "handoff must leave the latest manual mark unchanged")
+            fixture.writer.cancelExport(nextManual.handle).okValue()
+        }
+    }
+
+    @Test
+    fun `handoff just before expiry cannot extend the original manual snapshot TTL`() {
+        withFixture(limits = DoctorStoreLimits.DEFAULT.copy(exportTtlMs = 1_000L)) { fixture ->
+            fixture.writer.enable().okValue()
+            fixture.enqueueTouch()
+            fixture.writer.pumpOneBatch()
+            fixture.writer.markIssue(fixture.clock.wall).okValue()
+            val manual = fixture.writer.prepareExport().okValue()
+            val source = fixture.preparedArchive()
+            val original = Files.readAllBytes(source)
+            val history = fixture.records()
+            fixture.clock.wall = manual.handle.expiresAtMs - 1L
+
+            assertEquals(DoctorStoreResult.Ok(manual),
+                fixture.writer.handoffManualExportToReport(manual.handle))
+            assertTrue(original.contentEquals(Files.readAllBytes(source)))
+            fixture.clock.wall = manual.handle.expiresAtMs
+            val target = RecordingTarget()
+            assertEquals(DoctorStoreResult.Error(DoctorStoreFailure.EXPORT_EXPIRED),
+                fixture.writer.saveReportExport(manual.handle, target))
+            target.assertUntouched()
+            assertFalse(Files.exists(source), "the existing store TTL still owns expired source cleanup")
+            assertEquals(history, fixture.records())
+        }
+    }
+
+    @Test
+    fun `rejected handoffs preserve the active purpose and latest manual mark`() {
+        for (rejection in HandoffRejection.entries) {
+            withFixture { fixture ->
+                fixture.writer.enable().okValue()
+                fixture.enqueueTouch()
+                fixture.writer.pumpOneBatch()
+                val initialMark = fixture.writer.markIssue(fixture.clock.wall).okValue()
+                val owner = if (rejection == HandoffRejection.REPORT) ExportOwner.REPORT else ExportOwner.MANUAL
+                val initial = fixture.prepare(ExportOwner.MANUAL, initialMark).okValue()
+                if (rejection == HandoffRejection.REPORT) {
+                    assertEquals(DoctorStoreResult.Ok(initial),
+                        fixture.writer.handoffManualExportToReport(initial.handle))
+                }
+                val requested = when (rejection) {
+                    HandoffRejection.TOKEN -> initial.handle.copy(token = initial.handle.token + 1L)
+                    HandoffRejection.EXPIRY_FIELD -> initial.handle.copy(expiresAtMs = initial.handle.expiresAtMs + 1L)
+                    HandoffRejection.EPOCH -> initial.handle.copy(epoch = initial.handle.epoch + 1L)
+                    else -> initial.handle
+                }
+                if (rejection == HandoffRejection.CLEAR) fixture.writer.clear().okValue()
+                val selected = fixture.clock.wall + 10_000L
+                fixture.clock.wall = selected
+                fixture.enqueueTouch()
+                assertEquals(1, fixture.writer.pumpOneBatch())
+                val nextMark = fixture.writer.markIssue(selected,
+                    DoctorExportWindow(beforeMs = 13L, afterMs = 17L)).okValue()
+                val active = if (rejection == HandoffRejection.CLEAR) {
+                    fixture.writer.prepareExport().okValue()
+                } else initial
+                val source = fixture.preparedArchive()
+                val original = Files.readAllBytes(source)
+                val history = fixture.records()
+                val rawBytes = fixture.writer.state().rawBytes
+                if (rejection == HandoffRejection.EXPIRED) fixture.clock.wall = active.handle.expiresAtMs
+                if (rejection == HandoffRejection.MISSING) Files.delete(source)
+                val expected = when (rejection) {
+                    HandoffRejection.EPOCH, HandoffRejection.CLEAR -> DoctorStoreFailure.EPOCH_MISMATCH
+                    HandoffRejection.EXPIRED -> DoctorStoreFailure.EXPORT_EXPIRED
+                    else -> DoctorStoreFailure.INVALID_SNAPSHOT
+                }
+
+                assertEquals(DoctorStoreResult.Error(expected),
+                    fixture.writer.handoffManualExportToReport(requested), rejection.name)
+
+                val sourceRetained = rejection != HandoffRejection.EXPIRED && rejection != HandoffRejection.MISSING
+                assertEquals(sourceRetained, Files.exists(source), rejection.name)
+                if (sourceRetained) assertTrue(original.contentEquals(Files.readAllBytes(source)), rejection.name)
+                assertEquals(history, fixture.records(), rejection.name)
+                assertEquals(rawBytes, fixture.writer.state().rawBytes, rejection.name)
+                assertEquals(DoctorStoreResult.Error(DoctorStoreFailure.EXPORT_EXISTS),
+                    fixture.writer.prepareReportExport(nextMark), "failed handoff must not release the active $owner owner")
+                val foreign = if (owner == ExportOwner.MANUAL) ExportOwner.REPORT else ExportOwner.MANUAL
+                val foreignTarget = RecordingTarget()
+                assertEquals(DoctorStoreResult.Error(DoctorStoreFailure.INVALID_SNAPSHOT),
+                    fixture.save(foreign, active.handle, foreignTarget), rejection.name)
+                foreignTarget.assertUntouched()
+                assertEquals(DoctorStoreResult.Error(DoctorStoreFailure.INVALID_SNAPSHOT),
+                    fixture.cancel(foreign, active.handle), rejection.name)
+                assertEquals(DoctorStoreResult.Ok(Unit), fixture.cancel(owner, active.handle), rejection.name)
+
+                val manual = fixture.writer.prepareExport().okValue()
+                assertEquals(selected - 13L, manual.preview.windowStartMs, rejection.name)
+                assertEquals(selected + 17L, manual.preview.windowEndMs, rejection.name)
+                assertEquals(1, manual.preview.recordCount, rejection.name)
+                fixture.writer.cancelExport(manual.handle).okValue()
+            }
+        }
+    }
+
+    @Test
+    fun `foreign purpose save and cancel reject before target access or expired source cleanup`() {
+        for (owner in ExportOwner.entries) {
+            for (expired in listOf(false, true)) {
+                withFixture { fixture ->
+                    fixture.writer.enable().okValue()
+                    fixture.enqueueTouch()
+                    fixture.writer.pumpOneBatch()
+                    val mark = fixture.writer.markIssue(fixture.clock.wall).okValue()
+                    val prepared = fixture.prepare(owner, mark).okValue()
+                    val source = fixture.preparedArchive()
+                    val sourceBytes = Files.readAllBytes(source)
+                    val tempBytes = fixture.writer.state().tempBytes
+                    val history = fixture.records()
+                    if (expired) fixture.clock.wall = prepared.handle.expiresAtMs
+                    val foreign = if (owner == ExportOwner.MANUAL) ExportOwner.REPORT else ExportOwner.MANUAL
+                    val target = RecordingTarget()
+
+                    assertEquals(
+                        DoctorStoreResult.Error(DoctorStoreFailure.INVALID_SNAPSHOT),
+                        fixture.save(foreign, prepared.handle, target),
+                        "foreign $foreign save must leave $owner untouched, expired=$expired",
+                    )
+                    target.assertUntouched()
+                    assertEquals(
+                        DoctorStoreResult.Error(DoctorStoreFailure.INVALID_SNAPSHOT),
+                        fixture.cancel(foreign, prepared.handle),
+                    )
+                    assertTrue(sourceBytes.contentEquals(Files.readAllBytes(source)))
+                    assertEquals(tempBytes, fixture.writer.state().tempBytes)
+                    assertEquals(history, fixture.records())
+
+                    if (expired) {
+                        assertEquals(DoctorStoreResult.Ok(Unit), fixture.cancel(owner, prepared.handle))
+                    } else {
+                        val retry = RecordingTarget()
+                        assertEquals(DoctorStoreResult.Ok(Unit), fixture.save(owner, prepared.handle, retry))
+                        assertTrue(sourceBytes.contentEquals(retry.bytes))
+                    }
+                    assertFalse(Files.exists(source))
+                    assertEquals(0L, fixture.writer.state().tempBytes)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `report invalid handles expiry and clear reject before target access and allow owner recovery`() {
+        for (rejection in ReportRejection.entries) {
+            withFixture { fixture ->
+                fixture.writer.enable().okValue()
+                fixture.enqueueTouch()
+                fixture.writer.pumpOneBatch()
+                val mark = fixture.writer.markIssue(fixture.clock.wall).okValue()
+                val prepared = fixture.writer.prepareReportExport(mark).okValue()
+                val source = fixture.preparedArchive()
+                val sourceBytes = Files.readAllBytes(source)
+                val requestedHandle = when (rejection) {
+                    ReportRejection.TOKEN -> prepared.handle.copy(token = prepared.handle.token + 1L)
+                    ReportRejection.EPOCH -> prepared.handle.copy(epoch = prepared.handle.epoch + 1L)
+                    else -> prepared.handle
+                }
+                if (rejection == ReportRejection.CLEAR) {
+                    fixture.writer.clear().okValue()
+                } else {
+                    fixture.clock.wall = prepared.handle.expiresAtMs
+                }
+                val expected = when (rejection) {
+                    ReportRejection.TOKEN -> DoctorStoreFailure.INVALID_SNAPSHOT
+                    ReportRejection.EPOCH, ReportRejection.CLEAR -> DoctorStoreFailure.EPOCH_MISMATCH
+                    ReportRejection.EXPIRED -> DoctorStoreFailure.EXPORT_EXPIRED
+                }
+                val target = RecordingTarget()
+
+                assertEquals(DoctorStoreResult.Error(expected),
+                    fixture.writer.saveReportExport(requestedHandle, target))
+                target.assertUntouched()
+
+                if (rejection == ReportRejection.TOKEN || rejection == ReportRejection.EPOCH) {
+                    assertEquals(DoctorStoreResult.Error(expected),
+                        fixture.writer.cancelReportExport(requestedHandle))
+                    assertTrue(sourceBytes.contentEquals(Files.readAllBytes(source)))
+                    fixture.writer.cancelReportExport(prepared.handle).okValue()
+                } else {
+                    assertFalse(Files.exists(source))
+                    val cancelFailure = if (rejection == ReportRejection.CLEAR) {
+                        DoctorStoreFailure.EPOCH_MISMATCH
+                    } else {
+                        DoctorStoreFailure.INVALID_SNAPSHOT
+                    }
+                    assertEquals(DoctorStoreResult.Error(cancelFailure),
+                        fixture.writer.cancelReportExport(prepared.handle))
+                }
+                assertEquals(0L, fixture.writer.state().tempBytes)
+                val retryMark = fixture.store.markIssue(fixture.clock.wall).okValue()
+                val retry = fixture.writer.prepareReportExport(retryMark)
+                assertTrue(retry is DoctorStoreResult.Ok, "report owner can prepare after $rejection")
+                fixture.writer.cancelReportExport(retry.okValue().handle).okValue()
+                assertEquals(0L, fixture.writer.state().tempBytes)
+            }
+        }
+    }
+
+    @Test
+    fun `manual preparation still replaces its own previous preview`() {
+        withFixture { fixture ->
+            fixture.writer.enable().okValue()
+            fixture.writer.markIssue(fixture.clock.wall).okValue()
+            val previous = fixture.writer.prepareExport().okValue()
+            val previousSource = fixture.preparedArchive()
+            fixture.writer.markIssue(fixture.clock.wall - 1_000L).okValue()
+
+            val replacement = fixture.writer.prepareExport().okValue()
+
+            assertNotEquals(previous.handle, replacement.handle)
+            assertFalse(Files.exists(previousSource))
+            val target = RecordingTarget()
+            assertEquals(DoctorStoreResult.Error(DoctorStoreFailure.INVALID_SNAPSHOT),
+                fixture.writer.saveExport(previous.handle, target))
+            target.assertUntouched()
+            assertEquals(DoctorStoreResult.Ok(Unit),
+                fixture.writer.saveExport(replacement.handle, RecordingTarget()))
         }
     }
 
@@ -552,6 +1028,162 @@ class DoctorWriterCoreTest {
             assertTrue(target.bytes.isNotEmpty())
             assertEquals(0L, fixture.writer.state().tempBytes)
             assertTrue(fixture.writer.cancelExport(prepared.handle) is DoctorStoreResult.Error)
+        }
+    }
+
+    @Test
+    fun `save completes the target after output flush and close`() {
+        withFixture { fixture ->
+            fixture.writer.enable().okValue()
+            fixture.writer.markIssue(fixture.clock.wall).okValue()
+            val prepared = fixture.writer.prepareExport().okValue()
+            val target = RecordingTarget()
+
+            assertEquals(
+                DoctorStoreResult.Ok(Unit),
+                fixture.writer.saveExport(prepared.handle, target),
+            )
+
+            assertEquals(listOf("flush", "close", "complete"), target.lifecycle)
+            assertEquals(1, target.completed)
+            assertEquals(0, target.discarded)
+        }
+    }
+
+    @Test
+    fun `completion receives the full archive before prepared source cleanup`() {
+        withFixture { fixture ->
+            fixture.writer.enable().okValue()
+            fixture.enqueueTouch()
+            assertEquals(1, fixture.writer.pumpOneBatch())
+            fixture.writer.markIssue(fixture.clock.wall).okValue()
+            val prepared = fixture.writer.prepareExport().okValue()
+            val source = Files.list(fixture.root.resolve("temp")).use { paths ->
+                paths.iterator().asSequence().single()
+            }
+            val sourceBytes = Files.readAllBytes(source)
+            val target = RecordingTarget(duringComplete = { bytes ->
+                assertTrue(Files.isRegularFile(source))
+                assertTrue(sourceBytes.contentEquals(Files.readAllBytes(source)))
+                assertTrue(sourceBytes.contentEquals(bytes))
+                ZipInputStream(bytes.inputStream()).use { zip ->
+                    val entries = buildList {
+                        while (true) {
+                            val entry = zip.nextEntry ?: break
+                            assertTrue(zip.readBytes().isNotEmpty())
+                            add(entry.name)
+                            zip.closeEntry()
+                        }
+                    }
+                    assertEquals(
+                        listOf(
+                            "doctor/manifest-v1.json",
+                            "doctor/mark-v1.json",
+                            "doctor/events-v1.jsonl",
+                        ),
+                        entries,
+                    )
+                }
+            })
+
+            assertEquals(
+                DoctorStoreResult.Ok(Unit),
+                fixture.writer.saveExport(prepared.handle, target),
+            )
+
+            assertEquals(1, target.completed)
+            assertFalse(Files.exists(source))
+            assertEquals(0L, fixture.writer.state().tempBytes)
+        }
+    }
+
+    @Test
+    fun `completion failures discard the target and preserve the prepared source for retry`() {
+        for (failure in listOf(
+            IOException("completion failed"),
+            SecurityException("completion permission revoked"),
+            IllegalStateException("completion provider unavailable"),
+        )) {
+            withFixture { fixture ->
+                fixture.writer.enable().okValue()
+                fixture.enqueueTouch()
+                assertEquals(1, fixture.writer.pumpOneBatch())
+                val history = fixture.records()
+                fixture.writer.markIssue(fixture.clock.wall).okValue()
+                val prepared = fixture.writer.prepareExport().okValue()
+                val source = Files.list(fixture.root.resolve("temp")).use { paths ->
+                    paths.iterator().asSequence().single()
+                }
+                val sourceBytes = Files.readAllBytes(source)
+                val target = RecordingTarget(duringComplete = {
+                    assertTrue(Files.isRegularFile(source))
+                    throw failure
+                })
+                val expected = if (failure is SecurityException) {
+                    DoctorStoreFailure.PERMISSION_DENIED
+                } else {
+                    DoctorStoreFailure.IO_ERROR
+                }
+
+                assertEquals(
+                    DoctorStoreResult.Error(expected),
+                    fixture.writer.saveExport(prepared.handle, target),
+                )
+
+                assertEquals(listOf("flush", "close", "complete"), target.lifecycle)
+                assertEquals(1, target.completed)
+                assertEquals(1, target.discarded)
+                assertTrue(Files.isRegularFile(source))
+                assertTrue(sourceBytes.contentEquals(Files.readAllBytes(source)))
+                assertEquals(history, fixture.records())
+                assertTrue(fixture.writer.state().tempBytes > 0L)
+                assertTrue(fixture.writer.state().collecting)
+
+                val retry = RecordingTarget()
+                assertEquals(
+                    DoctorStoreResult.Ok(Unit),
+                    fixture.writer.saveExport(prepared.handle, retry),
+                )
+                assertEquals(1, retry.completed)
+                assertEquals(0, retry.discarded)
+                assertTrue(sourceBytes.contentEquals(retry.bytes))
+                assertFalse(Files.exists(source))
+                assertEquals(0L, fixture.writer.state().tempBytes)
+            }
+        }
+    }
+
+    @Test
+    fun `output write flush and close failures never complete the target`() {
+        for (failure in OutputFailure.entries) {
+            withFixture { fixture ->
+                fixture.writer.enable().okValue()
+                fixture.writer.markIssue(fixture.clock.wall).okValue()
+                val prepared = fixture.writer.prepareExport().okValue()
+                val source = Files.list(fixture.root.resolve("temp")).use { paths ->
+                    paths.iterator().asSequence().single()
+                }
+                val sourceBytes = Files.readAllBytes(source)
+                val target = RecordingTarget(failDuring = failure)
+
+                assertEquals(
+                    DoctorStoreResult.Error(DoctorStoreFailure.IO_ERROR),
+                    fixture.writer.saveExport(prepared.handle, target),
+                )
+
+                assertEquals(1, target.closed)
+                assertEquals(0, target.completed)
+                assertFalse(target.lifecycle.contains("complete"))
+                assertEquals(1, target.discarded)
+                assertTrue(Files.isRegularFile(source))
+                assertTrue(sourceBytes.contentEquals(Files.readAllBytes(source)))
+                val retry = RecordingTarget()
+                assertEquals(
+                    DoctorStoreResult.Ok(Unit),
+                    fixture.writer.saveExport(prepared.handle, retry),
+                )
+                assertTrue(sourceBytes.contentEquals(retry.bytes))
+            }
         }
     }
 
@@ -769,6 +1401,34 @@ class DoctorWriterCoreTest {
         }
     }
 
+    @Test
+    fun `failed commit lookup rejects expired missing and zero operation requests without releasing its report owner`() {
+        for (rejection in listOf("expired", "missing", "operation")) {
+            withFixture { fixture ->
+                fixture.writer.enable().okValue()
+                fixture.enqueueTouch()
+                fixture.writer.pumpOneBatch()
+                val records = fixture.records()
+                val mark = fixture.writer.markIssue(fixture.clock.wall).okValue()
+                val prepared = fixture.writer.prepareReportExport(mark).okValue()
+                assertEquals(DoctorStoreResult.Ok(false), fixture.writer.hasFailedCommit(prepared, 1L))
+                when (rejection) {
+                    "expired" -> fixture.clock.wall = prepared.handle.expiresAtMs
+                    "missing" -> Files.delete(fixture.preparedArchive())
+                }
+                val reason = if (rejection == "expired") DoctorStoreFailure.EXPORT_EXPIRED else DoctorStoreFailure.INVALID_SNAPSHOT
+                assertEquals(DoctorStoreResult.Error(reason),
+                    fixture.writer.hasFailedCommit(prepared, if (rejection == "operation") 0L else 1L), rejection)
+                assertTrue(fixture.writer.hasPreparedExport(), "a rejected lookup must retain the exact report owner")
+                assertEquals(DoctorStoreResult.Error(DoctorStoreFailure.INVALID_SNAPSHOT), fixture.writer.cancelExport(prepared.handle))
+                assertEquals(records, fixture.records())
+                assertEquals(DoctorStoreResult.Ok(Unit), fixture.writer.cancelReportExport(prepared.handle))
+                assertFalse(fixture.writer.hasPreparedExport())
+                assertEquals(records, fixture.records())
+            }
+        }
+    }
+
     private fun withFixture(
         faults: DoctorIoFaults = DoctorIoFaults.NONE,
         limits: DoctorStoreLimits = DoctorStoreLimits.DEFAULT,
@@ -831,15 +1491,40 @@ class DoctorWriterCoreTest {
         }
 
         fun records() = (store.readRecords() as DoctorStoreResult.Ok).value
+
+        fun preparedArchive(): Path = Files.list(root.resolve("temp")).use { paths ->
+            paths.iterator().asSequence().single()
+        }
+
+        fun prepare(owner: ExportOwner, mark: DoctorIssueMark): DoctorStoreResult<DoctorPreparedExport> =
+            if (owner == ExportOwner.REPORT) writer.prepareReportExport(mark) else writer.prepareExport()
+
+        fun save(owner: ExportOwner, handle: DoctorExportHandle, target: DoctorExportTarget): DoctorStoreResult<Unit> =
+            if (owner == ExportOwner.REPORT) writer.saveReportExport(handle, target) else writer.saveExport(handle, target)
+
+        fun cancel(owner: ExportOwner, handle: DoctorExportHandle): DoctorStoreResult<Unit> =
+            if (owner == ExportOwner.REPORT) writer.cancelReportExport(handle) else writer.cancelExport(handle)
     }
 
+    private enum class ExportOwner { MANUAL, REPORT }
+
+    private enum class ReportRejection { TOKEN, EPOCH, EXPIRED, CLEAR }
+
+    private enum class HandoffRejection { TOKEN, EXPIRY_FIELD, EPOCH, CLEAR, REPORT, EXPIRED, MISSING }
+
+    private enum class OutputFailure { WRITE, FLUSH, CLOSE }
+
     private class RecordingTarget(
+        private val failDuring: OutputFailure? = null,
+        private val duringComplete: (ByteArray) -> Unit = {},
         private val afterClose: () -> Unit = {},
     ) : DoctorExportTarget {
         val output = ByteArrayOutputStream()
+        val lifecycle = mutableListOf<String>()
         var validated = 0
         var opened = 0
         var closed = 0
+        var completed = 0
         var discarded = 0
         val bytes: ByteArray get() = output.toByteArray()
 
@@ -852,19 +1537,25 @@ class DoctorWriterCoreTest {
             opened += 1
             return object : OutputStream() {
                 override fun write(value: Int) {
+                    if (failDuring == OutputFailure.WRITE) throw IOException("write failed")
                     output.write(value)
                 }
 
                 override fun write(bytes: ByteArray, offset: Int, length: Int) {
+                    if (failDuring == OutputFailure.WRITE) throw IOException("write failed")
                     output.write(bytes, offset, length)
                 }
 
                 override fun flush() {
+                    lifecycle += "flush"
+                    if (failDuring == OutputFailure.FLUSH) throw IOException("flush failed")
                     output.flush()
                 }
 
                 override fun close() {
+                    lifecycle += "close"
                     closed += 1
+                    if (failDuring == OutputFailure.CLOSE) throw IOException("close failed")
                     output.flush()
                     output.close()
                     afterClose()
@@ -872,8 +1563,23 @@ class DoctorWriterCoreTest {
             }
         }
 
+        override fun complete() {
+            lifecycle += "complete"
+            completed += 1
+            duringComplete(bytes)
+        }
+
         override fun discard() {
             discarded += 1
+        }
+
+        fun assertUntouched() {
+            assertEquals(0, validated)
+            assertEquals(0, opened)
+            assertEquals(0, closed)
+            assertEquals(0, completed)
+            assertEquals(0, discarded)
+            assertTrue(bytes.isEmpty())
         }
     }
 

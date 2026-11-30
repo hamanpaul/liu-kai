@@ -1,5 +1,7 @@
 # Android Doctor 剩餘覆蓋條件對帳
 
+Android 0.1.2 修正前候選的原始結果為 LINE 6594 covered／156 missed（97.69%）、BRANCH 3585 covered／496 missed（87.85%），100% gate exit 1。使用者於 2026-11-30 接受[本次具名驗收範圍與限制](android-coverage-acceptance-20261130.md)，並要求公開[原始計數](validation/android-coverage-20261130.json)。最後複審修正手動標記被 runtime 回報覆寫後，另按新 class CRC 與六份新定向 trace 量得 LINE96.48%／BRANCH86.26%，仍 FAIL；[後續原始計數](validation/android-coverage-post-review-20261130.json)和驗收文件明列未在新 class 重量測的舊路徑，不混稱同一產品或把所有缺口歸為舊問題。以下保留 2026-11-27 基準與分批候選紀錄。
+
 本表摘要本機保留的原始 `jacocoE2eReport-plus-live.xml` SHA256 `f8bb9d37ab08dd18502b88a3b91addf648b092bc921d4661ebc9c5825c6ad0cf`。LINE 3196 covered／91 missed，BRANCH 1098 covered／113 missed；加入現存程序 EC 前執行的原 100% verification 實際 exit 1，兩份 XML 的全部 class、method 與 sourcefile coverage 內容一致，本次只重新產生報告，未重跑驗證或測試。完整 73 個缺口方法、descriptor 及原計數見[方法對帳](validation/doctor-android-20261127-methods.json)；本表說明各方法族的執行條件與目前證據。方法層計數與 source line 唯一計數不能直接相加。這不是 100% 宣告或自動例外。
 
 原十份 EC 均保留原件；其中七份舊 EC 按 class name 與目前 class CRC64 僅取相符資料，三份原新 EC 各自檢查無 app class mismatch。再加入本輪 unit／status 兩份 EC，分別 17／17、66／66 class ID 與目前 class 相符，且新舊快照 91／91 app production classes SHA 相同。另以正常 coverage dump 匯出當時仍活的 app 程序，前後身分一致、68／68 class ID 相符；只保證這個現存程序的資料，不能補稱已終止程序的資料。其餘六 symbols 及三 popup 的 TestPilot runner 沒有自行保存 EC。逐檔 match、skip、舊／新 ID 與原始 EC 保留本機；repo 只納入不含裝置資訊的來源層方法與計數摘要。舊 class 不相符的執行資料沒有作為新 class 覆蓋證據。
@@ -16,7 +18,13 @@
 
 ## 具名 Kotlin inline／產生體
 
-`ImeView.doctorKeyAction`、`LiuKaiImeService.withDoctorOperation`、`AndroidDoctorController.withOperation`、`DoctorInputProducer.withOperation/enqueue`、`DoctorSpscRing.tryWrite/poll/discard` 的 raw declaration 保留體，已有 sealed javap 對照：caller 使用展開碼而不是呼叫 raw fallback。實際 q/voice、hardware/soft/candidate/punctuation、佇列與 writer 路徑均有真測；不因此宣稱所有展開分支已涵蓋。`getEntries`、`markIssue$default` 等編譯器產生方法另列於 [方法對帳](validation/doctor-android-20261127-methods.json)。JaCoCo 0.8.15／Kotlin 2.0.20 的 inline source mapping 限制及當前 bytecode 證據沿用既有正式資料；不排除整類、不改門檻、不以新增私有入口填數字。
+上游核對（2026-11-30）：[JaCoCo 官方 Kotlin filtering 說明](https://github.com/jacoco/jacoco/wiki/FilteringOptions)列明 inline 行覆蓋自 0.8.13 支援、Kotlin 2.0 的相關回歸於 2.2 修正，但 inline 分支覆蓋仍是待辦。[原實作 PR](https://github.com/jacoco/jacoco/pull/1670)也明確把分支合併與測試類別呼叫點分析排除於當時實作之外。repo 目前是 Kotlin 2.0.20／JaCoCo 0.8.15；不能把執行過展開碼推論為原方法所有分支已受工具正確計數。
+
+本輪以正常 Java caller 補驗公開 JVM 方法的同一份 callback／例外／FIFO／上下文契約，bytecode 也確認直接呼叫 retained method；這不適用於沒有正常直接 caller 的 private inline 原體。未改排除規則或 100% 門檻，也沒有僅為覆蓋率移除 inline。一處背景 IO 的去 inline 實驗使 Release DEX 增加 404 bytes，已還原；沒有採用或效能改善宣告。最終比例仍以本輪相符 class CRC 的完整報告為準。
+
+2026-11-27 的 [方法對帳](validation/doctor-android-20261127-methods.json) 是歷史來源，不能直接當成本輪 class 的證據。尤其目前 `ImeView.doctorKeyAction` 與 `doctorKeyActionBody` 已是普通方法，不列為本輪 inline 例外；SPSC 公開方法與 Producer 公開 context 方法則已新增正常 Java caller 契約。新的 private inline 名單、實際 bytecode 呼叫點及缺口須重新綁定本輪 class，不能沿用舊行號或舊 CRC。實際 q/voice、hardware/soft/candidate/punctuation、佇列與 writer 路徑有真測，也不等於每個展開分支都已執行。
+
+本輪另保存[六個具名 private inline 的靜態對帳](validation/android-private-inline-20261130.json)：掃描候選的 234 個 app class，逐一核對保留宣告、所在 class 家族的 inline local markers 與直接 invoke 指令。六者均沒有直接 app invoke；每項列出目前 class 的 SHA-256 與由 JaCoCo `CRC64.classId` 實算的 CRC。重編譯可能改變 class，即使來源未改，也不沿用舊 CRC。這份資料只證明 bytecode 形狀；製作時尚未核准例外，後續接受的整體驗收範圍以本次驗收文件為準，不以靜態形狀代替執行證據。
 
 ## 尚未完整觸發的條件，按方法族
 

@@ -6,7 +6,7 @@
 
 | 平台 | 正式版、標籤與來源 | 下載檔 | 系統升級身分 |
 | --- | --- | --- | --- |
-| Android | [android-v0.1.1](https://github.com/hamanpaul/liu-kai/releases/tag/android-v0.1.1) | `liu-kai-android-0.1.1.apk` | `com.hamanpaul.liukai`，versionName 0.1.1、versionCode 3；保留相容簽章 |
+| Android | [android-v0.1.2](https://github.com/hamanpaul/liu-kai/releases/tag/android-v0.1.2)（本輪目標，尚未發布） | `liu-kai-android-0.1.2.apk` | `com.hamanpaul.liukai`，versionName 0.1.2、versionCode 4；保留相容簽章 |
 | Windows x64 | [windows-v0.1.2](https://github.com/hamanpaul/liu-kai/releases/tag/windows-v0.1.2) | `liu-kai-windows-0.1.2-x64-setup.exe` | MSI／Burn 70.1.4；沿用原 MSI 與 Bundle 的 UpgradeCode |
 
 本表隨發行 PR 更新為目前來源的目標版本，成品是否已公開以對應 GitHub Release 為準。Android 公開版號在 [app/VERSION](app/VERSION)，Android 內部安裝序號在 [app/VERSION_CODE](app/VERSION_CODE)，每個正式版須大於所有已分發 APK 的安裝序號。Windows 公開版號在 [windows/VERSION](windows/VERSION)，安裝版號的換算與驗證見 [Windows 發行說明](windows/RELEASE_FLOW.md)。根層 [VERSION](VERSION) 和無平台前綴的 annotated tag 是 paulsha-conventions 的整合批次，例如這次 `v0.1.3`；兩個產品各自使用自己的 lightweight tag 和 GitHub Release。
@@ -14,6 +14,10 @@
 ### Android 0.1.1
 
 批次 `0.1.3` 先交付 Android Doctor 與標點輸入修正；該批次沒有升級 Windows。後續 Windows Doctor 的交付見下節，雙端驗收結果共用[同一議題](https://github.com/hamanpaul/liu-kai/issues/11)。
+
+### Android 0.1.2（準備中）
+
+批次 `0.1.6` 的目標版本：修正快打按鍵生命週期，新增匿名效能診斷、獨立同意的本機輸入分析，以及錯誤後固定預覽／另存完整診斷的本機回報。沒有登入、網路上傳或 GitHub 建單；Windows 維持 `0.1.2`。使用者於 2026-11-30 接受[具名驗收範圍及限制](docs/android-coverage-acceptance-20261130.md)：原始行覆蓋率 97.69%、分支 87.85%，100% gate 仍為 FAIL，沒有降低門檻或宣稱全覆蓋。成品仍須完成 CI、review、合併與正式 APK 驗證，公開狀態以 Release 為準；功能紀錄分別見[效能](docs/input-performance-validation.md)、[分析](docs/input-analysis-validation.md)及[本機回報](docs/local-error-report-validation.md)。
 
 ### Windows 0.1.1
 
