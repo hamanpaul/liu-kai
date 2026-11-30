@@ -27,8 +27,10 @@ class EngineTiming(
                 val end = try { clock() } catch (_: Throwable) { null }
                 if (end != null && end >= start) {
                     // Non-negative ordered Long timestamps make subtraction/addition safe.
-                    val result = if (completed && !failed()) EngineTimingResult.OK else EngineTimingResult.FAILED
-                    try { sink(phase, start, end - start, result) } catch (_: Throwable) { }
+                    try {
+                        val result = if (completed && !failed()) EngineTimingResult.OK else EngineTimingResult.FAILED
+                        sink(phase, start, end - start, result)
+                    } catch (_: Throwable) { }
                 }
             }
         }

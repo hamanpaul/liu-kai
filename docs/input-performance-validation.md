@@ -59,3 +59,5 @@ UI 的 foreign／expiry 是顯式保存狀態 fixture，結合真 DocumentsUI �
 先前預檢失敗完整保留：固定引擎精簡環境會移除 SDK 環境變數，且預設 `C` locale，使 JDK17 無法處理含中文的測試類別檔名。驗證副本以被 git 忽略的 `local.properties` 指定本機 SDK；repo-owned Gradle argv 明定 UTF-8 locale／兩個 worker，OpenSpec argv 明定不送工具遙測。未更改政策引擎、中文測試或產品碼；修正後以新的凍結來源完整實跑通過。
 
 依目前 repo 驗收，app coverage、最終 archive 與本機提交尚未完成；尚未獲得 Android 覆蓋率驗收範圍調整。驗收裁決後仍須用最終文件／archive 狀態核對政策及 OpenSpec，不能拿 wip 探測代替最終交付。
+
+2026-11-30 GitHub review 後，`EngineTiming` 的結果分類亦納入既有診斷 try/catch。兩個新增 helper 契約測試先有一項語意 RED／另一項原例外控制 PASS，再於最小修正後全 GREEN，timing 共23項、core／CLI 原100% gate與App JVM gate通過。當前引擎的 failed 供應只讀普通布林欄位或 false；沒有宣稱真引擎 getter 故障。診斷回呼失效時跳過不可信 span，不改 action 回傳或原例外；最新產品與 App class 相同性見[整體驗收](android-coverage-acceptance-20261130.md)。

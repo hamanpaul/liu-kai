@@ -27,6 +27,10 @@
 
 ## 本輪已補的具體條件
 
+GitHub review 後另補 `EngineTiming.measure` 的診斷回呼隔離：正常 action 回傳值不被分類回呼的例外取代；action 自身拋錯時保留同一例外且不呼叫分類回呼。兩個 helper 契約案例取得語意 RED→GREEN，23 項 timing 測試、core／CLI 原 100% gate 與 App JVM gate 通過，獨立重審 CLEAR。現有引擎 caller 的分類回呼只讀普通布林值；此為防衛契約，不宣稱實際 getter 曾拋錯。
+
+這筆 Core 修正後 Debug APK 為 `04725d4dfe58eea2a944a7c0e29b5abe6a5c4b2bc4b3a606897b904cf5e65a27`；逐檔核對 App Kotlin class SHA 與上述 149-input 報告完全相同，因此保留該 App 原始結果，不將不同 Core 成品冒稱同一 APK。Core 則由自身單元測試及原 100% gate 重新驗證。
+
 - 正常 Java caller 的 FIFO、例外恢復與 context 契約；冷啟動尚未初始化時拒絕操作、初始化後可用。
 - 回報 listener 例外隔離、detach、請求者專屬錯誤，以及有草稿時拒絕重複工作；原草稿、pin 與 raw 保留。
 - 真 Back／取消、重建、固定預覽、完整 SAF bytes；picker 期間正常 Clear，等待真正完成回覆後再收實際 RESULT_OK，舊回報零寫入，已另存的包不變。

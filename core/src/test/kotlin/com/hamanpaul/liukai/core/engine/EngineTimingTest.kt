@@ -11,7 +11,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
-/** Calls actual engine/query paths; no test substitutes a direct timing-helper invocation. */
+/** Integration cases call actual engine/query paths; focused helper cases verify callback isolation. */
 class EngineTimingTest {
     private data class Span(
         val phase: EngineTimingPhase,
@@ -266,6 +266,51 @@ class EngineTimingTest {
         assertEquals(listOf(Candidate("甲"), Candidate("乙")), engine.candidates)
         assertEquals(listOf(EngineTimingPhase.LOOKUP, EngineTimingPhase.CANDIDATE_BUILD, EngineTimingPhase.ENGINE_HANDLE), attempts)
         assertEquals(6L, ticks)
+    }
+
+    @Test
+    fun `failed diagnostic callback cannot replace completed action or emit an untrusted span`() {
+        val probe = Probe()
+        var actionCalls = 0
+        var failedCalls = 0
+        val outcome = runCatching {
+            probe.timing.measure(EngineTimingPhase.ENGINE_HANDLE, failed = {
+                failedCalls++
+                throw AssertionError("synthetic failed callback")
+            }) {
+                actionCalls++
+                42
+            }
+        }
+
+        assertEquals(1, actionCalls)
+        assertEquals(1, failedCalls)
+        assertNull(outcome.exceptionOrNull(), "diagnostic classification must not replace a completed action")
+        assertEquals(42, outcome.getOrThrow())
+        assertEquals(2, probe.clockReads)
+        assertTrue(probe.spans.isEmpty(), "failed diagnostic classification must not emit a span")
+    }
+
+    @Test
+    fun `throwing action keeps its original exception without consulting failed diagnostic callback`() {
+        val probe = Probe()
+        val original = IllegalStateException("synthetic action failure")
+        var actionCalls = 0
+        var failedCalls = 0
+        val thrown = assertFailsWith<IllegalStateException> {
+            probe.timing.measure<Int>(EngineTimingPhase.ENGINE_HANDLE, failed = {
+                failedCalls++
+                throw AssertionError("failed callback must not run after action failure")
+            }) {
+                actionCalls++
+                throw original
+            }
+        }
+
+        assertSame(original, thrown)
+        assertEquals(1, actionCalls)
+        assertEquals(0, failedCalls)
+        assertEquals(listOf(Span(EngineTimingPhase.ENGINE_HANDLE, 0L, 10L, EngineTimingResult.FAILED)), probe.spans)
     }
 
     @Test
