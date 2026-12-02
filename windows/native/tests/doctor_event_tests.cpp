@@ -37,6 +37,11 @@ static_assert(static_cast<std::uint32_t>(Event::Deactivate) == 10);
 static_assert(static_cast<std::uint32_t>(Event::ExtendedInterfaceQuery) == 11);
 static_assert(static_cast<std::uint32_t>(Event::ShiftTestUp) == 12);
 static_assert(static_cast<std::uint32_t>(Event::ShiftUp) == 13);
+static_assert(static_cast<std::uint32_t>(Event::EngineAction) == 14);
+static_assert(static_cast<std::uint32_t>(Event::CandidateUpdate) == 15);
+static_assert(static_cast<std::uint32_t>(Event::CandidatePublish) == 16);
+static_assert(static_cast<std::uint32_t>(Event::SettingsReload) == 17);
+static_assert(static_cast<std::uint32_t>(Event::DictionaryLoad) == 18);
 static_assert(static_cast<std::uint32_t>(DoctorEventCode::Created) == 1);
 static_assert(static_cast<std::uint32_t>(DoctorEventCode::ActivateBegin) == 2);
 static_assert(static_cast<std::uint32_t>(DoctorEventCode::ActivateEnd) == 3);
@@ -50,6 +55,11 @@ static_assert(static_cast<std::uint32_t>(DoctorEventCode::Deactivate) == 10);
 static_assert(static_cast<std::uint32_t>(DoctorEventCode::ExtendedInterfaceQuery) == 11);
 static_assert(static_cast<std::uint32_t>(DoctorEventCode::ShiftTestUp) == 12);
 static_assert(static_cast<std::uint32_t>(DoctorEventCode::ShiftUp) == 13);
+static_assert(static_cast<std::uint32_t>(DoctorEventCode::EngineAction) == 14);
+static_assert(static_cast<std::uint32_t>(DoctorEventCode::CandidateUpdate) == 15);
+static_assert(static_cast<std::uint32_t>(DoctorEventCode::CandidatePublish) == 16);
+static_assert(static_cast<std::uint32_t>(DoctorEventCode::SettingsReload) == 17);
+static_assert(static_cast<std::uint32_t>(DoctorEventCode::DictionaryLoad) == 18);
 static_assert(static_cast<std::uint32_t>(DoctorEventCode::Touch) == 64);
 static_assert(static_cast<std::uint32_t>(DoctorEventCode::Health) == 65);
 static_assert(std::is_same_v<decltype(DoctorEventRecord::producer_id), std::int64_t>);
@@ -358,6 +368,173 @@ static int test_closed_allowlist(const fs::path &repo_root) {
     return 0;
 }
 
+static int test_phase_event_codes_round_trip() {
+    const std::vector<std::pair<DoctorEventCode, DoctorEventPhase>> phases{
+        {DoctorEventCode::EngineAction, DoctorEventPhase::Composition},
+        {DoctorEventCode::CandidateUpdate, DoctorEventPhase::Candidate},
+        {DoctorEventCode::CandidatePublish, DoctorEventPhase::Candidate},
+        {DoctorEventCode::SettingsReload, DoctorEventPhase::Lifecycle},
+    };
+    for (const auto &phase : phases) {
+        auto record = ordinary_events().front();
+        record.event_code = phase.first;
+        record.callback_source = DoctorCallbackSource::KeyAction;
+        record.scope = DoctorInputScope::Ordinary;
+        record.phase = phase.second;
+        record.focus = true;
+        record.gesture_token.reset();
+        record.pointer_count.reset();
+        record.pressed.reset();
+        const auto encoded = DoctorEventCodec::encode_line(kBuild, record);
+        CHECK(encoded.failure == DoctorEventFailure::None);
+        const auto decoded =
+            DoctorEventCodec::decode_jsonl(encoded.line + "\n");
+        CHECK(decoded.failure == DoctorEventFailure::None);
+        CHECK(decoded.events.size() == 1);
+        CHECK(same_event(decoded.events.front().event, record));
+        auto restricted = record;
+        restricted.operation_id = 0;
+        restricted.callback_source = DoctorCallbackSource::None;
+        restricted.phase = DoctorEventPhase::Lifecycle;
+        for (const auto scope : {DoctorInputScope::Unknown,
+                                 DoctorInputScope::Sensitive}) {
+            restricted.scope = scope;
+            CHECK(DoctorEventCodec::encode_line(kBuild, restricted).failure ==
+                  DoctorEventFailure::RestrictedInputEvent);
+        }
+    }
+
+    auto dictionary_load = ordinary_events().front();
+    dictionary_load.event_code = DoctorEventCode::DictionaryLoad;
+    dictionary_load.callback_source = DoctorCallbackSource::KeyAction;
+    dictionary_load.phase = DoctorEventPhase::Lifecycle;
+    dictionary_load.gesture_token.reset();
+    dictionary_load.pointer_count.reset();
+    dictionary_load.pressed.reset();
+    CHECK(DoctorEventCodec::encode_line(kBuild, dictionary_load).failure ==
+        DoctorEventFailure::RestrictedInputEvent);
+    return 0;
+}
+
+static int test_dictionary_load_cold_load_contract() {
+    const auto dictionary_load = [](
+        DoctorResultCode result_code,
+        std::optional<std::int32_t> platform_result_code) {
+        auto record = unknown_events().front();
+        record.event_code = DoctorEventCode::DictionaryLoad;
+        record.phase = DoctorEventPhase::Health;
+        record.handled = false;
+        record.result_code = result_code;
+        record.duration_us = 17;
+        record.platform_result_code = platform_result_code;
+        return record;
+    };
+    const auto ok = dictionary_load(
+        DoctorResultCode::Ok, std::nullopt);
+    const auto failed = dictionary_load(
+        DoctorResultCode::Failed,
+        static_cast<std::int32_t>(E_FAIL));
+    for (const auto &record :
+        std::vector<DoctorEventRecord>{ok, failed}) {
+        const auto encoded = DoctorEventCodec::encode_line(kBuild, record);
+        CHECK(encoded.failure == DoctorEventFailure::None);
+        const auto decoded =
+            DoctorEventCodec::decode_jsonl(encoded.line + "\n");
+        CHECK(decoded.failure == DoctorEventFailure::None);
+        CHECK(decoded.events.size() == 1);
+        CHECK(same_build(decoded.events.front().build, kBuild));
+        CHECK(same_event(decoded.events.front().event, record));
+        CHECK(decoded.events.front().event.platform_result_code ==
+            record.platform_result_code);
+    }
+
+    const auto rejected = [](DoctorEventRecord changed) {
+        return DoctorEventCodec::encode_line(kBuild, changed).failure !=
+            DoctorEventFailure::None;
+    };
+    for (const auto scope : {
+        DoctorInputScope::Ordinary, DoctorInputScope::Sensitive}) {
+        auto changed = ok;
+        changed.scope = scope;
+        CHECK(rejected(changed));
+    }
+
+    auto changed = ok;
+    changed.operation_id = 1;
+    CHECK(rejected(changed));
+    for (const auto callback : {
+        DoctorCallbackSource::Dispatch,
+        DoctorCallbackSource::SlotForward,
+        DoctorCallbackSource::KeyAction}) {
+        changed = ok;
+        changed.callback_source = callback;
+        CHECK(rejected(changed));
+    }
+    for (const auto phase : {
+        DoctorEventPhase::None,
+        DoctorEventPhase::Touch,
+        DoctorEventPhase::Composition,
+        DoctorEventPhase::Candidate,
+        DoctorEventPhase::Commit,
+        DoctorEventPhase::Lifecycle}) {
+        changed = ok;
+        changed.phase = phase;
+        CHECK(rejected(changed));
+    }
+    for (const auto mode : {
+        DoctorEventMode::Liu, DoctorEventMode::English}) {
+        changed = ok;
+        changed.mode = mode;
+        CHECK(rejected(changed));
+    }
+
+    changed = ok;
+    changed.focus = true;
+    CHECK(rejected(changed));
+    changed = ok;
+    changed.handled = true;
+    CHECK(rejected(changed));
+    changed = ok;
+    changed.gesture_token = 1;
+    CHECK(rejected(changed));
+    changed = ok;
+    changed.pointer_count = 1;
+    CHECK(rejected(changed));
+    changed = ok;
+    changed.pressed = false;
+    CHECK(rejected(changed));
+    changed = ok;
+    changed.drop_count = 0;
+    CHECK(rejected(changed));
+    changed = ok;
+    changed.gap_from_sequence = 0;
+    CHECK(rejected(changed));
+
+    for (const auto result : {
+        DoctorResultCode::None,
+        DoctorResultCode::Rejected,
+        DoctorResultCode::Unavailable}) {
+        changed = ok;
+        changed.result_code = result;
+        CHECK(rejected(changed));
+    }
+    for (const auto platform_result :
+        {static_cast<std::int32_t>(S_OK),
+         static_cast<std::int32_t>(E_FAIL)}) {
+        changed = ok;
+        changed.platform_result_code = platform_result;
+        CHECK(rejected(changed));
+    }
+    for (const auto platform_result :
+        {static_cast<std::int32_t>(S_OK),
+         static_cast<std::int32_t>(E_ABORT)}) {
+        changed = failed;
+        changed.platform_result_code = platform_result;
+        CHECK(rejected(changed));
+    }
+    return 0;
+}
+
 static int test_schema_metadata_enum_and_types(const fs::path &repo_root) {
     const auto encoded = DoctorEventCodec::encode_line(kBuild, ordinary_events().front());
     CHECK(encoded.failure == DoctorEventFailure::None);
@@ -639,6 +816,8 @@ int main(int argc, char **argv) {
     const auto repo_root = fs::absolute(argv[1]).lexically_normal();
     if (const auto result = test_exact_shared_goldens(repo_root)) return result;
     if (const auto result = test_closed_allowlist(repo_root)) return result;
+    if (const auto result = test_phase_event_codes_round_trip()) return result;
+    if (const auto result = test_dictionary_load_cold_load_contract()) return result;
     if (const auto result = test_schema_metadata_enum_and_types(repo_root)) return result;
     if (const auto result = test_positive_signed_shared_ids()) return result;
     if (const auto result = test_restricted_scope_side_channel_guards(repo_root)) return result;

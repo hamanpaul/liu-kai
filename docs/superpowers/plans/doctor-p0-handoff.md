@@ -104,6 +104,7 @@ BUILD FAILED in 20s
   - lowbox producer 自身 exact package SID `0x20006`，讓 AC self owner-check 並在同 PID 多 Service 時開既有 map。
 - collector owner 取得 READ_CONTROL 後讀 owner；未授 Everyone、All Application Packages、System。
 - ownership mutex 名改為 `Local\LiuKaiDoctorP0-Collector-<user SID>`，mutex DACL 只給該 user。
+  - 後續修正（2026-11-30）：此為當時 P0 決策；目前命令列與正式 runtime 共用 `Global\LiuKaiDoctorWriter-<user SID>` 及 runtime 的嚴格權限驗證，避免兩者同時接管相同事件佇列。參見 `docs/windows-input-reliability-validation.md`。
 - AccessCheck snapshot 另外輸出 `targetValidationHr`、`mappingOpenHr`、`ownerValidationHr`。
 
 ### scope lifecycle

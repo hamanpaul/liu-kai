@@ -143,7 +143,7 @@ class MainTest {
             val e = assertFailsWith<IllegalStateException> { main(arrayOf("nope")) }
             assertEquals("liu-kai-cli 失敗（結束碼 2）", e.message)
             Thread.getDefaultUncaughtExceptionHandler()!!.uncaughtException(Thread.currentThread(), e)
-            assertTrue(err.toString("UTF-8").endsWith("liu-kai-cli 失敗（結束碼 2）\n"))
+            assertTrue(err.toString("UTF-8").endsWith("liu-kai-cli 失敗（結束碼 2）${System.lineSeparator()}"))
         } finally {
             System.setOut(originalOut)
             System.setErr(originalErr)

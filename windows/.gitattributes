@@ -1,3 +1,4 @@
 * -text
+native/** whitespace=trailing-space,space-before-tab,cr-at-eol
 # The Windows installer verifies this table byte for byte, including CRLF.
 assets/readings.tsv whitespace=trailing-space,space-before-tab,cr-at-eol

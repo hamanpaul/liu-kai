@@ -79,6 +79,92 @@ try {
             (Join-Path $PSScriptRoot ("run-doctor-$suite-tests.ps1")) `
             -ToolchainBin $bin -RepoRoot $repo -WorkDir (Join-Path $work $suite)
         if ($LASTEXITCODE -ne 0) { throw "Doctor $suite tests failed." }
+        if ($suite -eq 'settings') {
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File `
+                (Join-Path $PSScriptRoot 'run-analysis-settings-tests.ps1') `
+                -ToolchainBin $bin -RepoRoot $repo -WorkDir (Join-Path $work 'analysis-settings')
+            $analysisSettingsExit = $LASTEXITCODE
+            if ($analysisSettingsExit -ne 0) {
+                throw "Analysis settings tests failed: $analysisSettingsExit"
+            }
+        }
+    }
+
+    $testScripts = Join-Path $PSScriptRoot 'tests'
+    $backendOutput = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File `
+        (Join-Path $testScripts 'run-analysis-backend-tests.ps1') `
+        -ToolchainBin $bin -WorkDir (Join-Path $work 'analysis-backend'))
+    $backendExit = $LASTEXITCODE
+    Write-Output $backendOutput
+    if ($backendExit -ne 0) { throw "Analysis backend tests failed: $backendExit" }
+    if (($backendOutput -join "`n") -match 'NOT_COVERED_REAL_QUALIFICATION') {
+        throw 'Analysis backend real-qualification coverage was not obtained.'
+    }
+
+    foreach ($mappingCase in @(
+        'pre-ensure-known-state',
+        'producer-security-before-header',
+        'collector-security-before-header',
+        'existing-identity-unchanged',
+        'existing-wrong-identity',
+        'reserved-section-producer-rejected',
+        'collector-wrong-identity-last-hr'
+    )) {
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File `
+            (Join-Path $testScripts 'run-analysis-producer-mapping-tests.ps1') `
+            -ToolchainBin $bin `
+            -WorkDir (Join-Path $work ('analysis-producer-mapping-' + $mappingCase)) `
+            -Case $mappingCase
+        $mappingExit = $LASTEXITCODE
+        if ($mappingExit -ne 0) {
+            throw "Analysis producer mapping case $mappingCase failed: $mappingExit"
+        }
+    }
+
+    foreach ($suite in @(
+        [pscustomobject]@{
+            Script = 'run-analysis-records-tests.ps1'
+            WorkDir = 'analysis-records'
+        },
+        [pscustomobject]@{
+            Script = 'run-analysis-store-tests.ps1'
+            WorkDir = 'analysis-store'
+        },
+        [pscustomobject]@{
+            Script = 'run-doctor-performance-tests.ps1'
+            WorkDir = 'doctor-performance'
+        },
+        [pscustomobject]@{
+            Script = 'run-engine-analysis-tests.ps1'
+            WorkDir = 'engine-analysis'
+        },
+        [pscustomobject]@{
+            Script = 'run-tsf-activation-diagnostics-tests.ps1'
+            WorkDir = 'tsf-activation-diagnostics'
+        },
+        [pscustomobject]@{
+            Script = 'run-tsf-analysis-adoption-tests.ps1'
+            WorkDir = 'tsf-analysis-adoption'
+        },
+        [pscustomobject]@{
+            Script = 'run-tsf-doctor-phase-hook-tests.ps1'
+            WorkDir = 'tsf-doctor-phase-hook'
+        }
+    )) {
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File `
+            (Join-Path $testScripts $suite.Script) `
+            -ToolchainBin $bin -WorkDir (Join-Path $work $suite.WorkDir)
+        $suiteExit = $LASTEXITCODE
+        if ($suiteExit -ne 0) { throw "$($suite.WorkDir) tests failed: $suiteExit" }
+    }
+
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File `
+        (Join-Path $testScripts 'run-doctor-performance-store-tests.ps1') `
+        -ToolchainBin $bin -RepoRoot $repo `
+        -WorkDir (Join-Path $work 'doctor-performance-store')
+    $performanceStoreExit = $LASTEXITCODE
+    if ($performanceStoreExit -ne 0) {
+        throw "Doctor performance-store tests failed: $performanceStoreExit"
     }
 } finally {
     $env:TEMP = $previousTemp

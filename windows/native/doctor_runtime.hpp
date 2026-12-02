@@ -5,8 +5,10 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <psapi.h>
 
 #include "doctor_store.hpp"
+#include "analysis_host.hpp"
 #include "tsf/doctor_transport.hpp"
 
 #include <algorithm>
@@ -24,6 +26,16 @@
 namespace boshiamy::doctor {
 
 class DoctorRuntimeHolder;
+
+struct ProcessFacts {
+    bool exited = false;
+    bool cpu_ok = false;
+    bool priv_ok = false;
+    bool ws_ok = false;
+    std::uint64_t cpu_100ns = 0;
+    std::uint64_t priv = 0;
+    std::uint64_t ws = 0;
+};
 
 struct DoctorRuntimeOpenResult {
     std::unique_ptr<DoctorRuntimeHolder> holder;
@@ -47,6 +59,67 @@ inline constexpr std::uint32_t kKnownFlags =
     kFocusFlag | kEngineFlag | kEnglishFlag | kComposingFlag | kHandledFlag;
 inline constexpr std::uint64_t kSigned63Max =
     static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max());
+inline constexpr std::int64_t kPerformanceIntervalNs = 250'000'000;
+
+inline ProcessFacts read_process_facts(HANDLE process) noexcept {
+    ProcessFacts result;
+    result.exited =
+        WaitForSingleObject(process, 0) == WAIT_OBJECT_0;
+
+    FILETIME created{}, exited{}, kernel{}, user{};
+    if (GetProcessTimes(
+            process, &created, &exited, &kernel, &user)) {
+        ULARGE_INTEGER kernel_time{};
+        kernel_time.LowPart = kernel.dwLowDateTime;
+        kernel_time.HighPart = kernel.dwHighDateTime;
+        ULARGE_INTEGER user_time{};
+        user_time.LowPart = user.dwLowDateTime;
+        user_time.HighPart = user.dwHighDateTime;
+        if (user_time.QuadPart <=
+                std::numeric_limits<std::uint64_t>::max() -
+                    kernel_time.QuadPart) {
+            result.cpu_100ns =
+                kernel_time.QuadPart + user_time.QuadPart;
+            result.cpu_ok = true;
+        }
+    }
+
+    PROCESS_MEMORY_COUNTERS_EX counters{};
+    counters.cb = static_cast<DWORD>(sizeof(counters));
+    if (K32GetProcessMemoryInfo(
+            process,
+            reinterpret_cast<PPROCESS_MEMORY_COUNTERS>(&counters),
+            counters.cb)) {
+        const auto private_bytes =
+            static_cast<std::uint64_t>(counters.PrivateUsage);
+        const auto working_set_bytes =
+            static_cast<std::uint64_t>(counters.WorkingSetSize);
+        if (private_bytes <= kSigned63Max) {
+            result.priv = private_bytes;
+            result.priv_ok = true;
+        }
+        if (working_set_bytes <= kSigned63Max) {
+            result.ws = working_set_bytes;
+            result.ws_ok = true;
+        }
+    }
+    return result;
+}
+
+class DoctorAnalysisClock final
+    : public analysis::AnalysisClock {
+public:
+    explicit DoctorAnalysisClock(
+        const DoctorClock& clock)
+        : clock_(clock) {}
+
+    std::int64_t wall_utc_ms() const override {
+        return clock_.wall_utc_ms();
+    }
+
+private:
+    const DoctorClock& clock_;
+};
 
 inline DoctorStoreActionResult action_result(
     DoctorStoreFailure failure,
@@ -203,15 +276,21 @@ inline DoctorCallbackSource callback_source(const EventRecord &record) noexcept 
     switch (event) {
     case Event::KeySinkAdvice:
     case Event::ExtendedInterfaceQuery:
+    case Event::CandidatePublish:
         return DoctorCallbackSource::Dispatch;
     case Event::TestDown:
     case Event::KeyDown:
     case Event::ShiftTestUp:
     case Event::ShiftUp:
+    case Event::EngineAction:
         return DoctorCallbackSource::KeyAction;
     case Event::EditRequest:
     case Event::EditApplied:
+    case Event::CandidateUpdate:
         return DoctorCallbackSource::SlotForward;
+    case Event::SettingsReload:
+    case Event::DictionaryLoad:
+        return DoctorCallbackSource::None;
     default:
         return DoctorCallbackSource::None;
     }
@@ -222,16 +301,22 @@ inline DoctorEventPhase phase(const EventRecord &record) noexcept {
         return DoctorEventPhase::Lifecycle;
     switch (static_cast<Event>(record.event_code)) {
     case Event::KeySinkAdvice:
+    case Event::SettingsReload:
         return DoctorEventPhase::Lifecycle;
+    case Event::DictionaryLoad:
+        return DoctorEventPhase::Health;
     case Event::TestDown:
     case Event::KeyDown:
     case Event::EditRequest:
+    case Event::EngineAction:
         return DoctorEventPhase::Composition;
     case Event::EditApplied:
         return (record.flags & kComposingFlag) != 0
             ? DoctorEventPhase::Composition
             : DoctorEventPhase::Commit;
     case Event::ExtendedInterfaceQuery:
+    case Event::CandidateUpdate:
+    case Event::CandidatePublish:
         return DoctorEventPhase::Candidate;
     case Event::ShiftTestUp:
     case Event::ShiftUp:
@@ -301,12 +386,20 @@ public:
     }
 
     static std::wstring mutex_name(const std::wstring &user_sid) {
-        return user_sid.empty()
-            ? std::wstring()
-            : L"Global\\LiuKaiDoctorWriter-" + user_sid;
+        return detail::mutex_name(user_sid);
     }
 
-    bool try_acquire() {
+    static std::wstring mutex_name(
+        const std::wstring &user_sid,
+        const std::wstring &scope) {
+        const auto base = mutex_name(user_sid);
+        return base.empty() || scope.empty()
+            ? base
+            : base + L"-" + scope;
+    }
+
+    bool try_acquire(
+        const std::wstring &scope = std::wstring()) {
         auto security = UserSecurity::create_mutex();
         if (FAILED(security.result)) {
             result_ = security.result;
@@ -318,7 +411,8 @@ public:
             result_ = static_cast<HRESULT>(E_ACCESSDENIED);
             return false;
         }
-        const auto name = mutex_name(user_sid);
+        const auto name = mutex_name(
+            user_sid, scope);
         if (name.empty()) {
             result_ = static_cast<HRESULT>(E_OUTOFMEMORY);
             return false;
@@ -390,13 +484,39 @@ public:
         const DoctorClock &clock,
         DoctorStoreLimits limits = DoctorStoreLimits::defaults(),
         DoctorIoFaults *io_faults = nullptr,
-        std::size_t maximum_attachments = kMaximumAttachments) {
+        std::size_t maximum_attachments = kMaximumAttachments,
+        ProcessFacts (*read_facts)(HANDLE) =
+            doctor_runtime_detail::read_process_facts) {
+        return open_with_analysis(
+            root,
+            {},
+            build,
+            clock,
+            limits,
+            io_faults,
+            maximum_attachments,
+            std::wstring(),
+            read_facts);
+    }
+
+    static DoctorRuntimeOpenResult open_with_analysis(
+        const std::filesystem::path &root,
+        const std::filesystem::path &analysis_root,
+        const DoctorBuildMetadata &build,
+        const DoctorClock &clock,
+        DoctorStoreLimits limits = DoctorStoreLimits::defaults(),
+        DoctorIoFaults *io_faults = nullptr,
+        std::size_t maximum_attachments = kMaximumAttachments,
+        std::wstring writer_scope = std::wstring(),
+        ProcessFacts (*read_facts)(HANDLE) =
+            doctor_runtime_detail::read_process_facts) {
         if (maximum_attachments == 0 || maximum_attachments > kMaximumAttachments)
             return {nullptr, DoctorStoreFailure::InvalidSchema,
                 static_cast<std::int32_t>(E_INVALIDARG), false};
         DoctorRuntimeOwnership ownership;
         try {
-            if (!ownership.try_acquire()) {
+            if (!ownership.try_acquire(
+                    writer_scope)) {
                 return DoctorRuntimeOpenResult{
                     nullptr,
                     doctor_runtime_detail::failure_from_hresult(
@@ -419,7 +539,12 @@ public:
             return DoctorRuntimeOpenResult{
                 std::unique_ptr<DoctorRuntimeHolder>(
                     new DoctorRuntimeHolder(
-                        std::move(ownership), std::move(store), clock, maximum_attachments)),
+                        std::move(ownership),
+                        std::move(store),
+                        analysis_root,
+                        clock,
+                        maximum_attachments,
+                        read_facts)),
                 DoctorStoreFailure::None,
                 0,
                 recovered,
@@ -439,8 +564,53 @@ public:
         return status_locked();
     }
 
+    analysis::AnalysisControllerStatus analysis_status() {
+        std::lock_guard<std::mutex> lock(command_mutex_);
+        return analysis_status_locked();
+    }
+
+    analysis::AnalysisControllerReply analysis_execute(
+        const analysis::AnalysisControllerRequest &request) {
+        std::lock_guard<std::mutex> lock(command_mutex_);
+        if (!analysis_) {
+            analysis::AnalysisControllerReply reply;
+            reply.failure =
+                analysis::AnalysisStoreFailure::IoError;
+            reply.platform_result_code =
+                static_cast<std::int32_t>(E_UNEXPECTED);
+            reply.outcome =
+                analysis::AnalysisControlOutcome::Failure;
+            reply.status = analysis_status_locked();
+            return reply;
+        }
+        return analysis_->execute(request);
+    }
+
+    bool analysis_attach(
+        DWORD process_id,
+        std::uint64_t process_creation) {
+        std::lock_guard<std::mutex> lock(command_mutex_);
+        return analysis_ &&
+            analysis_->attach(
+                process_id, process_creation);
+    }
+
+    analysis::AnalysisStoreActionResult analysis_drain() {
+        std::lock_guard<std::mutex> lock(command_mutex_);
+        return analysis_
+            ? analysis_->drain(GetTickCount64())
+            : analysis::AnalysisStoreActionResult{};
+    }
+
+    bool any_enabled() {
+        std::lock_guard<std::mutex> lock(command_mutex_);
+        return status_locked().enabled ||
+            analysis_status_locked().enabled;
+    }
+
     DoctorStoreActionResult enable() {
         std::lock_guard<std::mutex> lock(command_mutex_);
+        const bool was_collecting = status_locked().collecting;
         const auto persisted = store_->enable();
         if (!persisted.ok()) {
             fail_closed_locked(persisted);
@@ -448,8 +618,14 @@ public:
         }
         runtime_failure_ = DoctorStoreFailure::None;
         runtime_platform_result_ = 0;
-        last_health_ns_ = clock_.monotonic_ns();
-        return activate_queues_locked();
+        const auto activation_ns = clock_.monotonic_ns();
+        last_health_ns_ = activation_ns;
+        const auto activated = activate_queues_locked();
+        if (activated.ok() && !was_collecting &&
+            status_locked().collecting)
+            cold_load_epoch_start_ns_ =
+                activation_ns < 0 ? -1 : activation_ns;
+        return activated;
     }
 
     DoctorStoreActionResult disable() {
@@ -564,7 +740,12 @@ public:
         }
         runtime_failure_ = DoctorStoreFailure::None;
         runtime_platform_result_ = 0;
-        return activate_queues_locked();
+        const auto activation_ns = clock_.monotonic_ns();
+        const auto activated = activate_queues_locked();
+        if (activated.ok() && status_locked().collecting)
+            cold_load_epoch_start_ns_ =
+                activation_ns < 0 ? -1 : activation_ns;
+        return activated;
     }
 
     DoctorStoreActionResult attach(
@@ -576,7 +757,8 @@ public:
                 DoctorStoreFailure::InvalidSchema,
                 static_cast<std::int32_t>(E_INVALIDARG));
 
-        reap_finished_attachments_locked();
+        const auto reaped = reap_finished_attachments_locked();
+        if (!reaped.ok()) return reaped;
         for (const auto &attachment : attachments_)
             if (attachment.process_id == process_id &&
                 attachment.process_creation == process_creation) return {};
@@ -591,7 +773,10 @@ public:
                 static_cast<std::int32_t>(E_INVALIDARG));
 
         std::unique_ptr<void, CloseProcessHandle> process(OpenProcess(
-            PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, process_id));
+            PROCESS_QUERY_LIMITED_INFORMATION |
+                SYNCHRONIZE,
+            FALSE,
+            process_id));
         if (!process) return doctor_runtime_detail::action_result(detail::hresult_from_last_error());
         FILETIME created{}, exited{}, kernel{}, user{};
         if (!GetProcessTimes(process.get(), &created, &exited, &kernel, &user))
@@ -624,20 +809,104 @@ public:
                 DoctorStoreFailure::IoError,
                 static_cast<std::int32_t>(E_UNEXPECTED));
 
-        attachments_.push_back(Attachment{
-            process_id, process_creation, session_id, std::move(view), std::move(process)});
-        if (!enabled) {
-            auto &attachment = attachments_.back();
-            return discard_attachment_locked(&attachment);
+        const auto snapshot = view->snapshot();
+        std::int64_t producer_id = 0;
+        if (!snapshot.valid ||
+            snapshot.process_id != process_id ||
+            snapshot.process_creation != process_creation ||
+            !doctor_runtime_detail::signed_id(
+                snapshot.producer_id, &producer_id) ||
+            producer_id <= 0 ||
+            snapshot.epoch != static_cast<std::uint64_t>(state.epoch)) {
+            view->disable();
+            return doctor_runtime_detail::action_result(
+                DoctorStoreFailure::IoError,
+                static_cast<std::int32_t>(E_UNEXPECTED));
         }
+
+        Attachment attachment{
+            process_id,
+            process_creation,
+            session_id,
+            std::move(view),
+            std::move(process),
+            PerfBaseline{},
+        };
+        if (!enabled) {
+            const auto discarded =
+                discard_attachment_locked(&attachment);
+            if (!discarded.ok()) return discarded;
+            attachments_.push_back(std::move(attachment));
+            return {};
+        }
+
+        const auto persisted =
+            store_->read_performance_samples(state.epoch);
+        if (!persisted.ok()) {
+            attachment.view->disable();
+            const auto failure =
+                doctor_runtime_detail::action_result(
+                    persisted.failure,
+                    persisted.platform_result_code);
+            fail_closed_locked(failure);
+            return failure;
+        }
+        const auto initialized =
+            initialize_perf_baseline_locked(
+                &attachment, state, persisted.value,
+                clock_.monotonic_ns());
+        if (!initialized.ok()) {
+            attachment.view->disable();
+            fail_closed_locked(initialized);
+            return initialized;
+        }
+        attachments_.push_back(std::move(attachment));
         return {};
     }
 
     DoctorStoreActionResult drain() {
         std::lock_guard<std::mutex> lock(command_mutex_);
         const auto result = drain_locked();
-        reap_finished_attachments_locked(true);
-        return result;
+        const auto reaped =
+            reap_finished_attachments_locked(true);
+        if (!result.ok()) return result;
+        return reaped;
+    }
+
+    DoctorStoreActionResult sample_resources() {
+        std::lock_guard<std::mutex> lock(command_mutex_);
+        const auto state = status_locked();
+        if (!state.collecting) {
+            invalidate_performance_baselines_locked();
+            return {};
+        }
+        const auto now = clock_.monotonic_ns();
+        if (now < 0) {
+            const auto failure =
+                doctor_runtime_detail::action_result(
+                    DoctorStoreFailure::InvalidSchema,
+                    static_cast<std::int32_t>(E_BOUNDS));
+            fail_closed_locked(failure);
+            return failure;
+        }
+
+        for (auto &attachment : attachments_) {
+            const auto &baseline = attachment.perf;
+            if (baseline.epoch != state.epoch ||
+                baseline.monotonic_end_ns < 0 ||
+                now < baseline.monotonic_end_ns ||
+                now - baseline.monotonic_end_ns <
+                    doctor_runtime_detail::kPerformanceIntervalNs)
+                continue;
+            const auto sampled =
+                sample_attachment_resources_locked(
+                    attachment, state, now);
+            if (!sampled.ok()) {
+                fail_closed_locked(sampled);
+                return sampled;
+            }
+        }
+        return {};
     }
 
     std::size_t attachment_count() {
@@ -676,35 +945,89 @@ private:
     struct CloseProcessHandle {
         void operator()(void *handle) const noexcept { if (handle) CloseHandle(handle); }
     };
+    struct PerfBaseline {
+        bool cpu_valid = false;
+        std::uint64_t cpu_100ns = 0;
+        std::int64_t monotonic_end_ns = -1;
+        std::int64_t epoch = -1;
+        std::int64_t next_sequence = 1;
+    };
     struct Attachment {
         DWORD process_id = 0;
         std::uint64_t process_creation = 0;
         DWORD session_id = 0;
         std::unique_ptr<ProcessCollectorView> view;
         std::unique_ptr<void, CloseProcessHandle> process;
+        PerfBaseline perf{};
     };
 
-    void reap_finished_attachments_locked(bool drained = false) {
-        attachments_.erase(std::remove_if(attachments_.begin(), attachments_.end(),
-            [drained](const Attachment &attachment) {
-                return attachment.process &&
-                    WaitForSingleObject(attachment.process.get(), 0) == WAIT_OBJECT_0 &&
-                    attachment.view && (drained || attachment.view->snapshot().queued == 0);
-            }), attachments_.end());
+    DoctorStoreActionResult reap_finished_attachments_locked(
+        bool drained = false) {
+        const auto state = status_locked();
+        for (auto current = attachments_.begin();
+                current != attachments_.end();) {
+            const bool exited =
+                current->process &&
+                WaitForSingleObject(
+                    current->process.get(), 0) ==
+                    WAIT_OBJECT_0;
+            const auto snapshot =
+                current->view ? current->view->snapshot()
+                    : QueueSnapshot{};
+            const bool ready =
+                exited && current->view &&
+                (drained ||
+                    (snapshot.valid && snapshot.queued == 0));
+            if (!ready) {
+                ++current;
+                continue;
+            }
+            if (state.collecting) {
+                const auto persisted =
+                    append_exited_tail_locked(
+                        *current, state);
+                if (!persisted.ok()) {
+                    fail_closed_locked(persisted);
+                    if (attachments_.size() <
+                            maximum_attachments_)
+                        producer_limit_reached_ = false;
+                    return persisted;
+                }
+            }
+            current = attachments_.erase(current);
+        }
         if (attachments_.size() < maximum_attachments_) producer_limit_reached_ = false;
+        return {};
     }
 
     DoctorRuntimeHolder(
         DoctorRuntimeOwnership ownership,
         std::unique_ptr<DoctorStore> store,
+        const std::filesystem::path &analysis_root,
         const DoctorClock &clock,
-        std::size_t maximum_attachments)
+        std::size_t maximum_attachments,
+        ProcessFacts (*read_facts)(HANDLE))
         : ownership_(std::move(ownership)),
           store_(std::move(store)),
           clock_(clock), maximum_attachments_(maximum_attachments),
           last_health_ns_(clock.monotonic_ns()),
           health_producer_id_(static_cast<std::int64_t>(detail::random_producer_id(
-              static_cast<std::uint64_t>(clock.monotonic_ns()), GetCurrentProcessId()))) {
+              static_cast<std::uint64_t>(clock.monotonic_ns()), GetCurrentProcessId()))),
+          analysis_clock_(clock),
+          read_facts_(
+              read_facts
+                  ? read_facts
+                  : doctor_runtime_detail::
+                      read_process_facts) {
+        if (!analysis_root.empty()) {
+            analysis_ =
+                analysis::AnalysisController::open(
+                    analysis_root, analysis_clock_);
+        }
+        if (store_->status().collecting) {
+            const auto now = clock_.monotonic_ns();
+            cold_load_epoch_start_ns_ = now < 0 ? -1 : now;
+        }
         DWORD session = 0;
         if (ProcessIdToSessionId(GetCurrentProcessId(), &session) && session)
             health_session_id_ = session;
@@ -722,6 +1045,21 @@ private:
                 result.oldest_retained_ms = result.newest_retained_ms = 0;
             }
         }
+        return result;
+    }
+
+    analysis::AnalysisControllerStatus
+    analysis_status_locked() const {
+        if (analysis_) {
+            return analysis_->status();
+        }
+        analysis::AnalysisControllerStatus result{};
+        result.generation = 1;
+        result.failure =
+            analysis::AnalysisStoreFailure::IoError;
+        result.platform_result_code =
+            static_cast<std::int32_t>(
+                E_UNEXPECTED);
         return result;
     }
 
@@ -761,6 +1099,62 @@ private:
                 return failure;
             }
         }
+        if (!enabled) {
+            invalidate_performance_baselines_locked();
+            if (state.enabled &&
+                !state.pending_clear &&
+                !attachments_.empty()) {
+                const auto persisted =
+                    store_->read_performance_samples(
+                        state.epoch);
+                const auto failure =
+                    persisted.ok()
+                        ? doctor_runtime_detail::action_result(
+                            state.failure,
+                            state.platform_result_code)
+                        : doctor_runtime_detail::action_result(
+                            persisted.failure,
+                            persisted.platform_result_code);
+                if (!failure.ok()) {
+                    fail_closed_locked(failure);
+                    return failure;
+                }
+            }
+            return {};
+        }
+
+        bool needs_initialization = false;
+        for (const auto &attachment : attachments_)
+            if (attachment.perf.epoch != state.epoch ||
+                attachment.perf.monotonic_end_ns < 0) {
+                needs_initialization = true;
+                break;
+            }
+        if (!needs_initialization) return {};
+
+        const auto persisted =
+            store_->read_performance_samples(state.epoch);
+        if (!persisted.ok()) {
+            const auto failure =
+                doctor_runtime_detail::action_result(
+                    persisted.failure,
+                    persisted.platform_result_code);
+            fail_closed_locked(failure);
+            return failure;
+        }
+        const auto now = clock_.monotonic_ns();
+        for (auto &attachment : attachments_) {
+            if (attachment.perf.epoch == state.epoch &&
+                attachment.perf.monotonic_end_ns >= 0)
+                continue;
+            const auto initialized =
+                initialize_perf_baseline_locked(
+                    &attachment, state, persisted.value, now);
+            if (!initialized.ok()) {
+                fail_closed_locked(initialized);
+                return initialized;
+            }
+        }
         return {};
     }
 
@@ -787,6 +1181,8 @@ private:
     }
 
     DoctorStoreActionResult stop_queues_locked() {
+        cold_load_epoch_start_ns_ = -1;
+        invalidate_performance_baselines_locked();
         bool gated = true;
         for (auto &attachment : attachments_) {
             if (!attachment.view || !attachment.view->disable())
@@ -804,6 +1200,245 @@ private:
                 static_cast<std::int32_t>(E_UNEXPECTED));
         }
         return discarded;
+    }
+
+    void invalidate_performance_baselines_locked() noexcept {
+        for (auto &attachment : attachments_) {
+            attachment.perf.cpu_valid = false;
+            attachment.perf.cpu_100ns = 0;
+            attachment.perf.monotonic_end_ns = -1;
+        }
+    }
+
+    DoctorStoreActionResult resource_identity_valid_locked(
+        const Attachment &attachment,
+        const DoctorStoreState &state,
+        std::int64_t *producer_id) const {
+        if (!attachment.view || !attachment.process ||
+            state.epoch < 0 ||
+            attachment.session_id == 0 ||
+            !producer_id)
+            return doctor_runtime_detail::action_result(
+                DoctorStoreFailure::IoError,
+                static_cast<std::int32_t>(E_UNEXPECTED));
+        const auto snapshot = attachment.view->snapshot();
+        if (!snapshot.valid ||
+            snapshot.process_id != attachment.process_id ||
+            snapshot.process_creation !=
+                attachment.process_creation ||
+            snapshot.epoch !=
+                static_cast<std::uint64_t>(state.epoch) ||
+            !doctor_runtime_detail::signed_id(
+                snapshot.producer_id, producer_id) ||
+            *producer_id <= 0)
+            return doctor_runtime_detail::action_result(
+                DoctorStoreFailure::IoError,
+                static_cast<std::int32_t>(E_UNEXPECTED));
+        return {};
+    }
+
+    DoctorStoreActionResult initialize_perf_baseline_locked(
+        Attachment *attachment,
+        const DoctorStoreState &state,
+        const std::vector<DoctorPerformanceSample> &persisted,
+        std::int64_t now) {
+        if (!attachment || now < 0)
+            return doctor_runtime_detail::action_result(
+                DoctorStoreFailure::InvalidSchema,
+                static_cast<std::int32_t>(E_BOUNDS));
+        std::int64_t producer_id = 0;
+        const auto identity =
+            resource_identity_valid_locked(
+                *attachment, state, &producer_id);
+        if (!identity.ok()) return identity;
+
+        const bool same_epoch =
+            attachment->perf.epoch == state.epoch;
+        std::int64_t next_sequence =
+            same_epoch ? attachment->perf.next_sequence : 1;
+        if (next_sequence <= 0 ||
+            next_sequence ==
+                std::numeric_limits<std::int64_t>::max())
+            return doctor_runtime_detail::action_result(
+                DoctorStoreFailure::InvalidSchema,
+                static_cast<std::int32_t>(E_BOUNDS));
+        for (const auto &sample : persisted) {
+            if (sample.producer_id != producer_id ||
+                sample.session_id !=
+                    static_cast<std::int64_t>(
+                        attachment->session_id) ||
+                sample.epoch != state.epoch)
+                continue;
+            if (sample.sequence ==
+                    std::numeric_limits<std::int64_t>::max())
+                return doctor_runtime_detail::action_result(
+                    DoctorStoreFailure::InvalidSchema,
+                    static_cast<std::int32_t>(E_BOUNDS));
+            if (sample.sequence >= next_sequence)
+                next_sequence = sample.sequence + 1;
+        }
+        attachment->perf.cpu_valid = false;
+        attachment->perf.cpu_100ns = 0;
+        attachment->perf.monotonic_end_ns = now;
+        attachment->perf.epoch = state.epoch;
+        attachment->perf.next_sequence = next_sequence;
+        return {};
+    }
+
+    DoctorStoreActionResult sample_attachment_resources_locked(
+        Attachment &attachment,
+        const DoctorStoreState &state,
+        std::int64_t now) {
+        std::int64_t producer_id = 0;
+        const auto identity =
+            resource_identity_valid_locked(
+                attachment, state, &producer_id);
+        if (!identity.ok()) return identity;
+
+        auto &baseline = attachment.perf;
+        if (baseline.epoch != state.epoch ||
+            baseline.monotonic_end_ns < 0 ||
+            baseline.next_sequence <= 0 ||
+            baseline.next_sequence ==
+                std::numeric_limits<std::int64_t>::max())
+            return doctor_runtime_detail::action_result(
+                DoctorStoreFailure::InvalidSchema,
+                static_cast<std::int32_t>(E_BOUNDS));
+
+        const ProcessFacts facts =
+            read_facts_(attachment.process.get());
+        if (facts.exited) return {};
+
+        DoctorPerformanceSample sample{};
+        sample.producer_id = producer_id;
+        sample.session_id =
+            static_cast<std::int64_t>(
+                attachment.session_id);
+        sample.epoch = state.epoch;
+        sample.sequence = baseline.next_sequence;
+        sample.monotonic_start_ns =
+            baseline.monotonic_end_ns;
+        sample.monotonic_end_ns = now;
+        sample.wall_utc_ms = clock_.wall_utc_ms();
+
+        bool next_cpu_valid = false;
+        std::uint64_t next_cpu_100ns = 0;
+        if (facts.cpu_ok) {
+            next_cpu_valid = true;
+            next_cpu_100ns = facts.cpu_100ns;
+            if (!baseline.cpu_valid ||
+                facts.cpu_100ns < baseline.cpu_100ns) {
+                sample.missing_mask |=
+                    static_cast<std::uint32_t>(
+                        DoctorPerformanceMissing::Cpu);
+            } else {
+                const auto delta =
+                    facts.cpu_100ns -
+                    baseline.cpu_100ns;
+                if (delta >
+                        doctor_runtime_detail::kSigned63Max) {
+                    sample.missing_mask |=
+                        static_cast<std::uint32_t>(
+                            DoctorPerformanceMissing::
+                                Cpu);
+                } else {
+                    sample.cpu_delta_100ns =
+                        static_cast<std::int64_t>(delta);
+                }
+            }
+        } else {
+            sample.missing_mask |=
+                static_cast<std::uint32_t>(
+                    DoctorPerformanceMissing::Cpu);
+        }
+
+        if (facts.priv_ok &&
+            facts.priv <=
+                doctor_runtime_detail::kSigned63Max) {
+            sample.private_bytes =
+                static_cast<std::int64_t>(facts.priv);
+        } else {
+            sample.missing_mask |=
+                static_cast<std::uint32_t>(
+                    DoctorPerformanceMissing::Private);
+        }
+        if (facts.ws_ok &&
+            facts.ws <=
+                doctor_runtime_detail::kSigned63Max) {
+            sample.working_set_bytes =
+                static_cast<std::int64_t>(facts.ws);
+        } else {
+            sample.missing_mask |=
+                static_cast<std::uint32_t>(
+                    DoctorPerformanceMissing::WorkingSet);
+        }
+
+        const auto appended = store_->append(sample);
+        if (!appended.ok()) return appended;
+        baseline.cpu_valid = next_cpu_valid;
+        baseline.cpu_100ns = next_cpu_100ns;
+        baseline.monotonic_end_ns = now;
+        baseline.epoch = state.epoch;
+        ++baseline.next_sequence;
+        return {};
+    }
+
+    DoctorStoreActionResult append_exited_tail_locked(
+        Attachment &attachment,
+        const DoctorStoreState &state) {
+        std::int64_t producer_id = 0;
+        const auto identity =
+            resource_identity_valid_locked(
+                attachment, state, &producer_id);
+        if (!identity.ok()) return identity;
+
+        auto &baseline = attachment.perf;
+        const auto now = clock_.monotonic_ns();
+        auto end = now;
+        if (baseline.epoch != state.epoch ||
+            baseline.monotonic_end_ns < 0 ||
+            end < baseline.monotonic_end_ns ||
+            baseline.next_sequence <= 0 ||
+            baseline.next_sequence ==
+                std::numeric_limits<std::int64_t>::max())
+            return doctor_runtime_detail::action_result(
+                DoctorStoreFailure::InvalidSchema,
+                static_cast<std::int32_t>(E_BOUNDS));
+        if (end == baseline.monotonic_end_ns) {
+            if (end ==
+                    std::numeric_limits<std::int64_t>::max())
+                return doctor_runtime_detail::action_result(
+                    DoctorStoreFailure::InvalidSchema,
+                    static_cast<std::int32_t>(E_BOUNDS));
+            ++end;
+        }
+
+        DoctorPerformanceSample sample{};
+        sample.producer_id = producer_id;
+        sample.session_id =
+            static_cast<std::int64_t>(
+                attachment.session_id);
+        sample.epoch = state.epoch;
+        sample.sequence = baseline.next_sequence;
+        sample.monotonic_start_ns =
+            baseline.monotonic_end_ns;
+        sample.monotonic_end_ns = end;
+        sample.wall_utc_ms = clock_.wall_utc_ms();
+        sample.missing_mask =
+            static_cast<std::uint32_t>(
+                DoctorPerformanceMissing::Cpu) |
+            static_cast<std::uint32_t>(
+                DoctorPerformanceMissing::Private) |
+            static_cast<std::uint32_t>(
+                DoctorPerformanceMissing::WorkingSet);
+        const auto appended = store_->append(sample);
+        if (!appended.ok()) return appended;
+        baseline.cpu_valid = false;
+        baseline.cpu_100ns = 0;
+        baseline.monotonic_end_ns = end;
+        baseline.epoch = state.epoch;
+        ++baseline.next_sequence;
+        return {};
     }
 
     DoctorStoreActionResult drain_locked() {
@@ -875,17 +1510,30 @@ private:
             (queued.flags & ~doctor_runtime_detail::kKnownFlags) != 0 ||
             queued.event_code < static_cast<std::uint32_t>(Event::Created) ||
             queued.event_code >
-                static_cast<std::uint32_t>(Event::ShiftUp))
+                static_cast<std::uint32_t>(Event::DictionaryLoad))
             return false;
         const auto event = static_cast<Event>(queued.event_code);
+        const bool cold_load = event == Event::DictionaryLoad;
         if (queued.scope != static_cast<std::uint32_t>(ScopeClass::Unknown) &&
             queued.scope != static_cast<std::uint32_t>(ScopeClass::Ordinary) &&
             queued.scope != static_cast<std::uint32_t>(ScopeClass::Sensitive))
             return false;
-        if (queued.scope !=
+        if (cold_load) {
+            if (queued.scope !=
+                    static_cast<std::uint32_t>(ScopeClass::Unknown) ||
+                queued.operation_id != 0 ||
+                queued.callback_source != 0 ||
+                queued.flags != 0 ||
+                (queued.result_code !=
+                    static_cast<std::int32_t>(S_OK) &&
+                    queued.result_code !=
+                        static_cast<std::int32_t>(E_FAIL)))
+                return false;
+        } else if (queued.scope !=
                 static_cast<std::uint32_t>(ScopeClass::Ordinary) &&
-            !doctor_runtime_detail::lifecycle_event(event))
+            !doctor_runtime_detail::lifecycle_event(event)) {
             return false;
+        }
 
         const std::int64_t producer_id =
             doctor_runtime_detail::positive_id(queued.producer_id);
@@ -895,8 +1543,9 @@ private:
         const bool lifecycle =
             doctor_runtime_detail::lifecycle_event(event);
         if (producer_id <= 0 ||
-            (!lifecycle && !doctor_runtime_detail::signed_id(
-                queued.operation_id, &operation_id)) ||
+            (!cold_load && !lifecycle &&
+                !doctor_runtime_detail::signed_id(
+                    queued.operation_id, &operation_id)) ||
             !doctor_runtime_detail::signed_id(
                 queued.sequence, &sequence) ||
             !doctor_runtime_detail::signed_id(
@@ -909,6 +1558,27 @@ private:
             attachment.session_id == 0)
             return false;
 
+        const auto duration_ns =
+            static_cast<std::int64_t>(queued.duration_us) * 1000LL;
+        std::int64_t cold_load_wall_ms = wall_ms;
+        if (cold_load) {
+            const auto drain_monotonic_ns =
+                clock_.monotonic_ns();
+            if (cold_load_epoch_start_ns_ < 0 ||
+                monotonic_ns < duration_ns ||
+                drain_monotonic_ns < 0 ||
+                monotonic_ns > drain_monotonic_ns ||
+                monotonic_ns - duration_ns <
+                    cold_load_epoch_start_ns_)
+                return false;
+            const auto elapsed_ms =
+                (drain_monotonic_ns - monotonic_ns) /
+                    1'000'000LL;
+            if (elapsed_ms > wall_ms)
+                return false;
+            cold_load_wall_ms = wall_ms - elapsed_ms;
+        }
+
         DoctorEventRecord converted{};
         converted.producer_id = producer_id;
         converted.session_id =
@@ -917,7 +1587,7 @@ private:
         converted.operation_id = operation_id;
         converted.sequence = sequence;
         converted.monotonic_ns = monotonic_ns;
-        converted.wall_utc_ms = wall_ms;
+        converted.wall_utc_ms = cold_load_wall_ms;
         converted.timezone_offset_minutes =
             doctor_runtime_detail::timezone_offset_minutes();
         converted.event_code =
@@ -950,14 +1620,19 @@ private:
 
     DoctorRuntimeOwnership ownership_;
     std::unique_ptr<DoctorStore> store_;
+    std::unique_ptr<analysis::AnalysisController> analysis_;
     std::vector<Attachment> attachments_;
     std::size_t maximum_attachments_;
     bool producer_limit_reached_ = false;
+    std::int64_t cold_load_epoch_start_ns_ = -1;
     std::int64_t last_health_ns_;
     std::int64_t health_producer_id_;
     std::int64_t health_session_id_ = 1;
     std::int64_t health_sequence_ = 0;
     const DoctorClock &clock_;
+    doctor_runtime_detail::DoctorAnalysisClock
+        analysis_clock_;
+    ProcessFacts (*read_facts_)(HANDLE);
     std::mutex command_mutex_;
     DoctorStoreFailure runtime_failure_ = DoctorStoreFailure::None;
     std::int32_t runtime_platform_result_ = 0;

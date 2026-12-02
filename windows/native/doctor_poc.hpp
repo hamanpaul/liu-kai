@@ -2,6 +2,7 @@
 #define BOSHIAMY_WINDOWS_DOCTOR_POC_HPP
 
 #include "tsf/doctor_transport.hpp"
+#include "doctor_runtime.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -79,59 +80,15 @@ public:
     CollectorOwnership() = default;
     CollectorOwnership(const CollectorOwnership &) = delete;
     CollectorOwnership &operator=(const CollectorOwnership &) = delete;
-    ~CollectorOwnership() {
-        if (owned_ && mutex_) ReleaseMutex(mutex_);
-        if (mutex_) CloseHandle(mutex_);
-    }
 
-    bool try_acquire() {
-        auto security = UserSecurity::create_mutex();
-        if (FAILED(security.result)) {
-            result_ = security.result;
-            return false;
-        }
-        std::wstring user_sid;
-        if (!detail::own_user_sid(&user_sid)) {
-            result_ = E_ACCESSDENIED;
-            return false;
-        }
-        const auto name = detail::mutex_name(user_sid);
-        if (name.empty()) {
-            result_ = E_OUTOFMEMORY;
-            return false;
-        }
-        mutex_ = CreateMutexW(&security.attributes, FALSE,
-            name.c_str());
-        if (!mutex_) {
-            result_ = detail::hresult_from_last_error();
-            return false;
-        }
-        const DWORD wait = WaitForSingleObject(mutex_, 0);
-        if (wait == WAIT_OBJECT_0) {
-            owned_ = true;
-            result_ = S_OK;
-            return true;
-        }
-        if (wait == WAIT_ABANDONED) {
-            owned_ = true;
-            abandoned_ = true;
-            result_ = S_OK;
-            return true;
-        }
-        CloseHandle(mutex_);
-        mutex_ = nullptr;
-        result_ = HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS);
-        return false;
+    bool try_acquire() { return ownership_.try_acquire(); }
+    bool recovered_abandoned() const noexcept {
+        return ownership_.recovered_abandoned();
     }
-
-    bool recovered_abandoned() const noexcept { return abandoned_; }
-    HRESULT result() const noexcept { return result_; }
+    HRESULT result() const noexcept { return ownership_.result(); }
 
 private:
-    HANDLE mutex_ = nullptr;
-    bool owned_ = false;
-    bool abandoned_ = false;
-    HRESULT result_ = E_UNEXPECTED;
+    DoctorRuntimeOwnership ownership_;
 };
 
 struct CollectorCounters {

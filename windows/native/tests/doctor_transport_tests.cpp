@@ -7,6 +7,10 @@
 #include <cstring>
 #include <initializer_list>
 #include <iostream>
+#include <limits>
+#include <memory>
+#include <optional>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <type_traits>
@@ -36,6 +40,15 @@ static_assert(std::is_same_v<decltype(EventRecord::duration_us), std::uint32_t>)
 static_assert(std::is_same_v<decltype(EventRecord::flags), std::uint32_t>);
 static_assert(std::is_same_v<decltype(EventRecord::reserved), std::uint32_t>);
 static_assert(noexcept(std::declval<SharedQueue<4>&>().try_write(std::declval<const EventRecord&>())));
+using ColdLoadTestResult = std::unique_ptr<int>;
+using ColdLoadTestLoader = ColdLoadTestResult (*)();
+static_assert(std::is_same_v<decltype(measure_cold_load(
+    std::declval<ColdLoad&>(), std::declval<ColdLoadTestLoader>())),
+    ColdLoadTestResult>);
+static_assert(noexcept(measure_cold_load(
+    std::declval<ColdLoad&>(), std::declval<ColdLoadTestLoader>())));
+static_assert(std::is_same_v<decltype(make_cold_load_record(
+    std::declval<const ColdLoad&>())), std::optional<EventRecord>>);
 
 static ScopeObservation succeeded_scope(ScopeToken token) {
     ScopeObservation scope{};
@@ -44,6 +57,117 @@ static ScopeObservation succeeded_scope(ScopeToken token) {
     scope.token_count = 1;
     scope.tokens[0] = token;
     return scope;
+}
+
+static int test_cold_load_measurement() {
+    ColdLoad loaded{};
+    CHECK(loaded.state == decltype(loaded.state)::None);
+    std::size_t successful_calls = 0;
+    auto successful = measure_cold_load(loaded, [&successful_calls]() {
+        ++successful_calls;
+        return std::unique_ptr<int>(new int(37));
+    });
+    CHECK(successful_calls == 1);
+    CHECK(successful != nullptr);
+    CHECK(*successful == 37);
+    CHECK(loaded.state == decltype(loaded.state)::Pending);
+    CHECK(loaded.result == static_cast<std::int32_t>(S_OK));
+    CHECK(loaded.end_ns >= loaded.start_ns);
+
+    ColdLoad empty{};
+    std::size_t empty_calls = 0;
+    auto absent = measure_cold_load(empty, [&empty_calls]() {
+        ++empty_calls;
+        return std::unique_ptr<int>{};
+    });
+    CHECK(empty_calls == 1);
+    CHECK(absent == nullptr);
+    CHECK(empty.state == decltype(empty.state)::Pending);
+    CHECK(empty.result == static_cast<std::int32_t>(E_FAIL));
+    CHECK(empty.end_ns >= empty.start_ns);
+
+    ColdLoad thrown{};
+    std::size_t thrown_calls = 0;
+    auto failed = measure_cold_load(
+        thrown, [&thrown_calls]() -> std::unique_ptr<int> {
+            ++thrown_calls;
+            throw std::runtime_error("cold load failed");
+        });
+    CHECK(thrown_calls == 1);
+    CHECK(failed == nullptr);
+    CHECK(thrown.state == decltype(thrown.state)::Pending);
+    CHECK(thrown.result == static_cast<std::int32_t>(E_FAIL));
+    CHECK(thrown.end_ns >= thrown.start_ns);
+    return 0;
+}
+
+static int check_cold_load_record(
+    std::uint64_t start_ns, std::uint64_t end_ns,
+    std::int32_t result) {
+    ColdLoad load{};
+    load.start_ns = start_ns;
+    load.end_ns = end_ns;
+    load.result = result;
+    load.state = decltype(load.state)::Pending;
+
+    const auto record = make_cold_load_record(load);
+    CHECK(record.has_value());
+    CHECK(record->producer_id == 0);
+    CHECK(record->operation_id == 0);
+    CHECK(record->sequence == 0);
+    CHECK(record->monotonic_ns == end_ns);
+    CHECK(record->event_code ==
+        static_cast<std::uint32_t>(Event::DictionaryLoad));
+    CHECK(record->callback_source == 0);
+    CHECK(record->scope == static_cast<std::uint32_t>(ScopeClass::Unknown));
+    CHECK(record->result_code == result);
+    CHECK(record->duration_us ==
+        static_cast<std::uint32_t>((end_ns - start_ns) / 1000));
+    CHECK(record->flags == 0);
+    CHECK(record->reserved == 0);
+    return 0;
+}
+
+static int test_cold_load_records() {
+    CHECK(check_cold_load_record(
+        1234, 6233, static_cast<std::int32_t>(S_OK)) == 0);
+    CHECK(check_cold_load_record(
+        8000, 8999, static_cast<std::int32_t>(E_FAIL)) == 0);
+
+    ColdLoad invalid_span{};
+    invalid_span.start_ns = 1001;
+    invalid_span.end_ns = 1000;
+    invalid_span.result = static_cast<std::int32_t>(S_OK);
+    invalid_span.state = decltype(invalid_span.state)::Pending;
+    CHECK(!make_cold_load_record(invalid_span).has_value());
+
+    ColdLoad invalid_result{};
+    invalid_result.start_ns = 1000;
+    invalid_result.end_ns = 2000;
+    invalid_result.result = static_cast<std::int32_t>(E_PENDING);
+    invalid_result.state = decltype(invalid_result.state)::Pending;
+    CHECK(!make_cold_load_record(invalid_result).has_value());
+
+    ColdLoad not_pending{};
+    not_pending.start_ns = 1000;
+    not_pending.end_ns = 2000;
+    not_pending.result = static_cast<std::int32_t>(S_OK);
+    CHECK(not_pending.state == decltype(not_pending.state)::None);
+    CHECK(!make_cold_load_record(not_pending).has_value());
+
+    ColdLoad done = not_pending;
+    done.state = decltype(done.state)::Done;
+    CHECK(!make_cold_load_record(done).has_value());
+
+    ColdLoad overflow{};
+    overflow.start_ns = 7;
+    overflow.end_ns = overflow.start_ns +
+        (static_cast<std::uint64_t>(
+            (std::numeric_limits<std::uint32_t>::max)()) + 1) * 1000;
+    overflow.result = static_cast<std::int32_t>(S_OK);
+    overflow.state = decltype(overflow.state)::Pending;
+    CHECK(!make_cold_load_record(overflow).has_value());
+    return 0;
 }
 
 class InputScopeFixture final : public ITfInputScope {
@@ -748,6 +872,8 @@ int main(int argc, char **argv) {
     if (argc == 2 && std::string(argv[1]) == "--appcontainer-self")
         return app_container_self_test();
     if (argc > 1) return child_collector(argc, argv);
+    if (const int result = test_cold_load_measurement()) return result;
+    if (const int result = test_cold_load_records()) return result;
     // Generated identities must survive the common signed-63-bit JSON contract.
     for (unsigned sample = 0; sample < 256; ++sample) {
         const auto id = detail::random_producer_id(0, 0);

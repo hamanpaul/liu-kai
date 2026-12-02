@@ -21,6 +21,7 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR,int show){
  if(argc>1&&boshiamy::doctor::poc::is_doctor_argument(argv[1]))
   return boshiamy::doctor::poc::run(argc,argv);
  const bool doctor_settings=argc==2&&std::wstring(argv[1])==L"--doctor-settings";
+ const bool analysis_settings=argc==2&&std::wstring(argv[1])==L"--analysis-settings";
  if(argc==2&&std::wstring(argv[1])==L"--doctor-folder"){
   try{
    const auto folder=boshiamy::doctor::doctor_directory();
@@ -32,10 +33,11 @@ int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,LPWSTR,int show){
   MessageBoxW(nullptr,L"無法開啟 Doctor 資料夾。",L"嘸．改 Doctor",MB_ICONERROR);return 1;
  }
  std::filesystem::path path;
- try{path=argc>1&&!doctor_settings?std::filesystem::path(argv[1]):boshiamy::settings_file_path();}
+ try{path=argc>1&&!doctor_settings&&!analysis_settings?std::filesystem::path(argv[1]):boshiamy::settings_file_path();}
  catch(...){MessageBoxW(nullptr,L"找不到本機設定資料夾。",L"嘸蝦米輸入法 設定",MB_ICONERROR);return 1;}
  boshiamy::SettingsWindowOptions options;
  if(doctor_settings)options.initial_page=boshiamy::SettingsWindowPage::Doctor;
+ if(analysis_settings)options.initial_page=boshiamy::SettingsWindowPage::Analysis;
  boshiamy::SettingsWindow window(instance,path,[]{PostQuitMessage(0);},std::move(options));
  if(!window.create()){MessageBoxW(nullptr,L"無法開啟設定視窗。",L"嘸蝦米輸入法 設定",MB_ICONERROR);return 1;}
  window.show(show);MSG message{};int result;

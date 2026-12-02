@@ -1024,40 +1024,11 @@ static bool same_sid(PSID left, PSID right) {
     return left && right && EqualSid(left, right) != FALSE;
 }
 
-struct PipeSecurity {
-    SECURITY_ATTRIBUTES attributes{};
-    PSECURITY_DESCRIPTOR descriptor = nullptr;
-
-    ~PipeSecurity() {
-        if (descriptor) LocalFree(descriptor);
-    }
-};
-
-static bool create_test_pipe_security(PipeSecurity *security) {
-    if (!security) return false;
-    std::wstring user_sid;
-    if (!detail::own_user_sid(&user_sid)) return false;
-    const std::wstring sddl =
-        L"D:P(A;;0x12019f;;;" + user_sid +
-        L")(A;;0x12019f;;;SY)S:(ML;;NW;;;ME)";
-    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            sddl.c_str(),
-            SDDL_REVISION_1,
-            &security->descriptor,
-            nullptr)) {
-        return false;
-    }
-    security->attributes.nLength = sizeof(security->attributes);
-    security->attributes.lpSecurityDescriptor = security->descriptor;
-    security->attributes.bInheritHandle = FALSE;
-    return true;
-}
-
 static int disconnect_server_helper() {
-    PipeSecurity security;
-    if (!create_test_pipe_security(&security)) return 2;
     std::wstring user_sid;
     if (!detail::own_user_sid(&user_sid)) return 2;
+    doctor_host_detail::PipeSecurity security;
+    if (!security.create(user_sid)) return 2;
     const auto pipe_name =
         DoctorHostEndpoint::pipe_name(user_sid);
     const HANDLE pipe = CreateNamedPipeW(
@@ -1705,6 +1676,24 @@ static bool check_protected_dacl(HANDLE pipe) {
     } while (false);
     LocalFree(security);
     return ok;
+}
+
+static int test_pipe_descriptor_declares_user_owner() {
+    std::wstring user_sid;
+    CHECK(detail::own_user_sid(&user_sid));
+    doctor_host_detail::PipeSecurity security;
+    CHECK(security.create(user_sid));
+    PSID owner = nullptr;
+    BOOL defaulted = FALSE;
+    CHECK(GetSecurityDescriptorOwner(
+        security.descriptor, &owner, &defaulted));
+    CHECK(owner != nullptr);
+    PSID expected = nullptr;
+    CHECK(ConvertStringSidToSidW(user_sid.c_str(), &expected));
+    const bool matches = EqualSid(owner, expected) != FALSE;
+    LocalFree(expected);
+    CHECK(matches);
+    return 0;
 }
 
 static int test_pipe_security_and_low_integrity_denial() {
@@ -2710,6 +2699,10 @@ constexpr TestCase kTests[] = {
     {
         "same-user-single-writer",
         test_same_user_launch_has_one_non_waiting_writer,
+    },
+    {
+        "pipe-explicit-user-owner",
+        test_pipe_descriptor_declares_user_owner,
     },
     {
         "pipe-security-low-il",

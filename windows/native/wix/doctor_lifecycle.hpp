@@ -562,9 +562,23 @@ struct StopPreflightResult {
 
 inline StopPreflightResult stop_preflight(
     const std::wstring &user_sid,
-    const std::wstring &run_key_path) {
+    const std::wstring &run_key_path
+#ifdef BOSHIAMY_DOCTOR_INSTALLER_TESTING
+    ,
+    const std::wstring *test_writer_scope = nullptr
+#endif
+    ) {
+#ifdef BOSHIAMY_DOCTOR_INSTALLER_TESTING
+    const auto mutex_name =
+        DoctorRuntimeOwnership::mutex_name(
+            user_sid,
+            test_writer_scope
+                ? *test_writer_scope
+                : std::wstring());
+#else
     const auto mutex_name =
         DoctorRuntimeOwnership::mutex_name(user_sid);
+#endif
     if (mutex_name.empty()) {
         return {
             StopPreflightState::Failed,
@@ -773,7 +787,12 @@ inline DoctorLifecycleResult launch_impl(
     DoctorLifecycleAction action,
     const std::vector<wchar_t> *test_environment,
     bool verify_hash,
-    const std::wstring *test_run_key_path = nullptr) {
+    const std::wstring *test_run_key_path = nullptr
+#ifdef BOSHIAMY_DOCTOR_INSTALLER_TESTING
+    ,
+    const std::wstring *test_writer_scope = nullptr
+#endif
+    ) {
     DoctorLifecycleResult result;
     const wchar_t *argument = nullptr;
     if (!action_argument(action, &argument) ||
@@ -835,7 +854,12 @@ inline DoctorLifecycleResult launch_impl(
     if (stop_action) {
         const auto preflight =
             stop_preflight(
-                original.user_sid, run_key_path);
+                original.user_sid, run_key_path
+#ifdef BOSHIAMY_DOCTOR_INSTALLER_TESTING
+                ,
+                test_writer_scope
+#endif
+                );
         if (preflight.state ==
             StopPreflightState::Failed) {
             result.result = preflight.result;
@@ -1033,9 +1057,14 @@ inline DoctorLifecycleResult launch(
         options.settings_exe_path;
     host_options.run_key_path = options.run_key_path;
     host_options.idle_timeout_ms = 30'000;
+    const auto runtime_host_options =
+        doctor_host_test::host_options(host_options);
+    const auto writer_scope =
+        doctor_host_detail::test_writer_scope(
+            runtime_host_options);
     const auto environment =
         doctor_host_detail::test_environment_block(
-            doctor_host_test::host_options(host_options));
+            runtime_host_options);
     return doctor_lifecycle_detail::launch_impl(
         DoctorLifecycleTarget{
             options.product_root,
@@ -1047,7 +1076,8 @@ inline DoctorLifecycleResult launch(
         action,
         &environment,
         false,
-        &options.run_key_path);
+        &options.run_key_path,
+        &writer_scope);
 }
 
 } // namespace test

@@ -8,6 +8,7 @@
 #include <atomic>
 #include <stdexcept>
 #include "../tsf/service.cpp"
+#include "tsf_test_manager.hpp"
 #define REQUIRE(x) do{if(!(x)){std::cerr<<#x<<" failed at line "<<__LINE__<<"\n";return 1;}}while(0)
 class BarRead final: public ITfEditSession {
  std::atomic<ULONG> refs{1}; ITfContext* ctx;
@@ -37,7 +38,7 @@ int main(){
  auto path=dll_directory()/L"dictionary.tsv";{std::ofstream f(path,std::ios::binary);f<<"section\tcode\ttext\tfreq\torder\nTRADITIONAL\ta\t\xe7\x94\xb2\t1\t1\nSIMPLIFIED\ta\t\xe4\xb9\x99\t1\t1\n";REQUIRE(f.good());}
  ITfThreadMgr* mgr=nullptr;REQUIRE(SUCCEEDED(CoCreateInstance(CLSID_TF_ThreadMgr,nullptr,CLSCTX_INPROC_SERVER,IID_ITfThreadMgr,(void**)&mgr)));TfClientId id=0;ITfThreadMgrEx* isolated=nullptr;REQUIRE(mgr->QueryInterface(IID_ITfThreadMgrEx,reinterpret_cast<void**>(&isolated))==S_OK);REQUIRE(isolated->ActivateEx(&id,TF_TMAE_NOACTIVATETIP)==S_OK);isolated->Release();ITfDocumentMgr* doc=nullptr;REQUIRE(SUCCEEDED(mgr->CreateDocumentMgr(&doc)));ITfContext* ctx=nullptr;TfEditCookie ec=0;REQUIRE(SUCCEEDED(doc->CreateContext(id,0,nullptr,&ctx,&ec)));REQUIRE(SUCCEEDED(doc->Push(ctx)));
  REQUIRE(write_conversion(mgr,id,0x101)==S_OK);
- auto* service=new Service();REQUIRE(SUCCEEDED(service->Activate(mgr,id)));auto* bar=service->language_bar_item();REQUIRE(bar);bar->AddRef();
+ auto* service=new Service();auto service_manager=std::make_unique<TsfTestManager>(mgr,id);REQUIRE(SUCCEEDED(service->Activate(service_manager->get(),id)));REQUIRE(SUCCEEDED(service->Activate(service_manager->get(),id)));REQUIRE(service_manager->advised_once_to(id,static_cast<ITfKeyEventSink*>(service)));REQUIRE(service_manager->preserved_key_count()==2);auto* bar=service->language_bar_item();REQUIRE(bar);bar->AddRef();
  TF_LANGBARITEMINFO info{};REQUIRE(SUCCEEDED(bar->GetInfo(&info)));REQUIRE(IsEqualCLSID(info.clsidService,CLSID_BoshiamyTsf));
  HRESULT registration=service->language_bar_result();std::cout<<"language bar AddItem status: 0x"<<std::hex<<(unsigned long)registration<<std::dec<<"\n";
  if(SUCCEEDED(registration)){ITfLangBarItemMgr* manager=nullptr;REQUIRE(SUCCEEDED(mgr->QueryInterface(IID_ITfLangBarItemMgr,(void**)&manager)));ITfLangBarItem* registered=nullptr;REQUIRE(SUCCEEDED(manager->GetItem(info.guidItem,&registered)));IUnknown *a=nullptr,*b=nullptr;registered->QueryInterface(IID_IUnknown,(void**)&a);bar->QueryInterface(IID_IUnknown,(void**)&b);REQUIRE(a==b);a->Release();b->Release();registered->Release();manager->Release();}
@@ -82,6 +83,6 @@ int main(){
  REQUIRE(!bar->display_state().english);
  service->key_down_for_state(ctx,VK_SPACE,false,false,false,&eaten);REQUIRE(eaten);
  service->key_down_for_state(ctx,'Z',false,false,false,&eaten);REQUIRE(!eaten&&bar->display_state().english);
- service->Deactivate();service->Release();REQUIRE(DllCanUnloadNow()==S_FALSE && "retained language bar object must keep the DLL loaded");REQUIRE(bar->OnMenuSelect((UINT)MenuCommand::English)==E_UNEXPECTED);bar->Release();REQUIRE(DllCanUnloadNow()==S_OK);
+ REQUIRE(service->Deactivate()==S_OK);REQUIRE(service_manager->unadvised_once());REQUIRE(service_manager->preserved_key_count()==0);service->Release();REQUIRE(service_manager->ref_count()==1);service_manager.reset();REQUIRE(DllCanUnloadNow()==S_FALSE && "retained language bar object must keep the DLL loaded");REQUIRE(bar->OnMenuSelect((UINT)MenuCommand::English)==E_UNEXPECTED);bar->Release();REQUIRE(DllCanUnloadNow()==S_OK);
  doc->Pop(TF_POPF_ALL);ctx->Release();doc->Release();mgr->Deactivate();mgr->Release();std::filesystem::remove(path);CoUninitialize();std::cout<<"TSF language bar menu/context bridge passed (system AddItem separately reported)\n";return 0;
 }

@@ -13,9 +13,12 @@
 #include <cwchar>
 #include <cstring>
 #include <iterator>
+#include <limits>
 #include <new>
+#include <optional>
 #include <string>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace boshiamy::doctor {
@@ -52,7 +55,12 @@ enum class Event : std::uint32_t {
     Deactivate = 10,
     ExtendedInterfaceQuery = 11,
     ShiftTestUp = 12,
-    ShiftUp = 13
+    ShiftUp = 13,
+    EngineAction = 14,
+    CandidateUpdate = 15,
+    CandidatePublish = 16,
+    SettingsReload = 17,
+    DictionaryLoad = 18
 };
 
 enum class HostKind : std::uint32_t {
@@ -130,6 +138,15 @@ struct alignas(8) EventRecord {
 static_assert(sizeof(EventRecord) == 64, "Doctor event ABI must stay 64 bytes");
 static_assert(std::is_trivially_copyable_v<EventRecord>);
 static_assert(std::is_standard_layout_v<EventRecord>);
+
+struct ColdLoad {
+    enum State : std::uint8_t { None, Pending, Done };
+
+    std::uint64_t start_ns = 0;
+    std::uint64_t end_ns = 0;
+    std::int32_t result = static_cast<std::int32_t>(E_PENDING);
+    State state = State::None;
+};
 
 struct QueueSnapshot {
     bool valid = false;
@@ -259,7 +276,7 @@ inline std::wstring local_mapping_name(DWORD pid, std::uint64_t creation) {
 inline std::wstring mutex_name(const std::wstring &user_sid) {
     return user_sid.empty()
         ? std::wstring()
-        : L"Local\\LiuKaiDoctorP0-Collector-" + user_sid;
+        : L"Global\\LiuKaiDoctorWriter-" + user_sid;
 }
 
 struct TokenIdentity {
@@ -435,14 +452,14 @@ inline bool own_user_sid(std::wstring *sid_text) {
 
 inline std::wstring mapping_security_sddl(
     const std::wstring &user_sid, const std::wstring &package_sid) {
-    std::wstring result = L"D:P(A;;0x6;;;" + user_sid + L")";
+    std::wstring result = L"O:" + user_sid + L"D:P(A;;0x6;;;" + user_sid + L")";
     if (!package_sid.empty())
         result += L"(A;;0x20006;;;" + package_sid + L")";
     return result;
 }
 
 inline std::wstring mutex_security_sddl(const std::wstring &user_sid) {
-    return L"D:P(A;;0x1f0001;;;" + user_sid + L")";
+    return L"O:" + user_sid + L"D:P(A;;0x1f0001;;;" + user_sid + L")";
 }
 
 inline HRESULT app_container_named_object_path(HANDLE token,
@@ -1124,6 +1141,47 @@ inline std::uint64_t monotonic_nanoseconds() noexcept {
         static_cast<std::uint64_t>(frequency.QuadPart);
     return whole * 1000000000ULL +
         (remainder * 1000000000ULL) / static_cast<std::uint64_t>(frequency.QuadPart);
+}
+
+template<typename Loader>
+auto measure_cold_load(ColdLoad &load, Loader &&loader) noexcept
+    -> decltype(std::forward<Loader>(loader)()) {
+    using Result = decltype(std::forward<Loader>(loader)());
+    Result result{};
+    load.start_ns = monotonic_nanoseconds();
+    try {
+        result = std::forward<Loader>(loader)();
+    } catch (...) {
+    }
+    load.end_ns = monotonic_nanoseconds();
+    load.result = result
+        ? static_cast<std::int32_t>(S_OK)
+        : static_cast<std::int32_t>(E_FAIL);
+    load.state = ColdLoad::State::Pending;
+    return result;
+}
+
+inline std::optional<EventRecord> make_cold_load_record(
+    const ColdLoad &load) noexcept {
+    if (load.state != ColdLoad::State::Pending || load.end_ns < load.start_ns)
+        return std::nullopt;
+    if (load.result != static_cast<std::int32_t>(S_OK) &&
+        load.result != static_cast<std::int32_t>(E_FAIL))
+        return std::nullopt;
+
+    const auto duration_us = (load.end_ns - load.start_ns) / 1000;
+    if (duration_us >
+        static_cast<std::uint64_t>((std::numeric_limits<std::uint32_t>::max)()))
+        return std::nullopt;
+
+    EventRecord record{};
+    record.monotonic_ns = load.end_ns;
+    record.schema_version = kSchemaVersion;
+    record.event_code = static_cast<std::uint32_t>(Event::DictionaryLoad);
+    record.scope = static_cast<std::uint32_t>(ScopeClass::Unknown);
+    record.result_code = load.result;
+    record.duration_us = static_cast<std::uint32_t>(duration_us);
+    return record;
 }
 
 class ProcessProducer {

@@ -33,6 +33,9 @@ New-Item -ItemType Directory -Path $payload | Out-Null
 & (Join-Path $PSScriptRoot 'package-windows.ps1') -X64Only -X64BuildDir $sourceBuild `
     -CLI64Path $cli -BrandingDLLPath (Join-Path $sourcePackage 'shared\branding.dll') `
     -AssetDir $sourceBuild -Version $Version -OutputDir (Join-Path $payload 'package')
+$installManifestText = (New-Object Text.UTF8Encoding($false,$true)).GetString(
+    [IO.File]::ReadAllBytes((Join-Path $payload 'package\manifest.json')))
+$null = $installManifestText | ConvertFrom-Json
 Copy-Item -LiteralPath (Join-Path $bundle 'LiuKaiRegister.exe') -Destination $payload
 foreach ($name in @('install-release.ps1','package-install-windows.ps1','uninstall-release.ps1','uninstall-file-recovery.ps1','maintenance.ps1','collect-install-diagnostics.ps1')) {
     Copy-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Destination $payload

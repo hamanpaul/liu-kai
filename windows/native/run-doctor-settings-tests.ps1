@@ -30,21 +30,28 @@ if (Test-Path -LiteralPath $work) {
 [IO.Directory]::CreateDirectory($work) | Out-Null
 
 $exe = Join-Path $work 'doctor_settings_tests.exe'
-& $compiler @windowsTargetFlags -std=c++17 -O2 -static `
-    $source `
-    -lole32 -loleaut32 -luuid -lcomdlg32 -lcomctl32 -lshell32 `
-    -lgdi32 -ladvapi32 -lbcrypt -lshlwapi `
-    -o $exe
-if ($LASTEXITCODE -ne 0) {
-    throw 'Doctor settings compilation failed.'
-}
-if ($Case) {
-    & $exe $Case
-} else {
-    & $exe
-}
-if ($LASTEXITCODE -ne 0) {
-    throw 'Doctor settings test failed.'
+$previousPath = $env:PATH
+try {
+    $env:PATH = (Split-Path -Parent $compiler) + ';' + $previousPath
+    & $compiler @windowsTargetFlags -std=c++17 -O2 -static `
+        $source `
+        -lole32 -loleaut32 -luuid -lcomdlg32 -lcomctl32 -lshell32 `
+        -lmsctfmonitor `
+        -lgdi32 -ladvapi32 -lbcrypt -lshlwapi `
+        -o $exe
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Doctor settings compilation failed.'
+    }
+    if ($Case) {
+        & $exe $Case
+    } else {
+        & $exe
+    }
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Doctor settings test failed.'
+    }
+} finally {
+    $env:PATH = $previousPath
 }
 
 [pscustomobject]@{
