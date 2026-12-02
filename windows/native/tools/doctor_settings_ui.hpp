@@ -8,6 +8,7 @@
 #include <commdlg.h>
 
 #include "../doctor_host.hpp"
+#include "analysis_settings_ui.hpp"
 
 #include <cwchar>
 #include <filesystem>
@@ -44,11 +45,13 @@ enum class SettingsWindowPage : int {
     General = 0,
     Auxiliary = 1,
     Doctor = 2,
+    Analysis = 3,
 };
 
 struct SettingsWindowOptions {
     SettingsWindowPage initial_page = SettingsWindowPage::General;
     DoctorSettingsUiHooks doctor{};
+    AnalysisSettingsUiHooks analysis{};
 };
 
 inline DoctorSettingsUiHooks DoctorSettingsUiHooks::product() {

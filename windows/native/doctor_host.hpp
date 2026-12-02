@@ -13,8 +13,10 @@
 #include "build_info.hpp"
 #include "doctor_paths.hpp"
 #include "doctor_runtime.hpp"
+#include "analysis_host.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <array>
 #include <cstdint>
 #include <cstring>
@@ -22,8 +24,10 @@
 #include <filesystem>
 #include <limits>
 #include <memory>
+#include <mutex>
 #include <set>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -135,9 +139,15 @@ struct DoctorHostClientResult {
 
 class DoctorHostEndpoint {
 public:
-    static std::wstring pipe_name(const std::wstring &user_sid) {
+    static std::wstring pipe_name(
+        const std::wstring &user_sid,
+        const std::wstring &scope = {}) {
         if (user_sid.empty()) return {};
-        return L"\\\\.\\pipe\\LiuKaiDoctorHost-" + user_sid;
+        return L"\\\\.\\pipe\\LiuKaiDoctorHost-" +
+            user_sid +
+            (scope.empty()
+                ? std::wstring()
+                : L"-" + scope);
     }
 };
 
@@ -243,6 +253,8 @@ inline constexpr const wchar_t *kTestRunKeyVariable =
     L"LIUKAI_DOCTOR_HOST_TEST_RUN_KEY";
 inline constexpr const wchar_t *kTestIdleVariable =
     L"LIUKAI_DOCTOR_HOST_TEST_IDLE_MS";
+inline constexpr const wchar_t *kTestEndpointScopeVariable =
+    L"LIUKAI_DOCTOR_HOST_TEST_ENDPOINT_SCOPE";
 inline constexpr const wchar_t *kTestEnvironmentPrefix =
     L"LIUKAI_DOCTOR_HOST_TEST_";
 
@@ -259,6 +271,7 @@ struct HostOptions {
     std::uint32_t idle_timeout_ms = 60'000;
     std::vector<ProducerIdentity> producers;
     bool test_environment = false;
+    std::wstring endpoint_scope;
 };
 
 class SystemDoctorClock final : public DoctorClock {
@@ -576,6 +589,7 @@ struct PipeSecurity {
     bool create(const std::wstring &user_sid) {
         if (descriptor || user_sid.empty()) return false;
         const std::wstring sddl =
+            L"O:" + user_sid +
             L"D:P(A;;0x12019f;;;" + user_sid +
             L")(A;;0x12019f;;;SY)S:(ML;;NW;;;ME)";
         if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
@@ -1016,6 +1030,29 @@ inline bool options_valid(const HostOptions &options) {
         doctor_event_detail::valid_build(options.build);
 }
 
+inline std::wstring test_writer_scope(
+    const HostOptions &options) {
+    if (!options.test_environment) {
+        return {};
+    }
+    const auto value =
+        canonical_path(options.root).wstring();
+    std::uint64_t hash =
+        1469598103934665603ULL;
+    for (const wchar_t ch : value) {
+        hash ^= static_cast<std::uint64_t>(ch);
+        hash *= 1099511628211ULL;
+    }
+    wchar_t buffer[17]{};
+    std::swprintf(
+        buffer,
+        std::size(buffer),
+        L"%016llx",
+        static_cast<unsigned long long>(
+            hash));
+    return std::wstring(buffer);
+}
+
 inline bool maintenance_action_command(
     DoctorHostMaintenanceAction action,
     DoctorHostCommand *command) {
@@ -1223,32 +1260,34 @@ inline BoundedIo client_io(
     return result;
 }
 
-class ActiveSnapshot {
+template<class StoreSnapshot, class HostSnapshot>
+class ActiveSnapshotLease {
 public:
-    ActiveSnapshot() = default;
-    ActiveSnapshot(const ActiveSnapshot &) = delete;
-    ActiveSnapshot &operator=(const ActiveSnapshot &) = delete;
+    ActiveSnapshotLease() = default;
+    ActiveSnapshotLease(
+        const ActiveSnapshotLease &) = delete;
+    ActiveSnapshotLease &operator=(
+        const ActiveSnapshotLease &) = delete;
 
-    ~ActiveSnapshot() { reset(); }
+    ~ActiveSnapshotLease() { reset(); }
 
     bool valid() const noexcept { return valid_; }
-    const DoctorExportSnapshot &store_snapshot() const noexcept {
+    const StoreSnapshot &store_snapshot() const noexcept {
         return store_snapshot_;
     }
-    const DoctorHostSnapshot &host_snapshot() const noexcept {
+    const HostSnapshot &host_snapshot() const noexcept {
         return host_snapshot_;
     }
     HANDLE client_process() const noexcept { return client_process_; }
 
     bool replace(
-        const DoctorExportSnapshot &store_snapshot,
-        std::uint64_t handle,
+        const StoreSnapshot &store_snapshot,
+        const HostSnapshot &host_snapshot,
         HANDLE client_process) {
         if (!client_process) return false;
         reset();
         store_snapshot_ = store_snapshot;
-        host_snapshot_ = DoctorHostSnapshot{
-            store_snapshot.epoch, handle};
+        host_snapshot_ = host_snapshot;
         client_process_ = client_process;
         valid_ = true;
         return true;
@@ -1257,17 +1296,24 @@ public:
     void reset() {
         if (client_process_) CloseHandle(client_process_);
         client_process_ = nullptr;
-        store_snapshot_ = DoctorExportSnapshot{};
-        host_snapshot_ = DoctorHostSnapshot{};
+        store_snapshot_ = StoreSnapshot{};
+        host_snapshot_ = HostSnapshot{};
         valid_ = false;
     }
 
 private:
     bool valid_ = false;
-    DoctorExportSnapshot store_snapshot_{};
-    DoctorHostSnapshot host_snapshot_{};
+    StoreSnapshot store_snapshot_{};
+    HostSnapshot host_snapshot_{};
     HANDLE client_process_ = nullptr;
 };
+
+using ActiveSnapshot = ActiveSnapshotLease<
+    DoctorExportSnapshot,
+    DoctorHostSnapshot>;
+using ActiveAnalysisSnapshot = ActiveSnapshotLease<
+    analysis::AnalysisControllerSnapshot,
+    analysis::AnalysisControllerSnapshot>;
 
 class DoctorHostOwner {
 public:
@@ -1287,11 +1333,28 @@ public:
     DoctorHostOwner &operator=(const DoctorHostOwner &) = delete;
 
     ~DoctorHostOwner() {
+        stop_.store(true);
+        if (analysis_thread_.joinable())
+            analysis_thread_.join();
         if (holder_ && active_snapshot_.valid()) {
             holder_->cancel(active_snapshot_.store_snapshot());
         }
+        if (holder_ &&
+            active_analysis_snapshot_.valid()) {
+            analysis::AnalysisControllerRequest cancel;
+            cancel.command =
+                analysis::AnalysisControllerCommand::
+                    Cancel;
+            cancel.snapshot =
+                active_analysis_snapshot_
+                    .store_snapshot();
+            holder_->analysis_execute(cancel);
+        }
         if (pipe_ && pipe_ != INVALID_HANDLE_VALUE)
             CloseHandle(pipe_);
+        if (analysis_pipe_ &&
+            analysis_pipe_ != INVALID_HANDLE_VALUE)
+            CloseHandle(analysis_pipe_);
     }
 
     int run() {
@@ -1304,11 +1367,15 @@ public:
 
         if (!detail::own_user_sid(&user_sid_)) return static_cast<int>(
             DoctorHostExitCode::Error);
-        auto opened = DoctorRuntimeHolder::open(
+        auto opened = DoctorRuntimeHolder::open_with_analysis(
             options_.root,
+            analysis_directory(),
             options_.build,
             clock_,
-            DoctorStoreLimits::defaults());
+            DoctorStoreLimits::defaults(),
+            nullptr,
+            DoctorRuntimeHolder::kMaximumAttachments,
+            test_writer_scope(options_));
         if (!opened.ok()) {
             if (opened.platform_result_code ==
                 static_cast<std::int32_t>(
@@ -1329,23 +1396,39 @@ public:
                 producer.process_creation == 0) {
                 return static_cast<int>(DoctorHostExitCode::Error);
             }
-            if (!holder_->attach(
+            const bool doctor_attached =
+                holder_->attach(
                     producer.process_id,
-                    producer.process_creation).ok()) {
+                    producer.process_creation).ok();
+            const bool analysis_attached =
+                holder_->analysis_attach(
+                    producer.process_id,
+                    producer.process_creation);
+            if (!doctor_attached &&
+                !analysis_attached) {
                 return static_cast<int>(DoctorHostExitCode::Error);
             }
         }
 
         const auto status = holder_->status();
-        if (mode_ == Mode::Collector && !status.enabled)
+        const auto analysis_status =
+            holder_->analysis_status();
+        if (mode_ == Mode::Collector &&
+            !status.enabled &&
+            !analysis_status.enabled)
             return static_cast<int>(DoctorHostExitCode::Success);
         if (!pipe_security_.create(user_sid_))
             return static_cast<int>(DoctorHostExitCode::Error);
-        if (!create_pipe())
+        if (!analysis_pipe_security_.create(user_sid_))
             return static_cast<int>(DoctorHostExitCode::Error);
+        if (!create_pipe() || !create_analysis_pipe())
+            return static_cast<int>(DoctorHostExitCode::Error);
+        analysis_thread_ = std::thread(
+            &DoctorHostOwner::analysis_server_main,
+            this);
 
         maintain();
-        while (!stop_) {
+        while (!stop_.load()) {
             if (!serve_one_connection())
                 continue;
             maintain();
@@ -1354,8 +1437,14 @@ public:
     }
 
 private:
+    std::filesystem::path analysis_directory() const {
+        return options_.root.parent_path() /
+            L"analysis";
+    }
+
     bool create_pipe() {
-        const auto name = DoctorHostEndpoint::pipe_name(user_sid_);
+        const auto name = DoctorHostEndpoint::pipe_name(
+            user_sid_, options_.endpoint_scope);
         if (name.empty()) return false;
         pipe_ = CreateNamedPipeW(
             name.c_str(),
@@ -1373,6 +1462,36 @@ private:
         return pipe_ && pipe_ != INVALID_HANDLE_VALUE;
     }
 
+    bool create_analysis_pipe() {
+        const auto name =
+            analysis::AnalysisHostEndpoint::pipe_name(
+                user_sid_, options_.endpoint_scope);
+        if (name.empty()) return false;
+        const DWORD maximum_bytes =
+            static_cast<DWORD>(
+                sizeof(
+                    analysis::AnalysisHostWireReply) +
+                analysis::kAnalysisMaxBytes);
+        analysis_pipe_ = CreateNamedPipeW(
+            name.c_str(),
+            PIPE_ACCESS_DUPLEX |
+                FILE_FLAG_FIRST_PIPE_INSTANCE |
+                FILE_FLAG_OVERLAPPED,
+            PIPE_TYPE_MESSAGE |
+                PIPE_READMODE_MESSAGE |
+                PIPE_REJECT_REMOTE_CLIENTS,
+            1,
+            maximum_bytes,
+            static_cast<DWORD>(
+                sizeof(
+                    analysis::AnalysisHostWireRequest) +
+                1),
+            100,
+            &analysis_pipe_security_.attributes);
+        return analysis_pipe_ &&
+            analysis_pipe_ != INVALID_HANDLE_VALUE;
+    }
+
     bool maintain() {
         if (!holder_) return false;
         const auto now = GetTickCount64();
@@ -1381,33 +1500,82 @@ private:
             last_discovery_ms_ = GetTickCount64();
         }
         holder_->drain();
+        holder_->analysis_drain();
         holder_->heartbeat();
-        if (active_snapshot_.valid() &&
-            active_snapshot_.client_process() &&
-            WaitForSingleObject(
-                active_snapshot_.client_process(), 0) ==
-                WAIT_OBJECT_0) {
-            const auto cancelled =
-                holder_->cancel(
-                    active_snapshot_.store_snapshot());
-            if (cancelled.ok()) active_snapshot_.reset();
+        holder_->sample_resources();
+        {
+            std::lock_guard<std::mutex> control_lock(
+                host_control_mutex_);
+            if (active_snapshot_.valid() &&
+                active_snapshot_.client_process() &&
+                WaitForSingleObject(
+                    active_snapshot_.client_process(), 0) ==
+                    WAIT_OBJECT_0) {
+                const auto cancelled =
+                    holder_->cancel(
+                        active_snapshot_.store_snapshot());
+                if (cancelled.ok())
+                    active_snapshot_.reset();
+            }
+            if (active_analysis_snapshot_.valid() &&
+                active_analysis_snapshot_
+                    .client_process() &&
+                WaitForSingleObject(
+                    active_analysis_snapshot_
+                        .client_process(),
+                    0) == WAIT_OBJECT_0) {
+                analysis::AnalysisControllerRequest cancel;
+                cancel.command =
+                    analysis::AnalysisControllerCommand::
+                        Cancel;
+                cancel.snapshot =
+                    active_analysis_snapshot_
+                        .store_snapshot();
+                const auto cancelled =
+                    holder_->analysis_execute(cancel);
+                if (cancelled.acked())
+                    active_analysis_snapshot_.reset();
+            }
+
+            const auto analysis_state =
+                holder_->analysis_status();
+            const bool no_active_snapshot =
+                !active_snapshot_.valid() &&
+                !active_analysis_snapshot_.valid();
+            const bool retryable_analysis =
+                analysis_control_retry_pending_.load() ||
+                analysis_state.failure !=
+                    analysis::AnalysisStoreFailure::None;
+            if (mode_ == Mode::Once &&
+                no_active_snapshot &&
+                !holder_->any_enabled() &&
+                !retryable_analysis &&
+                now - last_activity_ms_.load() >=
+                    options_.idle_timeout_ms) {
+                stop_.store(true);
+            }
+            if (stop_after_pending_export_.load() &&
+                no_active_snapshot &&
+                !holder_->any_enabled() &&
+                !retryable_analysis)
+                stop_.store(true);
         }
-        if (mode_ == Mode::Once &&
-            !active_snapshot_.valid() &&
-            !holder_->status().enabled &&
-            now - last_activity_ms_ >=
-                options_.idle_timeout_ms) {
-            stop_ = true;
-        }
-        if (stop_after_pending_export_ && !active_snapshot_.valid() &&
-            !holder_->status().enabled) stop_ = true;
         return true;
     }
 
     void discover_producers() {
         if (!holder_) return;
-        const auto state = holder_->status();
-        if (!state.enabled || !state.collecting) return;
+        const auto doctor_state =
+            holder_->status();
+        const auto analysis_state =
+            holder_->analysis_status();
+        const bool attach_doctor =
+            doctor_state.enabled &&
+            doctor_state.collecting;
+        const bool attach_analysis =
+            analysis_state.enabled &&
+            analysis_state.collecting;
+        if (!attach_doctor && !attach_analysis) return;
         HANDLE snapshot =
             CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if (snapshot == INVALID_HANDLE_VALUE) return;
@@ -1421,7 +1589,16 @@ private:
                     !creation) {
                     continue;
                 }
-                holder_->attach(entry.th32ProcessID, creation);
+                if (attach_doctor) {
+                    holder_->attach(
+                        entry.th32ProcessID,
+                        creation);
+                }
+                if (attach_analysis) {
+                    holder_->analysis_attach(
+                        entry.th32ProcessID,
+                        creation);
+                }
             } while (Process32NextW(snapshot, &entry));
         }
         CloseHandle(snapshot);
@@ -1515,7 +1692,7 @@ private:
         }
         for (;;) {
             maintain();
-            if (stop_) {
+            if (stop_.load()) {
                 cancel_pending_io(pipe_, &overlapped);
                 CloseHandle(event);
                 return false;
@@ -1547,9 +1724,366 @@ private:
                 process_id, options_.settings_exe_path);
     }
 
+    bool connect_analysis_pipe() {
+        HANDLE event =
+            CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (!event) return false;
+        OVERLAPPED overlapped{};
+        overlapped.hEvent = event;
+        if (ConnectNamedPipe(
+                analysis_pipe_, &overlapped)) {
+            CloseHandle(event);
+            return true;
+        }
+        const DWORD error = GetLastError();
+        if (error == ERROR_PIPE_CONNECTED) {
+            CloseHandle(event);
+            return true;
+        }
+        if (error != ERROR_IO_PENDING) {
+            CloseHandle(event);
+            return false;
+        }
+        for (;;) {
+            if (stop_.load()) {
+                cancel_pending_io(
+                    analysis_pipe_, &overlapped);
+                CloseHandle(event);
+                return false;
+            }
+            const DWORD wait =
+                WaitForSingleObject(
+                    event, kIoPollMs);
+            if (wait == WAIT_OBJECT_0) {
+                DWORD transferred = 0;
+                const BOOL result =
+                    GetOverlappedResult(
+                        analysis_pipe_,
+                        &overlapped,
+                        &transferred,
+                        FALSE);
+                CloseHandle(event);
+                return result != FALSE ||
+                    GetLastError() ==
+                        ERROR_PIPE_CONNECTED;
+            }
+            if (wait != WAIT_TIMEOUT) {
+                cancel_pending_io(
+                    analysis_pipe_, &overlapped);
+                CloseHandle(event);
+                return false;
+            }
+        }
+    }
+
+    bool authenticate_analysis_client(
+        ProcessIdentity *identity) {
+        if (!identity) return false;
+        DWORD process_id = 0;
+        return GetNamedPipeClientProcessId(
+                analysis_pipe_, &process_id) != FALSE &&
+            identity->open(
+                process_id,
+                options_.settings_exe_path,
+                true);
+    }
+
+    static analysis::AnalysisStoreFailure
+    analysis_store_failure(
+        DoctorStoreFailure failure) {
+        switch (failure) {
+        case DoctorStoreFailure::None:
+            return analysis::AnalysisStoreFailure::None;
+        case DoctorStoreFailure::PermissionDenied:
+            return analysis::AnalysisStoreFailure::
+                PermissionDenied;
+        case DoctorStoreFailure::InvalidSchema:
+            return analysis::AnalysisStoreFailure::
+                InvalidContent;
+        case DoctorStoreFailure::DiskFull:
+            return analysis::AnalysisStoreFailure::
+                DiskFull;
+        default:
+            return analysis::AnalysisStoreFailure::
+                IoError;
+        }
+    }
+
+    void process_analysis_request(
+        const analysis::AnalysisHostRequest &request,
+        ProcessIdentity *identity,
+        analysis::AnalysisHostReply *reply) {
+        if (!holder_ || !identity || !reply) return;
+        if (stop_.load()) {
+            reply->outcome =
+                analysis::AnalysisControlOutcome::Busy;
+            reply->failure =
+                analysis::AnalysisStoreFailure::None;
+            reply->platform_result_code =
+                static_cast<std::int32_t>(
+                    HRESULT_FROM_WIN32(
+                        ERROR_OPERATION_ABORTED));
+            reply->status =
+                holder_->analysis_status();
+            return;
+        }
+        const auto controller_reply =
+            holder_->analysis_execute(
+                analysis::analysis_host_detail::
+                    controller_request(request));
+        *reply =
+            analysis::analysis_host_detail::
+                host_reply(controller_reply);
+
+        if (reply->outcome ==
+                analysis::AnalysisControlOutcome::Ack &&
+            request.command ==
+                analysis::AnalysisHostCommand::Prepare) {
+            HANDLE process = nullptr;
+            if (!identity->take_process(&process) ||
+                !active_analysis_snapshot_.replace(
+                    reply->snapshot,
+                    reply->snapshot,
+                    process)) {
+                if (process) CloseHandle(process);
+                analysis::AnalysisControllerRequest cancel;
+                cancel.command =
+                    analysis::AnalysisControllerCommand::
+                        Cancel;
+                cancel.snapshot = reply->snapshot;
+                holder_->analysis_execute(cancel);
+                reply->outcome =
+                    analysis::AnalysisControlOutcome::
+                        Failure;
+                reply->failure =
+                    analysis::AnalysisStoreFailure::IoError;
+                reply->platform_result_code =
+                    static_cast<std::int32_t>(
+                        E_UNEXPECTED);
+                reply->snapshot =
+                    analysis::AnalysisControllerSnapshot{};
+            }
+        }
+
+        if (reply->outcome ==
+                analysis::AnalysisControlOutcome::Ack &&
+            request.command ==
+                analysis::AnalysisHostCommand::Enable) {
+            const auto registered =
+                set_run_value(options_);
+            if (!registered.ok()) {
+                auto disable =
+                    analysis::AnalysisControllerRequest{};
+                disable.command =
+                    analysis::AnalysisControllerCommand::
+                        Disable;
+                holder_->analysis_execute(disable);
+                reply->outcome =
+                    analysis::AnalysisControlOutcome::
+                        Failure;
+                reply->failure =
+                    analysis_store_failure(
+                        registered.failure);
+                reply->platform_result_code =
+                    registered.platform_result_code;
+            } else {
+                stop_after_pending_export_.store(
+                    false);
+            }
+        }
+        if (reply->outcome ==
+                analysis::AnalysisControlOutcome::Ack &&
+            (request.command ==
+                    analysis::AnalysisHostCommand::
+                        Disable ||
+                request.command ==
+                    analysis::AnalysisHostCommand::
+                        ClearAndDisable) &&
+            !holder_->status().enabled) {
+            const auto removed =
+                remove_run_value(options_);
+            if (!removed.ok()) {
+                reply->outcome =
+                    analysis::AnalysisControlOutcome::
+                        Failure;
+                reply->failure =
+                    analysis_store_failure(
+                        removed.failure);
+                reply->platform_result_code =
+                    removed.platform_result_code;
+            }
+        }
+        reply->status =
+            holder_->analysis_status();
+        if (request.command ==
+                analysis::AnalysisHostCommand::
+                    Enable ||
+            request.command ==
+                analysis::AnalysisHostCommand::
+                    Disable ||
+            request.command ==
+                analysis::AnalysisHostCommand::
+                    ClearAndDisable) {
+            analysis_control_retry_pending_.store(
+                reply->outcome !=
+                analysis::AnalysisControlOutcome::Ack);
+        }
+        if (controller_reply.acked() &&
+            (request.command ==
+                    analysis::AnalysisHostCommand::Save ||
+                request.command ==
+                    analysis::AnalysisHostCommand::Cancel ||
+                request.command ==
+                    analysis::AnalysisHostCommand::
+                        ClearAndDisable)) {
+            active_analysis_snapshot_.reset();
+        }
+    }
+
+    bool serve_analysis_connection() {
+        if (!connect_analysis_pipe()) {
+            if (!stop_.load()) {
+                DisconnectNamedPipe(
+                    analysis_pipe_);
+                Sleep(kIoPollMs);
+            }
+            return false;
+        }
+
+        ProcessIdentity identity;
+        if (!authenticate_analysis_client(
+                &identity)) {
+            DisconnectNamedPipe(
+                analysis_pipe_);
+            return false;
+        }
+
+        std::vector<unsigned char> request_bytes(
+            sizeof(
+                analysis::AnalysisHostWireRequest) +
+            1);
+        const auto read = client_io(
+            analysis_pipe_,
+            false,
+            nullptr,
+            0,
+            request_bytes.data(),
+            static_cast<DWORD>(
+                request_bytes.size()),
+            kPipeIoTimeoutMs);
+        if (!read.complete ||
+            read.more_data) {
+            DisconnectNamedPipe(
+                analysis_pipe_);
+            return false;
+        }
+        request_bytes.resize(read.transferred);
+
+        analysis::AnalysisHostRequest request{};
+        analysis::AnalysisHostReply reply{};
+        reply.protocol_failure =
+            analysis::analysis_host_detail::
+                decode_request_wire(
+                    request_bytes.data(),
+                    request_bytes.size(),
+                    &request);
+        bool stop_after_reply = false;
+        if (reply.protocol_failure ==
+                analysis::AnalysisHostProtocolFailure::
+                    None) {
+            {
+                std::lock_guard<std::mutex>
+                    control_lock(
+                        host_control_mutex_);
+                process_analysis_request(
+                    request,
+                    &identity,
+                    &reply);
+                last_activity_ms_.store(
+                    GetTickCount64());
+                stop_after_reply =
+                    reply.outcome ==
+                        analysis::AnalysisControlOutcome::
+                            Ack &&
+                    (request.command ==
+                            analysis::AnalysisHostCommand::
+                                Disable ||
+                        request.command ==
+                            analysis::AnalysisHostCommand::
+                                ClearAndDisable) &&
+                    !holder_->any_enabled();
+            }
+        } else {
+            reply.outcome =
+                analysis::AnalysisControlOutcome::
+                    Failure;
+            reply.failure =
+                analysis::AnalysisStoreFailure::
+                    InvalidContent;
+            reply.platform_result_code =
+                static_cast<std::int32_t>(
+                    E_INVALIDARG);
+            reply.status =
+                holder_->analysis_status();
+        }
+
+        std::vector<unsigned char> reply_bytes;
+        if (!analysis::analysis_host_detail::
+                encode_reply_wire(
+                    reply, &reply_bytes)) {
+            DisconnectNamedPipe(
+                analysis_pipe_);
+            return false;
+        }
+        const auto write = client_io(
+            analysis_pipe_,
+            true,
+            reply_bytes.data(),
+            static_cast<DWORD>(
+                reply_bytes.size()),
+            nullptr,
+            0,
+            kPipeIoTimeoutMs);
+        if (write.complete &&
+            write.transferred ==
+                reply_bytes.size()) {
+            unsigned char extra{};
+            client_io(
+                analysis_pipe_,
+                false,
+                nullptr,
+                0,
+                &extra,
+                1,
+                kPipeIoTimeoutMs);
+        }
+        DisconnectNamedPipe(analysis_pipe_);
+        if (stop_after_reply &&
+            write.complete &&
+            write.transferred ==
+                reply_bytes.size()) {
+            std::lock_guard<std::mutex>
+                control_lock(
+                    host_control_mutex_);
+            stop_after_pending_export_.store(
+                true);
+        }
+        return true;
+    }
+
+    void analysis_server_main() noexcept {
+        try {
+            while (!stop_.load()) {
+                serve_analysis_connection();
+            }
+        } catch (...) {
+            stop_.store(true);
+        }
+    }
+
     bool serve_one_connection() {
         if (!connect_pipe()) {
-            if (!stop_) {
+            if (!stop_.load()) {
                 DisconnectNamedPipe(pipe_);
                 Sleep(kIoPollMs);
             }
@@ -1601,9 +2135,14 @@ private:
                 reply.platform_result_code =
                     static_cast<std::int32_t>(E_ACCESSDENIED);
             } else {
-                process_request(request, &identity, &reply);
+                std::lock_guard<std::mutex>
+                    control_lock(
+                        host_control_mutex_);
+                process_request(
+                    request, &identity, &reply);
+                last_activity_ms_.store(
+                    GetTickCount64());
             }
-            last_activity_ms_ = GetTickCount64();
         }
         reply.status = holder_->status();
         encode_reply_wire(reply, &wire_reply);
@@ -1619,9 +2158,12 @@ private:
         if (request.command ==
                 DoctorHostCommand::ResumeForUpgrade &&
             write_result != ServerIoState::Complete) {
+            std::lock_guard<std::mutex>
+                control_lock(
+                    host_control_mutex_);
             remove_run_value(options_);
-            stop_after_pending_export_ = true;
-            stop_ = true;
+            stop_after_pending_export_.store(true);
+            stop_.store(true);
         }
         if (write_result == ServerIoState::Complete &&
             written ==
@@ -1660,39 +2202,72 @@ private:
             if (!cancelled.ok()) return;
             active_snapshot_.reset();
         }
+        if (active_analysis_snapshot_.valid()) {
+            analysis::AnalysisControllerRequest cancel;
+            cancel.command =
+                analysis::AnalysisControllerCommand::
+                    Cancel;
+            cancel.snapshot =
+                active_analysis_snapshot_
+                    .store_snapshot();
+            const auto cancelled =
+                holder_->analysis_execute(cancel);
+            if (!cancelled.acked()) {
+                reply->failure =
+                    DoctorStoreFailure::IoError;
+                reply->platform_result_code =
+                    cancelled.platform_result_code != 0
+                        ? cancelled.platform_result_code
+                        : static_cast<std::int32_t>(
+                            E_UNEXPECTED);
+                return;
+            }
+            active_analysis_snapshot_.reset();
+        }
         const auto removed = remove_run_value(options_);
         set_action_reply(removed, reply);
         if (!removed.ok()) return;
-        stop_after_pending_export_ = true;
-        stop_ = true;
+        stop_after_pending_export_.store(true);
+        stop_.store(true);
     }
 
     void resume_after_upgrade(DoctorHostReply *reply) {
         if (!reply) return;
         const auto status = holder_->status();
-        if (status.failure != DoctorStoreFailure::None || status.pending_clear) {
+        const auto analysis_status =
+            holder_->analysis_status();
+        if (status.failure != DoctorStoreFailure::None ||
+            status.pending_clear ||
+            analysis_status.failure !=
+                analysis::AnalysisStoreFailure::None) {
             // An unreadable store is not an explicit disabled consent state.
             // Keep the original failure visible and do not leave a new owner
             // or a stale autostart value after an unsuccessful resume.
             remove_run_value(options_);
             reply->failure = status.failure != DoctorStoreFailure::None
                 ? status.failure : DoctorStoreFailure::ClearIncomplete;
-            reply->platform_result_code = status.platform_result_code;
-            stop_after_pending_export_ = true;
-            stop_ = true;
+            reply->platform_result_code =
+                status.platform_result_code != 0
+                    ? status.platform_result_code
+                    : analysis_status.platform_result_code;
+            stop_after_pending_export_.store(true);
+            stop_.store(true);
             return;
         }
-        const auto updated = status.enabled
+        const auto updated =
+            status.enabled || analysis_status.enabled
             ? set_run_value(options_)
             : remove_run_value(options_);
         set_action_reply(updated, reply);
-        if (status.enabled && updated.ok()) {
-            stop_after_pending_export_ = false;
-            stop_ = false;
+        if ((status.enabled ||
+                analysis_status.enabled) &&
+            updated.ok()) {
+            stop_after_pending_export_.store(false);
+            stop_.store(false);
             return;
         }
-        stop_after_pending_export_ = true;
-        stop_ = true;
+        stop_after_pending_export_.store(true);
+        stop_.store(true);
     }
 
     bool resolve_snapshot(
@@ -1729,9 +2304,13 @@ private:
         }
         HANDLE process = nullptr;
         const auto handle = random_snapshot_handle();
+        const DoctorHostSnapshot host_snapshot{
+            prepared.value.epoch, handle};
         if (!identity->take_process(&process) ||
             !active_snapshot_.replace(
-                prepared.value, handle, process)) {
+                prepared.value,
+                host_snapshot,
+                process)) {
             if (process) CloseHandle(process);
             set_action_reply(
                 holder_->cancel(prepared.value), reply);
@@ -1748,6 +2327,16 @@ private:
         ProcessIdentity *identity,
         DoctorHostReply *reply) {
         if (!holder_ || !reply || !identity) return;
+        if (stop_.load() &&
+            request.command != DoctorHostCommand::Status) {
+            reply->failure =
+                DoctorStoreFailure::IoError;
+            reply->platform_result_code =
+                static_cast<std::int32_t>(
+                    HRESULT_FROM_WIN32(
+                        ERROR_OPERATION_ABORTED));
+            return;
+        }
         switch (request.command) {
         case DoctorHostCommand::Status:
             break;
@@ -1759,7 +2348,9 @@ private:
                     holder_->disable();
                     result = registered;
                 }
-                if (result.ok()) stop_after_pending_export_ = false;
+                if (result.ok())
+                    stop_after_pending_export_.store(
+                        false);
             }
             set_action_reply(result, reply);
             break;
@@ -1767,10 +2358,23 @@ private:
         case DoctorHostCommand::Disable: {
             auto result = holder_->disable();
             if (result.ok()) {
-                const auto removed = remove_run_value(options_);
-                if (!removed.ok()) result = removed;
-                stop_after_pending_export_ = true;
-                stop_ = !active_snapshot_.valid();
+                if (!holder_->analysis_status().enabled) {
+                    const auto removed =
+                        remove_run_value(options_);
+                    if (!removed.ok())
+                        result = removed;
+                }
+                stop_after_pending_export_.store(true);
+                const auto analysis_state =
+                    holder_->analysis_status();
+                if (!active_snapshot_.valid() &&
+                    !active_analysis_snapshot_.valid() &&
+                    !holder_->any_enabled() &&
+                    !analysis_control_retry_pending_.load() &&
+                    analysis_state.failure ==
+                        analysis::AnalysisStoreFailure::
+                            None)
+                    stop_.store(true);
             }
             set_action_reply(result, reply);
             break;
@@ -1866,12 +2470,23 @@ private:
     std::unique_ptr<DoctorRuntimeHolder> holder_;
     std::wstring user_sid_;
     PipeSecurity pipe_security_;
+    analysis::AnalysisHostPipeSecurity
+        analysis_pipe_security_;
     HANDLE pipe_ = INVALID_HANDLE_VALUE;
+    HANDLE analysis_pipe_ = INVALID_HANDLE_VALUE;
+    std::thread analysis_thread_;
     ActiveSnapshot active_snapshot_;
-    bool stop_after_pending_export_ = false;
+    ActiveAnalysisSnapshot
+        active_analysis_snapshot_;
+    std::mutex host_control_mutex_;
+    std::atomic<bool> stop_after_pending_export_{
+        false};
+    std::atomic<bool>
+        analysis_control_retry_pending_{false};
     std::uint64_t last_discovery_ms_ = 0;
-    std::uint64_t last_activity_ms_ = 0;
-    bool stop_ = false;
+    std::atomic<std::uint64_t> last_activity_ms_{
+        0};
+    std::atomic<bool> stop_{false};
 };
 
 inline DoctorHostClientFailure io_failure(
@@ -1958,6 +2573,12 @@ inline std::vector<wchar_t> test_environment_block(
         &result,
         kTestIdleVariable,
         std::to_wstring(options.idle_timeout_ms));
+    if (!options.endpoint_scope.empty()) {
+        append_environment(
+            &result,
+            kTestEndpointScopeVariable,
+            options.endpoint_scope);
+    }
     result.push_back(L'\0');
     return result;
 }
@@ -2001,6 +2622,13 @@ inline bool start_once_process(const HostOptions &options) {
     return true;
 }
 
+inline analysis::AnalysisHostClientResult
+analysis_request_internal(
+    const HostOptions &options,
+    const analysis::AnalysisHostRequest &request,
+    DWORD timeout_ms,
+    bool auto_start_if_absent);
+
 inline DoctorHostClientResult request_internal(
     const HostOptions &options,
     const DoctorHostRequest &request,
@@ -2013,7 +2641,9 @@ inline DoctorHostClientResult request_internal(
 
     std::wstring user_sid;
     if (!detail::own_user_sid(&user_sid)) return result;
-    const auto pipe_name = DoctorHostEndpoint::pipe_name(user_sid);
+    const auto pipe_name =
+        DoctorHostEndpoint::pipe_name(
+            user_sid, options.endpoint_scope);
     if (pipe_name.empty()) return result;
     const auto expected_executable =
         canonical_path(options.settings_exe_path);
@@ -2144,7 +2774,7 @@ inline DoctorHostClientResult request_internal(
         result.failure = DoctorHostClientFailure::None;
         result.platform_result_code =
             result.reply.platform_result_code;
-        const bool wait_for_exit =
+        bool wait_for_exit =
             ((request.command ==
                     DoctorHostCommand::StopForUpgrade ||
                 request.command ==
@@ -2156,6 +2786,35 @@ inline DoctorHostClientResult request_internal(
                 (!result.reply.status.enabled ||
                     result.reply.failure !=
                         DoctorStoreFailure::None));
+        if (wait_for_exit &&
+            request.command ==
+                DoctorHostCommand::ResumeForUpgrade &&
+            result.reply.failure ==
+                DoctorStoreFailure::None &&
+            !result.reply.status.enabled &&
+            WaitForSingleObject(
+                server.process(), 0) !=
+                WAIT_OBJECT_0) {
+            analysis::AnalysisHostRequest
+                analysis_status;
+            analysis_status.command =
+                analysis::AnalysisHostCommand::Status;
+            const auto analysis =
+                analysis_request_internal(
+                    options,
+                    analysis_status,
+                    remaining_ms(deadline),
+                    false);
+            if (analysis.failure ==
+                    analysis::AnalysisHostClientFailure::
+                        None &&
+                analysis.reply.outcome ==
+                    analysis::AnalysisControlOutcome::
+                        Ack &&
+                analysis.reply.status.enabled) {
+                wait_for_exit = false;
+            }
+        }
         if (wait_for_exit) {
             const DWORD wait = WaitForSingleObject(
                 server.process(), remaining_ms(deadline));
@@ -2172,6 +2831,222 @@ inline DoctorHostClientResult request_internal(
                             HRESULT_FROM_WIN32(WAIT_TIMEOUT));
             }
         }
+        return result;
+    }
+}
+
+inline analysis::AnalysisHostClientFailure
+analysis_io_failure(const BoundedIo &io) {
+    if (io.timed_out)
+        return analysis::AnalysisHostClientFailure::
+            Timeout;
+    if (io.error == ERROR_ACCESS_DENIED)
+        return analysis::AnalysisHostClientFailure::
+            AccessDenied;
+    return analysis::AnalysisHostClientFailure::
+        Disconnect;
+}
+
+inline analysis::AnalysisHostClientResult
+analysis_request_internal(
+    const HostOptions &options,
+    const analysis::AnalysisHostRequest &request,
+    DWORD timeout_ms,
+    bool auto_start_if_absent) {
+    analysis::AnalysisHostClientResult result;
+    result.failure =
+        analysis::AnalysisHostClientFailure::
+            InvalidRequest;
+    analysis::AnalysisHostWireRequest wire_request{};
+    if (!analysis::analysis_host_detail::
+            encode_request_wire(
+                request, &wire_request)) {
+        return result;
+    }
+
+    std::wstring user_sid;
+    if (!detail::own_user_sid(&user_sid)) {
+        return result;
+    }
+    const auto pipe_name =
+        analysis::AnalysisHostEndpoint::pipe_name(
+            user_sid, options.endpoint_scope);
+    const auto expected_executable =
+        canonical_path(options.settings_exe_path);
+    if (pipe_name.empty() ||
+        expected_executable.empty()) {
+        return result;
+    }
+
+    const auto deadline =
+        GetTickCount64() +
+        static_cast<std::uint64_t>(timeout_ms);
+    bool start_attempted = false;
+    bool endpoint_missing = true;
+    for (;;) {
+        HANDLE pipe = CreateFileW(
+            pipe_name.c_str(),
+            GENERIC_READ |
+                GENERIC_WRITE |
+                READ_CONTROL,
+            0,
+            nullptr,
+            OPEN_EXISTING,
+            FILE_FLAG_OVERLAPPED,
+            nullptr);
+        if (pipe == INVALID_HANDLE_VALUE) {
+            const DWORD error = GetLastError();
+            if (error == ERROR_ACCESS_DENIED) {
+                result.failure =
+                    analysis::AnalysisHostClientFailure::
+                        AccessDenied;
+                result.platform_result_code =
+                    static_cast<std::int32_t>(
+                        HRESULT_FROM_WIN32(error));
+                return result;
+            }
+            if ((error == ERROR_FILE_NOT_FOUND ||
+                    error == ERROR_PATH_NOT_FOUND) &&
+                !auto_start_if_absent) {
+                result.failure =
+                    analysis::AnalysisHostClientFailure::
+                        EndpointUnavailable;
+                result.platform_result_code =
+                    static_cast<std::int32_t>(
+                        HRESULT_FROM_WIN32(error));
+                return result;
+            }
+            if ((error == ERROR_FILE_NOT_FOUND ||
+                    error == ERROR_PATH_NOT_FOUND) &&
+                auto_start_if_absent &&
+                !start_attempted) {
+                start_attempted = true;
+                if (!start_once_process(options)) {
+                    result.failure =
+                        analysis::AnalysisHostClientFailure::
+                            ProcessStartFailed;
+                    result.platform_result_code =
+                        static_cast<std::int32_t>(
+                            detail::hresult_from_last_error());
+                    return result;
+                }
+            }
+            if (GetTickCount64() >= deadline) {
+                result.failure = endpoint_missing
+                    ? analysis::AnalysisHostClientFailure::
+                        EndpointUnavailable
+                    : analysis::AnalysisHostClientFailure::
+                        Timeout;
+                return result;
+            }
+            const DWORD wait =
+                std::min<DWORD>(
+                    remaining_ms(deadline), 50);
+            WaitNamedPipeW(
+                pipe_name.c_str(), wait);
+            continue;
+        }
+        endpoint_missing = false;
+
+        DWORD server_pid = 0;
+        ProcessIdentity server;
+        if (!analysis::
+                analysis_host_object_security_valid(
+                    pipe, user_sid) ||
+            !GetNamedPipeServerProcessId(
+                pipe, &server_pid) ||
+            !server.open(
+                server_pid,
+                expected_executable,
+                true)) {
+            result.failure =
+                analysis::AnalysisHostClientFailure::
+                    EndpointUntrusted;
+            result.platform_result_code =
+                static_cast<std::int32_t>(
+                    E_ACCESSDENIED);
+            CloseHandle(pipe);
+            return result;
+        }
+        result.server_pid = server_pid;
+        DWORD mode = PIPE_READMODE_MESSAGE;
+        if (!SetNamedPipeHandleState(
+                pipe,
+                &mode,
+                nullptr,
+                nullptr)) {
+            result.failure =
+                analysis::AnalysisHostClientFailure::
+                    Disconnect;
+            result.platform_result_code =
+                static_cast<std::int32_t>(
+                    hresult_from_last_error());
+            CloseHandle(pipe);
+            return result;
+        }
+
+        const auto write = client_io(
+            pipe,
+            true,
+            &wire_request,
+            sizeof(wire_request),
+            nullptr,
+            0,
+            remaining_ms(deadline));
+        if (!write.complete ||
+            write.transferred !=
+                sizeof(wire_request)) {
+            result.failure =
+                analysis_io_failure(write);
+            CloseHandle(pipe);
+            return result;
+        }
+
+        std::vector<unsigned char> reply_bytes(
+            sizeof(
+                analysis::AnalysisHostWireReply) +
+            analysis::kAnalysisMaxBytes);
+        const auto read = client_io(
+            pipe,
+            false,
+            nullptr,
+            0,
+            reply_bytes.data(),
+            static_cast<DWORD>(
+                reply_bytes.size()),
+            remaining_ms(deadline));
+        CloseHandle(pipe);
+        if (!read.complete ||
+            read.more_data ||
+            read.transferred >
+                reply_bytes.size()) {
+            result.failure =
+                analysis_io_failure(read);
+            return result;
+        }
+        reply_bytes.resize(read.transferred);
+        if (!analysis::analysis_host_detail::
+                decode_reply_wire(
+                    reply_bytes.data(),
+                    reply_bytes.size(),
+                    &result.reply)) {
+            result.failure =
+                analysis::AnalysisHostClientFailure::
+                    ProtocolRejected;
+            return result;
+        }
+        if (result.reply.protocol_failure !=
+            analysis::AnalysisHostProtocolFailure::
+                None) {
+            result.failure =
+                analysis::AnalysisHostClientFailure::
+                    ProtocolRejected;
+            return result;
+        }
+        result.failure =
+            analysis::AnalysisHostClientFailure::None;
+        result.platform_result_code =
+            result.reply.platform_result_code;
         return result;
     }
 }
@@ -2250,6 +3125,7 @@ inline bool environment_host_options(HostOptions *options) {
     std::wstring executable;
     std::wstring run_key;
     std::wstring idle_text;
+    std::wstring endpoint_scope;
     if (!read_environment(kTestRootVariable, &root) ||
         !read_environment(kTestVersionVariable, &version) ||
         !read_environment(kTestCommitVariable, &commit) ||
@@ -2260,6 +3136,9 @@ inline bool environment_host_options(HostOptions *options) {
     }
     std::uint32_t idle = 0;
     if (!parse_test_idle(idle_text, &idle)) return false;
+    read_environment(
+        kTestEndpointScopeVariable,
+        &endpoint_scope);
     *options = HostOptions{
         std::filesystem::path(root),
         DoctorBuildMetadata{
@@ -2271,6 +3150,7 @@ inline bool environment_host_options(HostOptions *options) {
         idle,
         {},
         true,
+        endpoint_scope,
     };
     return options_valid(*options);
 }
@@ -2310,6 +3190,18 @@ inline DoctorHostClientResult request(
         auto_start_if_absent);
 }
 
+inline analysis::AnalysisHostClientResult
+analysis_request(
+    const analysis::AnalysisHostRequest &request,
+    DWORD timeout_ms,
+    bool auto_start_if_absent) {
+    return doctor_host_detail::analysis_request_internal(
+        doctor_host_detail::product_host_options(),
+        request,
+        timeout_ms,
+        auto_start_if_absent);
+}
+
 } // namespace doctor_host
 
 #ifdef BOSHIAMY_DOCTOR_HOST_TESTING
@@ -2322,6 +3214,7 @@ struct Options {
     std::wstring run_key_path;
     std::uint32_t idle_timeout_ms = 30'000;
     std::vector<DoctorHostTestProducer> producer_attachments;
+    std::wstring endpoint_scope;
 };
 
 inline doctor_host_detail::HostOptions host_options(
@@ -2334,6 +3227,7 @@ inline doctor_host_detail::HostOptions host_options(
         options.idle_timeout_ms,
         {},
         true,
+        options.endpoint_scope,
     };
     for (const auto &producer : options.producer_attachments) {
         result.producers.push_back(
@@ -2410,6 +3304,19 @@ inline DoctorHostClientResult request(
     DWORD timeout_ms,
     bool auto_start_if_absent) {
     return doctor_host_detail::request_internal(
+        host_options(options),
+        request,
+        timeout_ms,
+        auto_start_if_absent);
+}
+
+inline analysis::AnalysisHostClientResult
+analysis_request(
+    const Options &options,
+    const analysis::AnalysisHostRequest &request,
+    DWORD timeout_ms,
+    bool auto_start_if_absent) {
+    return doctor_host_detail::analysis_request_internal(
         host_options(options),
         request,
         timeout_ms,

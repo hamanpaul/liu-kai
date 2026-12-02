@@ -1,0 +1,1435 @@
+{
+  "schema": "liukai-final-fixed-pairs-summary-v1",
+  "scope": "synchronous TSF API and actual direct-dispatch cadence; OS/full-text host matrices separately retained",
+  "baseline_source_commit": "0a1a2395a5cdb16cc4c74f873dfbcf0d24441f8d",
+  "candidate_version": "0.1.3-test-20261202-r1",
+  "fixture_sha256": "3e9f4d03ad48fc497c056038dd9c5432d1d716ca471a473a55818315cd5d1d40",
+  "fixture_source_sha256": "436e0035dd34d7f442aa79338482e28e5da9e84a4a948fc47f148b1333c5175e",
+  "verifier_sha256": "01d6dfaf5d16f8fb830a5f64c5150e3c3abe1a52c3761740afa92900886b6316",
+  "samples_per_phase": 768,
+  "expected_characters_per_phase": 256,
+  "protocol_sha256": "60d0b2d6343a4be4ca2378188c6dbed01bf78e7c70bf57e771763c3cd615813c",
+  "cohorts": [
+    {
+      "cohort": "baseline-doctor-idle",
+      "acceptance": "PASS_SYNCHRONOUS_BOUNDARY",
+      "product_dll_sha256": "c4c84caf9c0650c889224b7173997ed30a9bb530000d6e7acaf48a47eb03e21c",
+      "qualification_notes": [],
+      "report_sha256": "1ccff184998f070e367fe887c0c353243ed3f95ac43d5416f3390069d6972db9",
+      "p99_increments_us": [
+        -468.8000000000002,
+        441.0,
+        152.69999999999982
+      ],
+      "off_p99_spread_us": 382.60000000000036,
+      "wall_difference_fraction_max": 0.0016533333333333333,
+      "between_round_gap_ms": [
+        14842,
+        15064,
+        15216
+      ],
+      "load_cpu_cores_range": [
+        0,
+        0
+      ],
+      "rounds": [
+        {
+          "phase": 4,
+          "mode": "off",
+          "keydown": {
+            "n": 768,
+            "method": "nearest-rank",
+            "p50": 4225.9,
+            "p95": 5579.7,
+            "p99": 6312.8,
+            "max": 13257.1
+          },
+          "cadence": {
+            "n": 767,
+            "method": "nearest-rank",
+            "min": 31.4956,
+            "p50": 47.6728,
+            "p95": 51.0549,
+            "max": 60.5578
+          },
+          "wall_ms": 37546,
+          "guest_cpu_percent": 1.9100243647754978,
+          "load_cpu_cores": 0
+        },
+        {
+          "phase": 5,
+          "mode": "on",
+          "keydown": {
+            "n": 768,
+            "method": "nearest-rank",
+            "p50": 4228.2,
+            "p95": 5245.4,
+            "p99": 5844.0,
+            "max": 6361.5
+          },
+          "cadence": {
+            "n": 767,
+            "method": "nearest-rank",
+            "min": 31.6848,
+            "p50": 47.6984,
+            "p95": 51.1429,
+            "max": 59.4838
+          },
+          "wall_ms": 37531,
+          "guest_cpu_percent": 1.9708827252848393,
+          "load_cpu_cores": 0
+        },
+        {
+          "phase": 6,
+          "mode": "off",
+          "keydown": {
+            "n": 768,
+            "method": "nearest-rank",
+            "p50": 4261.7,
+            "p95": 5329.8,
+            "p99": 5930.2,
+            "max": 7028.1
+          },
+          "cadence": {
+            "n": 767,
+            "method": "nearest-rank",
+            "min": 31.5586,
+            "p50": 47.6699,
+            "p95": 50.8724,
+            "max": 60.5987
+          },
+          "wall_ms": 37500,
+          "guest_cpu_percent": 1.8964016250725524,
+          "load_cpu_cores": 0
+        },
+        {
+          "phase": 7,
+          "mode": "on",
+          "keydown": {
+            "n": 768,
+            "method": "nearest-rank",
+            "p50": 4229.2,
+            "p95": 5593.5,
+            "p99": 6371.2,
+            "max": 7873.6
+          },
+          "cadence": {
+            "n": 767,
+            "method": "nearest-rank",
+            "min": 31.444699999999997,
+            "p50": 47.685900000000004,
+            "p95": 50.8334,
+            "max": 60.7501
+          },
+          "wall_ms": 37562,
+          "guest_cpu_percent": 1.8857043999769285,
+          "load_cpu_cores": 0
+        },
+        {
+          "phase": 8,
+          "mode": "off",
+          "keydown": {
+            "n": 768,
+            "method": "nearest-rank",
+            "p50": 4249.9,
+            "p95": 5541.9,
+            "p99": 6082.7,
+            "max": 6721.7
+          },
+          "cadence": {
+            "n": 767,
+            "method": "nearest-rank",
+            "min": 31.4835,
+            "p50": 47.6796,
+            "p95": 50.9629,
+            "max": 60.3116
+          },
+          "wall_ms": 37531,
+          "guest_cpu_percent": 1.8420366669562926,
+          "load_cpu_cores": 0
+        },
+        {
+          "phase": 9,
+          "mode": "on",
+          "keydown": {
+            "n": 768,
+            "method": "nearest-rank",
+            "p50": 4283.7,
+            "p95": 5356.0,
+            "p99": 6235.4,
+            "max": 7180.9
+          },
+          "cadence": {
+            "n": 767,
+            "method": "nearest-rank",
+            "min": 31.549300000000002,
+            "p50": 47.7108,
+            "p95": 50.7104,
+            "max": 60.2479
+          },
+          "wall_ms": 37562,
+          "guest_cpu_percent": 1.990408019241574,
+          "load_cpu_cores": 0
+        }
+      ]
+    },
+    {
+      "cohort": "baseline-doctor-busy",
+      "acceptance": "PASS_SYNCHRONOUS_BOUNDARY",
+      "product_dll_sha256": "c4c84caf9c0650c889224b7173997ed30a9bb530000d6e7acaf48a47eb03e21c",
+      "qualification_notes": [],
+      "report_sha256": "d0a91b50b233a930c08ee6966dc7bf9fa661d4a7740082352e7a3749b355cb9b",
+      "p99_increments_us": [
+        -0.6000000000003638,
+        363.3000000000002,
+        -46.20000000000073
+      ],
+      "off_p99_spread_us": 246.20000000000073,
+      "wall_difference_fraction_max": 0.0025003989998404,
+      "between_round_gap_ms": [
+        19866,
+        19930,
+        20938
+      ],
+      "load_cpu_cores_range": [
+        1.9966931444857552,
+        2.0000149832282395
+      ],
+      "rounds": [
+        {
+          "phase": 4,
+          "mode": "off",
+          "keydown": {
+            "n": 768,
+            "method": "nearest-rank",
+            "p50": 4858.0,
+            "p95": 6084.8,
+            "p99": 6690.5,
+            "max": 14235.6
+          },
+          "cadence": {
+            "n": 767,
+            "method": "nearest-rank",
+            "min": 31.366999999999997,
+            "p50": 47.4807,
+            "p95": 47.9859,
+            "max": 57.4949
+          },
+          "wall_ms": 37547,
+          "guest_cpu_percent": 10.391494863874717,
+          "load_cpu_cores": 1.9966931444857552
+        },
+        {
+          "phase": 5,
+          "mode": "on",
+          "keydown": {
+            "n": 768,
+            "method": "nearest-rank",
+            "p50": 4798.2,
+            "p95": 6104.0,
+            "p99": 6689.9,
+            "max": 6890.2
+          },
+          "cadence": {
+            "n": 767,
+            "method": "nearest-rank",
+            "min": 31.3711,
+            "p50": 47.493300000000005,
+            "p95": 48.0278,
+            "max": 50.9443
+          },
+          "wall_ms": 37563,
+          "guest_cpu_percent": 10.430634347601853,
+          "load_cpu_cores": 2.0000116708505633
+        },
+        {
+          "phase": 6,
+          "mode": "off",
+          "keydown": {
+            "n": 768,
+            "method": "nearest-rank",
+            "p50": 4776.1,
+            "p95": 6041.6,
+            "p99": 6621.4,
+            "max": 7054.6
+          },
+          "cadence": {
+            "n": 767,
+            "method": "nearest-rank",
+            "min": 31.446799999999996,
+            "p50": 47.4698,
+            "p95": 48.0484,
+            "max": 50.8602
+          },
+          "wall_ms": 37516,
+          "guest_cpu_percent": 10.384989139133417,
+          "load_cpu_cores": 1.9998427320107464
+        },
+        {
+          "phase": 7,
+          "mode": "on",
+          "keydown": {
+            "n": 768,
+            "method": "nearest-rank",
+            "p50": 4963.4,
+            "p95": 6329.6,
+            "p99": 6984.7,
+            "max": 7387.9
+          },
+          "cadence": {
+            "n": 767,
+            "method": "nearest-rank",
+            "min": 31.469200000000004,
+            "p50": 47.4732,
+            "p95": 47.992399999999996,
+            "max": 50.8375
+          },
+          "wall_ms": 37531,
+          "guest_cpu_percent": 10.507427689052196,
+          "load_cpu_cores": 2.0000149832282395
+        },
+        {
+          "phase": 8,
+          "mode": "off",
+          "keydown": {
+            "n": 768,
+            "method": "nearest-rank",
+            "p50": 5079.3,
+            "p95": 6261.7,
+            "p99": 6867.6,
+            "max": 7414.1
+          },
+          "cadence": {
+            "n": 767,
+            "method": "nearest-rank",
+            "min": 31.3273,
+            "p50": 47.4778,
+            "p95": 48.0156,
+            "max": 51.3302
+          },
+          "wall_ms": 37594,
+          "guest_cpu_percent": 10.49741006173277,
+          "load_cpu_cores": 1.998812293266187
+        },
+        {
+          "phase": 9,
+          "mode": "on",
+          "keydown": {
+            "n": 768,
+            "method": "nearest-rank",
+            "p50": 5013.8,
+            "p95": 6109.7,
+            "p99": 6821.4,
+            "max": 7546.2
+          },
+          "cadence": {
+            "n": 767,
+            "method": "nearest-rank",
+            "min": 31.5329,
+            "p50": 47.5003,
+            "p95": 48.0564,
+            "max": 51.0617
+          },
+          "wall_ms": 37500,
+          "guest_cpu_percent": 10.59429670345441,
+          "load_cpu_cores": 1.9992955004960573
+        }
+      ]
+    },
+    {
+      "cohort": "candidate-doctor-idle",
+      "acceptance": "PASS_SYNCHRONOUS_BOUNDARY",
+      "product_dll_sha256": "d83e1dee68fd056d9eac8e34770b041c902d480cd83cfee7b8c43f4b81e77275",
+      "qualification_notes": [
+        {
+          "file": "phase-5-on-controller.json",
+          "sha256": "fd9377831150ce7592364ae027d88bf6d0e8d2a44629587048174da0ec7f6575",
+          "proof_sha256": "319c8e8ed748b98c4acb0e100851c36a19bde78b85f2244ce92c67a59451bf0b",
+          "scope": "Failed focus preparation before any native phase5 input; continued same host, never replaced phase4"
+        }
+      ],
+      "report_sha256": "14652404785a5c075c4995c860170e7e3b9b5dc53b98cab76c578f44ce1a9869",
+      "p99_increments_us": [
+        -93.0,
+        -1445.5,
+        163.19999999999982
+      ],
+      "off_p99_spread_us": 1386.1999999999998,
+      "wall_difference_fraction_max": 0.0020524576180829513,
+      "between_round_gap_ms": [
+        914085,
+        18804,
+        19354
+      ],
+      "load_cpu_cores_range": [
+        0,
+        0
+      ],
+      "rounds": [
+        {
+          "phase": 4,
+          "mode": "off",
+          "keydown": {
+            "n": 768,
+            "method": "nearest-rank",
+            "p50": 4447.9,
+            "p95": 5736.1,
+            "p99": 6494.2,
+            "max": 27186.0
+          },
+          "cadence": {
+            "n": 767,
+            "method": "nearest-rank",
+            "min": 31.510499999999997,
+            "p50": 47.6909,
+            "p95": 50.9527,
+            "max": 60.8447
+          },
+          "wall_ms": 37516,
+          "guest_cpu_percent": 2.0473320257133443,
+          "load_cpu_cores": 0
+        },
+        {
+          "phase": 5,
+          "mode": "on",
+          "keydown": {
+            "n": 768,
+            "method": "nearest-rank",
+            "p50": 4380.4,
+            "p95": 5693.5,
+            "p99": 6401.2,
+            "max": 7195.1
+          },
+          "cadence": {
+            "n": 767,
+            "method": "nearest-rank",
+            "min": 31.418599999999998,
+            "p50": 47.684999999999995,
+            "p95": 49.72,
+            "max": 59.770700000000005
+          },
+          "wall_ms": 37593,
+          "guest_cpu_percent": 2.007682312118919,
+          "load_cpu_cores": 0
+        },
+        {
+          "phase": 6,
+          "mode": "off",
+          "keydown": {
+            "n": 768,
+            "method": "nearest-rank",
+            "p50": 4375.9,
+            "p95": 6008.6,
+            "p99": 7369.7,
+            "max": 8198.7
+          },
+          "cadence": {
+            "n": 767,
+            "method": "nearest-rank",
+            "min": 31.600700000000003,
+            "p50": 47.6489,
+            "p95": 48.2048,
+            "max": 48.6509
+          },
+          "wall_ms": 37640,
+          "guest_cpu_percent": 1.995772989687794,
+          "load_cpu_cores": 0
+        },
+        {
+          "phase": 7,
+          "mode": "on",
+          "keydown": {
+            "n": 768,
+            "method": "nearest-rank",
+            "p50": 4308.1,
+            "p95": 5450.2,
+            "p99": 5924.2,
+            "max": 6770.2
+          },
+          "cadence": {
+            "n": 767,
+            "method": "nearest-rank",
+            "min": 31.558999999999997,
+            "p50": 47.698699999999995,
+            "p95": 48.2519,
+            "max": 61.311499999999995
+          },
+          "wall_ms": 37625,
+          "guest_cpu_percent": 2.02627445380551,
+          "load_cpu_cores": 0
+        },
+        {
+          "phase": 8,
+          "mode": "off",
+          "keydown": {
+            "n": 768,
+            "method": "nearest-rank",
+            "p50": 4353.2,
+            "p95": 5457.8,
+            "p99": 5983.5,
+            "max": 9504.8
+          },
+          "cadence": {
+            "n": 767,
+            "method": "nearest-rank",
+            "min": 31.478399999999997,
+            "p50": 47.7321,
+            "p95": 50.8819,
+            "max": 60.7848
+          },
+          "wall_ms": 37671,
+          "guest_cpu_percent": 2.018615967860582,
+          "load_cpu_cores": 0
+        },
+        {
+          "phase": 9,
+          "mode": "on",
+          "keydown": {
+            "n": 768,
+            "method": "nearest-rank",
+            "p50": 4362.2,
+            "p95": 5440.4,
+            "p99": 6146.7,
+            "max": 7110.4
+          },
+          "cadence": {
+            "n": 767,
+            "method": "nearest-rank",
+            "min": 31.3954,
+            "p50": 47.6881,
+            "p95": 48.2418,
+            "max": 48.7517
+          },
+          "wall_ms": 37687,
+          "guest_cpu_percent": 2.031493140320073,
+          "load_cpu_cores": 0
+        }
+      ]
+    },
+    {
+      "cohort": "candidate-doctor-busy",
+      "acceptance": "PASS_SYNCHRONOUS_BOUNDARY",
+      "product_dll_sha256": "d83e1dee68fd056d9eac8e34770b041c902d480cd83cfee7b8c43f4b81e77275",
+      "qualification_notes": [],
+      "report_sha256": "a20f1034dfec37f82ceac6a2e6fb397b0b5b29b2d49ac173d32540bc3fc81396",
+      "p99_increments_us": [
+        -287.8000000000002,
+        31.699999999999818,
+        -19.099999999999454
+      ],
+      "off_p99_spread_us": 471.6999999999998,
+      "wall_difference_fraction_max": 0.0012507318111661077,
+      "between_round_gap_ms": [
+        22925,
+        22570,
+        23048
+      ],
+      "load_cpu_cores_range": [
+        1.9968493100333864,
+        2.0000618612840753
+      ],
+      "rounds": [
+        {
+          "phase": 4,
+          "mode": "off",
+          "keydown": {
+            "n": 768,
+            "method": "nearest-rank",
+            "p50": 4854.9,
+            "p95": 6380.8,
+            "p99": 6911.5,
+            "max": 15506.2
+          },
+          "cadence": {
+            "n": 767,
+            "method": "nearest-rank",
+            "min": 31.292,
+            "p50": 47.468999999999994,
+            "p95": 47.9679,
+            "max": 48.402300000000004
+          },
+          "wall_ms": 37500,
+          "guest_cpu_percent": 10.447825094188834,
+          "load_cpu_cores": 1.9968493100333864
+        },
+        {
+          "phase": 5,
+          "mode": "on",
+          "keydown": {
+            "n": 768,
+            "method": "nearest-rank",
+            "p50": 4728.1,
+            "p95": 5950.5,
+            "p99": 6623.7,
+            "max": 6889.0
+          },
+          "cadence": {
+            "n": 767,
+            "method": "nearest-rank",
+            "min": 31.599700000000002,
+            "p50": 47.5074,
+            "p95": 48.0167,
+            "max": 48.3638
+          },
+          "wall_ms": 37531,
+          "guest_cpu_percent": 10.451306413301664,
+          "load_cpu_cores": 1.997977178224667
+        },
+        {
+          "phase": 6,
+          "mode": "off",
+          "keydown": {
+            "n": 768,
+            "method": "nearest-rank",
+            "p50": 4665.7,
+            "p95": 5932.1,
+            "p99": 6439.8,
+            "max": 6926.5
+          },
+          "cadence": {
+            "n": 767,
+            "method": "nearest-rank",
+            "min": 31.3075,
+            "p50": 47.5148,
+            "p95": 47.9942,
+            "max": 50.754
+          },
+          "wall_ms": 37438,
+          "guest_cpu_percent": 10.477013978959505,
+          "load_cpu_cores": 1.9983806938560227
+        },
+        {
+          "phase": 7,
+          "mode": "on",
+          "keydown": {
+            "n": 768,
+            "method": "nearest-rank",
+            "p50": 4756.5,
+            "p95": 5950.8,
+            "p99": 6471.5,
+            "max": 6993.0
+          },
+          "cadence": {
+            "n": 767,
+            "method": "nearest-rank",
+            "min": 31.417800000000003,
+            "p50": 47.4814,
+            "p95": 48.0118,
+            "max": 51.1219
+          },
+          "wall_ms": 37469,
+          "guest_cpu_percent": 10.480318114200704,
+          "load_cpu_cores": 1.9984307938136867
+        },
+        {
+          "phase": 8,
+          "mode": "off",
+          "keydown": {
+            "n": 768,
+            "method": "nearest-rank",
+            "p50": 4744.5,
+            "p95": 5995.3,
+            "p99": 6582.4,
+            "max": 7053.3
+          },
+          "cadence": {
+            "n": 767,
+            "method": "nearest-rank",
+            "min": 31.3802,
+            "p50": 47.5038,
+            "p95": 48.0005,
+            "max": 48.3677
+          },
+          "wall_ms": 37578,
+          "guest_cpu_percent": 10.450685826257345,
+          "load_cpu_cores": 1.9971834062273806
+        },
+        {
+          "phase": 9,
+          "mode": "on",
+          "keydown": {
+            "n": 768,
+            "method": "nearest-rank",
+            "p50": 4739.9,
+            "p95": 5921.0,
+            "p99": 6563.3,
+            "max": 7408.8
+          },
+          "cadence": {
+            "n": 767,
+            "method": "nearest-rank",
+            "min": 31.420700000000004,
+            "p50": 47.4998,
+            "p95": 48.0156,
+            "max": 50.629
+          },
+          "wall_ms": 37531,
+          "guest_cpu_percent": 10.486950079781177,
+          "load_cpu_cores": 2.0000618612840753
+        }
+      ]
+    },
+    {
+      "cohort": "candidate-analysis-idle",
+      "acceptance": "PASS_SYNCHRONOUS_BOUNDARY",
+      "product_dll_sha256": "d83e1dee68fd056d9eac8e34770b041c902d480cd83cfee7b8c43f4b81e77275",
+      "qualification_notes": [],
+      "report_sha256": "439841e0802af4208cbf45460854aa7ea19e8994ae8f4630b225dad690f0bc70",
+      "p99_increments_us": [
+        -473.40000000000055,
+        -393.6999999999998,
+        133.69999999999982
+      ],
+      "off_p99_spread_us": 617.1000000000004,
+      "wall_difference_fraction_max": 0.0016491993403202638,
+      "between_round_gap_ms": [
+        19153,
+        19546,
+        18915
+      ],
+      "load_cpu_cores_range": [
+        0,
+        0
+      ],
+      "rounds": [
+        {
+          "phase": 4,
+          "mode": "off",
+          "keydown": {
+            "n": 768,
+            "method": "nearest-rank",
+            "p50": 4426.1,
+            "p95": 5700.0,
+            "p99": 6519.3,
+            "max": 13985.8
+          },
+          "cadence": {
+            "n": 767,
+            "method": "nearest-rank",
+            "min": 31.592299999999998,
+            "p50": 47.6874,
+            "p95": 49.4786,
+            "max": 60.0925
+          },
+          "wall_ms": 37609,
+          "guest_cpu_percent": 2.071035375446284,
+          "load_cpu_cores": 0
+        },
+        {
+          "phase": 5,
+          "mode": "on",
+          "keydown": {
+            "n": 768,
+            "method": "nearest-rank",
+            "p50": 4335.8,
+            "p95": 5448.0,
+            "p99": 6045.9,
+            "max": 7090.3
+          },
+          "cadence": {
+            "n": 767,
+            "method": "nearest-rank",
+            "min": 31.4935,
+            "p50": 47.6727,
+            "p95": 48.2297,
+            "max": 48.529799999999994
+          },
+          "wall_ms": 37610,
+          "guest_cpu_percent": 2.145069182032555,
+          "load_cpu_cores": 0
+        },
+        {
+          "phase": 6,
+          "mode": "off",
+          "keydown": {
+            "n": 768,
+            "method": "nearest-rank",
+            "p50": 4417.3,
+            "p95": 5765.0,
+            "p99": 6497.7,
+            "max": 7214.0
+          },
+          "cadence": {
+            "n": 767,
+            "method": "nearest-rank",
+            "min": 31.6235,
+            "p50": 47.697,
+            "p95": 48.2101,
+            "max": 55.9017
+          },
+          "wall_ms": 37625,
+          "guest_cpu_percent": 2.222190728589446,
+          "load_cpu_cores": 0
+        },
+        {
+          "phase": 7,
+          "mode": "on",
+          "keydown": {
+            "n": 768,
+            "method": "nearest-rank",
+            "p50": 4369.4,
+            "p95": 5690.1,
+            "p99": 6104.0,
+            "max": 6782.4
+          },
+          "cadence": {
+            "n": 767,
+            "method": "nearest-rank",
+            "min": 31.451399999999996,
+            "p50": 47.6533,
+            "p95": 48.2106,
+            "max": 60.290000000000006
+          },
+          "wall_ms": 37594,
+          "guest_cpu_percent": 2.1191188777464176,
+          "load_cpu_cores": 0
+        },
+        {
+          "phase": 8,
+          "mode": "off",
+          "keydown": {
+            "n": 768,
+            "method": "nearest-rank",
+            "p50": 4304.2,
+            "p95": 5357.2,
+            "p99": 5902.2,
+            "max": 6774.6
+          },
+          "cadence": {
+            "n": 767,
+            "method": "nearest-rank",
+            "min": 31.6735,
+            "p50": 47.7182,
+            "p95": 50.8248,
+            "max": 61.0452
+          },
+          "wall_ms": 37594,
+          "guest_cpu_percent": 1.9267575056417297,
+          "load_cpu_cores": 0
+        },
+        {
+          "phase": 9,
+          "mode": "on",
+          "keydown": {
+            "n": 768,
+            "method": "nearest-rank",
+            "p50": 4270.1,
+            "p95": 5419.1,
+            "p99": 6035.9,
+            "max": 6937.9
+          },
+          "cadence": {
+            "n": 767,
+            "method": "nearest-rank",
+            "min": 31.584099999999996,
+            "p50": 47.6837,
+            "p95": 48.198,
+            "max": 48.6048
+          },
+          "wall_ms": 37656,
+          "guest_cpu_percent": 2.08835570517667,
+          "load_cpu_cores": 0
+        }
+      ]
+    },
+    {
+      "cohort": "candidate-analysis-busy",
+      "acceptance": "PASS_SYNCHRONOUS_BOUNDARY",
+      "product_dll_sha256": "d83e1dee68fd056d9eac8e34770b041c902d480cd83cfee7b8c43f4b81e77275",
+      "qualification_notes": [
+        {
+          "file": "phase-4-off-controller.json",
+          "sha256": "ae539dac7f0365dfdd359ab346a15c141f691c2824c0c2e1cbb23fb1e120b4a1",
+          "proof_sha256": "d63a11c706ba007025e791977a74e678493694928149d0a8531769dbf657939e",
+          "scope": "Original host never received a native request; retained NOT_COVERED, closed normally; one same-EXE replacement qualified after owned focus preparation. No first-activation reliability claim."
+        }
+      ],
+      "report_sha256": "e91fc142a5cf321191b1cb48905bfc6530b150dc3ff9cbd5e28649ed75fea88e",
+      "p99_increments_us": [
+        78.19999999999982,
+        -10.0,
+        117.0
+      ],
+      "off_p99_spread_us": 56.30000000000018,
+      "wall_difference_fraction_max": 0.00125386831714865,
+      "between_round_gap_ms": [
+        23313,
+        23116,
+        23226
+      ],
+      "load_cpu_cores_range": [
+        1.9977549511846502,
+        2.0004024930223223
+      ],
+      "rounds": [
+        {
+          "phase": 4,
+          "mode": "off",
+          "keydown": {
+            "n": 768,
+            "method": "nearest-rank",
+            "p50": 4829.8,
+            "p95": 5948.5,
+            "p99": 6493.0,
+            "max": 14034.7
+          },
+          "cadence": {
+            "n": 767,
+            "method": "nearest-rank",
+            "min": 31.2925,
+            "p50": 47.4845,
+            "p95": 47.9736,
+            "max": 48.3588
+          },
+          "wall_ms": 37500,
+          "guest_cpu_percent": 10.511841317791903,
+          "load_cpu_cores": 2.0004024930223223
+        },
+        {
+          "phase": 5,
+          "mode": "on",
+          "keydown": {
+            "n": 768,
+            "method": "nearest-rank",
+            "p50": 4848.7,
+            "p95": 5972.7,
+            "p99": 6571.2,
+            "max": 6809.6
+          },
+          "cadence": {
+            "n": 767,
+            "method": "nearest-rank",
+            "min": 31.385299999999997,
+            "p50": 47.4734,
+            "p95": 48.0476,
+            "max": 50.7947
+          },
+          "wall_ms": 37485,
+          "guest_cpu_percent": 10.716573885558889,
+          "load_cpu_cores": 1.999581376666733
+        },
+        {
+          "phase": 6,
+          "mode": "off",
+          "keydown": {
+            "n": 768,
+            "method": "nearest-rank",
+            "p50": 4815.5,
+            "p95": 6008.4,
+            "p99": 6493.7,
+            "max": 7055.0
+          },
+          "cadence": {
+            "n": 767,
+            "method": "nearest-rank",
+            "min": 31.377299999999998,
+            "p50": 47.4867,
+            "p95": 48.012699999999995,
+            "max": 51.263000000000005
+          },
+          "wall_ms": 37484,
+          "guest_cpu_percent": 10.80039681969146,
+          "load_cpu_cores": 1.9978065845416455
+        },
+        {
+          "phase": 7,
+          "mode": "on",
+          "keydown": {
+            "n": 768,
+            "method": "nearest-rank",
+            "p50": 4797.3,
+            "p95": 6000.4,
+            "p99": 6483.7,
+            "max": 6836.4
+          },
+          "cadence": {
+            "n": 767,
+            "method": "nearest-rank",
+            "min": 31.390300000000003,
+            "p50": 47.477199999999996,
+            "p95": 47.9917,
+            "max": 50.556700000000006
+          },
+          "wall_ms": 37531,
+          "guest_cpu_percent": 10.713272428076948,
+          "load_cpu_cores": 1.9977549511846502
+        },
+        {
+          "phase": 8,
+          "mode": "off",
+          "keydown": {
+            "n": 768,
+            "method": "nearest-rank",
+            "p50": 4820.9,
+            "p95": 5969.4,
+            "p99": 6549.3,
+            "max": 7149.3
+          },
+          "cadence": {
+            "n": 767,
+            "method": "nearest-rank",
+            "min": 31.226799999999997,
+            "p50": 47.4747,
+            "p95": 47.978300000000004,
+            "max": 49.0745
+          },
+          "wall_ms": 37531,
+          "guest_cpu_percent": 10.750679103726801,
+          "load_cpu_cores": 1.997936496943507
+        },
+        {
+          "phase": 9,
+          "mode": "on",
+          "keydown": {
+            "n": 768,
+            "method": "nearest-rank",
+            "p50": 4926.7,
+            "p95": 6224.8,
+            "p99": 6666.3,
+            "max": 7030.4
+          },
+          "cadence": {
+            "n": 767,
+            "method": "nearest-rank",
+            "min": 31.3571,
+            "p50": 47.4732,
+            "p95": 47.9739,
+            "max": 50.6547
+          },
+          "wall_ms": 37484,
+          "guest_cpu_percent": 10.895603453204505,
+          "load_cpu_cores": 1.999325896216934
+        }
+      ]
+    }
+  ],
+  "cross_version": [
+    {
+      "load": "idle",
+      "phase": 4,
+      "mode": "off",
+      "baseline_keydown_us": {
+        "n": 768,
+        "method": "nearest-rank",
+        "p50": 4225.9,
+        "p95": 5579.7,
+        "p99": 6312.8,
+        "max": 13257.1
+      },
+      "candidate_keydown_us": {
+        "n": 768,
+        "method": "nearest-rank",
+        "p50": 4447.9,
+        "p95": 5736.1,
+        "p99": 6494.2,
+        "max": 27186.0
+      },
+      "p99_difference_us": 181.39999999999964,
+      "wall_difference_fraction": -0.0007990198689607415,
+      "cadence": {
+        "p50": {
+          "difference_ms": 0.018099999999996896,
+          "limit_ms": 5,
+          "comparable": true
+        },
+        "p95": {
+          "difference_ms": 0.1022000000000034,
+          "limit_ms": 10.210980000000001,
+          "comparable": true
+        }
+      }
+    },
+    {
+      "load": "idle",
+      "phase": 5,
+      "mode": "on",
+      "baseline_keydown_us": {
+        "n": 768,
+        "method": "nearest-rank",
+        "p50": 4228.2,
+        "p95": 5245.4,
+        "p99": 5844.0,
+        "max": 6361.5
+      },
+      "candidate_keydown_us": {
+        "n": 768,
+        "method": "nearest-rank",
+        "p50": 4380.4,
+        "p95": 5693.5,
+        "p99": 6401.2,
+        "max": 7195.1
+      },
+      "p99_difference_us": 557.1999999999998,
+      "wall_difference_fraction": 0.001651967706695798,
+      "cadence": {
+        "p50": {
+          "difference_ms": 0.013400000000004297,
+          "limit_ms": 5,
+          "comparable": true
+        },
+        "p95": {
+          "difference_ms": 1.4228999999999985,
+          "limit_ms": 10.228580000000001,
+          "comparable": true
+        }
+      }
+    },
+    {
+      "load": "idle",
+      "phase": 6,
+      "mode": "off",
+      "baseline_keydown_us": {
+        "n": 768,
+        "method": "nearest-rank",
+        "p50": 4261.7,
+        "p95": 5329.8,
+        "p99": 5930.2,
+        "max": 7028.1
+      },
+      "candidate_keydown_us": {
+        "n": 768,
+        "method": "nearest-rank",
+        "p50": 4375.9,
+        "p95": 6008.6,
+        "p99": 7369.7,
+        "max": 8198.7
+      },
+      "p99_difference_us": 1439.5,
+      "wall_difference_fraction": 0.0037333333333333333,
+      "cadence": {
+        "p50": {
+          "difference_ms": 0.021000000000000796,
+          "limit_ms": 5,
+          "comparable": true
+        },
+        "p95": {
+          "difference_ms": 2.6676,
+          "limit_ms": 10.17448,
+          "comparable": true
+        }
+      }
+    },
+    {
+      "load": "idle",
+      "phase": 7,
+      "mode": "on",
+      "baseline_keydown_us": {
+        "n": 768,
+        "method": "nearest-rank",
+        "p50": 4229.2,
+        "p95": 5593.5,
+        "p99": 6371.2,
+        "max": 7873.6
+      },
+      "candidate_keydown_us": {
+        "n": 768,
+        "method": "nearest-rank",
+        "p50": 4308.1,
+        "p95": 5450.2,
+        "p99": 5924.2,
+        "max": 6770.2
+      },
+      "p99_difference_us": -447.0,
+      "wall_difference_fraction": 0.0016772269847185985,
+      "cadence": {
+        "p50": {
+          "difference_ms": 0.012799999999991485,
+          "limit_ms": 5,
+          "comparable": true
+        },
+        "p95": {
+          "difference_ms": 2.5814999999999984,
+          "limit_ms": 10.16668,
+          "comparable": true
+        }
+      }
+    },
+    {
+      "load": "idle",
+      "phase": 8,
+      "mode": "off",
+      "baseline_keydown_us": {
+        "n": 768,
+        "method": "nearest-rank",
+        "p50": 4249.9,
+        "p95": 5541.9,
+        "p99": 6082.7,
+        "max": 6721.7
+      },
+      "candidate_keydown_us": {
+        "n": 768,
+        "method": "nearest-rank",
+        "p50": 4353.2,
+        "p95": 5457.8,
+        "p99": 5983.5,
+        "max": 9504.8
+      },
+      "p99_difference_us": -99.19999999999982,
+      "wall_difference_fraction": 0.0037302496602808345,
+      "cadence": {
+        "p50": {
+          "difference_ms": 0.05250000000000199,
+          "limit_ms": 5,
+          "comparable": true
+        },
+        "p95": {
+          "difference_ms": 0.08099999999999596,
+          "limit_ms": 10.19258,
+          "comparable": true
+        }
+      }
+    },
+    {
+      "load": "idle",
+      "phase": 9,
+      "mode": "on",
+      "baseline_keydown_us": {
+        "n": 768,
+        "method": "nearest-rank",
+        "p50": 4283.7,
+        "p95": 5356.0,
+        "p99": 6235.4,
+        "max": 7180.9
+      },
+      "candidate_keydown_us": {
+        "n": 768,
+        "method": "nearest-rank",
+        "p50": 4362.2,
+        "p95": 5440.4,
+        "p99": 6146.7,
+        "max": 7110.4
+      },
+      "p99_difference_us": -88.69999999999982,
+      "wall_difference_fraction": 0.0033278313188861083,
+      "cadence": {
+        "p50": {
+          "difference_ms": 0.022700000000000387,
+          "limit_ms": 5,
+          "comparable": true
+        },
+        "p95": {
+          "difference_ms": 2.468600000000002,
+          "limit_ms": 10.14208,
+          "comparable": true
+        }
+      }
+    },
+    {
+      "load": "busy",
+      "phase": 4,
+      "mode": "off",
+      "baseline_keydown_us": {
+        "n": 768,
+        "method": "nearest-rank",
+        "p50": 4858.0,
+        "p95": 6084.8,
+        "p99": 6690.5,
+        "max": 14235.6
+      },
+      "candidate_keydown_us": {
+        "n": 768,
+        "method": "nearest-rank",
+        "p50": 4854.9,
+        "p95": 6380.8,
+        "p99": 6911.5,
+        "max": 15506.2
+      },
+      "p99_difference_us": 221.0,
+      "wall_difference_fraction": -0.0012517644552161292,
+      "cadence": {
+        "p50": {
+          "difference_ms": 0.011700000000004707,
+          "limit_ms": 5,
+          "comparable": true
+        },
+        "p95": {
+          "difference_ms": 0.018000000000000682,
+          "limit_ms": 10,
+          "comparable": true
+        }
+      }
+    },
+    {
+      "load": "busy",
+      "phase": 5,
+      "mode": "on",
+      "baseline_keydown_us": {
+        "n": 768,
+        "method": "nearest-rank",
+        "p50": 4798.2,
+        "p95": 6104.0,
+        "p99": 6689.9,
+        "max": 6890.2
+      },
+      "candidate_keydown_us": {
+        "n": 768,
+        "method": "nearest-rank",
+        "p50": 4728.1,
+        "p95": 5950.5,
+        "p99": 6623.7,
+        "max": 6889.0
+      },
+      "p99_difference_us": -66.19999999999982,
+      "wall_difference_fraction": -0.0008519021377419269,
+      "cadence": {
+        "p50": {
+          "difference_ms": 0.014099999999992008,
+          "limit_ms": 5,
+          "comparable": true
+        },
+        "p95": {
+          "difference_ms": 0.011099999999999,
+          "limit_ms": 10,
+          "comparable": true
+        }
+      }
+    },
+    {
+      "load": "busy",
+      "phase": 6,
+      "mode": "off",
+      "baseline_keydown_us": {
+        "n": 768,
+        "method": "nearest-rank",
+        "p50": 4776.1,
+        "p95": 6041.6,
+        "p99": 6621.4,
+        "max": 7054.6
+      },
+      "candidate_keydown_us": {
+        "n": 768,
+        "method": "nearest-rank",
+        "p50": 4665.7,
+        "p95": 5932.1,
+        "p99": 6439.8,
+        "max": 6926.5
+      },
+      "p99_difference_us": -181.59999999999945,
+      "wall_difference_fraction": -0.002079112911824288,
+      "cadence": {
+        "p50": {
+          "difference_ms": 0.045000000000001705,
+          "limit_ms": 5,
+          "comparable": true
+        },
+        "p95": {
+          "difference_ms": 0.05420000000000158,
+          "limit_ms": 10,
+          "comparable": true
+        }
+      }
+    },
+    {
+      "load": "busy",
+      "phase": 7,
+      "mode": "on",
+      "baseline_keydown_us": {
+        "n": 768,
+        "method": "nearest-rank",
+        "p50": 4963.4,
+        "p95": 6329.6,
+        "p99": 6984.7,
+        "max": 7387.9
+      },
+      "candidate_keydown_us": {
+        "n": 768,
+        "method": "nearest-rank",
+        "p50": 4756.5,
+        "p95": 5950.8,
+        "p99": 6471.5,
+        "max": 6993.0
+      },
+      "p99_difference_us": -513.1999999999998,
+      "wall_difference_fraction": -0.001651967706695798,
+      "cadence": {
+        "p50": {
+          "difference_ms": 0.008200000000002206,
+          "limit_ms": 5,
+          "comparable": true
+        },
+        "p95": {
+          "difference_ms": 0.019400000000004525,
+          "limit_ms": 10,
+          "comparable": true
+        }
+      }
+    },
+    {
+      "load": "busy",
+      "phase": 8,
+      "mode": "off",
+      "baseline_keydown_us": {
+        "n": 768,
+        "method": "nearest-rank",
+        "p50": 5079.3,
+        "p95": 6261.7,
+        "p99": 6867.6,
+        "max": 7414.1
+      },
+      "candidate_keydown_us": {
+        "n": 768,
+        "method": "nearest-rank",
+        "p50": 4744.5,
+        "p95": 5995.3,
+        "p99": 6582.4,
+        "max": 7053.3
+      },
+      "p99_difference_us": -285.2000000000007,
+      "wall_difference_fraction": -0.0004255998297600681,
+      "cadence": {
+        "p50": {
+          "difference_ms": 0.02599999999999625,
+          "limit_ms": 5,
+          "comparable": true
+        },
+        "p95": {
+          "difference_ms": 0.015099999999996783,
+          "limit_ms": 10,
+          "comparable": true
+        }
+      }
+    },
+    {
+      "load": "busy",
+      "phase": 9,
+      "mode": "on",
+      "baseline_keydown_us": {
+        "n": 768,
+        "method": "nearest-rank",
+        "p50": 5013.8,
+        "p95": 6109.7,
+        "p99": 6821.4,
+        "max": 7546.2
+      },
+      "candidate_keydown_us": {
+        "n": 768,
+        "method": "nearest-rank",
+        "p50": 4739.9,
+        "p95": 5921.0,
+        "p99": 6563.3,
+        "max": 7408.8
+      },
+      "p99_difference_us": -258.09999999999945,
+      "wall_difference_fraction": 0.0008266666666666666,
+      "cadence": {
+        "p50": {
+          "difference_ms": 0.0005000000000023874,
+          "limit_ms": 5,
+          "comparable": true
+        },
+        "p95": {
+          "difference_ms": 0.04079999999999728,
+          "limit_ms": 10,
+          "comparable": true
+        }
+      }
+    }
+  ],
+  "limits": [
+    "The 500us gate is an OFF/ON increment gate, not an absolute cross-version p99 equivalence test.",
+    "Negative increments do not establish a causal speedup; report OFF spread and the preserved idle focus-preflight gap.",
+    "Direct TSF dispatch does not measure OS routing or painted text; separate OS/full-text matrices remain authoritative.",
+    "Two BelowNormal load processes exercise about two guest cores; this does not reproduce every host workload.",
+    "Candidate Analysis busy initially had no TSF manager/context and never received a native request. Preserve NOT_COVERED; only one replacement fixture was allowed, qualified after owned focus preparation. This does not establish first-activation reliability."
+  ]
+}

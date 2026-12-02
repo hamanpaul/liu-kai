@@ -7,6 +7,7 @@
 #include <windows.h>
 
 #include "doctor_event.hpp"
+#include "doctor_performance.hpp"
 
 #include <algorithm>
 #include <array>
@@ -153,9 +154,11 @@ struct DoctorExportPreview {
 namespace doctor_store_detail {
 
 inline constexpr std::uint32_t kControlMagic = 0x43444b4cU;
-inline constexpr std::uint32_t kControlVersion = 1;
+inline constexpr std::uint32_t kControlLegacyVersion = 1;
+inline constexpr std::uint32_t kControlVersion = 2;
 inline constexpr std::size_t kMaximumControlBytes = 4096;
-inline constexpr std::size_t kMaximumZipEntries = 3;
+inline constexpr std::size_t kMinimumZipEntries = 3;
+inline constexpr std::size_t kMaximumZipEntries = 4;
 inline constexpr std::uint32_t kZipLocalSignature = 0x04034b50U;
 inline constexpr std::uint32_t kZipCentralSignature = 0x02014b50U;
 inline constexpr std::uint32_t kZipEndSignature = 0x06054b50U;
@@ -165,6 +168,13 @@ inline constexpr std::uint32_t kCrc32Polynomial = 0xedb88320U;
 inline std::int32_t hresult_from_win32(DWORD error) noexcept {
     if (error == ERROR_SUCCESS) return static_cast<std::int32_t>(S_OK);
     return static_cast<std::int32_t>(HRESULT_FROM_WIN32(error));
+}
+
+inline std::int32_t hresult_from_filesystem_error(
+    const std::error_code &error) noexcept {
+    if (error.category() == std::system_category())
+        return hresult_from_win32(static_cast<DWORD>(error.value()));
+    return static_cast<std::int32_t>(E_FAIL);
 }
 
 inline DoctorStoreActionResult action_result(
@@ -602,11 +612,11 @@ inline bool parse_decimal_u64(
     return true;
 }
 
-inline bool parse_record_name(
+inline bool parse_numbered_jsonl_name(
     const std::filesystem::path &path,
+    std::string_view prefix,
     std::uint64_t *ordinal) {
     const auto name = path.filename().string();
-    constexpr std::string_view prefix = "doctor-record-";
     constexpr std::string_view suffix = ".jsonl";
     if (name.size() <= prefix.size() + suffix.size() ||
         !starts_with(name, prefix) ||
@@ -619,6 +629,20 @@ inline bool parse_record_name(
         !parse_decimal_u64(number, ordinal))
         return false;
     return *ordinal > 0;
+}
+
+inline bool parse_record_name(
+    const std::filesystem::path &path,
+    std::uint64_t *ordinal) {
+    return parse_numbered_jsonl_name(
+        path, "doctor-record-", ordinal);
+}
+
+inline bool parse_performance_name(
+    const std::filesystem::path &path,
+    std::uint64_t *ordinal) {
+    return parse_numbered_jsonl_name(
+        path, "doctor-performance-", ordinal);
 }
 
 inline bool parse_export_name(const std::filesystem::path &path) {
@@ -663,6 +687,19 @@ inline bool parse_record_stage_name(const std::filesystem::path &path) {
     return parse_record_name(std::filesystem::path(name), &ignored);
 }
 
+inline bool parse_performance_stage_name(
+    const std::filesystem::path &path) {
+    auto name = path.filename().string();
+    constexpr std::string_view suffix = ".tmp";
+    if (name.size() <= suffix.size() ||
+        name.compare(name.size() - suffix.size(), suffix.size(), suffix) != 0)
+        return false;
+    name.resize(name.size() - suffix.size());
+    std::uint64_t ignored = 0;
+    return parse_performance_name(
+        std::filesystem::path(name), &ignored);
+}
+
 inline bool store_failure_valid(DoctorStoreFailure failure) {
     return static_cast<std::uint32_t>(failure) <=
         static_cast<std::uint32_t>(DoctorStoreFailure::RecordTooLarge);
@@ -677,6 +714,8 @@ struct ControlState {
     std::uint64_t sequence_gap = 0;
     std::int64_t export_created_ms = 0;
     std::string active_export_name;
+    std::uint64_t pending_event_ordinal = 0;
+    std::uint64_t pending_event_count = 0;
 };
 
 inline std::string encode_control(const ControlState &control) {
@@ -698,6 +737,14 @@ inline std::string encode_control(const ControlState &control) {
     append_u32(&bytes, static_cast<std::uint32_t>(
         control.active_export_name.size()));
     bytes += control.active_export_name;
+    append_u32(&bytes, static_cast<std::uint32_t>(
+        control.pending_event_ordinal & 0xffffffffULL));
+    append_u32(&bytes, static_cast<std::uint32_t>(
+        control.pending_event_ordinal >> 32));
+    append_u32(&bytes, static_cast<std::uint32_t>(
+        control.pending_event_count & 0xffffffffULL));
+    append_u32(&bytes, static_cast<std::uint32_t>(
+        control.pending_event_count >> 32));
     append_u32(&bytes, crc32(bytes));
     return bytes;
 }
@@ -710,6 +757,8 @@ inline bool decode_control(
     std::uint32_t failure = 0;
     std::int32_t platform_result = 0;
     std::uint32_t gap_low = 0, gap_high = 0, name_size = 0, stored_crc = 0;
+    std::uint32_t pending_ordinal_low = 0, pending_ordinal_high = 0;
+    std::uint32_t pending_count_low = 0, pending_count_high = 0;
     std::int64_t epoch = 0, export_created = 0;
     if (!read_u32(bytes, 0, &magic) ||
         !read_u32(bytes, 4, &version) ||
@@ -722,16 +771,30 @@ inline bool decode_control(
         !read_u32(bytes, 40, &gap_high) ||
         !read_u32(bytes, 44, &name_size) ||
         magic != kControlMagic ||
-        version != kControlVersion ||
+        (version != kControlLegacyVersion &&
+            version != kControlVersion) ||
         (flags & ~3U) != 0 ||
         epoch < 0 ||
         failure > static_cast<std::uint32_t>(
             DoctorStoreFailure::RecordTooLarge) ||
         export_created < 0 ||
-        name_size > kMaximumControlBytes ||
-        bytes.size() != 52 + static_cast<std::size_t>(name_size) ||
-        !read_u32(bytes, 48 + name_size, &stored_crc) ||
-        stored_crc != crc32(bytes.substr(0, 48 + name_size)))
+        name_size > kMaximumControlBytes)
+        return false;
+    const std::size_t pending_offset =
+        48 + static_cast<std::size_t>(name_size);
+    const std::size_t crc_offset =
+        pending_offset +
+        (version == kControlLegacyVersion ? 0U : 16U);
+    const std::size_t expected_size = crc_offset + 4;
+    if (bytes.size() != expected_size ||
+        !read_u32(bytes, static_cast<std::size_t>(crc_offset), &stored_crc) ||
+        stored_crc != crc32(bytes.substr(0, crc_offset)))
+        return false;
+    if (version == kControlVersion &&
+        (!read_u32(bytes, pending_offset, &pending_ordinal_low) ||
+         !read_u32(bytes, pending_offset + 4, &pending_ordinal_high) ||
+         !read_u32(bytes, pending_offset + 8, &pending_count_low) ||
+         !read_u32(bytes, pending_offset + 12, &pending_count_high)))
         return false;
     const std::string name(
         bytes.data() + 48, bytes.data() + 48 + name_size);
@@ -740,16 +803,30 @@ inline bool decode_control(
         return false;
     const auto failure_enum = static_cast<DoctorStoreFailure>(failure);
     if (!store_failure_valid(failure_enum)) return false;
+    const std::uint64_t sequence_gap =
+        static_cast<std::uint64_t>(gap_low) |
+        (static_cast<std::uint64_t>(gap_high) << 32);
+    const std::uint64_t pending_event_ordinal =
+        static_cast<std::uint64_t>(pending_ordinal_low) |
+        (static_cast<std::uint64_t>(pending_ordinal_high) << 32);
+    const std::uint64_t pending_event_count =
+        static_cast<std::uint64_t>(pending_count_low) |
+        (static_cast<std::uint64_t>(pending_count_high) << 32);
+    if ((pending_event_ordinal == 0) != (pending_event_count == 0) ||
+        ((flags & 2U) != 0 && pending_event_ordinal != 0) ||
+        pending_event_count >
+            std::numeric_limits<std::uint64_t>::max() - sequence_gap)
+        return false;
     control->enabled = (flags & 1U) != 0;
     control->pending_clear = (flags & 2U) != 0;
     control->epoch = epoch;
     control->failure = failure_enum;
     control->platform_result_code = platform_result;
     control->export_created_ms = export_created;
-    control->sequence_gap =
-        static_cast<std::uint64_t>(gap_low) |
-        (static_cast<std::uint64_t>(gap_high) << 32);
+    control->sequence_gap = sequence_gap;
     control->active_export_name = name;
+    control->pending_event_ordinal = pending_event_ordinal;
+    control->pending_event_count = pending_event_count;
     return true;
 }
 
@@ -867,7 +944,8 @@ inline bool read_zip(
         !read_u16(archive, end + 20, &comment_size) ||
         disk != 0 || central_disk != 0 ||
         disk_count != count ||
-        count != kMaximumZipEntries ||
+        (count != kMinimumZipEntries &&
+            count != kMaximumZipEntries) ||
         comment_size != 0 ||
         static_cast<std::uint64_t>(central_offset) + central_size != end)
         return false;
@@ -948,6 +1026,7 @@ struct ParsedDoctorExport {
     DoctorExportManifest manifest;
     DoctorExportMark mark;
     std::vector<DoctorEventEnvelope> events;
+    std::vector<DoctorPerformanceSample> performance;
 };
 
 struct LoadedDoctorExport {
@@ -1099,11 +1178,22 @@ inline bool parse_export_archive(
     ParsedDoctorExport *output) {
     std::map<std::string, std::string> entries;
     if (!read_zip(archive, &entries) ||
-        entries.size() != kMaximumZipEntries ||
+        (entries.size() != kMinimumZipEntries &&
+            entries.size() != kMaximumZipEntries) ||
         entries.count("doctor/manifest-v1.json") != 1 ||
         entries.count("doctor/mark-v1.json") != 1 ||
         entries.count("doctor/events-v1.jsonl") != 1)
         return false;
+    if (entries.size() == kMaximumZipEntries &&
+        entries.count("doctor/performance-v1.jsonl") != 1)
+        return false;
+    for (const auto &entry : entries) {
+        if (entry.first != "doctor/manifest-v1.json" &&
+            entry.first != "doctor/mark-v1.json" &&
+            entry.first != "doctor/events-v1.jsonl" &&
+            entry.first != "doctor/performance-v1.jsonl")
+            return false;
+    }
 
     ParsedDoctorExport parsed;
     if (!parse_export_manifest(
@@ -1135,6 +1225,20 @@ inline bool parse_export_archive(
         parsed.manifest.newest_retained_ms != newest)
         return false;
     parsed.events = decoded.events;
+    const auto performance_entry =
+        entries.find("doctor/performance-v1.jsonl");
+    if (performance_entry != entries.end()) {
+        const auto &performance = performance_entry->second;
+        if ((!performance.empty() && performance.back() != '\n') ||
+            performance.find('\r') != std::string::npos)
+            return false;
+        const auto performance_decoded =
+            DoctorPerformanceCodec::decode_jsonl(performance);
+        if (performance_decoded.failure !=
+            DoctorPerformanceFailure::None)
+            return false;
+        parsed.performance = performance_decoded.samples;
+    }
     *output = std::move(parsed);
     return true;
 }
@@ -1189,8 +1293,23 @@ public:
         result.enabled = control_.enabled;
         result.pending_clear = control_.pending_clear;
         result.epoch = control_.epoch;
-        result.failure = runtime_failure_;
-        result.platform_result_code = runtime_platform_result_;
+        if (control_.failure == DoctorStoreFailure::EpochCommitFailed) {
+            result.failure = DoctorStoreFailure::EpochCommitFailed;
+            result.platform_result_code =
+                control_.platform_result_code;
+        } else if (runtime_failure_ != DoctorStoreFailure::None) {
+            result.failure = runtime_failure_;
+            result.platform_result_code = runtime_platform_result_;
+        } else if (control_staging_failure_ !=
+            DoctorStoreFailure::None) {
+            result.failure = control_staging_failure_;
+            result.platform_result_code =
+                control_staging_platform_result_;
+        } else {
+            result.failure = performance_failure_;
+            result.platform_result_code =
+                performance_platform_result_;
+        }
         result.raw_bytes = raw_bytes_;
         result.temp_bytes = temp_bytes_;
         result.sequence_gap = control_.sequence_gap + observed_gap_;
@@ -1198,13 +1317,24 @@ public:
         result.collecting = control_.enabled &&
             !control_.pending_clear &&
             result.failure == DoctorStoreFailure::None;
-        if (!control_.pending_clear && result.failure != DoctorStoreFailure::EpochCommitFailed) {
+        if (!control_.pending_clear &&
+            result.failure != DoctorStoreFailure::EpochCommitFailed) {
             for (const auto &segment : segments_) {
                 if (!segment.count) continue;
                 result.oldest_retained_ms = result.has_retained_range
                     ? std::min(result.oldest_retained_ms, segment.min_wall_ms) : segment.min_wall_ms;
                 result.newest_retained_ms = result.has_retained_range
                     ? std::max(result.newest_retained_ms, segment.max_wall_ms) : segment.max_wall_ms;
+                result.has_retained_range = true;
+            }
+            for (const auto &segment : performance_segments_) {
+                if (!segment.count) continue;
+                result.oldest_retained_ms = result.has_retained_range
+                    ? std::min(result.oldest_retained_ms, segment.min_wall_ms)
+                    : segment.min_wall_ms;
+                result.newest_retained_ms = result.has_retained_range
+                    ? std::max(result.newest_retained_ms, segment.max_wall_ms)
+                    : segment.max_wall_ms;
                 result.has_retained_range = true;
             }
         }
@@ -1290,7 +1420,8 @@ public:
             return set_runtime_result(DoctorStoreFailure::RecordTooLarge);
 
         const auto cleanup = enforce_retention();
-        if (!cleanup.ok()) return set_runtime_failure(cleanup);
+        if (!cleanup.ok())
+            return set_runtime_failure_if_unset(cleanup);
 
         const bool rotate =
             active_segment_index_ >= segments_.size() ||
@@ -1322,12 +1453,97 @@ public:
             std::min(segment.min_wall_ms, event.wall_utc_ms);
         segment.max_wall_ms =
             std::max(segment.max_wall_ms, event.wall_utc_ms);
-        raw_bytes_ += line.size();
+        event_raw_bytes_ += line.size();
+        refresh_raw_bytes();
         update_sequence_gap(event);
         clear_runtime_failure();
 
         const auto capped = enforce_raw_byte_cap();
-        if (!capped.ok()) return set_runtime_failure(capped);
+        if (!capped.ok())
+            return set_runtime_failure_if_unset(capped);
+        return {};
+    }
+
+    DoctorStoreActionResult append(
+        const DoctorPerformanceSample &sample) {
+        if (!control_.enabled || control_.pending_clear)
+            return doctor_store_detail::action_result(
+                DoctorStoreFailure::Disabled);
+        const auto guard = operation_guard();
+        if (!guard.ok()) return guard;
+        if (sample.epoch != control_.epoch)
+            return doctor_store_detail::action_result(
+                DoctorStoreFailure::EpochMismatch);
+        if (performance_failure_ != DoctorStoreFailure::None) {
+            return doctor_store_detail::action_result(
+                performance_failure_,
+                performance_platform_result_);
+        }
+        const auto encoded =
+            DoctorPerformanceCodec::encode_line(sample);
+        if (encoded.failure != DoctorPerformanceFailure::None)
+            return set_runtime_result(DoctorStoreFailure::InvalidSchema);
+        std::string line = encoded.line;
+        line.push_back('\n');
+        if (line.size() > limits_.max_record_bytes ||
+            line.size() > limits_.max_raw_bytes)
+            return set_runtime_result(DoctorStoreFailure::RecordTooLarge);
+
+        const auto stream = StreamId{
+            sample.epoch, sample.producer_id, sample.session_id};
+        const auto previous = performance_tails_.find(stream);
+        if (previous != performance_tails_.end() &&
+            (sample.sequence <= previous->second.first ||
+                sample.monotonic_start_ns < previous->second.second))
+            return set_runtime_result(DoctorStoreFailure::InvalidSchema);
+
+        const auto cleanup = enforce_retention();
+        if (!cleanup.ok())
+            return set_runtime_failure_if_unset(cleanup);
+
+        const auto fault = inject(DoctorIoOperation::AppendRecord);
+        if (!fault.ok()) return set_runtime_failure(fault);
+        const bool rotate =
+            active_performance_segment_index_ >=
+                performance_segments_.size() ||
+            performance_segments_[
+                active_performance_segment_index_].bytes >
+                    limits_.max_record_bytes ||
+            line.size() >
+                limits_.max_record_bytes -
+                    performance_segments_[
+                        active_performance_segment_index_].bytes;
+        if (rotate) {
+            const auto rotated = rotate_performance_segment(line, sample);
+            if (!rotated.ok()) return set_runtime_failure(rotated);
+        } else {
+            auto &segment = performance_segments_[
+                active_performance_segment_index_];
+            std::string bytes;
+            const auto loaded = doctor_store_detail::read_file_bounded(
+                segment.path, limits_.max_record_bytes, &bytes);
+            if (!loaded.ok()) return set_runtime_failure(loaded);
+            bytes += line;
+            const auto replaced =
+                doctor_store_detail::replace_file_atomic(
+                    segment.path, bytes);
+            if (!replaced.ok()) return set_runtime_failure(replaced);
+            segment.bytes += line.size();
+            ++segment.count;
+            segment.min_wall_ms =
+                std::min(segment.min_wall_ms, sample.wall_utc_ms);
+            segment.max_wall_ms =
+                std::max(segment.max_wall_ms, sample.wall_utc_ms);
+            performance_raw_bytes_ += line.size();
+            refresh_raw_bytes();
+        }
+        performance_tails_[stream] = {
+            sample.sequence, sample.monotonic_end_ns};
+        clear_runtime_failure();
+
+        const auto capped = enforce_raw_byte_cap();
+        if (!capped.ok())
+            return set_runtime_failure_if_unset(capped);
         return {};
     }
 
@@ -1347,7 +1563,38 @@ public:
         if (!cleanup.ok())
             return DoctorStoreResult<std::vector<DoctorEventRecord>>{
                 {}, cleanup.failure, cleanup.platform_result_code};
+        const auto capped = enforce_raw_byte_cap();
+        if (!capped.ok())
+            return DoctorStoreResult<std::vector<DoctorEventRecord>>{
+                {}, capped.failure, capped.platform_result_code};
         return scan_records(true);
+    }
+
+    DoctorStoreResult<std::vector<DoctorPerformanceSample>>
+    read_performance_samples() const {
+        return read_performance_samples(control_.epoch);
+    }
+
+    DoctorStoreResult<std::vector<DoctorPerformanceSample>>
+    read_performance_samples(std::int64_t epoch) const {
+        if (epoch != control_.epoch)
+            return doctor_store_detail::store_result<
+                std::vector<DoctorPerformanceSample>>(
+                    DoctorStoreFailure::EpochMismatch);
+        const auto guard = operation_guard();
+        if (!guard.ok())
+            return {{}, guard.failure, guard.platform_result_code};
+        const auto cleanup = enforce_retention();
+        if (!cleanup.ok())
+            return DoctorStoreResult<
+                std::vector<DoctorPerformanceSample>>{
+                    {}, cleanup.failure, cleanup.platform_result_code};
+        const auto capped = enforce_raw_byte_cap();
+        if (!capped.ok())
+            return DoctorStoreResult<
+                std::vector<DoctorPerformanceSample>>{
+                    {}, capped.failure, capped.platform_result_code};
+        return scan_performance_samples();
     }
 
     DoctorStoreActionResult clear() {
@@ -1379,6 +1626,8 @@ public:
         const auto old_export = active_export_path();
         const bool enabled_after_clear = control_.enabled;
         auto stopped = control_;
+        stopped.pending_event_ordinal = 0;
+        stopped.pending_event_count = 0;
         stopped.enabled = false;
         stopped.failure = DoctorStoreFailure::EpochCommitFailed;
         stopped.platform_result_code = 0;
@@ -1395,6 +1644,8 @@ public:
         next.enabled = enabled_after_clear;
         ++next.epoch;
         next.pending_clear = true;
+        next.pending_event_ordinal = 0;
+        next.pending_event_count = 0;
         next.active_export_name.clear();
         next.export_created_ms = 0;
         next.failure = DoctorStoreFailure::None;
@@ -1409,9 +1660,9 @@ public:
             failed.platform_result_code = committed.platform_result_code;
             const auto fail_closed = persist_control_unchecked(failed);
             control_ = failed;
-            runtime_failure_ = DoctorStoreFailure::EpochCommitFailed;
-            runtime_platform_result_ =
-                committed.platform_result_code;
+            assign_runtime_failure(
+                DoctorStoreFailure::EpochCommitFailed,
+                committed.platform_result_code);
             if (!fail_closed.ok())
                 runtime_platform_result_ =
                     fail_closed.platform_result_code;
@@ -1420,8 +1671,7 @@ public:
                 committed.platform_result_code);
         }
         control_ = next;
-        runtime_failure_ = DoctorStoreFailure::None;
-        runtime_platform_result_ = 0;
+        assign_runtime_failure(DoctorStoreFailure::None);
         temp_bytes_ = 0;
 
         if (!old_export.empty()) {
@@ -1444,6 +1694,8 @@ public:
 
         next = control_;
         next.pending_clear = false;
+        next.pending_event_ordinal = 0;
+        next.pending_event_count = 0;
         next.failure = DoctorStoreFailure::None;
         next.platform_result_code = 0;
         next.sequence_gap = 0;
@@ -1460,11 +1712,25 @@ public:
         segments_.clear();
         active_segment_index_ = std::numeric_limits<std::size_t>::max();
         active_ordinal_ = 0;
-        raw_bytes_ = 0;
+        performance_segments_.clear();
+        active_performance_segment_index_ =
+        std::numeric_limits<std::size_t>::max();
+        active_performance_ordinal_ = 0;
+        event_raw_bytes_ = 0;
+        performance_raw_bytes_ = 0;
+        refresh_raw_bytes();
         temp_bytes_ = 0;
         observed_gap_ = 0;
         ignored_lines_ = 0;
         last_sequences_.clear();
+        performance_tails_.clear();
+        performance_failure_ = DoctorStoreFailure::None;
+        performance_platform_result_ = 0;
+        runtime_failure_owner_ = RuntimeFailureOwner::None;
+        pending_bootstrap_incomplete_ = false;
+        control_staging_failure_ = DoctorStoreFailure::None;
+        control_staging_platform_result_ = 0;
+        control_load_invalid_ = false;
         clear_runtime_failure();
         return {};
     }
@@ -1515,6 +1781,12 @@ public:
         if (!retained.ok())
             return DoctorStoreResult<DoctorExportSnapshot>{
                 {}, retained.failure, retained.platform_result_code};
+        const auto retained_performance =
+            read_performance_samples(control_.epoch);
+        if (!retained_performance.ok())
+            return DoctorStoreResult<DoctorExportSnapshot>{
+                {}, retained_performance.failure,
+                retained_performance.platform_result_code};
 
         std::int64_t begin = 0, end = 0;
         if (!doctor_store_detail::add_saturating(
@@ -1550,6 +1822,20 @@ public:
                 newest = std::max(newest, record.wall_utc_ms);
             }
             ++record_count;
+        }
+        std::string performance;
+        for (const auto &sample : retained_performance.value) {
+            if (sample.wall_utc_ms < begin ||
+                sample.wall_utc_ms > end)
+                continue;
+            const auto encoded =
+                DoctorPerformanceCodec::encode_line(sample);
+            if (encoded.failure != DoctorPerformanceFailure::None)
+                return doctor_store_detail::store_result<
+                    DoctorExportSnapshot>(
+                        DoctorStoreFailure::InvalidSchema);
+            performance += encoded.line;
+            performance.push_back('\n');
         }
 
         const auto created_at_ms = clock_.wall_utc_ms();
@@ -1594,11 +1880,19 @@ public:
         mark_bytes += std::to_string(mark.window.after_ms);
         mark_bytes += '}';
 
-        const std::string archive = doctor_store_detail::make_zip({
+        std::vector<doctor_store_detail::ZipEntry> entries{
             {"doctor/manifest-v1.json", manifest},
             {"doctor/mark-v1.json", mark_bytes},
             {"doctor/events-v1.jsonl", events},
-        });
+        };
+        if (!performance.empty()) {
+            entries.push_back({
+                "doctor/performance-v1.jsonl",
+                std::move(performance),
+            });
+        }
+        const std::string archive =
+            doctor_store_detail::make_zip(entries);
         if (archive.empty())
             return doctor_store_detail::store_result<DoctorExportSnapshot>(
                 DoctorStoreFailure::IoError,
@@ -1786,6 +2080,12 @@ public:
     }
 
 private:
+    enum class RuntimeFailureOwner {
+        None,
+        PendingEvent,
+        Bootstrap,
+    };
+
     DoctorStore(
         std::filesystem::path root,
         DoctorBuildMetadata build,
@@ -1797,7 +2097,9 @@ private:
           clock_(clock),
           limits_(limits),
           io_faults_(io_faults),
-          active_segment_index_(std::numeric_limits<std::size_t>::max()) {
+          active_segment_index_(std::numeric_limits<std::size_t>::max()),
+          active_performance_segment_index_(
+              std::numeric_limits<std::size_t>::max()) {
         initialize();
     }
 
@@ -1806,14 +2108,14 @@ private:
 
     void initialize() {
         if (!doctor_event_detail::valid_build(build_)) {
-            runtime_failure_ = DoctorStoreFailure::InvalidSchema;
+            assign_runtime_failure(DoctorStoreFailure::InvalidSchema);
             return;
         }
         if (!doctor_store_detail::ensure_tree(root_)) {
             const DWORD error = GetLastError();
-            runtime_failure_ = doctor_store_detail::map_win32(error);
-            runtime_platform_result_ =
-                doctor_store_detail::hresult_from_win32(error);
+            assign_runtime_failure(
+                doctor_store_detail::map_win32(error),
+                doctor_store_detail::hresult_from_win32(error));
             return;
         }
         cleanup_staging();
@@ -1821,9 +2123,10 @@ private:
         const DWORD attributes = GetFileAttributesW(control_path.c_str());
         if (attributes != INVALID_FILE_ATTRIBUTES) {
             if ((attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
-                runtime_failure_ = DoctorStoreFailure::PermissionDenied;
-                runtime_platform_result_ =
-                    static_cast<std::int32_t>(E_ACCESSDENIED);
+                assign_runtime_failure(
+                    DoctorStoreFailure::PermissionDenied,
+                    static_cast<std::int32_t>(E_ACCESSDENIED));
+                control_load_invalid_ = true;
                 control_.enabled = false;
                 return;
             }
@@ -1835,18 +2138,28 @@ private:
             if (!loaded.ok() ||
                 !doctor_store_detail::decode_control(bytes, &control_)) {
                 control_ = doctor_store_detail::ControlState{};
-                runtime_failure_ = DoctorStoreFailure::InvalidSchema;
-                runtime_platform_result_ =
+                assign_runtime_failure(
+                    DoctorStoreFailure::InvalidSchema,
                     loaded.ok()
                         ? static_cast<std::int32_t>(E_INVALIDARG)
-                        : loaded.platform_result_code;
+                        : loaded.platform_result_code);
+                control_load_invalid_ = true;
                 return;
             }
         }
         if (runtime_failure_ == DoctorStoreFailure::None &&
             !control_.pending_clear && control_.failure != DoctorStoreFailure::None) {
-            runtime_failure_ = control_.failure;
-            runtime_platform_result_ = control_.platform_result_code;
+            assign_runtime_failure(
+                control_.failure, control_.platform_result_code);
+        }
+        if (control_.pending_event_ordinal != 0 ||
+            control_.pending_event_count != 0) {
+            const auto recovered = resolve_pending_event_prune(
+                RuntimeFailureOwner::Bootstrap);
+            if (!recovered.ok()) {
+                pending_bootstrap_incomplete_ = true;
+                return;
+            }
         }
         cleanup_orphan_exports();
         rebuild_metadata();
@@ -1857,32 +2170,72 @@ private:
         if (control_.pending_clear) complete_pending_clear();
     }
 
+    DoctorStoreActionResult complete_pending_bootstrap() {
+        clear_owned_runtime_failure(RuntimeFailureOwner::Bootstrap);
+        const auto cleaned =
+            cleanup_orphan_exports(RuntimeFailureOwner::Bootstrap);
+        const auto rebuilt =
+            rebuild_metadata(RuntimeFailureOwner::Bootstrap);
+        if (!control_.active_export_name.empty()) {
+            refresh_temp_bytes();
+        }
+        if (!cleaned.ok()) return cleaned;
+        if (!rebuilt.ok()) return rebuilt;
+        pending_bootstrap_incomplete_ = false;
+        return {};
+    }
+
+    void assign_runtime_failure(
+        DoctorStoreFailure failure,
+        std::int32_t platform_result_code = 0,
+        RuntimeFailureOwner owner = RuntimeFailureOwner::None)
+        const noexcept {
+        runtime_failure_ = failure;
+        runtime_platform_result_ = platform_result_code;
+        runtime_failure_owner_ = owner;
+    }
+
     void clear_runtime_failure() noexcept {
+        assign_runtime_failure(DoctorStoreFailure::None);
+        control_staging_failure_ = DoctorStoreFailure::None;
+        control_staging_platform_result_ = 0;
+    }
+
+    void clear_owned_runtime_failure(
+        RuntimeFailureOwner owner) const noexcept {
+        if (runtime_failure_owner_ != owner) return;
         runtime_failure_ = DoctorStoreFailure::None;
         runtime_platform_result_ = 0;
+        runtime_failure_owner_ = RuntimeFailureOwner::None;
     }
 
     DoctorStoreActionResult set_runtime_result(
         DoctorStoreFailure failure,
         std::int32_t platform_result_code = 0) {
-        runtime_failure_ = failure;
-        runtime_platform_result_ = platform_result_code;
+        assign_runtime_failure(failure, platform_result_code);
         return doctor_store_detail::action_result(
             failure, platform_result_code);
     }
 
     DoctorStoreActionResult set_runtime_failure(
         DoctorStoreActionResult failure) {
-        runtime_failure_ = failure.failure;
-        runtime_platform_result_ = failure.platform_result_code;
+        assign_runtime_failure(
+            failure.failure, failure.platform_result_code);
+        return failure;
+    }
+
+    DoctorStoreActionResult set_runtime_failure_if_unset(
+        DoctorStoreActionResult failure) {
+        if (runtime_failure_ == DoctorStoreFailure::None)
+            assign_runtime_failure(
+                failure.failure, failure.platform_result_code);
         return failure;
     }
 
     DoctorStoreActionResult set_runtime_failure(
         DoctorStoreFailure failure,
         std::int32_t platform_result_code) {
-        runtime_failure_ = failure;
-        runtime_platform_result_ = platform_result_code;
+        assign_runtime_failure(failure, platform_result_code);
         return doctor_store_detail::action_result(
             failure, platform_result_code);
     }
@@ -1903,7 +2256,9 @@ private:
         const doctor_store_detail::ControlState &control) {
         const auto fault = inject(operation);
         if (!fault.ok()) return fault;
-        return persist_control_unchecked(control);
+        const auto persisted = persist_control_unchecked(control);
+        if (persisted.ok()) clear_repaired_control_staging_failure();
+        return persisted;
     }
 
     DoctorStoreActionResult persist_control_unchecked(
@@ -1913,14 +2268,20 @@ private:
             doctor_store_detail::encode_control(control));
     }
 
+    void clear_repaired_control_staging_failure() noexcept {
+        control_staging_failure_ = DoctorStoreFailure::None;
+        control_staging_platform_result_ = 0;
+    }
+
     void cleanup_staging() {
         const auto control_stage =
             root_ / L"doctor-control-v1.bin.tmp";
         const auto control_removed =
             doctor_store_detail::delete_owned_file(control_stage);
         if (!control_removed.ok()) {
-            runtime_failure_ = control_removed.failure;
-            runtime_platform_result_ =
+            control_staging_failure_ =
+                control_removed.failure;
+            control_staging_platform_result_ =
                 control_removed.platform_result_code;
         }
         const auto records = root_ / L"records";
@@ -1930,7 +2291,9 @@ private:
                 current(records, error), end;
                 !error && current != end; current.increment(error)) {
                 if (!doctor_store_detail::parse_record_stage_name(
-                    current->path()))
+                        current->path()) &&
+                    !doctor_store_detail::parse_performance_stage_name(
+                        current->path()))
                     continue;
                 if ((GetFileAttributesW(current->path().c_str()) &
                     FILE_ATTRIBUTE_REPARSE_POINT) != 0)
@@ -1939,11 +2302,10 @@ private:
                     doctor_store_detail::delete_owned_file(
                         current->path());
                 if (!removed.ok() &&
-                    runtime_failure_ == DoctorStoreFailure::None) {
-                    runtime_failure_ = removed.failure;
-                    runtime_platform_result_ =
-                        removed.platform_result_code;
-                }
+                    runtime_failure_ == DoctorStoreFailure::None)
+                    assign_runtime_failure(
+                        removed.failure,
+                        removed.platform_result_code);
             }
         }
         const auto temp = root_ / L"temp";
@@ -1962,18 +2324,21 @@ private:
                     doctor_store_detail::delete_owned_file(
                         current->path());
                 if (!removed.ok() &&
-                    runtime_failure_ == DoctorStoreFailure::None) {
-                    runtime_failure_ = removed.failure;
-                    runtime_platform_result_ =
-                        removed.platform_result_code;
-                }
+                    runtime_failure_ == DoctorStoreFailure::None)
+                    assign_runtime_failure(
+                        removed.failure,
+                        removed.platform_result_code);
             }
         }
     }
 
-    void cleanup_orphan_exports() {
+    DoctorStoreActionResult cleanup_orphan_exports(
+        RuntimeFailureOwner failure_owner =
+            RuntimeFailureOwner::None) {
+        DoctorStoreActionResult outcome;
         const auto temp = root_ / L"temp";
-        if (!doctor_store_detail::is_safe_directory(temp)) return;
+        if (!doctor_store_detail::is_safe_directory(temp))
+            return outcome;
         std::error_code error;
         for (std::filesystem::directory_iterator current(temp, error), end;
             !error && current != end; current.increment(error)) {
@@ -1987,14 +2352,28 @@ private:
                 continue;
             const auto removed =
                 doctor_store_detail::delete_owned_file(current->path());
-            if (!removed.ok() &&
-                runtime_failure_ == DoctorStoreFailure::None) {
-                runtime_failure_ = removed.failure;
-                runtime_platform_result_ =
-                    removed.platform_result_code;
+            if (!removed.ok()) {
+                if (outcome.ok()) outcome = removed;
+                if (runtime_failure_ == DoctorStoreFailure::None)
+                    assign_runtime_failure(
+                        removed.failure,
+                        removed.platform_result_code,
+                        failure_owner);
             }
         }
+        if (error) {
+            const auto failure = doctor_store_detail::action_result(
+                DoctorStoreFailure::IoError,
+                doctor_store_detail::hresult_from_filesystem_error(error));
+            if (outcome.ok()) outcome = failure;
+            if (runtime_failure_ == DoctorStoreFailure::None)
+                assign_runtime_failure(
+                    failure.failure,
+                    failure.platform_result_code,
+                    failure_owner);
+        }
         refresh_temp_bytes();
+        return outcome;
     }
 
     void refresh_temp_bytes() const {
@@ -2051,7 +2430,8 @@ private:
         std::uint64_t ordinal = 0;
         const auto records_directory = root_ / L"records";
         if (!doctor_store_detail::is_safe_directory(records_directory)) {
-            raw_bytes_ = 0;
+            event_raw_bytes_ = 0;
+            refresh_raw_bytes();
             segments_.clear();
             last_sequences_.clear();
             return DoctorStoreResult<std::vector<DoctorEventEnvelope>>{
@@ -2073,8 +2453,8 @@ private:
         if (iterator_error) {
             return DoctorStoreResult<std::vector<DoctorEventEnvelope>>{
                 {}, DoctorStoreFailure::IoError,
-                doctor_store_detail::hresult_from_win32(
-                    static_cast<DWORD>(iterator_error.value()))};
+                doctor_store_detail::hresult_from_filesystem_error(
+                    iterator_error)};
         }
         std::sort(paths.begin(), paths.end(), [](const auto &left, const auto &right) {
             std::uint64_t first = 0, second = 0;
@@ -2206,7 +2586,8 @@ private:
             }
         }
 
-        raw_bytes_ = raw;
+        event_raw_bytes_ = raw;
+        refresh_raw_bytes();
         segments_ = std::move(fresh_segments);
         active_ordinal_ = ordinal;
         active_segment_index_ = segments_.empty()
@@ -2217,33 +2598,232 @@ private:
         ignored_lines_ = std::max(ignored_lines_, ignored);
         last_sequences_ = std::move(tails);
         if (failure != DoctorStoreFailure::None) {
-            runtime_failure_ = failure;
-            runtime_platform_result_ = platform_result;
+            assign_runtime_failure(failure, platform_result);
         }
         return DoctorStoreResult<std::vector<DoctorEventEnvelope>>{
             std::move(records), DoctorStoreFailure::None, 0};
     }
 
-    void rebuild_metadata() const {
+    DoctorStoreResult<std::vector<DoctorPerformanceSample>>
+    scan_performance_samples() const {
+        std::vector<DoctorPerformanceSample> samples;
+        std::vector<SegmentInfo> fresh_segments;
+        std::map<StreamId, std::pair<std::int64_t, std::int64_t>> tails;
+        std::uint64_t raw = 0;
+        std::uint64_t ordinal = 0;
+        DoctorStoreFailure failure = DoctorStoreFailure::None;
+        std::int32_t platform_result = 0;
+        const auto records_directory = root_ / L"records";
+        if (!doctor_store_detail::is_safe_directory(records_directory)) {
+            performance_raw_bytes_ = 0;
+            performance_segments_.clear();
+            performance_tails_.clear();
+            refresh_raw_bytes();
+            performance_failure_ = DoctorStoreFailure::IoError;
+            performance_platform_result_ = doctor_store_detail::
+                hresult_from_win32(ERROR_PATH_NOT_FOUND);
+            return doctor_store_detail::store_result<
+                std::vector<DoctorPerformanceSample>>(
+                    performance_failure_,
+                    performance_platform_result_);
+        }
+
+        std::vector<std::filesystem::path> paths;
+        std::error_code iterator_error;
+        for (std::filesystem::directory_iterator
+            current(records_directory, iterator_error), end;
+            !iterator_error && current != end;
+            current.increment(iterator_error)) {
+            std::uint64_t parsed = 0;
+            if (doctor_store_detail::parse_performance_name(
+                current->path(), &parsed))
+                paths.push_back(current->path());
+        }
+        if (iterator_error) {
+            performance_failure_ = DoctorStoreFailure::IoError;
+            performance_platform_result_ =
+                doctor_store_detail::hresult_from_filesystem_error(
+                    iterator_error);
+            return doctor_store_detail::store_result<
+                std::vector<DoctorPerformanceSample>>(
+                    performance_failure_,
+                    performance_platform_result_);
+        }
+        std::sort(paths.begin(), paths.end(), [](const auto &left, const auto &right) {
+            std::uint64_t first = 0, second = 0;
+            doctor_store_detail::parse_performance_name(left, &first);
+            doctor_store_detail::parse_performance_name(right, &second);
+            return first != second ? first < second : left < right;
+        });
+        for (const auto &path : paths) {
+            std::uint64_t segment_ordinal = 0;
+            doctor_store_detail::parse_performance_name(
+                path, &segment_ordinal);
+            ordinal = std::max(ordinal, segment_ordinal);
+            SegmentInfo info;
+            info.path = path;
+            info.ordinal = segment_ordinal;
+            const auto attributes = GetFileAttributesW(path.c_str());
+            if (attributes == INVALID_FILE_ATTRIBUTES ||
+                (attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0 ||
+                (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+                if (failure == DoctorStoreFailure::None) {
+                    failure = DoctorStoreFailure::PermissionDenied;
+                    platform_result =
+                        static_cast<std::int32_t>(E_ACCESSDENIED);
+                }
+                fresh_segments.push_back(std::move(info));
+                continue;
+            }
+            std::uint64_t file_bytes = 0;
+            if (!doctor_store_detail::file_size_bounded(
+                path, std::numeric_limits<std::uint64_t>::max(),
+                &file_bytes)) {
+                const DWORD error = GetLastError();
+                if (failure == DoctorStoreFailure::None) {
+                    failure = doctor_store_detail::map_win32(error);
+                    platform_result =
+                        doctor_store_detail::hresult_from_win32(error);
+                }
+                fresh_segments.push_back(std::move(info));
+                continue;
+            }
+            raw += file_bytes;
+            info.bytes = file_bytes;
+            fresh_segments.push_back(info);
+            if (file_bytes > limits_.max_raw_bytes) {
+                if (failure == DoctorStoreFailure::None)
+                    failure = DoctorStoreFailure::TotalLimit;
+                continue;
+            }
+            std::string bytes;
+            const auto read = doctor_store_detail::read_file_bounded(
+                path, limits_.max_raw_bytes, &bytes);
+            if (!read.ok()) {
+                if (failure == DoctorStoreFailure::None) {
+                    failure = read.failure;
+                    platform_result = read.platform_result_code;
+                }
+                continue;
+            }
+            if ((!bytes.empty() && bytes.back() != '\n')) {
+                if (failure == DoctorStoreFailure::None)
+                    failure = DoctorStoreFailure::TornTail;
+                continue;
+            }
+            if (bytes.find('\r') != std::string::npos) {
+                if (failure == DoctorStoreFailure::None)
+                    failure = DoctorStoreFailure::InvalidSchema;
+                continue;
+            }
+            const auto decoded =
+                DoctorPerformanceCodec::decode_jsonl(bytes);
+            if (decoded.failure != DoctorPerformanceFailure::None) {
+                if (failure == DoctorStoreFailure::None) {
+                    failure = decoded.failure ==
+                            DoctorPerformanceFailure::TornLine
+                        ? DoctorStoreFailure::TornTail
+                        : DoctorStoreFailure::InvalidSchema;
+                }
+                continue;
+            }
+            for (const auto &sample : decoded.samples) {
+                if (sample.epoch != control_.epoch) {
+                    if (failure == DoctorStoreFailure::None)
+                        failure = DoctorStoreFailure::InvalidSchema;
+                    break;
+                }
+                const StreamId stream{
+                    sample.epoch,
+                    sample.producer_id,
+                    sample.session_id};
+                const auto previous = tails.find(stream);
+                if (previous != tails.end() &&
+                    (sample.sequence <= previous->second.first ||
+                        sample.monotonic_start_ns <
+                            previous->second.second)) {
+                    if (failure == DoctorStoreFailure::None)
+                        failure = DoctorStoreFailure::InvalidSchema;
+                    break;
+                }
+                tails[stream] = {
+                    sample.sequence, sample.monotonic_end_ns};
+                fresh_segments.back().count++;
+                fresh_segments.back().min_wall_ms =
+                    std::min(
+                        fresh_segments.back().min_wall_ms,
+                        sample.wall_utc_ms);
+                fresh_segments.back().max_wall_ms =
+                    std::max(
+                        fresh_segments.back().max_wall_ms,
+                        sample.wall_utc_ms);
+                samples.push_back(sample);
+            }
+        }
+        performance_raw_bytes_ = raw;
+        refresh_raw_bytes();
+        performance_segments_ = std::move(fresh_segments);
+        active_performance_ordinal_ = ordinal;
+        active_performance_segment_index_ =
+            performance_segments_.empty()
+                ? std::numeric_limits<std::size_t>::max()
+                : performance_segments_.size() - 1;
+        performance_tails_ = std::move(tails);
+        performance_failure_ = failure;
+        performance_platform_result_ = platform_result;
+        if (failure != DoctorStoreFailure::None) {
+            return doctor_store_detail::store_result<
+                std::vector<DoctorPerformanceSample>>(
+                    failure, platform_result);
+        }
+        return DoctorStoreResult<
+            std::vector<DoctorPerformanceSample>>{
+                std::move(samples), DoctorStoreFailure::None, 0};
+    }
+
+    void refresh_raw_bytes() const noexcept {
+        raw_bytes_ = event_raw_bytes_ + performance_raw_bytes_;
+    }
+
+    DoctorStoreActionResult rebuild_metadata(
+        RuntimeFailureOwner failure_owner =
+            RuntimeFailureOwner::None) const {
+        DoctorStoreActionResult outcome;
+        const auto remember_failure =
+            [this, failure_owner, &outcome](
+                const DoctorStoreActionResult &failure) {
+                if (failure.ok()) return;
+                if (outcome.ok()) outcome = failure;
+                if (runtime_failure_ == DoctorStoreFailure::None)
+                    assign_runtime_failure(
+                        failure.failure,
+                        failure.platform_result_code,
+                        failure_owner);
+            };
+        if (control_load_invalid_ ||
+            !doctor_event_detail::valid_build(build_))
+            return outcome;
+        if (control_.pending_event_ordinal != 0 ||
+            control_.pending_event_count != 0) {
+            const auto recovered =
+                const_cast<DoctorStore *>(this)->resolve_pending_event_prune();
+            if (!recovered.ok()) return recovered;
+        }
         const auto result = scan_records(true);
-        if (!result.ok() &&
-            runtime_failure_ == DoctorStoreFailure::None) {
-            runtime_failure_ = result.failure;
-            runtime_platform_result_ = result.platform_result_code;
-        }
+        if (!result.ok())
+            remember_failure(doctor_store_detail::action_result(
+                result.failure, result.platform_result_code));
+        const auto performance = scan_performance_samples();
+        if (!performance.ok())
+            remember_failure(doctor_store_detail::action_result(
+                performance.failure,
+                performance.platform_result_code));
         const auto cleanup = enforce_retention();
-        if (!cleanup.ok() &&
-            runtime_failure_ == DoctorStoreFailure::None) {
-            runtime_failure_ = cleanup.failure;
-            runtime_platform_result_ = cleanup.platform_result_code;
-        }
+        if (!cleanup.ok()) remember_failure(cleanup);
         const auto cap = enforce_raw_byte_cap();
-        if (!cap.ok() &&
-            runtime_failure_ == DoctorStoreFailure::None) {
-            runtime_failure_ = cap.failure;
-            runtime_platform_result_ = cap.platform_result_code;
-        }
+        if (!cap.ok()) remember_failure(cap);
         refresh_temp_bytes();
+        return outcome;
     }
 
     std::int64_t expiry_cutoff() const {
@@ -2253,50 +2833,100 @@ private:
     }
 
     DoctorStoreActionResult enforce_retention() const {
-        if (segments_.empty()) return {};
+        if (segments_.empty() && performance_segments_.empty())
+            return {};
+        if (performance_failure_ != DoctorStoreFailure::None)
+            return doctor_store_detail::action_result(
+                performance_failure_,
+                performance_platform_result_);
         const auto cutoff = expiry_cutoff();
-        bool changed = false;
+        std::vector<SegmentInfo> expired_events;
         for (const auto &segment : segments_) {
             if (segment.count != 0 &&
-                segment.max_wall_ms < cutoff) {
-                const auto fault =
-                    const_cast<DoctorStore *>(this)->inject(
-                        DoctorIoOperation::DeleteOldRecord);
-                if (!fault.ok()) return fault;
-                const auto removed =
-                    doctor_store_detail::delete_owned_file(segment.path);
-                if (!removed.ok()) return removed;
-                changed = true;
-                control_.sequence_gap += segment.count;
-            }
+                segment.max_wall_ms < cutoff)
+                expired_events.push_back(segment);
         }
-        if (changed) {
-            const auto refreshed = scan_records(true);
-            if (!refreshed.ok())
-                return doctor_store_detail::action_result(
-                    refreshed.failure, refreshed.platform_result_code);
-            auto next = control_;
-            const auto persisted =
-                const_cast<DoctorStore *>(this)->persist_control(
-                    DoctorIoOperation::PersistControl, next);
-            if (!persisted.ok()) return persisted;
-            control_ = next;
+        for (const auto &segment : expired_events) {
+            const auto removed =
+                const_cast<DoctorStore *>(this)
+                    ->prune_event_segment(segment);
+            if (!removed.ok()) return removed;
         }
+        bool event_changed = false;
         for (const auto &segment : segments_) {
             if (segment.min_wall_ms < cutoff &&
                 segment.max_wall_ms >= cutoff) {
                 const auto rebuilt = rewrite_segment_without_expired(
                     segment, cutoff);
                 if (!rebuilt.ok()) return rebuilt;
-                changed = true;
+                event_changed = true;
             }
         }
-        if (changed) {
+        if (event_changed) {
             const auto refreshed = scan_records(true);
             if (!refreshed.ok())
                 return doctor_store_detail::action_result(
                     refreshed.failure, refreshed.platform_result_code);
         }
+
+        bool performance_changed = false;
+        DoctorStoreActionResult performance_failure;
+        for (const auto &segment : performance_segments_) {
+            if (segment.count != 0 &&
+                segment.max_wall_ms < cutoff) {
+                const auto fault =
+                    const_cast<DoctorStore *>(this)->inject(
+                        DoctorIoOperation::DeleteOldRecord);
+                if (!fault.ok()) {
+                    performance_failure = fault;
+                    break;
+                }
+                const auto removed =
+                    doctor_store_detail::delete_owned_file(
+                        segment.path);
+                if (!removed.ok()) {
+                    performance_failure = removed;
+                    break;
+                }
+                performance_changed = true;
+            }
+        }
+        if (performance_changed) {
+            const auto refreshed = scan_performance_samples();
+            if (!refreshed.ok() && performance_failure.ok()) {
+                performance_failure =
+                    doctor_store_detail::action_result(
+                        refreshed.failure,
+                        refreshed.platform_result_code);
+            }
+        }
+        if (!performance_failure.ok()) return performance_failure;
+
+        performance_changed = false;
+        for (const auto &segment : performance_segments_) {
+            if (segment.count != 0 &&
+                segment.min_wall_ms < cutoff &&
+                segment.max_wall_ms >= cutoff) {
+                const auto rewritten =
+                    rewrite_performance_segment_without_expired(
+                        segment, cutoff);
+                if (!rewritten.ok()) {
+                    performance_failure = rewritten;
+                    break;
+                }
+                performance_changed = true;
+            }
+        }
+        if (performance_changed) {
+            const auto refreshed = scan_performance_samples();
+            if (!refreshed.ok() && performance_failure.ok()) {
+                performance_failure =
+                    doctor_store_detail::action_result(
+                        refreshed.failure,
+                        refreshed.platform_result_code);
+            }
+        }
+        if (!performance_failure.ok()) return performance_failure;
         return {};
     }
 
@@ -2345,54 +2975,168 @@ private:
         return written;
     }
 
+    DoctorStoreActionResult
+    rewrite_performance_segment_without_expired(
+        const SegmentInfo &segment,
+        std::int64_t cutoff) const {
+        std::string bytes;
+        const auto loaded = doctor_store_detail::read_file_bounded(
+            segment.path, limits_.max_raw_bytes, &bytes);
+        if (!loaded.ok()) return loaded;
+        if (!bytes.empty() && bytes.back() != '\n') {
+            return doctor_store_detail::action_result(
+                DoctorStoreFailure::TornTail,
+                static_cast<std::int32_t>(E_INVALIDARG));
+        }
+        if (bytes.find('\r') != std::string::npos) {
+            return doctor_store_detail::action_result(
+                DoctorStoreFailure::InvalidSchema,
+                static_cast<std::int32_t>(E_INVALIDARG));
+        }
+        const auto decoded =
+            DoctorPerformanceCodec::decode_jsonl(bytes);
+        if (decoded.failure != DoctorPerformanceFailure::None) {
+            return doctor_store_detail::action_result(
+                decoded.failure == DoctorPerformanceFailure::TornLine
+                    ? DoctorStoreFailure::TornTail
+                    : DoctorStoreFailure::InvalidSchema,
+                static_cast<std::int32_t>(E_INVALIDARG));
+        }
+        std::string retained;
+        for (const auto &sample : decoded.samples) {
+            if (sample.epoch != control_.epoch) {
+                return doctor_store_detail::action_result(
+                    DoctorStoreFailure::InvalidSchema,
+                    static_cast<std::int32_t>(E_INVALIDARG));
+            }
+            if (sample.wall_utc_ms >= cutoff) {
+                const auto encoded =
+                    DoctorPerformanceCodec::encode_line(sample);
+                if (encoded.failure !=
+                    DoctorPerformanceFailure::None) {
+                    return doctor_store_detail::action_result(
+                        DoctorStoreFailure::InvalidSchema,
+                        static_cast<std::int32_t>(E_INVALIDARG));
+                }
+                retained += encoded.line;
+                retained.push_back('\n');
+            }
+        }
+        if (retained.empty())
+            return doctor_store_detail::delete_owned_file(
+                segment.path);
+        return doctor_store_detail::replace_file_atomic(
+            segment.path, retained);
+    }
+
     DoctorStoreActionResult enforce_raw_byte_cap() const {
+        if (control_load_invalid_ ||
+            !doctor_event_detail::valid_build(build_))
+            return doctor_store_detail::action_result(
+                runtime_failure_ != DoctorStoreFailure::None
+                    ? runtime_failure_
+                    : DoctorStoreFailure::InvalidSchema,
+                runtime_platform_result_);
+        if (control_.pending_event_ordinal != 0 ||
+            control_.pending_event_count != 0) {
+            const auto recovered =
+                const_cast<DoctorStore *>(this)->resolve_pending_event_prune();
+            if (!recovered.ok()) return recovered;
+        }
         if (raw_bytes_ <= limits_.max_raw_bytes) return {};
-        auto ordered = segments_;
-        std::sort(
-            ordered.begin(), ordered.end(),
-            [](const SegmentInfo &left, const SegmentInfo &right) {
-                return left.ordinal < right.ordinal;
-            });
+        if (performance_failure_ != DoctorStoreFailure::None)
+            return doctor_store_detail::action_result(
+                performance_failure_,
+                performance_platform_result_);
+        struct RawCandidate {
+            SegmentInfo segment;
+            bool performance;
+        };
+        std::vector<RawCandidate> ordered;
+        ordered.reserve(
+            segments_.size() + performance_segments_.size());
+        for (const auto &segment : segments_)
+            ordered.push_back(RawCandidate{segment, false});
+        for (const auto &segment : performance_segments_)
+            ordered.push_back(RawCandidate{segment, true});
+        if (performance_segments_.empty()) {
+            std::sort(
+                ordered.begin(), ordered.end(),
+                [](const RawCandidate &left, const RawCandidate &right) {
+                    return left.segment.ordinal < right.segment.ordinal;
+                });
+        } else {
+            std::sort(
+                ordered.begin(), ordered.end(),
+                [](const RawCandidate &left, const RawCandidate &right) {
+                    if (left.segment.min_wall_ms !=
+                        right.segment.min_wall_ms)
+                        return left.segment.min_wall_ms <
+                            right.segment.min_wall_ms;
+                    if (left.performance != right.performance)
+                        return left.performance < right.performance;
+                    return left.segment.ordinal < right.segment.ordinal;
+                });
+        }
         bool changed = false;
-        for (const auto &segment : ordered) {
+        DoctorStoreActionResult outcome;
+        for (const auto &candidate : ordered) {
             if (raw_bytes_ <= limits_.max_raw_bytes) break;
-            if (segments_.size() == 1 &&
-                segment.bytes > limits_.max_raw_bytes)
+            if (ordered.size() == 1 &&
+                candidate.segment.bytes > limits_.max_raw_bytes)
                 return doctor_store_detail::action_result(
                     DoctorStoreFailure::RecordTooLarge);
             const auto removed =
                 const_cast<DoctorStore *>(this)->delete_with_fault(
-                    segment.path);
-            if (!removed.ok()) return removed;
-            raw_bytes_ -= std::min(raw_bytes_, segment.bytes);
-            control_.sequence_gap += segment.count;
+                    candidate.segment.path);
+            if (!removed.ok()) {
+                outcome = removed;
+                break;
+            }
+            if (candidate.performance) {
+                performance_raw_bytes_ -= std::min(
+                    performance_raw_bytes_,
+                    candidate.segment.bytes);
+            } else if (candidate.segment.count == 0) {
+                event_raw_bytes_ -= std::min(
+                    event_raw_bytes_, candidate.segment.bytes);
+            }
+            refresh_raw_bytes();
             changed = true;
         }
-        if (changed) {
+        if (changed || !outcome.ok()) {
             const auto scan = scan_records(true);
-            if (!scan.ok())
-                return doctor_store_detail::action_result(
+            if (!scan.ok() && outcome.ok())
+                outcome = doctor_store_detail::action_result(
                     scan.failure, scan.platform_result_code);
-            auto next = control_;
-            const auto persisted =
-                const_cast<DoctorStore *>(this)->persist_control(
-                    DoctorIoOperation::PersistControl, next);
-            if (!persisted.ok()) return persisted;
-            control_ = next;
+            const auto performance = scan_performance_samples();
+            if (!performance.ok() && outcome.ok())
+                outcome = doctor_store_detail::action_result(
+                    performance.failure,
+                    performance.platform_result_code);
         }
+        if (!outcome.ok()) return outcome;
         return raw_bytes_ <= limits_.max_raw_bytes
             ? DoctorStoreActionResult{}
             : doctor_store_detail::action_result(
                 DoctorStoreFailure::TotalLimit);
     }
 
+    std::filesystem::path event_record_path(std::uint64_t ordinal) const {
+        return root_ / L"records" /
+            (L"doctor-record-" + std::to_wstring(ordinal) + L".jsonl");
+    }
+
     DoctorStoreActionResult rotate_segment() {
         const auto fault = inject(DoctorIoOperation::RotateRecord);
         if (!fault.ok()) return fault;
+        if (active_ordinal_ ==
+            std::numeric_limits<std::uint64_t>::max())
+            return doctor_store_detail::action_result(
+                DoctorStoreFailure::TotalLimit,
+                static_cast<std::int32_t>(E_BOUNDS));
         ++active_ordinal_;
-        auto path = root_ / L"records" /
-            (L"doctor-record-" +
-                std::to_wstring(active_ordinal_) + L".jsonl");
+        auto path = event_record_path(active_ordinal_);
         const auto created =
             doctor_store_detail::write_file_exact(path, {}, false);
         if (!created.ok()) {
@@ -2404,6 +3148,38 @@ private:
         segment.ordinal = active_ordinal_;
         segments_.push_back(std::move(segment));
         active_segment_index_ = segments_.size() - 1;
+        return {};
+    }
+
+    DoctorStoreActionResult rotate_performance_segment(
+        std::string_view line,
+        const DoctorPerformanceSample &sample) {
+        const auto fault = inject(DoctorIoOperation::RotateRecord);
+        if (!fault.ok()) return fault;
+        ++active_performance_ordinal_;
+        auto path = root_ / L"records" /
+            (L"doctor-performance-" +
+                std::to_wstring(active_performance_ordinal_) +
+                L".jsonl");
+        const auto created =
+            doctor_store_detail::write_file_exact(
+                path, line, false);
+        if (!created.ok()) {
+            --active_performance_ordinal_;
+            return created;
+        }
+        SegmentInfo segment;
+        segment.path = path;
+        segment.ordinal = active_performance_ordinal_;
+        segment.bytes = line.size();
+        segment.count = 1;
+        segment.min_wall_ms = sample.wall_utc_ms;
+        segment.max_wall_ms = sample.wall_utc_ms;
+        performance_segments_.push_back(std::move(segment));
+        active_performance_segment_index_ =
+            performance_segments_.size() - 1;
+        performance_raw_bytes_ += line.size();
+        refresh_raw_bytes();
         return {};
     }
 
@@ -2421,11 +3197,139 @@ private:
             last_sequences_[stream] = event.sequence;
     }
 
-    DoctorStoreActionResult delete_with_fault(
+    DoctorStoreActionResult delete_file_with_fault(
         const std::filesystem::path &path) {
         const auto fault = inject(DoctorIoOperation::DeleteOldRecord);
         if (!fault.ok()) return fault;
         return doctor_store_detail::delete_owned_file(path);
+    }
+
+    void remember_pending_event_failure(
+        const DoctorStoreActionResult &failure) const {
+        if (runtime_failure_ != DoctorStoreFailure::None)
+            return;
+        assign_runtime_failure(
+            failure.failure,
+            failure.platform_result_code,
+            RuntimeFailureOwner::PendingEvent);
+    }
+
+    void clear_pending_event_runtime_failure() const {
+        clear_owned_runtime_failure(
+            RuntimeFailureOwner::PendingEvent);
+    }
+
+    DoctorStoreActionResult resolve_pending_event_prune(
+        RuntimeFailureOwner failure_owner =
+            RuntimeFailureOwner::None) {
+        const bool has_ordinal = control_.pending_event_ordinal != 0;
+        const bool has_count = control_.pending_event_count != 0;
+        if (!has_ordinal && !has_count) return {};
+        if (has_ordinal != has_count || control_.pending_clear) {
+            const auto failure = doctor_store_detail::action_result(
+                DoctorStoreFailure::InvalidSchema,
+                static_cast<std::int32_t>(E_INVALIDARG));
+            remember_pending_event_failure(failure);
+            return failure;
+        }
+        if (control_.pending_event_count >
+            std::numeric_limits<std::uint64_t>::max() -
+                control_.sequence_gap) {
+            const auto failure = doctor_store_detail::action_result(
+                DoctorStoreFailure::InvalidSchema,
+                static_cast<std::int32_t>(E_BOUNDS));
+            remember_pending_event_failure(failure);
+            return failure;
+        }
+
+        const auto removed = delete_file_with_fault(
+            event_record_path(control_.pending_event_ordinal));
+        if (!removed.ok()) {
+            remember_pending_event_failure(removed);
+            return removed;
+        }
+
+        auto completed = control_;
+        completed.sequence_gap += completed.pending_event_count;
+        completed.pending_event_ordinal = 0;
+        completed.pending_event_count = 0;
+        const auto persisted = persist_control(
+            DoctorIoOperation::PersistControl, completed);
+        if (!persisted.ok()) {
+            remember_pending_event_failure(persisted);
+            (void)scan_records(true);
+            return persisted;
+        }
+        control_ = std::move(completed);
+        clear_pending_event_runtime_failure();
+
+        const auto scanned = scan_records(true);
+        if (!scanned.ok()) {
+            if (runtime_failure_ == DoctorStoreFailure::None) {
+                assign_runtime_failure(
+                    scanned.failure, scanned.platform_result_code,
+                    failure_owner);
+            }
+            return doctor_store_detail::action_result(
+                scanned.failure, scanned.platform_result_code);
+        }
+        return {};
+    }
+
+    DoctorStoreActionResult prune_event_segment(
+        const SegmentInfo &segment) {
+        if (control_.pending_event_ordinal != 0 ||
+            control_.pending_event_count != 0) {
+            const auto recovered = resolve_pending_event_prune();
+            if (!recovered.ok()) return recovered;
+        }
+        if (segment.ordinal == 0 ||
+            segment.path != event_record_path(segment.ordinal)) {
+            const auto failure = doctor_store_detail::action_result(
+                DoctorStoreFailure::PermissionDenied,
+                static_cast<std::int32_t>(E_ACCESSDENIED));
+            remember_pending_event_failure(failure);
+            return failure;
+        }
+        if (segment.count == 0)
+            return delete_file_with_fault(segment.path);
+        if (segment.count >
+            std::numeric_limits<std::uint64_t>::max() -
+                control_.sequence_gap) {
+            const auto failure = doctor_store_detail::action_result(
+                DoctorStoreFailure::TotalLimit,
+                static_cast<std::int32_t>(E_BOUNDS));
+            remember_pending_event_failure(failure);
+            return failure;
+        }
+
+        auto pending = control_;
+        pending.pending_event_ordinal = segment.ordinal;
+        pending.pending_event_count = segment.count;
+        const auto persisted = persist_control(
+            DoctorIoOperation::PersistControl, pending);
+        if (!persisted.ok()) {
+            remember_pending_event_failure(persisted);
+            return persisted;
+        }
+        control_ = std::move(pending);
+        return resolve_pending_event_prune();
+    }
+
+    DoctorStoreActionResult delete_with_fault(
+        const std::filesystem::path &path) {
+        if (control_.pending_clear)
+            return delete_file_with_fault(path);
+        if (control_.pending_event_ordinal != 0 ||
+            control_.pending_event_count != 0) {
+            const auto recovered = resolve_pending_event_prune();
+            if (!recovered.ok()) return recovered;
+        }
+        for (const auto &segment : segments_) {
+            if (segment.path == path)
+                return prune_event_segment(segment);
+        }
+        return delete_file_with_fault(path);
     }
 
     bool delete_all_owned_records() {
@@ -2437,7 +3341,12 @@ private:
             !error && current != end; current.increment(error)) {
             std::uint64_t ordinal = 0;
             if (!doctor_store_detail::parse_record_name(current->path(), &ordinal) &&
-                !doctor_store_detail::parse_record_stage_name(current->path()))
+                !doctor_store_detail::parse_record_stage_name(
+                    current->path()) &&
+                !doctor_store_detail::parse_performance_name(
+                    current->path(), &ordinal) &&
+                !doctor_store_detail::parse_performance_stage_name(
+                    current->path()))
                 continue;
             const DWORD attributes = GetFileAttributesW(current->path().c_str());
             if (attributes != INVALID_FILE_ATTRIBUTES &&
@@ -2445,16 +3354,15 @@ private:
                 continue;
             const auto removed = delete_with_fault(current->path());
             if (!removed.ok()) {
-                runtime_failure_ = removed.failure;
-                runtime_platform_result_ = removed.platform_result_code;
+                assign_runtime_failure(
+                    removed.failure, removed.platform_result_code);
                 return false;
             }
         }
         if (error) {
-            runtime_failure_ = DoctorStoreFailure::IoError;
-            runtime_platform_result_ =
-                doctor_store_detail::hresult_from_win32(
-                    static_cast<DWORD>(error.value()));
+            assign_runtime_failure(
+                DoctorStoreFailure::IoError,
+                doctor_store_detail::hresult_from_filesystem_error(error));
             return false;
         }
         return true;
@@ -2477,16 +3385,15 @@ private:
                 continue;
             const auto removed = delete_with_fault(current->path());
             if (!removed.ok()) {
-                runtime_failure_ = removed.failure;
-                runtime_platform_result_ = removed.platform_result_code;
+                assign_runtime_failure(
+                    removed.failure, removed.platform_result_code);
                 return false;
             }
         }
         if (error) {
-            runtime_failure_ = DoctorStoreFailure::IoError;
-            runtime_platform_result_ =
-                doctor_store_detail::hresult_from_win32(
-                    static_cast<DWORD>(error.value()));
+            assign_runtime_failure(
+                DoctorStoreFailure::IoError,
+                doctor_store_detail::hresult_from_filesystem_error(error));
             return false;
         }
         return true;
@@ -2494,8 +3401,8 @@ private:
 
     void remember_clear_incomplete(
         const DoctorStoreActionResult &failure) {
-        runtime_failure_ = failure.failure;
-        runtime_platform_result_ = failure.platform_result_code;
+        assign_runtime_failure(
+            failure.failure, failure.platform_result_code);
         auto pending = control_;
         pending.pending_clear = true;
         pending.failure = failure.failure;
@@ -2510,6 +3417,8 @@ private:
         if (!complete) return;
         auto next = control_;
         next.pending_clear = false;
+        next.pending_event_ordinal = 0;
+        next.pending_event_count = 0;
         next.failure = DoctorStoreFailure::None;
         next.platform_result_code = 0;
         next.sequence_gap = 0;
@@ -2519,11 +3428,25 @@ private:
         active_segment_index_ =
             std::numeric_limits<std::size_t>::max();
         active_ordinal_ = 0;
-        raw_bytes_ = 0;
+        performance_segments_.clear();
+        active_performance_segment_index_ =
+            std::numeric_limits<std::size_t>::max();
+        active_performance_ordinal_ = 0;
+        event_raw_bytes_ = 0;
+        performance_raw_bytes_ = 0;
+        refresh_raw_bytes();
         temp_bytes_ = 0;
         observed_gap_ = 0;
         ignored_lines_ = 0;
         last_sequences_.clear();
+        performance_tails_.clear();
+        performance_failure_ = DoctorStoreFailure::None;
+        performance_platform_result_ = 0;
+        runtime_failure_owner_ = RuntimeFailureOwner::None;
+        pending_bootstrap_incomplete_ = false;
+        control_staging_failure_ = DoctorStoreFailure::None;
+        control_staging_platform_result_ = 0;
+        control_load_invalid_ = false;
         clear_runtime_failure();
     }
 
@@ -2656,6 +3579,12 @@ private:
                     doctor_store_detail::LoadedDoctorExport>(
                         DoctorStoreFailure::EpochMismatch);
         }
+        for (const auto &sample : loaded.parsed.performance) {
+            if (sample.epoch != snapshot.epoch)
+                return doctor_store_detail::store_result<
+                    doctor_store_detail::LoadedDoctorExport>(
+                        DoctorStoreFailure::EpochMismatch);
+        }
 
         if (limits_.export_ttl_ms < 0 ||
             manifest.created_at_ms != control_.export_created_ms ||
@@ -2680,16 +3609,46 @@ private:
                         DoctorStoreFailure::IoError,
                         static_cast<std::int32_t>(E_INVALIDARG));
         }
+        for (const auto &sample : loaded.parsed.performance) {
+            if (sample.wall_utc_ms < loaded.window_begin_ms ||
+                sample.wall_utc_ms > loaded.window_end_ms)
+                return doctor_store_detail::store_result<
+                        doctor_store_detail::LoadedDoctorExport>(
+                            DoctorStoreFailure::IoError,
+                            static_cast<std::int32_t>(E_INVALIDARG));
+        }
         return DoctorStoreResult<
             doctor_store_detail::LoadedDoctorExport>{
                 std::move(loaded), DoctorStoreFailure::None, 0};
     }
 
     DoctorStoreActionResult operation_guard() const {
+        if (control_load_invalid_ ||
+            !doctor_event_detail::valid_build(build_))
+            return doctor_store_detail::action_result(
+                runtime_failure_ != DoctorStoreFailure::None
+                    ? runtime_failure_
+                    : DoctorStoreFailure::InvalidSchema,
+                runtime_platform_result_);
         if (control_.pending_clear)
             return doctor_store_detail::action_result(DoctorStoreFailure::ClearIncomplete, control_.platform_result_code);
         if (control_.failure == DoctorStoreFailure::EpochCommitFailed)
             return doctor_store_detail::action_result(DoctorStoreFailure::EpochCommitFailed, control_.platform_result_code);
+        if (control_.pending_event_ordinal != 0 ||
+            control_.pending_event_count != 0) {
+            const auto recovered =
+                const_cast<DoctorStore *>(this)->resolve_pending_event_prune(
+                    pending_bootstrap_incomplete_
+                        ? RuntimeFailureOwner::Bootstrap
+                        : RuntimeFailureOwner::None);
+            if (!recovered.ok()) return recovered;
+        }
+        if (pending_bootstrap_incomplete_) {
+            const auto completed =
+                const_cast<DoctorStore *>(this)
+                    ->complete_pending_bootstrap();
+            if (!completed.ok()) return completed;
+        }
         return {};
     }
 
@@ -2700,16 +3659,34 @@ private:
     DoctorIoFaults *io_faults_ = nullptr;
     mutable doctor_store_detail::ControlState control_{};
     mutable std::vector<SegmentInfo> segments_;
+    mutable std::vector<SegmentInfo> performance_segments_;
+    mutable std::uint64_t event_raw_bytes_ = 0;
+    mutable std::uint64_t performance_raw_bytes_ = 0;
     mutable std::uint64_t raw_bytes_ = 0;
     mutable std::uint64_t temp_bytes_ = 0;
     mutable std::uint64_t observed_gap_ = 0;
     mutable std::uint64_t ignored_lines_ = 0;
     mutable std::map<StreamId, std::int64_t> last_sequences_;
+    mutable std::map<
+        StreamId,
+        std::pair<std::int64_t, std::int64_t>> performance_tails_;
     mutable std::size_t active_segment_index_ = 0;
     mutable std::uint64_t active_ordinal_ = 0;
+    mutable std::size_t active_performance_segment_index_ = 0;
+    mutable std::uint64_t active_performance_ordinal_ = 0;
     mutable DoctorStoreFailure runtime_failure_ =
         DoctorStoreFailure::None;
     mutable std::int32_t runtime_platform_result_ = 0;
+    mutable RuntimeFailureOwner runtime_failure_owner_ =
+        RuntimeFailureOwner::None;
+    bool pending_bootstrap_incomplete_ = false;
+    mutable DoctorStoreFailure control_staging_failure_ =
+        DoctorStoreFailure::None;
+    mutable std::int32_t control_staging_platform_result_ = 0;
+    mutable bool control_load_invalid_ = false;
+    mutable DoctorStoreFailure performance_failure_ =
+        DoctorStoreFailure::None;
+    mutable std::int32_t performance_platform_result_ = 0;
 };
 
 } // namespace boshiamy::doctor

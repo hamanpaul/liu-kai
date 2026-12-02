@@ -4,7 +4,7 @@
 
 原生 Windows TSF 輸入法，使用 Android 手 key 字表與無改圖示。字碼以原字根表為準；品牌保持彩色，另有獨立中／英狀態。不包含自訂字詞、關聯詞或品牌灰階切換。
 
-Windows 新發行線從 **0.1.0** 開始，本來源準備 **0.1.1**；正式包是否已公開以 Release 頁為準。請使用 EXE 安裝或原地升級；再次開啟同一支安裝檔可選擇解除安裝。[下載 Windows 0.1.1 安裝檔](https://github.com/hamanpaul/liu-kai/releases/download/windows-v0.1.1/liu-kai-windows-0.1.1-x64-setup.exe) · [版本與 SHA-256](https://github.com/hamanpaul/liu-kai/releases/tag/windows-v0.1.1) · [先前 R70 發行紀錄](https://github.com/hamanpaul/liu-kai_win/releases/tag/r70)
+Windows 新發行線從 **0.1.0** 開始；**0.1.2** 已發布，本分支正在驗證後續版本。請使用 EXE 安裝或原地升級；再次開啟同一支安裝檔可選擇解除安裝。[下載 Windows 0.1.2 安裝檔](https://github.com/hamanpaul/liu-kai/releases/download/windows-v0.1.2/liu-kai-windows-0.1.2-x64-setup.exe) · [版本與 SHA-256](https://github.com/hamanpaul/liu-kai/releases/tag/windows-v0.1.2) · [先前 R70 發行紀錄](https://github.com/hamanpaul/liu-kai_win/releases/tag/r70)
 
 ## R60 歷史驗收紀錄
 
@@ -44,7 +44,7 @@ python native/toolchain.py --architecture x64 --compiler $compiler --check
 & $windres -I assets native/tsf/resources.rc -O coff -F pe-x86-64 -o build/x64/resources.o
 python native/toolchain.py --architecture x64 --compiler $compiler -- @windowsTargetFlags -std=c++17 -shared -static -municode native/tsf/service.cpp native/tsf/service.def build/x64/resources.o -lole32 -loleaut32 -luuid -lgdi32 -ladvapi32 -lbcrypt -o build/x64/BoshiamyTsf.dll
 python native/toolchain.py --architecture x64 --compiler $compiler -- @windowsTargetFlags -std=c++17 -static -municode -mwindows native/tools/lookup_main.cpp build/x64/resources.o -lcomdlg32 -lcomctl32 -lshell32 -lgdi32 -o build/x64/LiuKaiLookup.exe
-python native/toolchain.py --architecture x64 --compiler $compiler -- @windowsTargetFlags -std=c++17 -static -municode -mwindows native/tools/settings_main.cpp build/x64/resources.o -lcomdlg32 -lcomctl32 -lshell32 -lgdi32 -ladvapi32 -lbcrypt -o build/x64/LiuKaiSettings.exe
+python native/toolchain.py --architecture x64 --compiler $compiler -- @windowsTargetFlags -std=c++17 -static -municode -mwindows native/tools/settings_main.cpp build/x64/resources.o -lcomdlg32 -lcomctl32 -lshell32 -lgdi32 -ladvapi32 -lbcrypt -lmsctfmonitor -o build/x64/LiuKaiSettings.exe
 python native/toolchain.py --architecture x64 --compiler $compiler -- @windowsTargetFlags -std=c++17 -static -municode native/tools/register_main.cpp -lole32 -loleaut32 -luuid -ladvapi32 -o build/x64/LiuKaiRegister.exe
 python native/toolchain.py --architecture x64 --compiler $compiler -- @windowsTargetFlags -std=c++17 -static -municode native/installer/lifecycle_main.cpp -lole32 -loleaut32 -luuid -ladvapi32 -lbcrypt -lshlwapi -o build/x64/LiuKaiInstaller.exe
 Get-ChildItem assets -File | Where-Object { $_.Extension -in @('.tsv','.json','.md') } | Copy-Item -Destination build/x64
@@ -59,7 +59,15 @@ R60 歷史封裝入口為 `native/package-windows.ps1` 與 .NET Framework 外殼
 背景記錄與停用後的標記、匯出、清除沿用 `LiuKaiSettings.exe` 的同一份儲存處理，只有取得寫入權的程序能操作資料。
 初始為關閉，開啟後才設定這個使用者的登入續記。原始紀錄保留上限為 32 MiB／7 天；敏感與未知欄位只有健康狀態及生命週期。
 標記、預覽、儲存、清除與資料範圍見 [Doctor 使用說明](../docs/doctor.md)。
-設定畫面與 WiX 安裝流程已整合，0.1.1 已正式發布。正式 EXE 已完成沙盒安裝／卸載、本機 R70 升級、Search／Store 及 Terminal／WSL 輸入與實體 Shift 驗證；候選的一小時穩定性及三組受控效能對照保留各自來源。實際範圍、成品 SHA 與 Terminal 限制見 [驗證紀錄](VALIDATION.md) 及 [發行驗證計畫](../docs/superpowers/plans/2026-11-27-doctor-windows-release.md)。
+設定畫面與 WiX 安裝流程已整合；Windows 產品版號以 [VERSION](VERSION) 為準。Doctor 首次正式版 0.1.1 已完成沙盒安裝／卸載、本機 R70 升級、Search／Store 及 Terminal／WSL 輸入與實體 Shift 驗證；該版的測試範圍、成品 SHA 與 Terminal 限制見 [驗證紀錄](VALIDATION.md) 及 [發行驗證計畫](../docs/superpowers/plans/2026-11-27-doctor-windows-release.md)。本次輸入分析、效能與啟用修正的驗證另見 [目前驗收紀錄](../docs/windows-input-reliability-validation.md)，不沿用舊版結果宣稱新版已通過。
+
+## 輸入分析
+
+設定視窗的「輸入分析」頁可另外啟用本機錯字與組字失敗分析。此功能預設關閉，需獨立同意；Doctor 的開關不會代替這份同意。
+
+啟用後，輸入法會聚合一般欄位中確認無候選的字根與次數；你也可以主動輸入並確認「錯字 → 正字」配對，檢視次數與最近時間，再分類或刪除。一般編輯不直接推定為已確認錯字，無法確認的原因維持未確認。此階段不會自動校正、不更改字表或候選順序。
+
+內容只留在目前使用者的 `%LOCALAPPDATA%\LiuKai\analysis`，與匿名 Doctor 紀錄分開；可從此頁清除，或先檢視固定預覽後主動匯出 TSV。資料保留上限為 30 天、2,048 個聚合項目及 1 MiB，不自動上傳。停用後停止收集；敏感、私密、未知欄位及不合資格的程序不收集內容，也不讀取其他應用程式的周邊文件文字。此功能適用一般未提升權限的桌面程式；未提供安全欄位種類的宿主不會產生內容觀察。
 
 ### Terminal 的欄位資訊
 

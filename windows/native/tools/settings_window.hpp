@@ -2,6 +2,7 @@
 #define BOSHIAMY_SETTINGS_WINDOW_HPP
 
 #include "../settings.hpp"
+#include "../analysis_codec.hpp"
 #include "doctor_settings_ui.hpp"
 
 #include <commctrl.h>
@@ -296,6 +297,24 @@ public:
         ID_DOCTOR_PREVIEW = 3013,
         ID_DOCTOR_RESULT = 3014,
         ID_DOCTOR_STATUS_TIMER = 3100,
+        ID_ANALYSIS_STATUS_TIMER = 3200,
+        ID_ANALYSIS_TOGGLE = 3201,
+        ID_ANALYSIS_STATUS = 3202,
+        ID_ANALYSIS_WRONG = 3203,
+        ID_ANALYSIS_CORRECT = 3204,
+        ID_ANALYSIS_CONFIRM = 3205,
+        ID_ANALYSIS_PAIR_LIST = 3206,
+        ID_ANALYSIS_CATEGORY = 3207,
+        ID_ANALYSIS_CATEGORY_EDIT = 3208,
+        ID_ANALYSIS_PAIR_DELETE = 3209,
+        ID_ANALYSIS_OBSERVATION_LIST = 3210,
+        ID_ANALYSIS_OBSERVATION_DELETE = 3211,
+        ID_ANALYSIS_REFRESH = 3212,
+        ID_ANALYSIS_EXPORT = 3213,
+        ID_ANALYSIS_EXPORT_CANCEL = 3214,
+        ID_ANALYSIS_CLEAR = 3215,
+        ID_ANALYSIS_PREVIEW = 3216,
+        ID_ANALYSIS_RESULT = 3217,
     };
 
     using CloseCallback = std::function<void()>;
@@ -321,16 +340,21 @@ public:
           options_(std::move(options)),
           doctor_hooks_(
               doctor_hooks_with_defaults(options_.doctor)),
+          analysis_hooks_(
+            analysis_hooks_with_defaults(options_.analysis)),
           doctor_token_(
               next_doctor_token().fetch_add(
-                  1,
-                  std::memory_order_relaxed) + 1) {}
+                1, std::memory_order_relaxed) + 1),
+          analysis_token_(
+            next_analysis_token().fetch_add(
+                1, std::memory_order_relaxed) + 1) {}
 
     SettingsWindow(const SettingsWindow &) = delete;
     SettingsWindow &operator=(const SettingsWindow &) = delete;
 
     ~SettingsWindow() {
         close_doctor_async();
+        close_analysis_async();
         if (hwnd_) DestroyWindow(hwnd_);
         release_class();
         if (font_) DeleteObject(font_);
@@ -349,8 +373,12 @@ public:
         general_controls_.clear();
         aux_controls_.clear();
         doctor_controls_.clear();
+        analysis_controls_.clear();
         doctor_async_ =
             settings_window_detail::DoctorAsyncStateFactory::create();
+        analysis_async_ =
+            analysis_settings_ui_detail::
+                AnalysisAsyncStateFactory::create();
         doctor_status_known_ = false;
         doctor_busy_ = false;
         doctor_modal_ = false;
@@ -361,12 +389,34 @@ public:
         doctor_mark_ = {};
         doctor_recent_selection_ = true;
         doctor_selection_dirty_ = false;
+        analysis_status_ = {};
+        analysis_status_known_ = false;
+        analysis_status_requested_ = false;
+        analysis_busy_ = false;
+        analysis_modal_ = false;
+        analysis_action_ = AnalysisAction::None;
+        analysis_snapshot_ = {};
+        analysis_preview_ = {};
+        analysis_has_preview_ = false;
+        analysis_preview_ready_ = false;
+        analysis_preview_kind_ =
+            AnalysisPreviewKind::None;
+        analysis_rows_ = {};
+        analysis_rows_known_ = false;
+        analysis_private_scope_ready_ = true;
+        analysis_private_scope_result_ = S_OK;
+        analysis_refresh_preview_succeeded_ =
+            false;
+        analysis_refresh_failure_.clear();
         if (font_) {
             DeleteObject(font_);
             font_ = nullptr;
         }
         INITCOMMONCONTROLSEX common{
-            sizeof(common), ICC_TAB_CLASSES | ICC_DATE_CLASSES};
+            sizeof(common),
+            ICC_TAB_CLASSES |
+                ICC_DATE_CLASSES |
+                ICC_LISTVIEW_CLASSES};
         if (!InitCommonControlsEx(&common) || !acquire_class())
             return false;
         NONCLIENTMETRICSW metrics{};
@@ -388,8 +438,8 @@ public:
                 WS_MINIMIZEBOX,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
-            640,
-            620,
+            720,
+            760,
             nullptr,
             nullptr,
             instance_,
@@ -426,6 +476,31 @@ private:
         Clear,
     };
 
+    enum class AnalysisAction {
+        None,
+        Status,
+        Enable,
+        Disable,
+        ConfirmPair,
+        EditCategory,
+        DeletePair,
+        DeleteObservation,
+        RefreshPrepare,
+        RefreshPreview,
+        RefreshCancel,
+        ExportPrepare,
+        ExportPreview,
+        ExportSave,
+        ExportCancel,
+        ClearAndDisable,
+    };
+
+    enum class AnalysisPreviewKind {
+        None,
+        Refresh,
+        Export,
+    };
+
     static constexpr wchar_t class_name_[] = L"LiuKaiSettingsWindow";
     static inline unsigned class_users_ = 0;
     static inline bool class_owned_ = false;
@@ -433,6 +508,11 @@ private:
     static inline HICON class_icon_ = nullptr;
 
     static std::atomic<std::uint32_t> &next_doctor_token() {
+        static std::atomic<std::uint32_t> value{0};
+        return value;
+    }
+
+    static std::atomic<std::uint32_t> &next_analysis_token() {
         static std::atomic<std::uint32_t> value{0};
         return value;
     }
@@ -447,11 +527,29 @@ private:
         return hooks;
     }
 
+    static AnalysisSettingsUiHooks analysis_hooks_with_defaults(
+        AnalysisSettingsUiHooks hooks) {
+        const auto defaults =
+            AnalysisSettingsUiHooks::product();
+        if (!hooks.request)
+            hooks.request = defaults.request;
+        if (!hooks.confirm)
+            hooks.confirm = defaults.confirm;
+        if (!hooks.pick_save_path)
+            hooks.pick_save_path =
+                defaults.pick_save_path;
+        if (!hooks.set_input_scope)
+            hooks.set_input_scope =
+                defaults.set_input_scope;
+        return hooks;
+    }
+
     HINSTANCE instance_;
     std::filesystem::path path_;
     CloseCallback closed_;
     SettingsWindowOptions options_;
     DoctorSettingsUiHooks doctor_hooks_;
+    AnalysisSettingsUiHooks analysis_hooks_;
     HWND hwnd_ = nullptr;
     HWND tab_ = nullptr;
     HFONT font_ = nullptr;
@@ -464,9 +562,14 @@ private:
     std::vector<HWND> general_controls_;
     std::vector<HWND> aux_controls_;
     std::vector<HWND> doctor_controls_;
+    std::vector<HWND> analysis_controls_;
     std::shared_ptr<settings_window_detail::DoctorAsyncState>
         doctor_async_;
+    std::shared_ptr<
+        analysis_settings_ui_detail::AnalysisAsyncState>
+        analysis_async_;
     std::uint32_t doctor_token_ = 0;
+    std::uint32_t analysis_token_ = 0;
     doctor::DoctorStoreState doctor_status_{};
     bool doctor_status_known_ = false;
     bool doctor_status_requested_ = false;
@@ -481,6 +584,27 @@ private:
     bool doctor_has_mark_ = false;
     bool doctor_recent_selection_ = true;
     bool doctor_selection_dirty_ = false;
+    analysis::AnalysisControllerStatus analysis_status_{};
+    analysis::AnalysisSnapshot analysis_rows_{};
+    analysis::AnalysisControllerSnapshot analysis_snapshot_{};
+    std::string analysis_preview_;
+    AnalysisAction analysis_action_ =
+        AnalysisAction::None;
+    AnalysisPreviewKind analysis_preview_kind_ =
+        AnalysisPreviewKind::None;
+    bool analysis_status_known_ = false;
+    bool analysis_status_requested_ = false;
+    bool analysis_busy_ = false;
+    bool analysis_modal_ = false;
+    bool analysis_has_preview_ = false;
+    bool analysis_preview_ready_ = false;
+    bool analysis_rows_known_ = false;
+    bool analysis_private_scope_ready_ = true;
+    std::int32_t analysis_private_scope_result_ =
+        S_OK;
+    bool analysis_refresh_preview_succeeded_ =
+        false;
+    std::wstring analysis_refresh_failure_;
 
     bool doctor_history_available() const {
         return doctor_status_.failure ==
@@ -618,6 +742,8 @@ private:
             aux_controls_.push_back(control);
         } else if (adding_page_ == 2) {
             doctor_controls_.push_back(control);
+        } else if (adding_page_ == 3) {
+            analysis_controls_.push_back(control);
         }
         return control;
     }
@@ -679,14 +805,16 @@ private:
         }
 
         doctor_async_->attach(hwnd_, doctor_token_);
+        analysis_async_->attach(
+            hwnd_, analysis_token_);
         tab_ = add(
             WC_TABCONTROLW,
             L"",
             WS_TABSTOP,
             12,
             10,
-            600,
-            500,
+            696,
+            640,
             ID_TAB);
         TCITEMW item{};
         item.mask = TCIF_TEXT;
@@ -696,10 +824,14 @@ private:
         TabCtrl_InsertItem(tab_, 1, &item);
         item.pszText = const_cast<wchar_t *>(L"診斷");
         TabCtrl_InsertItem(tab_, 2, &item);
+        item.pszText =
+            const_cast<wchar_t *>(L"輸入分析");
+        TabCtrl_InsertItem(tab_, 3, &item);
 
         init_general_page();
         init_auxiliary_page();
         init_doctor_page();
+        init_analysis_page();
 
         adding_page_ = -1;
         add(
@@ -707,7 +839,7 @@ private:
             L"",
             SS_LEFT,
             16,
-            520,
+            660,
             380,
             38,
             ID_STATUS);
@@ -716,7 +848,7 @@ private:
             L"確定",
             BS_DEFPUSHBUTTON | WS_TABSTOP,
             430,
-            526,
+            666,
             82,
             28,
             ID_OK);
@@ -725,7 +857,7 @@ private:
             L"取消",
             BS_PUSHBUTTON | WS_TABSTOP,
             522,
-            526,
+            666,
             82,
             28,
             ID_CANCEL);
@@ -737,6 +869,7 @@ private:
         page(initial_page);
         enable();
         update_doctor_controls();
+        update_analysis_controls();
         if (!valid_) {
             SetWindowTextW(
                 control(ID_STATUS),
@@ -1066,7 +1199,7 @@ private:
 
     void page(int value) {
         if (value < static_cast<int>(SettingsWindowPage::General) ||
-            value > static_cast<int>(SettingsWindowPage::Doctor)) {
+            value > static_cast<int>(SettingsWindowPage::Analysis)) {
             value = static_cast<int>(SettingsWindowPage::General);
         }
         page_ = value;
@@ -1076,11 +1209,33 @@ private:
             ShowWindow(child, value == 1 ? SW_SHOW : SW_HIDE);
         for (HWND child : doctor_controls_)
             ShowWindow(child, value == 2 ? SW_SHOW : SW_HIDE);
+        for (HWND child : analysis_controls_)
+            ShowWindow(child, value == 3 ? SW_SHOW : SW_HIDE);
         if (value == static_cast<int>(SettingsWindowPage::Doctor)) {
             SetTimer(hwnd_, ID_DOCTOR_STATUS_TIMER, 5'000, nullptr);
             ensure_doctor_status();
         } else {
             KillTimer(hwnd_, ID_DOCTOR_STATUS_TIMER);
+        }
+        if (value ==
+            static_cast<int>(
+                SettingsWindowPage::Analysis)) {
+            SetTimer(
+                hwnd_,
+                ID_ANALYSIS_STATUS_TIMER,
+                5'000,
+                nullptr);
+            ensure_analysis_status();
+            if (analysis_status_known_ &&
+                !analysis_rows_known_ &&
+                !analysis_busy_ &&
+                !analysis_has_preview_) {
+                analysis_refresh();
+            }
+        } else {
+            KillTimer(
+                hwnd_,
+                ID_ANALYSIS_STATUS_TIMER);
         }
     }
 
@@ -1184,6 +1339,7 @@ private:
 
     void destroy() {
         close_doctor_async();
+        close_analysis_async();
         if (hwnd_) DestroyWindow(hwnd_);
     }
 
@@ -1197,6 +1353,579 @@ private:
             doctor_async_,
             snapshot,
             doctor_hooks_.request);
+    }
+
+    void close_analysis_async() {
+        if (hwnd_) {
+            KillTimer(
+                hwnd_,
+                ID_ANALYSIS_STATUS_TIMER);
+        }
+        if (!analysis_async_) return;
+        analysis_async_->close(
+            analysis_async_,
+            analysis_hooks_.request);
+        analysis_has_preview_ = false;
+        analysis_preview_ready_ = false;
+        analysis_preview_kind_ =
+            AnalysisPreviewKind::None;
+        analysis_snapshot_ = {};
+        analysis_preview_.clear();
+    }
+
+    static bool wide_to_utf8(
+        const std::wstring &value,
+        std::string *output) {
+        if (!output) return false;
+        if (value.empty()) {
+            output->clear();
+            return true;
+        }
+        const int bytes =
+            WideCharToMultiByte(
+                CP_UTF8,
+                WC_ERR_INVALID_CHARS,
+                value.data(),
+                static_cast<int>(value.size()),
+                nullptr,
+                0,
+                nullptr,
+                nullptr);
+        if (bytes <= 0) return false;
+        output->resize(
+            static_cast<std::size_t>(bytes));
+        return WideCharToMultiByte(
+            CP_UTF8,
+            WC_ERR_INVALID_CHARS,
+            value.data(),
+            static_cast<int>(value.size()),
+            output->data(),
+            bytes,
+            nullptr,
+            nullptr) == bytes;
+    }
+
+    static bool utf8_to_wide(
+        const std::string &value,
+        std::wstring *output) {
+        if (!output) return false;
+        if (value.empty()) {
+            output->clear();
+            return true;
+        }
+        const int characters =
+            MultiByteToWideChar(
+                CP_UTF8,
+                MB_ERR_INVALID_CHARS,
+                value.data(),
+                static_cast<int>(value.size()),
+                nullptr,
+                0);
+        if (characters <= 0) return false;
+        output->resize(
+            static_cast<std::size_t>(
+                characters));
+        return MultiByteToWideChar(
+            CP_UTF8,
+            MB_ERR_INVALID_CHARS,
+            value.data(),
+            static_cast<int>(value.size()),
+            output->data(),
+            characters) == characters;
+    }
+
+    static std::wstring text_from_control(
+        HWND control) {
+        if (!control) return {};
+        const int length =
+            GetWindowTextLengthW(control);
+        if (length <= 0) return {};
+        std::wstring value(
+            static_cast<std::size_t>(length) + 1,
+            L'\0');
+        const int copied =
+            GetWindowTextW(
+                control,
+                value.data(),
+                static_cast<int>(value.size()));
+        value.resize(
+            static_cast<std::size_t>(
+                (std::max)(0, copied)));
+        return value;
+    }
+
+    bool analysis_pair_from_controls(
+        analysis::PairKey *pair) {
+        if (!pair) return false;
+        const auto wrong =
+            text_from_control(
+                control(ID_ANALYSIS_WRONG));
+        const auto correct =
+            text_from_control(
+                control(ID_ANALYSIS_CORRECT));
+        if (!wide_to_utf8(
+                wrong, &pair->wrong) ||
+            !wide_to_utf8(
+                correct, &pair->correct)) {
+            set_analysis_result(
+                L"人工配對包含無法轉換為 UTF-8 的文字；"
+                L"未送出變更。");
+            return false;
+        }
+        const auto wrong_problem =
+            analysis::analysis_text_problem(
+                pair->wrong);
+        const auto correct_problem =
+            analysis::analysis_text_problem(
+                pair->correct);
+        if (wrong_problem ||
+            correct_problem ||
+            pair->wrong == pair->correct) {
+            set_analysis_result(
+                L"請輸入兩個不同、非空白且不超過 "
+                L"64 個 Unicode 字元的文字；"
+                L"未送出變更。");
+            return false;
+        }
+        return true;
+    }
+
+    static std::wstring pair_category_text(
+        analysis::PairCategory category) {
+        switch (category) {
+        case analysis::PairCategory::UNKNOWN:
+            return L"UNKNOWN";
+        case analysis::PairCategory::TYPO:
+            return L"錯字";
+        case analysis::PairCategory::
+            CANDIDATE_SELECTION:
+            return L"候選選擇";
+        case analysis::PairCategory::
+            MISSED_INPUT:
+            return L"漏輸入";
+        }
+        return L"UNKNOWN";
+    }
+
+    static std::wstring observation_reason_text(
+        analysis::ObservationReason reason) {
+        switch (reason) {
+        case analysis::ObservationReason::UNKNOWN:
+            return L"UNKNOWN";
+        case analysis::ObservationReason::
+            SHIFT_UPPERCASE:
+            return L"Shift 英文字";
+        case analysis::ObservationReason::
+            UNEXPECTED_CANDIDATE_KEY:
+            return L"非預期候選鍵";
+        case analysis::ObservationReason::
+            INVALID_CODE_KEY:
+            return L"無效碼鍵";
+        case analysis::ObservationReason::
+            MAX_CODE_LENGTH:
+            return L"碼長上限";
+        case analysis::ObservationReason::
+            INVALID_CANDIDATE_DIGIT:
+            return L"無效候選數字";
+        case analysis::ObservationReason::
+            INVALID_ZHUYIN_KEY:
+            return L"無效注音鍵";
+        case analysis::ObservationReason::
+            NO_MATCH_AT_CONFIRMATION:
+            return L"確認時無對應";
+        case analysis::ObservationReason::
+            ZHUYIN_NO_MATCH:
+            return L"注音無對應";
+        }
+        return L"UNKNOWN";
+    }
+
+    static std::wstring language_text(
+        analysis::Language language) {
+        switch (language) {
+        case analysis::Language::TRADITIONAL:
+            return L"繁體中文";
+        case analysis::Language::SIMPLIFIED:
+            return L"簡體中文";
+        case analysis::Language::TW_SIMPLIFIED:
+            return L"繁簡模式";
+        case analysis::Language::JAPANESE:
+            return L"日文";
+        }
+        return L"UNKNOWN";
+    }
+
+    static std::wstring code_kind_text(
+        analysis::CodeKind kind) {
+        switch (kind) {
+        case analysis::CodeKind::LIU:
+            return L"嘸蝦米";
+        case analysis::CodeKind::WILDCARD:
+            return L"萬用字元";
+        case analysis::CodeKind::HOMOPHONE:
+            return L"同音";
+        case analysis::CodeKind::ZHUYIN:
+            return L"注音";
+        }
+        return L"UNKNOWN";
+    }
+
+    static std::wstring unavailable_code_text(
+        analysis::CodeUnavailableReason reason) {
+        switch (reason) {
+        case analysis::CodeUnavailableReason::EMPTY:
+            return L"無法取得：空碼";
+        case analysis::CodeUnavailableReason::
+            TOO_LONG:
+            return L"無法取得：過長";
+        case analysis::CodeUnavailableReason::
+            INVALID_TEXT:
+            return L"無法取得：無效文字";
+        }
+        return L"無法取得：UNKNOWN";
+    }
+
+    static void set_list_item_text(
+        HWND list,
+        int row,
+        int column,
+        const std::wstring &value) {
+        LVITEMW item{};
+        item.iItem = row;
+        item.iSubItem = column;
+        item.mask = LVIF_TEXT;
+        item.pszText =
+            const_cast<wchar_t *>(value.c_str());
+        SendMessageW(
+            list,
+            LVM_SETITEMTEXTW,
+            static_cast<WPARAM>(row),
+            reinterpret_cast<LPARAM>(&item));
+    }
+
+    static void rank_analysis_snapshot(
+        analysis::AnalysisSnapshot *snapshot) {
+        if (!snapshot) return;
+        std::sort(
+            snapshot->pairs.begin(),
+            snapshot->pairs.end(),
+            [](const analysis::ConfirmedPair &left,
+               const analysis::ConfirmedPair &right) {
+                if (left.count != right.count) {
+                    return left.count > right.count;
+                }
+                if (left.last_seen_utc_ms !=
+                    right.last_seen_utc_ms) {
+                    return left.last_seen_utc_ms >
+                        right.last_seen_utc_ms;
+                }
+                return analysis::detail::
+                    utf16_less(
+                        analysis::detail::
+                            pair_row(left),
+                        analysis::detail::
+                            pair_row(right));
+            });
+        std::sort(
+            snapshot->observations.begin(),
+            snapshot->observations.end(),
+            [](const analysis::EngineObservation
+                   &left,
+               const analysis::EngineObservation
+                   &right) {
+                if (left.count != right.count) {
+                    return left.count > right.count;
+                }
+                if (left.last_seen_utc_ms !=
+                    right.last_seen_utc_ms) {
+                    return left.last_seen_utc_ms >
+                        right.last_seen_utc_ms;
+                }
+                return analysis::detail::
+                    utf16_less(
+                        analysis::detail::
+                            observation_row(left),
+                        analysis::detail::
+                            observation_row(right));
+            });
+    }
+
+    void render_analysis_rows() {
+        HWND pairs =
+            control(ID_ANALYSIS_PAIR_LIST);
+        HWND observations =
+            control(ID_ANALYSIS_OBSERVATION_LIST);
+        ListView_DeleteAllItems(pairs);
+        ListView_DeleteAllItems(
+            observations);
+
+        for (std::size_t row = 0;
+             row < analysis_rows_.pairs.size();
+             ++row) {
+            const auto &value =
+                analysis_rows_.pairs[row];
+            std::wstring wrong;
+            std::wstring correct;
+            if (!utf8_to_wide(
+                    value.key.wrong, &wrong) ||
+                !utf8_to_wide(
+                    value.key.correct,
+                    &correct)) {
+                continue;
+            }
+            LVITEMW item{};
+            item.mask = LVIF_TEXT;
+            item.iItem =
+                static_cast<int>(row);
+            item.pszText = wrong.data();
+            const int inserted =
+                static_cast<int>(
+                    SendMessageW(
+                        pairs,
+                        LVM_INSERTITEMW,
+                        0,
+                        reinterpret_cast<LPARAM>(
+                            &item)));
+            if (inserted < 0) continue;
+            set_list_item_text(
+                pairs, inserted, 1, correct);
+            set_list_item_text(
+                pairs,
+                inserted,
+                2,
+                std::to_wstring(value.count));
+            set_list_item_text(
+                pairs,
+                inserted,
+                3,
+                format_epoch_ms(
+                    value.last_seen_utc_ms));
+            set_list_item_text(
+                pairs,
+                inserted,
+                4,
+                pair_category_text(
+                    value.category));
+        }
+
+        for (std::size_t row = 0;
+             row <
+                 analysis_rows_.observations
+                     .size();
+             ++row) {
+            const auto &value =
+                analysis_rows_.observations[row];
+            std::wstring code;
+            if (value.key.code_snapshot) {
+                if (!utf8_to_wide(
+                        *value.key.code_snapshot,
+                        &code)) {
+                    continue;
+                }
+            } else if (
+                value.key.unavailable_reason) {
+                code = unavailable_code_text(
+                    *value.key
+                         .unavailable_reason);
+            } else {
+                code = L"無法取得：UNKNOWN";
+            }
+            LVITEMW item{};
+            item.mask = LVIF_TEXT;
+            item.iItem =
+                static_cast<int>(row);
+            item.pszText = code.data();
+            const int inserted =
+                static_cast<int>(
+                    SendMessageW(
+                        observations,
+                        LVM_INSERTITEMW,
+                        0,
+                        reinterpret_cast<LPARAM>(
+                            &item)));
+            if (inserted < 0) continue;
+            set_list_item_text(
+                observations,
+                inserted,
+                1,
+                observation_reason_text(
+                    value.key.reason));
+            set_list_item_text(
+                observations,
+                inserted,
+                2,
+                language_text(
+                    value.key.language));
+            set_list_item_text(
+                observations,
+                inserted,
+                3,
+                code_kind_text(
+                    value.key.code_kind));
+            set_list_item_text(
+                observations,
+                inserted,
+                4,
+                std::to_wstring(value.count));
+            set_list_item_text(
+                observations,
+                inserted,
+                5,
+                format_epoch_ms(
+                    value.last_seen_utc_ms));
+        }
+    }
+
+    std::wstring analysis_private_scope_error_text() const {
+        return
+            L"私密輸入範圍（IS_PRIVATE）設定失敗，"
+            L"系統碼 " +
+            std::to_wstring(
+                static_cast<std::int32_t>(
+                    analysis_private_scope_result_)) +
+            L"；人工配對、分類編輯、配對及觀察刪除、"
+            L"固定預覽與匯出已停用。";
+    }
+
+    void render_analysis_status() {
+        if (!control(ID_ANALYSIS_STATUS)) {
+            return;
+        }
+        if (!analysis_status_known_) {
+            std::wstring text =
+                L"尚未確認輸入分析狀態。";
+            if (!analysis_private_scope_ready_) {
+                text += L" " +
+                    analysis_private_scope_error_text();
+            }
+            SetWindowTextW(
+                control(ID_ANALYSIS_STATUS),
+                text.c_str());
+            return;
+        }
+        std::wstring text =
+            analysis_status_.enabled
+                ? L"分析同意：已開啟；"
+                : L"分析同意：預設關閉；";
+        text += analysis_status_.collecting
+            ? L"內容收集：進行中。 "
+            : L"內容收集：未進行。 ";
+        text += L"資料世代 " +
+            std::to_wstring(
+                analysis_status_.generation) +
+            L"；";
+        text += L"連接程式 " +
+            std::to_wstring(
+                analysis_status_
+                    .attachment_count) +
+            L"；佇列 " +
+            std::to_wstring(
+                analysis_status_.queued) +
+            L"；排隊丟失 " +
+            std::to_wstring(
+                analysis_status_.dropped) +
+            L"。 ";
+        if (analysis_rows_known_) {
+            text += L"配對 " +
+                std::to_wstring(
+                    analysis_rows_.pairs.size()) +
+                L" 筆；觀察 " +
+                std::to_wstring(
+                    analysis_rows_
+                        .observations.size()) +
+                L" 筆。";
+            text += L"資料已丟棄 " +
+                std::to_wstring(
+                    analysis_rows_.control.dropped) +
+                L" 筆；逾期清理 " +
+                std::to_wstring(
+                    analysis_rows_.control.pruned) +
+                L" 筆。";
+        } else {
+            text += L"排行榜尚未讀取。";
+        }
+        if (analysis_status_.failure !=
+            analysis::AnalysisStoreFailure::
+                None) {
+            text += L" 狀態中斷：" +
+                analysis_store_failure_text(
+                    analysis_status_.failure) +
+                L"。";
+        }
+        if (!analysis_private_scope_ready_) {
+            text += L" " +
+                analysis_private_scope_error_text();
+        }
+        SetWindowTextW(
+            control(ID_ANALYSIS_STATUS),
+            text.c_str());
+    }
+
+    bool render_analysis_preview() {
+        if (!analysis_private_scope_ready_) {
+            SetWindowTextW(
+                control(ID_ANALYSIS_PREVIEW),
+                analysis_private_scope_error_text()
+                    .c_str());
+            return false;
+        }
+        std::wstring preview;
+        if (!utf8_to_wide(
+                analysis_preview_, &preview)) {
+            SetWindowTextW(
+                control(ID_ANALYSIS_PREVIEW),
+                L"預覽無法以有效 UTF-8 顯示；"
+                L"不會寫出或重新序列化。");
+            return false;
+        }
+        SetWindowTextW(
+            control(ID_ANALYSIS_PREVIEW),
+            preview.c_str());
+        return true;
+    }
+
+    void clear_analysis_preview() {
+        analysis_has_preview_ = false;
+        analysis_preview_ready_ = false;
+        analysis_preview_kind_ =
+            AnalysisPreviewKind::None;
+        analysis_snapshot_ = {};
+        analysis_preview_.clear();
+        analysis_refresh_preview_succeeded_ =
+            false;
+        analysis_refresh_failure_.clear();
+        if (control(ID_ANALYSIS_PREVIEW)) {
+            SetWindowTextW(
+                control(ID_ANALYSIS_PREVIEW),
+                analysis_private_scope_ready_
+                    ? L"尚未建立固定 TSV 預覽。"
+                    : analysis_private_scope_error_text()
+                          .c_str());
+        }
+    }
+
+    std::wstring analysis_result_text(
+        const std::wstring &text) const {
+        if (analysis_private_scope_ready_) {
+            return text;
+        }
+        const std::wstring warning =
+            analysis_private_scope_error_text();
+        if (text.empty() || text == warning) {
+            return warning;
+        }
+        return warning + L" " + text;
+    }
+
+    void set_analysis_result(
+        const std::wstring &text) {
+        if (control(ID_ANALYSIS_RESULT)) {
+            const std::wstring displayed =
+                analysis_result_text(text);
+            SetWindowTextW(
+                control(ID_ANALYSIS_RESULT),
+                displayed.c_str());
+        }
     }
 
     void clear_prepared_preview() {
@@ -1233,6 +1962,610 @@ private:
         doctor_recent_selection_ =
             doctor_recent_selection();
         doctor_selection_dirty_ = false;
+    }
+
+    static std::wstring analysis_client_failure_text(
+        analysis::AnalysisHostClientFailure failure) {
+        switch (failure) {
+        case analysis::AnalysisHostClientFailure::None:
+            return {};
+        case analysis::AnalysisHostClientFailure::
+            EndpointUnavailable:
+            return L"輸入分析背景端點未就緒";
+        case analysis::AnalysisHostClientFailure::
+            AccessDenied:
+            return L"無權存取輸入分析";
+        case analysis::AnalysisHostClientFailure::
+            EndpointUntrusted:
+            return L"輸入分析背景端點未受信任";
+        case analysis::AnalysisHostClientFailure::
+            OwnerConflict:
+            return L"輸入分析擁有者衝突";
+        case analysis::AnalysisHostClientFailure::
+            Timeout:
+            return L"輸入分析背景回應逾時";
+        case analysis::AnalysisHostClientFailure::
+            Disconnect:
+            return L"輸入分析背景連線中斷";
+        case analysis::AnalysisHostClientFailure::
+            ProtocolRejected:
+            return L"輸入分析通訊被拒絕";
+        case analysis::AnalysisHostClientFailure::
+            InvalidRequest:
+            return L"輸入分析要求無效";
+        case analysis::AnalysisHostClientFailure::
+            ProcessStartFailed:
+            return L"輸入分析背景程序無法啟動";
+        }
+        return L"輸入分析發生未知連線錯誤";
+    }
+
+    static std::wstring analysis_protocol_failure_text(
+        analysis::AnalysisHostProtocolFailure failure) {
+        if (failure ==
+            analysis::AnalysisHostProtocolFailure::None) {
+            return {};
+        }
+        return L"輸入分析通訊格式無效";
+    }
+
+    static std::wstring analysis_store_failure_text(
+        analysis::AnalysisStoreFailure failure) {
+        switch (failure) {
+        case analysis::AnalysisStoreFailure::None:
+            return {};
+        case analysis::AnalysisStoreFailure::Disabled:
+            return L"輸入分析未啟用";
+        case analysis::AnalysisStoreFailure::NotFound:
+            return L"資料不存在";
+        case analysis::AnalysisStoreFailure::
+            GenerationMismatch:
+            return L"固定預覽已過期或資料世代已變更";
+        case analysis::AnalysisStoreFailure::
+            InvalidSnapshot:
+            return L"預覽資料狀態無效";
+        case analysis::AnalysisStoreFailure::
+            InvalidContent:
+            return L"輸入文字不符合嚴格格式";
+        case analysis::AnalysisStoreFailure::
+            Incomplete:
+            return L"資料狀態不完整";
+        case analysis::AnalysisStoreFailure::
+            UnsafePath:
+            return L"匯出路徑不安全";
+        case analysis::AnalysisStoreFailure::
+            UnsafeAcl:
+            return L"資料存取控制不安全";
+        case analysis::AnalysisStoreFailure::
+            Conflict:
+            return L"資料版本衝突";
+        case analysis::AnalysisStoreFailure::
+            DiskFull:
+            return L"磁碟空間不足";
+        case analysis::AnalysisStoreFailure::
+            PermissionDenied:
+            return L"沒有存取檔案的權限";
+        case analysis::AnalysisStoreFailure::
+            IoError:
+            return L"資料存取失敗";
+        }
+        return L"輸入分析儲存發生未知錯誤";
+    }
+
+    static std::wstring analysis_error_text(
+        const analysis::AnalysisHostClientResult
+            &result) {
+        std::wstring text =
+            analysis_client_failure_text(
+                result.failure);
+        if (!text.empty()) {
+            return text;
+        }
+        text =
+            analysis_protocol_failure_text(
+                result.reply.protocol_failure);
+        if (!text.empty()) {
+            return text;
+        }
+        if (result.reply.outcome ==
+            analysis::AnalysisControlOutcome::Busy) {
+            return L"固定預覽端點忙碌；"
+                   L"另一個設定視窗或作業正在使用固定預覽；"
+                   L"尚未送出新要求";
+        }
+        text =
+            analysis_store_failure_text(
+                result.reply.failure);
+        if (!text.empty()) {
+            if (result.reply.platform_result_code != 0) {
+                text += L"（系統碼 " +
+                    std::to_wstring(
+                        result.reply
+                            .platform_result_code) +
+                    L"）";
+            }
+            return text;
+        }
+        if (result.reply.outcome !=
+            analysis::AnalysisControlOutcome::Ack) {
+            return L"背景要求未完成";
+        }
+        return {};
+    }
+
+    static bool same_analysis_snapshot(
+        const analysis::AnalysisControllerSnapshot
+            &left,
+        const analysis::AnalysisControllerSnapshot
+            &right) {
+        return left.generation ==
+                right.generation &&
+            left.handle == right.handle;
+    }
+
+    bool start_analysis_request(
+        AnalysisAction action,
+        const analysis::AnalysisHostRequest &request,
+        std::unique_ptr<
+            analysis_settings_ui_detail::
+                AnalysisConfirmGate> confirm_gate =
+            {}) {
+        if (analysis_busy_ || !analysis_async_) {
+            return false;
+        }
+        if (request.command ==
+                analysis::AnalysisHostCommand::
+                    ConfirmPair &&
+            !confirm_gate) {
+            confirm_gate =
+                analysis_settings_ui_detail::
+                    AnalysisConfirmGate::
+                        try_acquire();
+            if (!confirm_gate) {
+                set_analysis_result(
+                    L"另一個設定視窗正在確認配對；"
+                    L"此視窗未重送。");
+                update_analysis_controls();
+                return false;
+            }
+        }
+        analysis_busy_ = true;
+        analysis_action_ = action;
+        std::uint32_t completion_id = 0;
+        if (!analysis_async_->begin(
+                analysis_async_,
+                analysis_hooks_.request,
+                request,
+                &completion_id,
+                std::move(confirm_gate))) {
+            analysis_busy_ = false;
+            analysis_action_ =
+                AnalysisAction::None;
+            set_analysis_result(
+                L"無法啟動背景輸入分析作業，"
+                L"請稍後再試。");
+            update_analysis_controls();
+            return false;
+        }
+        update_analysis_controls();
+        return true;
+    }
+
+    void ensure_analysis_status(
+        bool refresh = false) {
+        if ((!refresh &&
+                analysis_status_requested_) ||
+            analysis_busy_ ||
+            analysis_modal_ ||
+            page_ !=
+                static_cast<int>(
+                    SettingsWindowPage::
+                        Analysis)) {
+            return;
+        }
+        analysis_status_requested_ = true;
+        analysis::AnalysisHostRequest request;
+        request.command =
+            analysis::AnalysisHostCommand::Status;
+        if (!start_analysis_request(
+                AnalysisAction::Status,
+                request)) {
+            analysis_status_requested_ =
+                false;
+        }
+    }
+
+    struct AnalysisModalGuard {
+        bool &active;
+        explicit AnalysisModalGuard(
+            bool &value)
+            : active(value) {
+            active = true;
+        }
+        ~AnalysisModalGuard() {
+            active = false;
+        }
+    };
+
+    bool confirm_analysis(
+        AnalysisSettingsConfirmation kind) {
+        AnalysisModalGuard guard(
+            analysis_modal_);
+        return analysis_hooks_.confirm &&
+            analysis_hooks_.confirm(
+                hwnd_, kind);
+    }
+
+    void apply_analysis_status(
+        const analysis::AnalysisHostClientResult
+            &result,
+        analysis::AnalysisHostCommand command) {
+        if (result.failure !=
+                analysis::AnalysisHostClientFailure::
+                    None ||
+            result.reply.protocol_failure !=
+                analysis::AnalysisHostProtocolFailure::
+                    None) {
+            return;
+        }
+        const auto &state =
+            result.reply.status;
+        if (state.generation <= 0 &&
+            command !=
+                analysis::AnalysisHostCommand::
+                    Status) {
+            return;
+        }
+        analysis_status_ = state;
+        analysis_status_known_ = true;
+        render_analysis_status();
+    }
+
+    void analysis_toggle() {
+        if (analysis_busy_ ||
+            !analysis_status_known_) {
+            return;
+        }
+        const bool requested =
+            SendMessageW(
+                control(
+                    ID_ANALYSIS_TOGGLE),
+                BM_GETCHECK,
+                0,
+                0) == BST_CHECKED;
+        if (requested ==
+            analysis_status_.enabled) {
+            return;
+        }
+        if (requested &&
+            !confirm_analysis(
+                AnalysisSettingsConfirmation::
+                    Enable)) {
+            SendMessageW(
+                control(ID_ANALYSIS_TOGGLE),
+                BM_SETCHECK,
+                analysis_status_.enabled
+                    ? BST_CHECKED
+                    : BST_UNCHECKED,
+                0);
+            set_analysis_result(
+                L"未啟用輸入分析；"
+                L"尚未送出變更。");
+            return;
+        }
+        analysis::AnalysisHostRequest request;
+        request.command =
+            requested
+                ? analysis::AnalysisHostCommand::
+                    Enable
+                : analysis::AnalysisHostCommand::
+                    Disable;
+        start_analysis_request(
+            requested
+                ? AnalysisAction::Enable
+                : AnalysisAction::Disable,
+            request);
+    }
+
+    void analysis_confirm_pair() {
+        if (analysis_busy_ ||
+            !analysis_status_known_ ||
+            analysis_has_preview_ ||
+            !analysis_private_scope_ready_) {
+            return;
+        }
+        analysis::AnalysisHostRequest request;
+        request.command =
+            analysis::AnalysisHostCommand::
+                ConfirmPair;
+        request.generation =
+            analysis_status_.generation;
+        if (!analysis_pair_from_controls(
+                &request.pair)) {
+            return;
+        }
+        auto confirm_gate =
+            analysis_settings_ui_detail::
+                AnalysisConfirmGate::
+                    try_acquire();
+        if (!confirm_gate) {
+            set_analysis_result(
+                L"另一個設定視窗正在確認配對；"
+                L"此視窗未重送。");
+            update_analysis_controls();
+            return;
+        }
+        if (!confirm_analysis(
+                AnalysisSettingsConfirmation::
+                    ConfirmPair)) {
+            set_analysis_result(
+                L"已取消確認配對；"
+                L"筆數未變更。");
+            return;
+        }
+        start_analysis_request(
+            AnalysisAction::ConfirmPair,
+            request,
+            std::move(confirm_gate));
+    }
+
+    int selected_analysis_pair_row() const {
+        return static_cast<int>(
+            SendMessageW(
+                control(
+                    ID_ANALYSIS_PAIR_LIST),
+                LVM_GETNEXTITEM,
+                static_cast<WPARAM>(-1),
+                LVNI_SELECTED));
+    }
+
+    int selected_analysis_observation_row() const {
+        return static_cast<int>(
+            SendMessageW(
+                control(
+                    ID_ANALYSIS_OBSERVATION_LIST),
+                LVM_GETNEXTITEM,
+                static_cast<WPARAM>(-1),
+                LVNI_SELECTED));
+    }
+
+    void analysis_edit_category() {
+        const int row =
+            selected_analysis_pair_row();
+        if (analysis_busy_ ||
+            !analysis_private_scope_ready_ ||
+            !analysis_status_known_ ||
+            analysis_has_preview_ ||
+            row < 0 ||
+            static_cast<std::size_t>(row) >=
+                analysis_rows_.pairs.size()) {
+            return;
+        }
+        const int category = static_cast<int>(
+            SendMessageW(
+                control(
+                    ID_ANALYSIS_CATEGORY),
+                CB_GETCURSEL,
+                0,
+                0));
+        if (category < 0 ||
+            category > 3) {
+            set_analysis_result(
+                L"請選擇有效分類。");
+            return;
+        }
+        analysis::AnalysisHostRequest request;
+        request.command =
+            analysis::AnalysisHostCommand::
+                EditCategory;
+        request.generation =
+            analysis_status_.generation;
+        request.pair =
+            analysis_rows_.pairs[
+                static_cast<std::size_t>(row)].key;
+        request.category =
+            static_cast<
+                analysis::PairCategory>(
+                category);
+        start_analysis_request(
+            AnalysisAction::EditCategory,
+            request);
+    }
+
+    void analysis_delete_pair() {
+        const int row =
+            selected_analysis_pair_row();
+        if (analysis_busy_ ||
+            !analysis_private_scope_ready_ ||
+            !analysis_status_known_ ||
+            analysis_has_preview_ ||
+            row < 0 ||
+            static_cast<std::size_t>(row) >=
+                analysis_rows_.pairs.size()) {
+            return;
+        }
+        analysis::AnalysisHostRequest request;
+        request.command =
+            analysis::AnalysisHostCommand::
+                DeletePair;
+        request.generation =
+            analysis_status_.generation;
+        request.pair =
+            analysis_rows_.pairs[
+                static_cast<std::size_t>(row)].key;
+        start_analysis_request(
+            AnalysisAction::DeletePair,
+            request);
+    }
+
+    void analysis_delete_observation() {
+        const int row =
+            selected_analysis_observation_row();
+        if (analysis_busy_ ||
+            !analysis_private_scope_ready_ ||
+            !analysis_status_known_ ||
+            analysis_has_preview_ ||
+            row < 0 ||
+            static_cast<std::size_t>(row) >=
+                analysis_rows_.observations
+                    .size()) {
+            return;
+        }
+        analysis::AnalysisHostRequest request;
+        request.command =
+            analysis::AnalysisHostCommand::
+                DeleteObservation;
+        request.generation =
+            analysis_status_.generation;
+        request.observation =
+            analysis_rows_.observations[
+                static_cast<std::size_t>(row)].key;
+        start_analysis_request(
+            AnalysisAction::DeleteObservation,
+            request);
+    }
+
+    void analysis_refresh() {
+        if (analysis_busy_ ||
+            analysis_modal_ ||
+            analysis_has_preview_) {
+            return;
+        }
+        analysis_refresh_preview_succeeded_ =
+            false;
+        analysis_refresh_failure_.clear();
+        analysis::AnalysisHostRequest request;
+        request.command =
+            analysis::AnalysisHostCommand::Prepare;
+        start_analysis_request(
+            AnalysisAction::RefreshPrepare,
+            request);
+    }
+
+    void analysis_export() {
+        if (analysis_busy_ ||
+            !analysis_status_known_ ||
+            analysis_modal_) {
+            return;
+        }
+        if (!analysis_private_scope_ready_) {
+            set_analysis_result(
+                analysis_private_scope_error_text());
+            return;
+        }
+        if (analysis_has_preview_ &&
+            analysis_preview_kind_ ==
+                AnalysisPreviewKind::Export) {
+            if (analysis_preview_ready_) {
+                analysis_save();
+                return;
+            }
+            analysis::AnalysisHostRequest preview;
+            preview.command =
+                analysis::AnalysisHostCommand::
+                    Preview;
+            preview.snapshot =
+                analysis_snapshot_;
+            start_analysis_request(
+                AnalysisAction::ExportPreview,
+                preview);
+            return;
+        }
+        if (analysis_has_preview_ ||
+            !analysis_rows_known_) {
+            return;
+        }
+        analysis::AnalysisHostRequest request;
+        request.command =
+            analysis::AnalysisHostCommand::Prepare;
+        start_analysis_request(
+            AnalysisAction::ExportPrepare,
+            request);
+    }
+
+    void analysis_save() {
+        if (!analysis_private_scope_ready_) {
+            set_analysis_result(
+                analysis_private_scope_error_text());
+            return;
+        }
+        if (analysis_busy_ ||
+            !analysis_has_preview_ ||
+            analysis_preview_kind_ !=
+                AnalysisPreviewKind::Export ||
+            !analysis_preview_ready_) {
+            return;
+        }
+        if (!analysis_hooks_.pick_save_path) {
+            set_analysis_result(
+                L"無法開啟儲存位置；"
+                L"固定預覽已保留。");
+            return;
+        }
+        std::optional<std::filesystem::path>
+            destination;
+        {
+            AnalysisModalGuard guard(
+                analysis_modal_);
+            destination =
+                analysis_hooks_.pick_save_path(
+                    hwnd_);
+        }
+        if (!destination) {
+            set_analysis_result(
+                L"已取消選擇檔案；"
+                L"固定預覽與本機資料均保留，"
+                L"可再次重試。");
+            return;
+        }
+        analysis::AnalysisHostRequest request;
+        request.command =
+            analysis::AnalysisHostCommand::Save;
+        request.snapshot =
+            analysis_snapshot_;
+        request.destination =
+            destination->wstring();
+        start_analysis_request(
+            AnalysisAction::ExportSave,
+            request);
+    }
+
+    void analysis_cancel_export() {
+        if (analysis_busy_ ||
+            !analysis_has_preview_) {
+            return;
+        }
+        analysis::AnalysisHostRequest request;
+        request.command =
+            analysis::AnalysisHostCommand::Cancel;
+        request.snapshot =
+            analysis_snapshot_;
+        start_analysis_request(
+            AnalysisAction::ExportCancel,
+            request);
+    }
+
+    void analysis_clear_and_disable() {
+        if (analysis_busy_ ||
+            !analysis_status_known_ ||
+            analysis_has_preview_) {
+            return;
+        }
+        if (!confirm_analysis(
+                AnalysisSettingsConfirmation::
+                    ClearAndDisable)) {
+            set_analysis_result(
+                L"已取消清除；"
+                L"輸入分析資料未變更。");
+            return;
+        }
+        analysis::AnalysisHostRequest request;
+        request.command =
+            analysis::AnalysisHostCommand::
+                ClearAndDisable;
+        start_analysis_request(
+            AnalysisAction::ClearAndDisable,
+            request);
     }
 
     bool start_doctor_request(
@@ -1575,6 +2908,410 @@ private:
         doctor::DoctorHostRequest request;
         request.command = doctor::DoctorHostCommand::Clear;
         start_doctor_request(DoctorAction::Clear, request);
+    }
+
+    void handle_analysis_completion(
+        std::uint32_t completion_id) {
+        analysis_settings_ui_detail::
+                AnalysisAsyncState::Completion
+            completion;
+        if (!analysis_async_ ||
+            !analysis_async_->take(
+                completion_id, &completion)) {
+            return;
+        }
+
+        const AnalysisAction action =
+            analysis_action_;
+        analysis_busy_ = false;
+        analysis_action_ =
+            AnalysisAction::None;
+        const auto &result =
+            completion.result;
+        apply_analysis_status(
+            result, completion.request.command);
+
+        switch (action) {
+        case AnalysisAction::Status:
+            if (analysis_settings_ui_detail::
+                    host_result_ok(result)) {
+                analysis_status_known_ = true;
+                render_analysis_status();
+                if (!analysis_rows_known_ &&
+                    !analysis_has_preview_ &&
+                    page_ ==
+                        static_cast<int>(
+                            SettingsWindowPage::
+                                Analysis)) {
+                    analysis_refresh();
+                    return;
+                }
+            } else {
+                analysis_status_requested_ =
+                    false;
+                analysis_status_known_ = false;
+                const std::wstring text =
+                    L"無法確認輸入分析狀態：" +
+                    analysis_error_text(result);
+                set_analysis_result(text);
+                const std::wstring displayed =
+                    analysis_result_text(text);
+                SetWindowTextW(
+                    control(
+                        ID_ANALYSIS_STATUS),
+                    displayed.c_str());
+            }
+            break;
+
+        case AnalysisAction::Enable:
+        case AnalysisAction::Disable:
+            if (analysis_settings_ui_detail::
+                    host_result_ok(result)) {
+                set_analysis_result(
+                    action ==
+                            AnalysisAction::Enable
+                        ? L"輸入分析已啟用。"
+                        : L"輸入分析已停用；"
+                          L"本機資料保留。");
+            } else {
+                set_analysis_result(
+                    (action ==
+                            AnalysisAction::
+                                Enable
+                         ? L"啟用輸入分析失敗："
+                         : L"停用輸入分析失敗：") +
+                    analysis_error_text(result));
+            }
+            break;
+
+        case AnalysisAction::ConfirmPair:
+        case AnalysisAction::EditCategory:
+        case AnalysisAction::DeletePair:
+        case AnalysisAction::DeleteObservation:
+            if (analysis_settings_ui_detail::
+                    host_result_ok(result)) {
+                switch (action) {
+                case AnalysisAction::
+                    ConfirmPair:
+                    SetWindowTextW(
+                        control(
+                            ID_ANALYSIS_WRONG),
+                        L"");
+                    SetWindowTextW(
+                        control(
+                            ID_ANALYSIS_CORRECT),
+                        L"");
+                    set_analysis_result(
+                        L"已確認配對，筆數已由"
+                        L"背景儲存更新。");
+                    break;
+                case AnalysisAction::
+                    EditCategory:
+                    set_analysis_result(
+                        L"已變更分類；"
+                        L"次數與最近確認時間不變。");
+                    break;
+                case AnalysisAction::DeletePair:
+                    set_analysis_result(
+                        L"已刪除選定配對。");
+                    break;
+                case AnalysisAction::
+                    DeleteObservation:
+                    set_analysis_result(
+                        L"已刪除選定觀察。");
+                    break;
+                default:
+                    break;
+                }
+                analysis_refresh();
+                return;
+            }
+            set_analysis_result(
+                L"輸入分析人工變更失敗：" +
+                analysis_error_text(result));
+            break;
+
+        case AnalysisAction::RefreshPrepare:
+        case AnalysisAction::ExportPrepare:
+            if (analysis_settings_ui_detail::
+                    host_result_ok(result) &&
+                analysis_settings_ui_detail::
+                    valid_snapshot(
+                        result.reply.snapshot)) {
+                analysis_snapshot_ =
+                    result.reply.snapshot;
+                analysis_has_preview_ = true;
+                analysis_preview_ready_ =
+                    false;
+                analysis_preview_kind_ =
+                    action ==
+                            AnalysisAction::
+                                RefreshPrepare
+                        ? AnalysisPreviewKind::
+                            Refresh
+                        : AnalysisPreviewKind::
+                            Export;
+                analysis::AnalysisHostRequest
+                    preview;
+                preview.command =
+                    analysis::AnalysisHostCommand::
+                        Preview;
+                preview.snapshot =
+                    analysis_snapshot_;
+                start_analysis_request(
+                    action ==
+                            AnalysisAction::
+                                RefreshPrepare
+                        ? AnalysisAction::
+                            RefreshPreview
+                        : AnalysisAction::
+                            ExportPreview,
+                    preview);
+                return;
+            }
+            set_analysis_result(
+                L"無法建立固定輸入分析預覽：" +
+                analysis_error_text(result));
+            break;
+
+        case AnalysisAction::RefreshPreview: {
+            bool decoded = false;
+            if (analysis_settings_ui_detail::
+                    host_result_ok(result) &&
+                same_analysis_snapshot(
+                    result.reply.snapshot,
+                    analysis_snapshot_)) {
+                try {
+                    analysis_rows_ =
+                        analysis::AnalysisCodec::
+                            decode(
+                                result.reply
+                                    .preview_tsv);
+                    rank_analysis_snapshot(
+                        &analysis_rows_);
+                    analysis_rows_known_ = true;
+                    render_analysis_rows();
+                    render_analysis_status();
+                    decoded = true;
+                    analysis_refresh_preview_succeeded_ =
+                        true;
+                    analysis_refresh_failure_.clear();
+                } catch (...) {
+                    analysis_refresh_preview_succeeded_ =
+                        false;
+                    analysis_refresh_failure_ =
+                        L"背景預覽未通過嚴格 "
+                        L"AnalysisCodec；"
+                        L"未採用排行資料。";
+                    set_analysis_result(
+                        analysis_refresh_failure_);
+                }
+            } else if (
+                analysis_settings_ui_detail::
+                    authoritative_stale_snapshot(
+                        result)) {
+                clear_analysis_preview();
+                set_analysis_result(
+                    L"排行預覽已過期：" +
+                    analysis_error_text(result));
+                break;
+            } else {
+                analysis_refresh_preview_succeeded_ =
+                    false;
+                analysis_refresh_failure_ =
+                    L"讀取排行榜預覽失敗：" +
+                    analysis_error_text(result);
+                set_analysis_result(
+                    analysis_refresh_failure_);
+            }
+            analysis::AnalysisHostRequest cancel;
+            cancel.command =
+                analysis::AnalysisHostCommand::
+                    Cancel;
+            cancel.snapshot =
+                analysis_snapshot_;
+            if (start_analysis_request(
+                    AnalysisAction::
+                        RefreshCancel,
+                    cancel)) {
+                if (decoded) {
+                    set_analysis_result(
+                        L"已取得固定排行榜快照；"
+                        L"正在釋放預覽。");
+                }
+                return;
+            }
+            if (!analysis_refresh_failure_
+                    .empty()) {
+                set_analysis_result(
+                    analysis_refresh_failure_);
+            }
+            break;
+        }
+
+        case AnalysisAction::RefreshCancel: {
+            const bool refreshed =
+                analysis_refresh_preview_succeeded_;
+            const std::wstring refresh_failure =
+                analysis_refresh_failure_;
+            if (analysis_settings_ui_detail::
+                    host_result_ok(result) ||
+                analysis_settings_ui_detail::
+                    authoritative_stale_snapshot(
+                        result)) {
+                clear_analysis_preview();
+                if (refreshed) {
+                    set_analysis_result(
+                        analysis_settings_ui_detail::
+                                host_result_ok(result)
+                            ? L"輸入分析排行已重新整理。"
+                            : L"排行快照已釋放，"
+                              L"已採用取得的固定排行。");
+                } else if (!refresh_failure.empty()) {
+                    set_analysis_result(
+                        refresh_failure);
+                } else {
+                    set_analysis_result(
+                        L"排行預覽已過期並釋放。");
+                }
+            } else {
+                std::wstring text;
+                if (!refresh_failure.empty()) {
+                    text = refresh_failure +
+                        L" 同時無法釋放排行榜快照：" +
+                        analysis_error_text(result) +
+                        L"。";
+                } else {
+                    text =
+                        L"無法釋放排行榜快照：" +
+                        analysis_error_text(result);
+                }
+                set_analysis_result(text);
+            }
+            break;
+        }
+
+        case AnalysisAction::ExportPreview:
+            if (analysis_settings_ui_detail::
+                    host_result_ok(result) &&
+                same_analysis_snapshot(
+                    result.reply.snapshot,
+                    analysis_snapshot_)) {
+                try {
+                    static_cast<void>(
+                        analysis::
+                            AnalysisCodec::decode(
+                                result.reply
+                                    .preview_tsv));
+                    analysis_preview_ =
+                        result.reply.preview_tsv;
+                    if (render_analysis_preview()) {
+                        analysis_preview_ready_ =
+                            true;
+                        set_analysis_result(
+                            L"固定 TSV 預覽已建立；"
+                            L"後續輸入不會改變這次 "
+                            L"儲存內容。");
+                    } else {
+                        analysis_preview_ready_ =
+                            false;
+                        set_analysis_result(
+                            analysis_private_scope_ready_
+                                ? L"固定 TSV 預覽已通過格式驗證，"
+                                  L"但 Win32 無法顯示 UTF-8 內容；"
+                                  L"不會啟用儲存。"
+                                : analysis_private_scope_error_text());
+                    }
+                } catch (...) {
+                    set_analysis_result(
+                        L"匯出預覽未通過嚴格 "
+                        L"AnalysisCodec；"
+                        L"不會重新序列化或儲存。");
+                }
+            } else if (
+                analysis_settings_ui_detail::
+                    authoritative_stale_snapshot(
+                        result)) {
+                clear_analysis_preview();
+                set_analysis_result(
+                    L"固定預覽已過期：" +
+                    analysis_error_text(result));
+            } else {
+                set_analysis_result(
+                    L"讀取固定預覽失敗：" +
+                    analysis_error_text(result));
+            }
+            break;
+
+        case AnalysisAction::ExportSave:
+            if (analysis_settings_ui_detail::
+                    host_result_ok(result)) {
+                clear_analysis_preview();
+                set_analysis_result(
+                    L"輸入分析固定預覽已儲存。");
+            } else if (
+                analysis_settings_ui_detail::
+                    authoritative_stale_snapshot(
+                        result)) {
+                clear_analysis_preview();
+                set_analysis_result(
+                    L"輸入分析儲存失敗：" +
+                    analysis_error_text(result) +
+                    L"；請從新預覽。");
+            } else {
+                set_analysis_result(
+                    L"輸入分析儲存失敗：" +
+                    analysis_error_text(result) +
+                    L"；固定預覽與本機資料已保留，"
+                      L"可重試或取消預覽。");
+            }
+            break;
+
+        case AnalysisAction::ExportCancel:
+            if (analysis_settings_ui_detail::
+                    host_result_ok(result) ||
+                analysis_settings_ui_detail::
+                    authoritative_stale_snapshot(
+                        result)) {
+                clear_analysis_preview();
+                set_analysis_result(
+                    analysis_settings_ui_detail::
+                            host_result_ok(result)
+                        ? L"已取消固定預覽；"
+                          L"本機分析資料保留。"
+                        : L"固定預覽已過期；"
+                          L"本機分析資料保留。");
+            } else {
+                set_analysis_result(
+                    L"取消固定預覽失敗：" +
+                    analysis_error_text(result) +
+                    L"；可再次嘗試取消。");
+            }
+            break;
+
+        case AnalysisAction::ClearAndDisable:
+            if (analysis_settings_ui_detail::
+                    host_result_ok(result)) {
+                clear_analysis_preview();
+                analysis_rows_ = {};
+                analysis_rows_known_ = true;
+                render_analysis_rows();
+                render_analysis_status();
+                set_analysis_result(
+                    L"輸入分析資料已清除並停用。");
+            } else {
+                set_analysis_result(
+                    L"清除並停用輸入分析失敗：" +
+                    analysis_error_text(result) +
+                    L"；收集仍保持撤銷狀態，"
+                      L"可重試。");
+            }
+            break;
+
+        case AnalysisAction::None:
+            break;
+        }
+        update_analysis_controls();
     }
 
     void handle_doctor_completion(
@@ -2080,6 +3817,10 @@ private:
         EnableWindow(
             control(ID_DOCTOR_CLEAR),
             ready && !doctor_has_preview_);
+        if (doctor_busy_) {
+            update_doctor_busy_controls();
+            return;
+        }
 
         if (!doctor_busy_) {
             SetWindowTextW(
@@ -2110,9 +3851,339 @@ private:
                         : BST_UNCHECKED,
                     0);
             }
+
             return;
         }
+    }
 
+    void init_analysis_page() {
+                adding_page_ = 3;
+                add(
+                    L"BUTTON",
+                    L"啟用本機輸入分析",
+                    BS_AUTOCHECKBOX | WS_TABSTOP,
+                    24,
+                    42,
+                    650,
+                    24,
+                    ID_ANALYSIS_TOGGLE);
+                add(
+                    L"STATIC",
+                    L"尚未讀取輸入分析狀態。",
+                    SS_LEFT,
+                    24,
+                    72,
+                    650,
+                    58,
+                    ID_ANALYSIS_STATUS);
+                label(
+                    L"已確認的錯字→正字配對",
+                    24,
+                    132,
+                    0,
+                    250,
+                    20);
+                label(
+                    L"錯字",
+                    24,
+                    160,
+                    0,
+                    40,
+                    20);
+                const HWND wrong = add(
+                    L"EDIT",
+                    L"",
+                    ES_AUTOHSCROLL |
+                        WS_BORDER |
+                        WS_TABSTOP,
+                    68,
+                    156,
+                    170,
+                    26,
+                    ID_ANALYSIS_WRONG);
+                label(
+                    L"正字",
+                    250,
+                    160,
+                    0,
+                    40,
+                    20);
+                const HWND correct = add(
+                    L"EDIT",
+                    L"",
+                    ES_AUTOHSCROLL |
+                        WS_BORDER |
+                        WS_TABSTOP,
+                    294,
+                    156,
+                    170,
+                    26,
+                    ID_ANALYSIS_CORRECT);
+                add(
+                    L"BUTTON",
+                    L"確認配對",
+                    BS_PUSHBUTTON | WS_TABSTOP,
+                    480,
+                    155,
+                    150,
+                    28,
+                    ID_ANALYSIS_CONFIRM);
+
+                HWND pairs = add(
+                    WC_LISTVIEWW,
+                    L"",
+                    LVS_REPORT |
+                        LVS_SINGLESEL |
+                        LVS_SHOWSELALWAYS |
+                        WS_BORDER |
+                        WS_TABSTOP,
+                    24,
+                    190,
+                    650,
+                    116,
+                    ID_ANALYSIS_PAIR_LIST);
+                ListView_SetExtendedListViewStyle(
+                    pairs,
+                    LVS_EX_FULLROWSELECT |
+                        LVS_EX_GRIDLINES);
+                const wchar_t *pair_columns[] = {
+                    L"錯字",
+                    L"正字",
+                    L"次數",
+                    L"最近確認",
+                    L"分類",
+                };
+                const int pair_widths[] = {
+                    150, 150, 65, 135, 130,
+                };
+                for (int index = 0;
+                     index < static_cast<int>(
+                         std::size(pair_columns));
+                     ++index) {
+                    LVCOLUMNW column{};
+                    column.mask =
+                        LVCF_TEXT | LVCF_WIDTH;
+                    column.pszText =
+                        const_cast<wchar_t *>(
+                            pair_columns[index]);
+                    column.cx = pair_widths[index];
+                    SendMessageW(
+                        pairs,
+                        LVM_INSERTCOLUMNW,
+                        static_cast<WPARAM>(index),
+                        reinterpret_cast<LPARAM>(
+                            &column));
+                }
+                add(
+                    L"COMBOBOX",
+                    L"",
+                    CBS_DROPDOWNLIST | WS_TABSTOP,
+                    24,
+                    312,
+                    180,
+                    160,
+                    ID_ANALYSIS_CATEGORY);
+                for (const auto *value : {
+                         L"UNKNOWN",
+                         L"錯字",
+                         L"候選選擇",
+                         L"漏輸入"}) {
+                    SendMessageW(
+                        control(ID_ANALYSIS_CATEGORY),
+                        CB_ADDSTRING,
+                        0,
+                        reinterpret_cast<LPARAM>(
+                            value));
+                }
+                SendMessageW(
+                    control(ID_ANALYSIS_CATEGORY),
+                    CB_SETCURSEL,
+                    0,
+                    0);
+                add(
+                    L"BUTTON",
+                    L"變更分類",
+                    BS_PUSHBUTTON | WS_TABSTOP,
+                    214,
+                    311,
+                    120,
+                    28,
+                    ID_ANALYSIS_CATEGORY_EDIT);
+                add(
+                    L"BUTTON",
+                    L"刪除配對",
+                    BS_PUSHBUTTON | WS_TABSTOP,
+                    344,
+                    311,
+                    120,
+                    28,
+                    ID_ANALYSIS_PAIR_DELETE);
+
+                label(
+                    L"未對應輸入碼觀察",
+                    24,
+                    350,
+                    0,
+                    250,
+                    20);
+                HWND observations = add(
+                    WC_LISTVIEWW,
+                    L"",
+                    LVS_REPORT |
+                        LVS_SINGLESEL |
+                        LVS_SHOWSELALWAYS |
+                        WS_BORDER |
+                        WS_TABSTOP,
+                    24,
+                    374,
+                    650,
+                    116,
+                    ID_ANALYSIS_OBSERVATION_LIST);
+                ListView_SetExtendedListViewStyle(
+                    observations,
+                    LVS_EX_FULLROWSELECT |
+                        LVS_EX_GRIDLINES);
+                const wchar_t *observation_columns[] = {
+                    L"原碼／狀態",
+                    L"原因",
+                    L"語言",
+                    L"碼型",
+                    L"次數",
+                    L"最近觀察",
+                };
+                const int observation_widths[] = {
+                    170, 155, 90, 75, 60, 100,
+                };
+                for (int index = 0;
+                     index < static_cast<int>(
+                         std::size(observation_columns));
+                     ++index) {
+                    LVCOLUMNW column{};
+                    column.mask =
+                        LVCF_TEXT | LVCF_WIDTH;
+                    column.pszText =
+                        const_cast<wchar_t *>(
+                            observation_columns[index]);
+                    column.cx =
+                        observation_widths[index];
+                    SendMessageW(
+                        observations,
+                        LVM_INSERTCOLUMNW,
+                        static_cast<WPARAM>(index),
+                        reinterpret_cast<LPARAM>(
+                            &column));
+                }
+                add(
+                    L"BUTTON",
+                    L"刪除觀察",
+                    BS_PUSHBUTTON | WS_TABSTOP,
+                    24,
+                    496,
+                    110,
+                    28,
+                    ID_ANALYSIS_OBSERVATION_DELETE);
+                add(
+                    L"BUTTON",
+                    L"重新整理",
+                    BS_PUSHBUTTON | WS_TABSTOP,
+                    144,
+                    496,
+                    110,
+                    28,
+                    ID_ANALYSIS_REFRESH);
+                add(
+                    L"BUTTON",
+                    L"預覽匯出",
+                    BS_PUSHBUTTON | WS_TABSTOP,
+                    264,
+                    496,
+                    110,
+                    28,
+                    ID_ANALYSIS_EXPORT);
+                add(
+                    L"BUTTON",
+                    L"取消預覽",
+                    BS_PUSHBUTTON | WS_TABSTOP,
+                    384,
+                    496,
+                    110,
+                    28,
+                    ID_ANALYSIS_EXPORT_CANCEL);
+                add(
+                    L"BUTTON",
+                    L"清除並停用",
+                    BS_PUSHBUTTON | WS_TABSTOP,
+                    504,
+                    496,
+                    130,
+                    28,
+                    ID_ANALYSIS_CLEAR);
+                const HWND preview = add(
+                    L"EDIT",
+                    L"尚未建立固定 TSV 預覽。",
+                    ES_MULTILINE |
+                        ES_READONLY |
+                        ES_AUTOVSCROLL |
+                        ES_WANTRETURN |
+                        WS_VSCROLL |
+                        WS_BORDER |
+                        WS_TABSTOP,
+                    24,
+                    532,
+                    650,
+                    72,
+                    ID_ANALYSIS_PREVIEW);
+                add(
+                    L"STATIC",
+                    L"",
+                    SS_LEFT,
+                    24,
+                    610,
+                    650,
+                    32,
+                    ID_ANALYSIS_RESULT);
+
+                analysis_private_scope_ready_ = true;
+                analysis_private_scope_result_ =
+                    S_OK;
+                for (HWND control : {
+                         wrong, correct, preview}) {
+                    HRESULT scope_result =
+                        E_UNEXPECTED;
+                    if (control &&
+                        analysis_hooks_
+                            .set_input_scope) {
+                        scope_result =
+                            analysis_hooks_
+                                .set_input_scope(
+                                    control,
+                                    IS_PRIVATE);
+                    }
+                    if (FAILED(scope_result)) {
+                        if (analysis_private_scope_ready_) {
+                            analysis_private_scope_result_ =
+                                static_cast<
+                                    std::int32_t>(
+                                    scope_result);
+                        }
+                        analysis_private_scope_ready_ =
+                            false;
+                    }
+                }
+                if (!analysis_private_scope_ready_) {
+                    render_analysis_status();
+                    SetWindowTextW(
+                        control(ID_ANALYSIS_RESULT),
+                        analysis_private_scope_error_text()
+                            .c_str());
+                    SetWindowTextW(
+                        preview,
+                        analysis_private_scope_error_text()
+                            .c_str());
+                }
+    }
+
+    void update_doctor_busy_controls() {
         const wchar_t *processing =
             action_button_text(doctor_action_);
         switch (doctor_action_) {
@@ -2151,6 +4222,246 @@ private:
         }
     }
 
+    static const wchar_t *analysis_action_button_text(
+        AnalysisAction action) {
+        switch (action) {
+        case AnalysisAction::Status:
+            return L"讀取分析狀態中…";
+        case AnalysisAction::Enable:
+            return L"啟用分析中…";
+        case AnalysisAction::Disable:
+            return L"停用分析中…";
+        case AnalysisAction::ConfirmPair:
+            return L"確認配對中…";
+        case AnalysisAction::EditCategory:
+            return L"更新分類中…";
+        case AnalysisAction::DeletePair:
+        case AnalysisAction::
+            DeleteObservation:
+            return L"刪除中…";
+        case AnalysisAction::RefreshPrepare:
+        case AnalysisAction::RefreshPreview:
+        case AnalysisAction::RefreshCancel:
+            return L"重新整理中…";
+        case AnalysisAction::ExportPrepare:
+        case AnalysisAction::ExportPreview:
+        case AnalysisAction::ExportSave:
+            return L"處理匯出中…";
+        case AnalysisAction::ExportCancel:
+            return L"取消預覽中…";
+        case AnalysisAction::ClearAndDisable:
+            return L"清除並停用中…";
+        case AnalysisAction::None:
+            return L"";
+        }
+        return L"";
+    }
+
+    void update_analysis_controls() {
+        if (!hwnd_) return;
+        const bool ready =
+            analysis_status_known_ &&
+            !analysis_busy_;
+        const bool healthy =
+            analysis_status_known_ &&
+            analysis_status_.failure ==
+                analysis::AnalysisStoreFailure::
+                    None;
+        const bool no_preview =
+            !analysis_has_preview_;
+        const int pair_row =
+            selected_analysis_pair_row();
+        const int observation_row =
+            selected_analysis_observation_row();
+        const bool selected_pair =
+            pair_row >= 0 &&
+            static_cast<std::size_t>(pair_row) <
+                analysis_rows_.pairs.size();
+        const bool selected_observation =
+            observation_row >= 0 &&
+            static_cast<std::size_t>(
+                observation_row) <
+                analysis_rows_.observations
+                    .size();
+        const bool form_ready =
+            ready &&
+            healthy &&
+            no_preview &&
+            analysis_private_scope_ready_;
+        EnableWindow(
+            control(ID_ANALYSIS_TOGGLE),
+            ready);
+        EnableWindow(
+            control(ID_ANALYSIS_WRONG),
+            form_ready);
+        EnableWindow(
+            control(ID_ANALYSIS_CORRECT),
+            form_ready);
+        EnableWindow(
+            control(ID_ANALYSIS_CONFIRM),
+            form_ready);
+        EnableWindow(
+            control(ID_ANALYSIS_PAIR_LIST),
+            analysis_rows_known_);
+        EnableWindow(
+            control(ID_ANALYSIS_CATEGORY),
+            form_ready && selected_pair);
+        EnableWindow(
+            control(
+                ID_ANALYSIS_CATEGORY_EDIT),
+            form_ready && selected_pair);
+        EnableWindow(
+            control(
+                ID_ANALYSIS_PAIR_DELETE),
+            form_ready && selected_pair);
+        EnableWindow(
+            control(
+                ID_ANALYSIS_OBSERVATION_LIST),
+            analysis_rows_known_);
+        EnableWindow(
+            control(
+                ID_ANALYSIS_OBSERVATION_DELETE),
+            form_ready &&
+                selected_observation);
+        EnableWindow(
+            control(ID_ANALYSIS_REFRESH),
+            ready && no_preview);
+        EnableWindow(
+            control(ID_ANALYSIS_EXPORT),
+            ready &&
+                analysis_private_scope_ready_ &&
+                ((!analysis_has_preview_ &&
+                    analysis_rows_known_) ||
+                    (analysis_preview_kind_ ==
+                            AnalysisPreviewKind::
+                                Export &&
+                        (analysis_preview_ready_ ||
+                            healthy))));
+        EnableWindow(
+            control(
+                ID_ANALYSIS_EXPORT_CANCEL),
+            ready && analysis_has_preview_);
+        EnableWindow(
+            control(ID_ANALYSIS_CLEAR),
+            ready && no_preview);
+        EnableWindow(
+            control(ID_ANALYSIS_PREVIEW),
+            analysis_private_scope_ready_);
+
+        if (!analysis_busy_) {
+            SetWindowTextW(
+                control(ID_ANALYSIS_TOGGLE),
+                L"啟用本機輸入分析");
+            SetWindowTextW(
+                control(ID_ANALYSIS_CONFIRM),
+                L"確認配對");
+            SetWindowTextW(
+                control(
+                    ID_ANALYSIS_CATEGORY_EDIT),
+                L"變更分類");
+            SetWindowTextW(
+                control(
+                    ID_ANALYSIS_PAIR_DELETE),
+                L"刪除配對");
+            SetWindowTextW(
+                control(
+                    ID_ANALYSIS_OBSERVATION_DELETE),
+                L"刪除觀察");
+            SetWindowTextW(
+                control(ID_ANALYSIS_REFRESH),
+                L"重新整理");
+            SetWindowTextW(
+                control(ID_ANALYSIS_EXPORT),
+                analysis_has_preview_
+                    ? (analysis_preview_ready_
+                        ? L"儲存預覽"
+                        : L"重試預覽")
+                    : L"預覽匯出");
+            SetWindowTextW(
+                control(
+                    ID_ANALYSIS_EXPORT_CANCEL),
+                L"取消預覽");
+            SetWindowTextW(
+                control(ID_ANALYSIS_CLEAR),
+                L"清除並停用");
+            if (analysis_status_known_) {
+                SendMessageW(
+                    control(
+                        ID_ANALYSIS_TOGGLE),
+                    BM_SETCHECK,
+                    analysis_status_.enabled
+                        ? BST_CHECKED
+                        : BST_UNCHECKED,
+                    0);
+            }
+            return;
+        }
+
+        const wchar_t *processing =
+            analysis_action_button_text(
+                analysis_action_);
+        switch (analysis_action_) {
+        case AnalysisAction::Status:
+        case AnalysisAction::Enable:
+        case AnalysisAction::Disable:
+            SetWindowTextW(
+                control(ID_ANALYSIS_TOGGLE),
+                processing);
+            break;
+        case AnalysisAction::ConfirmPair:
+            SetWindowTextW(
+                control(ID_ANALYSIS_CONFIRM),
+                processing);
+            break;
+        case AnalysisAction::EditCategory:
+            SetWindowTextW(
+                control(
+                    ID_ANALYSIS_CATEGORY_EDIT),
+                processing);
+            break;
+        case AnalysisAction::DeletePair:
+            SetWindowTextW(
+                control(
+                    ID_ANALYSIS_PAIR_DELETE),
+                processing);
+            break;
+        case AnalysisAction::
+            DeleteObservation:
+            SetWindowTextW(
+                control(
+                    ID_ANALYSIS_OBSERVATION_DELETE),
+                processing);
+            break;
+        case AnalysisAction::RefreshPrepare:
+        case AnalysisAction::RefreshPreview:
+        case AnalysisAction::RefreshCancel:
+            SetWindowTextW(
+                control(ID_ANALYSIS_REFRESH),
+                processing);
+            break;
+        case AnalysisAction::ExportPrepare:
+        case AnalysisAction::ExportPreview:
+        case AnalysisAction::ExportSave:
+            SetWindowTextW(
+                control(ID_ANALYSIS_EXPORT),
+                processing);
+            break;
+        case AnalysisAction::ExportCancel:
+            SetWindowTextW(
+                control(
+                    ID_ANALYSIS_EXPORT_CANCEL),
+                processing);
+            break;
+        case AnalysisAction::ClearAndDisable:
+            SetWindowTextW(
+                control(ID_ANALYSIS_CLEAR),
+                processing);
+            break;
+        case AnalysisAction::None:
+            break;
+        }
+    }
+
     LRESULT message(
         UINT value,
         WPARAM wparam,
@@ -2167,6 +4478,15 @@ private:
                 !IsIconic(hwnd_)) {
                 ensure_doctor_status(true);
             }
+            if (wparam ==
+                    ID_ANALYSIS_STATUS_TIMER &&
+                page_ ==
+                    static_cast<int>(
+                        SettingsWindowPage::
+                            Analysis) &&
+                !IsIconic(hwnd_)) {
+                ensure_analysis_status(true);
+            }
             return 0;
         case settings_window_detail::DoctorAsyncState::
             kCompletionMessage:
@@ -2174,6 +4494,16 @@ private:
                 doctor_token_) {
                 handle_doctor_completion(
                     static_cast<std::uint32_t>(lparam));
+            }
+            return 0;
+        case analysis_settings_ui_detail::
+            AnalysisAsyncState::
+                kCompletionMessage:
+            if (static_cast<std::uint32_t>(
+                    wparam) == analysis_token_) {
+                handle_analysis_completion(
+                    static_cast<std::uint32_t>(
+                        lparam));
             }
             return 0;
         case WM_COMMAND:
@@ -2208,6 +4538,33 @@ private:
             case ID_DOCTOR_CLEAR:
                 doctor_clear();
                 break;
+            case ID_ANALYSIS_TOGGLE:
+                analysis_toggle();
+                break;
+            case ID_ANALYSIS_CONFIRM:
+                analysis_confirm_pair();
+                break;
+            case ID_ANALYSIS_CATEGORY_EDIT:
+                analysis_edit_category();
+                break;
+            case ID_ANALYSIS_PAIR_DELETE:
+                analysis_delete_pair();
+                break;
+            case ID_ANALYSIS_OBSERVATION_DELETE:
+                analysis_delete_observation();
+                break;
+            case ID_ANALYSIS_REFRESH:
+                analysis_refresh();
+                break;
+            case ID_ANALYSIS_EXPORT:
+                analysis_export();
+                break;
+            case ID_ANALYSIS_EXPORT_CANCEL:
+                analysis_cancel_export();
+                break;
+            case ID_ANALYSIS_CLEAR:
+                analysis_clear_and_disable();
+                break;
             }
             return 0;
         case WM_NOTIFY: {
@@ -2223,6 +4580,16 @@ private:
                         ID_DOCTOR_ISSUE_TIME) &&
                 header->code == DTN_DATETIMECHANGE) {
                 doctor_selection_dirty_ = true;
+            } else if (
+                (header->idFrom ==
+                        ID_ANALYSIS_PAIR_LIST ||
+                    header->idFrom ==
+                        ID_ANALYSIS_OBSERVATION_LIST) &&
+                (header->code ==
+                        LVN_ITEMCHANGED ||
+                    header->code ==
+                        LVN_DELETEALLITEMS)) {
+                update_analysis_controls();
             }
             return 0;
         }
@@ -2241,6 +4608,7 @@ private:
             return 0;
         case WM_NCDESTROY: {
             close_doctor_async();
+            close_analysis_async();
             HWND dying = hwnd_;
             const LRESULT result =
                 DefWindowProcW(dying, value, wparam, lparam);

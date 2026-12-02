@@ -126,6 +126,102 @@ private:
     std::map<DoctorIoOperation, std::deque<DoctorIoFault>> pending_;
 };
 
+static ProcessFacts resource_facts(
+    std::uint64_t cpu_100ns,
+    std::uint64_t priv,
+    std::uint64_t ws,
+    bool cpu_ok = true,
+    bool priv_ok = true,
+    bool ws_ok = true,
+    bool exited = false) {
+    ProcessFacts facts{};
+    facts.exited = exited;
+    facts.cpu_ok = cpu_ok;
+    facts.priv_ok = priv_ok;
+    facts.ws_ok = ws_ok;
+    facts.cpu_100ns = cpu_100ns;
+    facts.priv = priv;
+    facts.ws = ws;
+    return facts;
+}
+
+class ScriptedProcessFacts {
+public:
+    ScriptedProcessFacts() { active_ = this; }
+    ScriptedProcessFacts(const ScriptedProcessFacts &) = delete;
+    ScriptedProcessFacts &operator=(
+        const ScriptedProcessFacts &) = delete;
+    ~ScriptedProcessFacts() {
+        if (active_ == this) active_ = nullptr;
+    }
+
+    void set(DWORD process_id, const ProcessFacts &facts) {
+        auto &entry = current_[process_id];
+        entry.facts = facts;
+        entry.present = true;
+    }
+
+    void expect_creation(
+        DWORD process_id,
+        std::uint64_t creation) {
+        current_[process_id].creation = creation;
+    }
+
+    static ProcessFacts read(HANDLE process) {
+        return active_
+            ? active_->read_one(process)
+            : resource_facts(0, 0, 0, false, false, false);
+    }
+
+    bool ok() const { return !unexpected_; }
+
+    std::size_t calls(DWORD process_id) const {
+        const auto found = current_.find(process_id);
+        return found == current_.end() ? 0 : found->second.calls;
+    }
+
+private:
+    struct Entry {
+        ProcessFacts facts{};
+        std::size_t calls = 0;
+        std::uint64_t creation = 0;
+        bool present = false;
+    };
+
+    ProcessFacts read_one(HANDLE process) {
+        const DWORD process_id = process
+            ? GetProcessId(process)
+            : 0;
+        auto found = process_id
+            ? current_.find(process_id)
+            : current_.end();
+        if (found == current_.end() || !found->second.present) {
+            unexpected_ = true;
+            return resource_facts(
+                0, 0, 0, false, false, false);
+        }
+        auto &entry = found->second;
+        FILETIME created{}, exited{}, kernel{}, user{};
+        ULARGE_INTEGER stamp{};
+        if (entry.creation == 0 ||
+            !GetProcessTimes(
+                process, &created, &exited, &kernel, &user)) {
+            unexpected_ = true;
+        } else {
+            stamp.LowPart = created.dwLowDateTime;
+            stamp.HighPart = created.dwHighDateTime;
+            if (stamp.QuadPart != entry.creation)
+                unexpected_ = true;
+        }
+        ++entry.calls;
+        return entry.facts;
+    }
+
+    static inline ScriptedProcessFacts *active_ = nullptr;
+    std::map<DWORD, Entry> current_;
+    bool unexpected_ = false;
+};
+
 class BlockingExportFaults final : public DoctorIoFaults {
 public:
     std::optional<DoctorIoFault> before(
@@ -245,6 +341,28 @@ static EventRecord queue_event(
     return record;
 }
 
+static std::optional<EventRecord> cold_load_queue_event(
+    std::uint64_t start_ns,
+    std::uint64_t end_ns,
+    std::int32_t result) {
+    ColdLoad load{};
+    load.start_ns = start_ns;
+    load.end_ns = end_ns;
+    load.result = result;
+    load.state = decltype(load.state)::Pending;
+    return make_cold_load_record(load);
+}
+
+static std::size_t dictionary_load_count(
+    const std::vector<DoctorEventEnvelope> &events) {
+    return static_cast<std::size_t>(std::count_if(
+        events.begin(), events.end(),
+        [](const DoctorEventEnvelope &envelope) {
+            return envelope.event.event_code ==
+                DoctorEventCode::DictionaryLoad;
+        }));
+}
+
 static bool decode_store_files(
     const fs::path &root,
     std::vector<DoctorEventEnvelope> *events) {
@@ -276,6 +394,79 @@ static bool decode_store_files(
             events->end(), decoded.events.begin(), decoded.events.end());
     }
     return true;
+}
+
+static bool decode_performance_files(
+    const fs::path &root,
+    std::vector<DoctorPerformanceSample> *samples) {
+    samples->clear();
+    const auto records = root / "records";
+    std::error_code error;
+    if (!fs::is_directory(records, error))
+        return !error;
+    std::vector<fs::path> files;
+    for (fs::directory_iterator current(records, error), end;
+            !error && current != end;
+            current.increment(error)) {
+        const auto name = current->path().filename().string();
+        if (current->is_regular_file(error) && !error &&
+            name.rfind("doctor-performance-", 0) == 0 &&
+            name.size() > std::string_view(
+                "doctor-performance-.jsonl").size() &&
+            name.substr(name.size() - 6) == ".jsonl") {
+            files.push_back(current->path());
+        }
+    }
+    if (error) return false;
+    std::sort(files.begin(), files.end());
+    for (const auto &file : files) {
+        const auto decoded =
+            DoctorPerformanceCodec::decode_jsonl(read_bytes(file));
+        if (decoded.failure != DoctorPerformanceFailure::None)
+            return false;
+        samples->insert(
+            samples->end(),
+            decoded.samples.begin(), decoded.samples.end());
+    }
+    return true;
+}
+
+static bool same_performance_sample(
+    const DoctorPerformanceSample &left,
+    const DoctorPerformanceSample &right) {
+    return left.producer_id == right.producer_id &&
+        left.session_id == right.session_id &&
+        left.epoch == right.epoch &&
+        left.sequence == right.sequence &&
+        left.monotonic_start_ns == right.monotonic_start_ns &&
+        left.monotonic_end_ns == right.monotonic_end_ns &&
+        left.wall_utc_ms == right.wall_utc_ms &&
+        left.cpu_delta_100ns == right.cpu_delta_100ns &&
+        left.private_bytes == right.private_bytes &&
+        left.working_set_bytes == right.working_set_bytes &&
+        left.missing_mask == right.missing_mask;
+}
+
+static bool performance_roundtrips(
+    const DoctorPerformanceSample &sample) {
+    const auto encoded = DoctorPerformanceCodec::encode_line(sample);
+    if (encoded.failure != DoctorPerformanceFailure::None)
+        return false;
+    const auto decoded =
+        DoctorPerformanceCodec::decode_jsonl(encoded.line);
+    return decoded.failure == DoctorPerformanceFailure::None &&
+        decoded.samples.size() == 1 &&
+        same_performance_sample(decoded.samples.front(), sample);
+}
+
+static std::vector<DoctorPerformanceSample> samples_for(
+    const std::vector<DoctorPerformanceSample> &samples,
+    std::int64_t producer_id) {
+    std::vector<DoctorPerformanceSample> selected;
+    for (const auto &sample : samples)
+        if (sample.producer_id == producer_id)
+            selected.push_back(sample);
+    return selected;
 }
 
 static std::string quote(const std::string &value) {
@@ -394,6 +585,48 @@ private:
     std::uint64_t creation_ = 0;
 };
 
+static bool producer_snapshot(
+    DWORD process_id,
+    std::uint64_t creation,
+    QueueSnapshot *snapshot) {
+    if (!snapshot) return false;
+    ProcessCollectorView view(process_id, creation);
+    if (!view.open()) return false;
+    *snapshot = view.snapshot();
+    return snapshot->valid &&
+        snapshot->process_id == process_id &&
+        snapshot->process_creation == creation &&
+        snapshot->producer_id != 0 &&
+        snapshot->producer_id <=
+            static_cast<std::uint64_t>(
+                std::numeric_limits<std::int64_t>::max());
+}
+
+static DoctorRuntimeOpenResult open_resource_runtime(
+    const fs::path &root,
+    const ManualDoctorClock &clock,
+    ProcessFacts (*read_facts)(HANDLE),
+    DoctorIoFaults *faults = nullptr,
+    std::size_t maximum_attachments =
+        DoctorRuntimeHolder::kMaximumAttachments) {
+    return DoctorRuntimeHolder::open(
+        root,
+        kBuild,
+        clock,
+        DoctorStoreLimits::defaults(),
+        faults,
+        maximum_attachments,
+        read_facts);
+}
+
+static DoctorStoreActionResult resource_maintenance(
+    DoctorRuntimeHolder &runtime) {
+    const auto heartbeat = runtime.heartbeat();
+    return heartbeat.ok()
+        ? runtime.sample_resources()
+        : heartbeat;
+}
+
 static bool reserve_unpublished_slot(const ProducerProcess &producer) {
     detail::TargetMappingIdentity identity;
     if (FAILED(detail::process_target_mapping(producer.id(), producer.creation(), true, &identity)))
@@ -450,6 +683,315 @@ static int test_health_has_fixed_cadence_without_any_input_source() {
     return 0;
 }
 
+static int test_resource_sampling_cadence_identity_and_persistence() {
+    TempDirectory temporary;
+    ManualDoctorClock clock;
+    const auto root = temporary.path() / "store";
+    ProcessProducer producer;
+    ProducerProcess child(temporary.path() / "resource-child-ready");
+    CHECK(producer.ensure() && child.valid());
+
+    QueueSnapshot producer_view{};
+    QueueSnapshot child_view{};
+    CHECK(producer_snapshot(
+        GetCurrentProcessId(), producer.process_creation(), &producer_view));
+    CHECK(producer_snapshot(child.id(), child.creation(), &child_view));
+    const auto producer_id = static_cast<std::int64_t>(
+        producer_view.producer_id);
+    const auto child_producer_id = static_cast<std::int64_t>(
+        child_view.producer_id);
+    CHECK(producer_id !=
+        static_cast<std::int64_t>(GetCurrentProcessId()));
+    CHECK(child_producer_id !=
+        static_cast<std::int64_t>(child.id()));
+
+    ScriptedProcessFacts facts;
+    facts.expect_creation(
+        GetCurrentProcessId(), producer.process_creation());
+    facts.expect_creation(child.id(), child.creation());
+    facts.set(GetCurrentProcessId(),
+        resource_facts(100, 1'001, 2'001));
+    facts.set(child.id(),
+        resource_facts(700, 3'001, 4'001));
+    auto opened = open_resource_runtime(
+        root, clock, &ScriptedProcessFacts::read);
+    CHECK(opened.ok());
+    auto &runtime = *opened.holder;
+    CHECK(runtime.attach(
+        GetCurrentProcessId(), producer.process_creation()).ok());
+    CHECK(runtime.attach(child.id(), child.creation()).ok());
+    CHECK(runtime.enable().ok());
+    const auto interval_start = clock.monotonic_ns();
+    CHECK(producer.try_write(queue_event(
+        clock, Event::Focus, ScopeClass::Unknown, 0,
+        DoctorCallbackSource::Dispatch)) == WriteResult::Written);
+    CHECK(runtime.drain().ok());
+
+    clock.advance(249);
+    CHECK(resource_maintenance(runtime).ok());
+    std::vector<DoctorPerformanceSample> samples;
+    CHECK(decode_performance_files(root, &samples));
+    CHECK(samples.empty());
+
+    clock.advance(1);
+    CHECK(resource_maintenance(runtime).ok());
+    CHECK(decode_performance_files(root, &samples));
+    CHECK(samples.size() == 2);
+
+    facts.set(GetCurrentProcessId(),
+        resource_facts(3'000'100, 1'002, 2'002));
+    facts.set(child.id(),
+        resource_facts(700, 3'002, 4'002));
+    clock.advance(250);
+    CHECK(resource_maintenance(runtime).ok());
+    CHECK(decode_performance_files(root, &samples));
+    CHECK(samples.size() == 4);
+
+    std::vector<DoctorEventEnvelope> events;
+    CHECK(decode_store_files(root, &events));
+    CHECK(events.size() == 1);
+    const auto &event = events.front().event;
+    CHECK(event.producer_id == producer_id);
+    const auto cpu_missing = static_cast<std::uint32_t>(
+        DoctorPerformanceMissing::Cpu);
+
+    const auto producer_samples =
+        samples_for(samples, producer_id);
+    CHECK(producer_samples.size() == 2);
+    CHECK(producer_samples[0].sequence == 1);
+    CHECK(producer_samples[1].sequence == 2);
+    CHECK(producer_samples[0].monotonic_start_ns >= interval_start);
+    CHECK(producer_samples[0].monotonic_start_ns <
+        producer_samples[0].monotonic_end_ns);
+    CHECK(producer_samples[1].monotonic_start_ns >=
+        producer_samples[0].monotonic_end_ns);
+    CHECK(producer_samples[1].monotonic_start_ns <
+        producer_samples[1].monotonic_end_ns);
+    CHECK(producer_samples[0].missing_mask == cpu_missing);
+    CHECK(producer_samples[0].cpu_delta_100ns == 0);
+    CHECK(producer_samples[0].private_bytes == 1'001);
+    CHECK(producer_samples[0].working_set_bytes == 2'001);
+    CHECK(producer_samples[1].missing_mask == 0);
+    CHECK(producer_samples[1].cpu_delta_100ns == 3'000'000);
+    CHECK(producer_samples[1].cpu_delta_100ns >
+        250LL * 10'000);
+    CHECK(producer_samples[1].private_bytes == 1'002);
+    CHECK(producer_samples[1].working_set_bytes == 2'002);
+
+    const auto child_samples =
+        samples_for(samples, child_producer_id);
+    CHECK(child_samples.size() == 2);
+    CHECK(child_samples[0].sequence == 1);
+    CHECK(child_samples[1].sequence == 2);
+    CHECK(child_samples[0].missing_mask == cpu_missing);
+    CHECK(child_samples[0].cpu_delta_100ns == 0);
+    CHECK(child_samples[0].private_bytes == 3'001);
+    CHECK(child_samples[0].working_set_bytes == 4'001);
+    CHECK(child_samples[1].missing_mask == 0);
+    CHECK(child_samples[1].cpu_delta_100ns == 0);
+    CHECK(child_samples[1].private_bytes == 3'002);
+    CHECK(child_samples[1].working_set_bytes == 4'002);
+
+    for (const auto &sample : samples) {
+        CHECK(sample.session_id == event.session_id);
+        CHECK(sample.epoch == event.epoch);
+        CHECK(sample.monotonic_start_ns <
+            sample.monotonic_end_ns);
+        CHECK(performance_roundtrips(sample));
+    }
+    CHECK(facts.ok());
+    CHECK(runtime.attachment_count() == 2);
+
+    opened.holder.reset();
+    auto reopened = DoctorStore::open(
+        root, kBuild, clock, DoctorStoreLimits::defaults());
+    CHECK(reopened);
+    const auto persisted = reopened->read_performance_samples();
+    CHECK(persisted.ok());
+    CHECK(persisted.value.size() == samples.size());
+    for (std::size_t index = 0;
+            index < samples.size(); ++index)
+        CHECK(same_performance_sample(
+            persisted.value[index], samples[index]));
+    return 0;
+}
+
+static int test_resource_metric_failures_rebaseline_without_fail_closed() {
+    TempDirectory temporary;
+    ManualDoctorClock clock;
+    const auto root = temporary.path() / "store";
+    ProcessProducer producer;
+    CHECK(producer.ensure());
+    QueueSnapshot view{};
+    CHECK(producer_snapshot(
+        GetCurrentProcessId(), producer.process_creation(), &view));
+    const auto producer_id =
+        static_cast<std::int64_t>(view.producer_id);
+
+    ScriptedProcessFacts facts;
+    facts.expect_creation(
+        GetCurrentProcessId(), producer.process_creation());
+    facts.set(GetCurrentProcessId(),
+        resource_facts(100, 11, 21));
+    auto opened = open_resource_runtime(
+        root, clock, &ScriptedProcessFacts::read);
+    CHECK(opened.ok());
+    auto &runtime = *opened.holder;
+    CHECK(runtime.attach(
+        GetCurrentProcessId(), producer.process_creation()).ok());
+    CHECK(runtime.enable().ok());
+
+    clock.advance(250);
+    CHECK(resource_maintenance(runtime).ok());
+
+    facts.set(GetCurrentProcessId(),
+        resource_facts(120, 12, 22, true, false, true));
+    clock.advance(250);
+    CHECK(resource_maintenance(runtime).ok());
+    CHECK(runtime.status().collecting);
+
+    facts.set(GetCurrentProcessId(),
+        resource_facts(150, 13, 23, true, true, false));
+    clock.advance(250);
+    CHECK(resource_maintenance(runtime).ok());
+    CHECK(runtime.status().collecting);
+
+    facts.set(GetCurrentProcessId(),
+        resource_facts(160, 14, 24));
+    clock.advance(250);
+    CHECK(resource_maintenance(runtime).ok());
+
+    facts.set(GetCurrentProcessId(),
+        resource_facts(999, 15, 25, false, true, true));
+    clock.advance(250);
+    CHECK(resource_maintenance(runtime).ok());
+    CHECK(runtime.status().collecting);
+
+    facts.set(GetCurrentProcessId(),
+        resource_facts(500, 16, 26));
+    clock.advance(250);
+    CHECK(resource_maintenance(runtime).ok());
+    CHECK(runtime.status().collecting);
+
+    facts.set(GetCurrentProcessId(),
+        resource_facts(510, 17, 27));
+    clock.advance(250);
+    CHECK(resource_maintenance(runtime).ok());
+
+    facts.set(GetCurrentProcessId(),
+        resource_facts(400, 18, 28));
+    clock.advance(250);
+    CHECK(resource_maintenance(runtime).ok());
+    CHECK(runtime.status().collecting);
+
+    facts.set(GetCurrentProcessId(),
+        resource_facts(700, 19, 29));
+    clock.advance(250);
+    CHECK(resource_maintenance(runtime).ok());
+    CHECK(runtime.status().collecting);
+
+    facts.set(GetCurrentProcessId(),
+        resource_facts(700, 20, 30));
+    clock.advance(250);
+    CHECK(resource_maintenance(runtime).ok());
+
+    facts.set(GetCurrentProcessId(),
+        resource_facts(
+            900, 9'999, 9'999, false, false, false));
+    clock.advance(250);
+    CHECK(resource_maintenance(runtime).ok());
+    CHECK(runtime.status().collecting);
+
+    std::vector<DoctorPerformanceSample> persisted;
+    CHECK(decode_performance_files(root, &persisted));
+    const auto samples = samples_for(persisted, producer_id);
+    CHECK(samples.size() == 11);
+    const auto cpu = static_cast<std::uint32_t>(
+        DoctorPerformanceMissing::Cpu);
+    const auto priv = static_cast<std::uint32_t>(
+        DoctorPerformanceMissing::Private);
+    const auto ws = static_cast<std::uint32_t>(
+        DoctorPerformanceMissing::WorkingSet);
+    CHECK(samples[0].missing_mask == cpu);
+    CHECK(samples[1].missing_mask == priv);
+    CHECK(samples[1].cpu_delta_100ns == 20);
+    CHECK(samples[1].private_bytes == 0);
+    CHECK(samples[1].working_set_bytes == 22);
+    CHECK(samples[2].missing_mask == ws);
+    CHECK(samples[2].cpu_delta_100ns == 30);
+    CHECK(samples[2].private_bytes == 13);
+    CHECK(samples[2].working_set_bytes == 0);
+    CHECK(samples[3].missing_mask == 0);
+    CHECK(samples[3].cpu_delta_100ns == 10);
+    CHECK(samples[4].missing_mask == cpu);
+    CHECK(samples[4].cpu_delta_100ns == 0);
+    CHECK(samples[4].private_bytes == 15);
+    CHECK(samples[4].working_set_bytes == 25);
+    CHECK(samples[5].missing_mask == cpu);
+    CHECK(samples[5].cpu_delta_100ns == 0);
+    CHECK(samples[6].missing_mask == 0);
+    CHECK(samples[6].cpu_delta_100ns == 10);
+    CHECK(samples[7].missing_mask == cpu);
+    CHECK(samples[7].cpu_delta_100ns == 0);
+    CHECK(samples[8].missing_mask == 0);
+    CHECK(samples[8].cpu_delta_100ns == 300);
+    CHECK(samples[9].missing_mask == 0);
+    CHECK(samples[9].cpu_delta_100ns == 0);
+    CHECK(samples[10].missing_mask == (cpu | priv | ws));
+    CHECK(samples[10].cpu_delta_100ns == 0);
+    CHECK(samples[10].private_bytes == 0);
+    CHECK(samples[10].working_set_bytes == 0);
+    for (std::size_t index = 0;
+            index < samples.size(); ++index) {
+        CHECK(samples[index].sequence ==
+            static_cast<std::int64_t>(index + 1));
+        CHECK(samples[index].monotonic_start_ns <
+            samples[index].monotonic_end_ns);
+        CHECK(performance_roundtrips(samples[index]));
+        if (index != 0)
+            CHECK(samples[index].monotonic_start_ns >=
+                samples[index - 1].monotonic_end_ns);
+    }
+    CHECK(facts.ok());
+    return 0;
+}
+
+static int test_resource_wrong_creation_rejected_without_query() {
+    TempDirectory temporary;
+    ManualDoctorClock clock;
+    const auto root = temporary.path() / "store";
+    ProducerProcess child(
+        temporary.path() / "wrong-creation-ready");
+    CHECK(child.valid());
+    ScriptedProcessFacts facts;
+    facts.expect_creation(child.id(), child.creation());
+    facts.set(child.id(),
+        resource_facts(100, 1'000, 2'000));
+    auto opened = open_resource_runtime(
+        root, clock, &ScriptedProcessFacts::read);
+    CHECK(opened.ok());
+    auto &runtime = *opened.holder;
+    const auto wrong_creation =
+        child.creation() ==
+            std::numeric_limits<std::uint64_t>::max()
+        ? child.creation() - 1
+        : child.creation() + 1;
+    CHECK(!runtime.attach(child.id(), wrong_creation).ok());
+    CHECK(runtime.attachment_count() == 0);
+    CHECK(facts.calls(child.id()) == 0);
+    CHECK(runtime.enable().ok());
+    clock.advance(250);
+    CHECK(resource_maintenance(runtime).ok());
+
+    std::vector<DoctorPerformanceSample> samples;
+    CHECK(decode_performance_files(root, &samples));
+    CHECK(samples.empty());
+    CHECK(facts.calls(child.id()) == 0);
+    CHECK(facts.ok());
+    CHECK(runtime.status().collecting);
+    return 0;
+}
+
 static int test_attachment_capacity_reclaims_exited_producers() {
     TempDirectory temporary;
     ManualDoctorClock clock;
@@ -489,6 +1031,393 @@ static int test_attachment_capacity_reclaims_exited_producers() {
         CHECK(runtime.attachment_count() == 1);
     }
     CHECK(runtime.disable().ok());
+    return 0;
+}
+
+static int test_resource_drain_persists_exited_tail_before_reap() {
+    TempDirectory temporary;
+    ManualDoctorClock clock;
+    const auto root = temporary.path() / "store";
+    ProducerProcess child(
+        temporary.path() / "resource-drain-ready");
+    CHECK(child.valid());
+    QueueSnapshot view{};
+    CHECK(producer_snapshot(child.id(), child.creation(), &view));
+    const auto producer_id =
+        static_cast<std::int64_t>(view.producer_id);
+    ScriptedProcessFacts facts;
+    facts.expect_creation(child.id(), child.creation());
+    facts.set(child.id(),
+        resource_facts(100, 1'000, 2'000));
+    auto opened = open_resource_runtime(
+        root, clock, &ScriptedProcessFacts::read);
+    CHECK(opened.ok());
+    auto &runtime = *opened.holder;
+    CHECK(runtime.attach(child.id(), child.creation()).ok());
+    CHECK(runtime.enable().ok());
+    clock.advance(250);
+    CHECK(resource_maintenance(runtime).ok());
+
+    std::vector<DoctorPerformanceSample> samples;
+    CHECK(decode_performance_files(root, &samples));
+    auto child_samples = samples_for(samples, producer_id);
+    CHECK(child_samples.size() == 1);
+    const auto first = child_samples.front();
+    CHECK(child.stop());
+    facts.set(child.id(),
+        resource_facts(
+            1'000, 9'000, 8'000,
+            true, true, true, true));
+    clock.advance(1);
+    CHECK(runtime.drain().ok());
+    CHECK(runtime.attachment_count() == 0);
+    CHECK(decode_performance_files(root, &samples));
+    child_samples = samples_for(samples, producer_id);
+    CHECK(child_samples.size() == 2);
+    const auto &tail = child_samples[1];
+    const auto all_missing =
+        static_cast<std::uint32_t>(
+            DoctorPerformanceMissing::Cpu) |
+        static_cast<std::uint32_t>(
+            DoctorPerformanceMissing::Private) |
+        static_cast<std::uint32_t>(
+            DoctorPerformanceMissing::WorkingSet);
+    CHECK(tail.producer_id == first.producer_id);
+    CHECK(tail.session_id == first.session_id);
+    CHECK(tail.epoch == first.epoch);
+    CHECK(tail.sequence == first.sequence + 1);
+    CHECK(tail.monotonic_start_ns == first.monotonic_end_ns);
+    CHECK(tail.monotonic_end_ns == clock.monotonic_ns());
+    CHECK(tail.monotonic_start_ns < tail.monotonic_end_ns);
+    CHECK(tail.missing_mask == all_missing);
+    CHECK(tail.cpu_delta_100ns == 0);
+    CHECK(tail.private_bytes == 0);
+    CHECK(tail.working_set_bytes == 0);
+    CHECK(performance_roundtrips(tail));
+
+    clock.advance(250);
+    CHECK(resource_maintenance(runtime).ok());
+    CHECK(runtime.attachment_count() == 0);
+    CHECK(decode_performance_files(root, &samples));
+    CHECK(samples_for(samples, producer_id).size() == 2);
+    CHECK(facts.ok());
+    return 0;
+}
+
+static int test_resource_attach_persists_exited_tail_before_reap() {
+    TempDirectory temporary;
+    ManualDoctorClock clock;
+    const auto root = temporary.path() / "store";
+    ProducerProcess child(
+        temporary.path() / "resource-attach-ready");
+    ProcessProducer next_producer;
+    CHECK(child.valid());
+    CHECK(next_producer.ensure());
+    QueueSnapshot child_view{};
+    QueueSnapshot next_view{};
+    CHECK(producer_snapshot(
+        child.id(), child.creation(), &child_view));
+    CHECK(producer_snapshot(
+        GetCurrentProcessId(),
+        next_producer.process_creation(), &next_view));
+    const auto child_producer_id =
+        static_cast<std::int64_t>(child_view.producer_id);
+    const auto next_producer_id =
+        static_cast<std::int64_t>(next_view.producer_id);
+
+    ScriptedProcessFacts facts;
+    facts.expect_creation(child.id(), child.creation());
+    facts.expect_creation(
+        GetCurrentProcessId(),
+        next_producer.process_creation());
+    facts.set(child.id(),
+        resource_facts(100, 1'000, 2'000));
+    facts.set(GetCurrentProcessId(),
+        resource_facts(500, 3'000, 4'000));
+    auto opened = open_resource_runtime(
+        root, clock, &ScriptedProcessFacts::read);
+    CHECK(opened.ok());
+    auto &runtime = *opened.holder;
+    CHECK(runtime.attach(child.id(), child.creation()).ok());
+    CHECK(runtime.enable().ok());
+    clock.advance(250);
+    CHECK(resource_maintenance(runtime).ok());
+
+    std::vector<DoctorPerformanceSample> samples;
+    CHECK(decode_performance_files(root, &samples));
+    auto child_samples =
+        samples_for(samples, child_producer_id);
+    CHECK(child_samples.size() == 1);
+    const auto first = child_samples.front();
+    CHECK(child.stop());
+    facts.set(child.id(),
+        resource_facts(
+            1'000, 9'000, 8'000,
+            true, true, true, true));
+    clock.advance(1);
+    CHECK(runtime.attach(
+        GetCurrentProcessId(),
+        next_producer.process_creation()).ok());
+    CHECK(runtime.attachment_count() == 1);
+    CHECK(decode_performance_files(root, &samples));
+    child_samples = samples_for(samples, child_producer_id);
+    CHECK(child_samples.size() == 2);
+    const auto &tail = child_samples[1];
+    const auto all_missing =
+        static_cast<std::uint32_t>(
+            DoctorPerformanceMissing::Cpu) |
+        static_cast<std::uint32_t>(
+            DoctorPerformanceMissing::Private) |
+        static_cast<std::uint32_t>(
+            DoctorPerformanceMissing::WorkingSet);
+    CHECK(tail.producer_id == first.producer_id);
+    CHECK(tail.session_id == first.session_id);
+    CHECK(tail.epoch == first.epoch);
+    CHECK(tail.sequence == first.sequence + 1);
+    CHECK(tail.monotonic_start_ns == first.monotonic_end_ns);
+    CHECK(tail.monotonic_end_ns == clock.monotonic_ns());
+    CHECK(tail.missing_mask == all_missing);
+
+    clock.advance(250);
+    CHECK(resource_maintenance(runtime).ok());
+    CHECK(decode_performance_files(root, &samples));
+    CHECK(samples_for(samples, child_producer_id).size() == 2);
+    const auto next_samples =
+        samples_for(samples, next_producer_id);
+    CHECK(next_samples.size() == 1);
+    CHECK(next_samples.front().sequence == 1);
+    CHECK(next_samples.front().is_missing(
+        DoctorPerformanceMissing::Cpu));
+    CHECK(next_samples.front().cpu_delta_100ns == 0);
+    CHECK(next_samples.front().session_id == tail.session_id);
+    CHECK(next_samples.front().epoch == tail.epoch);
+    CHECK(facts.ok());
+    return 0;
+}
+
+static int test_resource_disable_enable_and_clear_lifecycle() {
+    TempDirectory temporary;
+    ManualDoctorClock clock;
+    const auto root = temporary.path() / "store";
+    ScriptedDoctorIoFaults faults;
+    ProcessProducer producer;
+    CHECK(producer.ensure());
+    QueueSnapshot view{};
+    CHECK(producer_snapshot(
+        GetCurrentProcessId(), producer.process_creation(), &view));
+    const auto producer_id =
+        static_cast<std::int64_t>(view.producer_id);
+    ScriptedProcessFacts facts;
+    facts.expect_creation(
+        GetCurrentProcessId(), producer.process_creation());
+    facts.set(GetCurrentProcessId(),
+        resource_facts(100, 1'000, 2'000));
+    auto opened = open_resource_runtime(
+        root, clock, &ScriptedProcessFacts::read, &faults);
+    CHECK(opened.ok());
+    auto &runtime = *opened.holder;
+    CHECK(runtime.attach(
+        GetCurrentProcessId(), producer.process_creation()).ok());
+    CHECK(runtime.enable().ok());
+    const auto original_epoch = runtime.status().epoch;
+    clock.advance(250);
+    CHECK(resource_maintenance(runtime).ok());
+
+    std::vector<DoctorPerformanceSample> samples;
+    CHECK(decode_performance_files(root, &samples));
+    CHECK(samples.size() == 1);
+    const auto original = samples.front();
+    CHECK(original.sequence == 1);
+    CHECK(original.is_missing(DoctorPerformanceMissing::Cpu));
+
+    CHECK(runtime.disable().ok());
+    CHECK(!runtime.status().enabled);
+    CHECK(!runtime.status().collecting);
+    facts.set(GetCurrentProcessId(),
+        resource_facts(900, 3'000, 4'000));
+    clock.advance(5'000);
+    CHECK(resource_maintenance(runtime).ok());
+    CHECK(decode_performance_files(root, &samples));
+    CHECK(samples.size() == 1);
+
+    CHECK(runtime.enable().ok());
+    CHECK(runtime.status().epoch == original_epoch);
+    const auto resumed_at = clock.monotonic_ns();
+    clock.advance(249);
+    CHECK(resource_maintenance(runtime).ok());
+    CHECK(decode_performance_files(root, &samples));
+    CHECK(samples.size() == 1);
+    clock.advance(1);
+    CHECK(resource_maintenance(runtime).ok());
+    CHECK(decode_performance_files(root, &samples));
+    CHECK(samples.size() == 2);
+    const auto resumed_samples =
+        samples_for(samples, producer_id);
+    CHECK(resumed_samples.size() == 2);
+    CHECK(same_performance_sample(
+        resumed_samples.front(), original));
+    CHECK(resumed_samples[1].epoch == original_epoch);
+    CHECK(resumed_samples[1].sequence >
+        resumed_samples[0].sequence);
+    CHECK(resumed_samples[1].sequence == 2);
+    CHECK(resumed_samples[1].monotonic_start_ns >= resumed_at);
+    CHECK(resumed_samples[1].monotonic_start_ns >
+        original.monotonic_end_ns);
+    CHECK(resumed_samples[1].is_missing(
+        DoctorPerformanceMissing::Cpu));
+    CHECK(resumed_samples[1].cpu_delta_100ns == 0);
+
+    faults.fail_next(
+        DoctorIoOperation::DeleteOldRecord,
+        DoctorStoreFailure::PermissionDenied,
+        static_cast<std::int32_t>(
+            HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED)));
+    CHECK(runtime.clear().failure ==
+        DoctorStoreFailure::ClearIncomplete);
+    const auto pending = runtime.status();
+    CHECK(pending.pending_clear);
+    CHECK(pending.enabled);
+    CHECK(!pending.collecting);
+    CHECK(pending.failure == DoctorStoreFailure::ClearIncomplete);
+    CHECK(pending.epoch == original_epoch + 1);
+    clock.advance(1'000);
+    CHECK(resource_maintenance(runtime).ok());
+    CHECK(decode_performance_files(root, &samples));
+    CHECK(samples.size() == 2);
+
+    CHECK(runtime.clear().ok());
+    CHECK(!runtime.status().pending_clear);
+    CHECK(runtime.status().collecting);
+    CHECK(runtime.status().epoch == original_epoch + 1);
+    CHECK(decode_performance_files(root, &samples));
+    CHECK(samples.empty());
+
+    facts.set(GetCurrentProcessId(),
+        resource_facts(2'000, 5'000, 6'000));
+    const auto cleared_at = clock.monotonic_ns();
+    clock.advance(249);
+    CHECK(resource_maintenance(runtime).ok());
+    CHECK(decode_performance_files(root, &samples));
+    CHECK(samples.empty());
+    clock.advance(1);
+    CHECK(resource_maintenance(runtime).ok());
+    CHECK(decode_performance_files(root, &samples));
+    CHECK(samples.size() == 1);
+    CHECK(samples.front().producer_id == producer_id);
+    CHECK(samples.front().epoch == original_epoch + 1);
+    CHECK(samples.front().sequence == 1);
+    CHECK(samples.front().monotonic_start_ns >= cleared_at);
+    CHECK(samples.front().is_missing(
+        DoctorPerformanceMissing::Cpu));
+    CHECK(samples.front().cpu_delta_100ns == 0);
+    CHECK(samples.front().private_bytes == 5'000);
+    CHECK(samples.front().working_set_bytes == 6'000);
+    CHECK(performance_roundtrips(samples.front()));
+    CHECK(facts.ok());
+    return 0;
+}
+
+static int test_resource_append_fault_recovery_advances_only_on_success() {
+    TempDirectory temporary;
+    ManualDoctorClock clock;
+    const auto root = temporary.path() / "store";
+    ScriptedDoctorIoFaults faults;
+    ProcessProducer producer;
+    CHECK(producer.ensure());
+    QueueSnapshot view{};
+    CHECK(producer_snapshot(
+        GetCurrentProcessId(), producer.process_creation(), &view));
+    const auto producer_id =
+        static_cast<std::int64_t>(view.producer_id);
+    ScriptedProcessFacts facts;
+    facts.expect_creation(
+        GetCurrentProcessId(), producer.process_creation());
+    facts.set(GetCurrentProcessId(),
+        resource_facts(100, 1'000, 2'000));
+    auto opened = open_resource_runtime(
+        root, clock, &ScriptedProcessFacts::read, &faults);
+    CHECK(opened.ok());
+    auto &runtime = *opened.holder;
+    CHECK(runtime.attach(
+        GetCurrentProcessId(), producer.process_creation()).ok());
+    CHECK(runtime.enable().ok());
+    clock.advance(250);
+    CHECK(resource_maintenance(runtime).ok());
+
+    std::vector<DoctorPerformanceSample> samples;
+    CHECK(decode_performance_files(root, &samples));
+    CHECK(samples.size() == 1);
+    const auto first = samples.front();
+
+    facts.set(GetCurrentProcessId(),
+        resource_facts(500, 9'999, 8'888));
+    faults.fail_next(
+        DoctorIoOperation::AppendRecord,
+        DoctorStoreFailure::DiskFull,
+        static_cast<std::int32_t>(
+            HRESULT_FROM_WIN32(ERROR_DISK_FULL)));
+    clock.advance(250);
+    const auto failed_interval_end = clock.monotonic_ns();
+    const auto failed = resource_maintenance(runtime);
+    CHECK(failed.failure == DoctorStoreFailure::DiskFull);
+    const auto failed_status = runtime.status();
+    CHECK(failed_status.enabled);
+    CHECK(!failed_status.collecting);
+    CHECK(failed_status.failure == DoctorStoreFailure::DiskFull);
+    CHECK(decode_performance_files(root, &samples));
+    CHECK(samples.size() == 1);
+    CHECK(same_performance_sample(samples.front(), first));
+
+    facts.set(GetCurrentProcessId(),
+        resource_facts(700, 3'000, 4'000));
+    CHECK(runtime.enable().ok());
+    CHECK(runtime.status().collecting);
+    const auto recovered_at = clock.monotonic_ns();
+    CHECK(recovered_at == failed_interval_end);
+    clock.advance(249);
+    CHECK(resource_maintenance(runtime).ok());
+    CHECK(decode_performance_files(root, &samples));
+    CHECK(samples.size() == 1);
+    clock.advance(1);
+    CHECK(resource_maintenance(runtime).ok());
+    CHECK(decode_performance_files(root, &samples));
+    CHECK(samples.size() == 2);
+    const auto recovered = samples.back();
+    CHECK(recovered.producer_id == producer_id);
+    CHECK(recovered.epoch == first.epoch);
+    CHECK(recovered.sequence == first.sequence + 1);
+    CHECK(recovered.sequence == 2);
+    CHECK(recovered.monotonic_start_ns >= recovered_at);
+    CHECK(recovered.monotonic_end_ns > failed_interval_end);
+    CHECK(recovered.is_missing(DoctorPerformanceMissing::Cpu));
+    CHECK(recovered.cpu_delta_100ns == 0);
+    CHECK(recovered.private_bytes == 3'000);
+    CHECK(recovered.working_set_bytes == 4'000);
+
+    facts.set(GetCurrentProcessId(),
+        resource_facts(710, 3'001, 4'001));
+    clock.advance(250);
+    CHECK(resource_maintenance(runtime).ok());
+    CHECK(decode_performance_files(root, &samples));
+    CHECK(samples.size() == 3);
+    const auto &delta = samples.back();
+    CHECK(delta.sequence == 3);
+    CHECK(delta.missing_mask == 0);
+    CHECK(delta.cpu_delta_100ns == 10);
+    CHECK(delta.monotonic_start_ns ==
+        recovered.monotonic_end_ns);
+    CHECK(delta.private_bytes == 3'001);
+    CHECK(delta.working_set_bytes == 4'001);
+    CHECK(std::none_of(
+        samples.begin(), samples.end(), [&](const auto &sample) {
+            return sample.monotonic_end_ns == failed_interval_end ||
+                sample.private_bytes == 9'999 ||
+                sample.working_set_bytes == 8'888;
+        }));
+    for (const auto &sample : samples)
+        CHECK(performance_roundtrips(sample));
+    CHECK(runtime.status().collecting);
+    CHECK(facts.ok());
     return 0;
 }
 
@@ -742,6 +1671,276 @@ static int test_queue_drain_uses_canonical_codec_and_suppresses_private_input() 
     CHECK(events[1].event.callback_source ==
         DoctorCallbackSource::KeyAction);
     CHECK(events[1].event.scope == DoctorInputScope::Ordinary);
+    return 0;
+}
+
+static int check_dictionary_load_mapping(
+    const fs::path &root,
+    std::int32_t platform_result,
+    DoctorResultCode expected_result) {
+    ManualDoctorClock clock;
+    ProcessProducer producer;
+    CHECK(producer.ensure());
+    auto opened = DoctorRuntimeHolder::open(
+        root, kBuild, clock, DoctorStoreLimits::defaults());
+    CHECK(opened.ok());
+    auto &runtime = *opened.holder;
+    CHECK(runtime.attach(
+        GetCurrentProcessId(),
+        producer.process_creation()).ok());
+    CHECK(runtime.enable().ok());
+
+    clock.advance(1);
+    const auto start_ns =
+        static_cast<std::uint64_t>(clock.monotonic_ns());
+    clock.advance(2);
+    const auto end_ns =
+        static_cast<std::uint64_t>(clock.monotonic_ns());
+    const auto record = cold_load_queue_event(
+        start_ns, end_ns, platform_result);
+    CHECK(record);
+    CHECK(record->monotonic_ns == end_ns);
+    CHECK(record->duration_us == 2000);
+    CHECK(producer.try_write(*record) == WriteResult::Written);
+
+    clock.advance(7);
+    const auto drain_wall_ms = clock.wall_utc_ms();
+    const auto drain_monotonic_ns = clock.monotonic_ns();
+    CHECK(runtime.drain().ok());
+    CHECK(runtime.status().collecting);
+    opened.holder.reset();
+
+    std::vector<DoctorEventEnvelope> events;
+    CHECK(decode_store_files(root, &events));
+    CHECK(events.size() == 1);
+    CHECK(dictionary_load_count(events) == 1);
+    const auto &event = events.front().event;
+    CHECK(event.event_code == DoctorEventCode::DictionaryLoad);
+    CHECK(event.scope == DoctorInputScope::Unknown);
+    CHECK(event.phase == DoctorEventPhase::Health);
+    CHECK(event.operation_id == 0);
+    CHECK(event.callback_source == DoctorCallbackSource::None);
+    CHECK(event.mode == DoctorEventMode::None);
+    CHECK(!event.focus);
+    CHECK(!event.handled);
+    CHECK(event.monotonic_ns ==
+        static_cast<std::int64_t>(end_ns));
+    CHECK(event.duration_us == 2000);
+    CHECK(event.result_code == expected_result);
+    if (platform_result == static_cast<std::int32_t>(S_OK)) {
+        CHECK(!event.platform_result_code);
+    } else {
+        CHECK(platform_result ==
+            static_cast<std::int32_t>(E_FAIL));
+        CHECK(event.platform_result_code);
+        CHECK(*event.platform_result_code ==
+            static_cast<std::int32_t>(E_FAIL));
+    }
+    const auto projected_wall_ms =
+        drain_wall_ms -
+        (drain_monotonic_ns -
+            static_cast<std::int64_t>(end_ns)) / 1'000'000;
+    const auto wall_error = event.wall_utc_ms >= projected_wall_ms
+        ? event.wall_utc_ms - projected_wall_ms
+        : projected_wall_ms - event.wall_utc_ms;
+    CHECK(wall_error <= 1);
+    return 0;
+}
+
+static int test_dictionary_load_mapping_and_gate() {
+    TempDirectory temporary;
+    CHECK(check_dictionary_load_mapping(
+        temporary.path() / "successful-store",
+        static_cast<std::int32_t>(S_OK),
+        DoctorResultCode::Ok) == 0);
+    CHECK(check_dictionary_load_mapping(
+        temporary.path() / "failed-store",
+        static_cast<std::int32_t>(E_FAIL),
+        DoctorResultCode::Failed) == 0);
+
+    const auto root = temporary.path() / "gated-store";
+    ManualDoctorClock clock;
+    ProcessProducer producer;
+    CHECK(producer.ensure());
+    auto opened = DoctorRuntimeHolder::open(
+        root, kBuild, clock, DoctorStoreLimits::defaults());
+    CHECK(opened.ok());
+    auto &runtime = *opened.holder;
+    CHECK(runtime.attach(
+        GetCurrentProcessId(),
+        producer.process_creation()).ok());
+
+    const auto pre_enable_end_ns =
+        static_cast<std::uint64_t>(
+            clock.monotonic_ns() - 1'000'000);
+    const auto pre_enable_start_ns =
+        pre_enable_end_ns - 1'000'000;
+    const auto pre_enable = cold_load_queue_event(
+        pre_enable_start_ns, pre_enable_end_ns,
+        static_cast<std::int32_t>(S_OK));
+    CHECK(pre_enable);
+    CHECK(!runtime.status().enabled);
+    CHECK(runtime.enable().ok());
+    CHECK(producer.try_write(*pre_enable) ==
+        WriteResult::Written);
+    CHECK(runtime.drain().ok());
+    CHECK(runtime.status().collecting);
+    {
+        std::vector<DoctorEventEnvelope> events;
+        CHECK(decode_store_files(root, &events));
+        CHECK(dictionary_load_count(events) == 0);
+    }
+
+    clock.advance(5);
+    const auto pre_clear_start_ns =
+        static_cast<std::uint64_t>(clock.monotonic_ns());
+    clock.advance(2);
+    const auto pre_clear_end_ns =
+        static_cast<std::uint64_t>(clock.monotonic_ns());
+    const auto pre_clear = cold_load_queue_event(
+        pre_clear_start_ns, pre_clear_end_ns,
+        static_cast<std::int32_t>(S_OK));
+    CHECK(pre_clear);
+    clock.advance(1);
+    const auto old_epoch = runtime.status().epoch;
+    CHECK(runtime.clear().ok());
+    CHECK(runtime.status().collecting);
+    CHECK(runtime.status().epoch == old_epoch + 1);
+    CHECK(producer.try_write(*pre_clear) ==
+        WriteResult::Written);
+
+    clock.advance(4);
+    const auto post_clear_start_ns =
+        static_cast<std::uint64_t>(clock.monotonic_ns());
+    clock.advance(2);
+    const auto post_clear_end_ns =
+        static_cast<std::uint64_t>(clock.monotonic_ns());
+    auto canonical = cold_load_queue_event(
+        post_clear_start_ns, post_clear_end_ns,
+        static_cast<std::int32_t>(S_OK));
+    CHECK(canonical);
+    auto ordinary = *canonical;
+    ordinary.scope =
+        static_cast<std::uint32_t>(ScopeClass::Ordinary);
+    CHECK(producer.try_write(ordinary) ==
+        WriteResult::Written);
+    auto sensitive = *canonical;
+    sensitive.scope =
+        static_cast<std::uint32_t>(ScopeClass::Sensitive);
+    CHECK(producer.try_write(sensitive) ==
+        WriteResult::Written);
+    auto malformed = *canonical;
+    malformed.operation_id = 777;
+    malformed.callback_source =
+        static_cast<std::uint32_t>(
+            DoctorCallbackSource::KeyAction);
+    malformed.flags =
+        doctor_runtime_detail::kFocusFlag |
+        doctor_runtime_detail::kEngineFlag |
+        doctor_runtime_detail::kHandledFlag;
+    CHECK(producer.try_write(malformed) ==
+        WriteResult::Written);
+
+    const auto operation =
+        producer.begin_per_key_operation(
+            ScopeClass::Ordinary);
+    CHECK(operation != 0);
+    auto unrelated = queue_event(
+        clock, Event::KeyDown, ScopeClass::Ordinary,
+        operation, DoctorCallbackSource::KeyAction);
+    unrelated.flags =
+        doctor_runtime_detail::kFocusFlag |
+        doctor_runtime_detail::kEngineFlag |
+        doctor_runtime_detail::kEnglishFlag |
+        doctor_runtime_detail::kHandledFlag;
+    CHECK(producer.try_write(unrelated) ==
+        WriteResult::Written);
+    CHECK(runtime.drain().ok());
+    CHECK(runtime.status().collecting);
+    opened.holder.reset();
+
+    std::vector<DoctorEventEnvelope> events;
+    CHECK(decode_store_files(root, &events));
+    CHECK(dictionary_load_count(events) == 0);
+    CHECK(events.size() == 1);
+    const auto &event = events.front().event;
+    CHECK(event.event_code == DoctorEventCode::KeyDown);
+    CHECK(event.scope == DoctorInputScope::Ordinary);
+    CHECK(event.phase == DoctorEventPhase::Composition);
+    CHECK(event.callback_source ==
+        DoctorCallbackSource::KeyAction);
+    CHECK(event.operation_id ==
+        static_cast<std::int64_t>(operation));
+    CHECK(event.mode == DoctorEventMode::English);
+    CHECK(event.focus);
+    CHECK(event.handled);
+    return 0;
+}
+
+static int test_phase_events_share_operation_and_mapping() {
+    TempDirectory temporary;
+    const auto root = temporary.path() / "store";
+    ManualDoctorClock clock;
+    ProcessProducer producer;
+    CHECK(producer.ensure());
+    auto opened = DoctorRuntimeHolder::open(
+        root, kBuild, clock, DoctorStoreLimits::defaults());
+    CHECK(opened.ok());
+    auto &runtime = *opened.holder;
+    CHECK(runtime.attach(
+        GetCurrentProcessId(), producer.process_creation()).ok());
+    CHECK(runtime.enable().ok());
+
+    const auto operation =
+        producer.begin_per_key_operation(ScopeClass::Ordinary);
+    CHECK(operation != 0);
+    const std::vector<std::pair<Event, DoctorEventPhase>> phases{
+        {Event::EngineAction, DoctorEventPhase::Composition},
+        {Event::CandidateUpdate, DoctorEventPhase::Candidate},
+        {Event::CandidatePublish, DoctorEventPhase::Candidate},
+        {Event::SettingsReload, DoctorEventPhase::Lifecycle},
+    };
+    for (std::size_t index = 0; index < phases.size(); ++index) {
+        auto record = queue_event(
+            clock, phases[index].first, ScopeClass::Ordinary,
+            operation, DoctorCallbackSource::None);
+        record.flags =
+            doctor_runtime_detail::kFocusFlag |
+            doctor_runtime_detail::kEngineFlag;
+        CHECK(producer.try_write(record) == WriteResult::Written);
+        clock.advance(index == 0 ? 0 : 1);
+    }
+    for (const auto &phase : phases) {
+        for (const auto scope : {ScopeClass::Unknown,
+                                 ScopeClass::Sensitive}) {
+            auto record = queue_event(
+                clock, phase.first, scope, 0, DoctorCallbackSource::None);
+            record.flags = 0;
+            CHECK(producer.try_write(record) == WriteResult::Written);
+        }
+    }
+    CHECK(runtime.drain().ok());
+    opened.holder.reset();
+
+    std::vector<DoctorEventEnvelope> events;
+    CHECK(decode_store_files(root, &events));
+    CHECK(events.size() == phases.size());
+    for (std::size_t index = 0; index < phases.size(); ++index) {
+        CHECK(events[index].event.event_code ==
+            static_cast<DoctorEventCode>(phases[index].first));
+        CHECK(events[index].event.phase == phases[index].second);
+        CHECK(events[index].event.operation_id ==
+            static_cast<std::int64_t>(operation));
+    }
+    CHECK(events[0].event.callback_source ==
+        DoctorCallbackSource::KeyAction);
+    CHECK(events[1].event.callback_source ==
+        DoctorCallbackSource::SlotForward);
+    CHECK(events[2].event.callback_source ==
+        DoctorCallbackSource::Dispatch);
+    CHECK(events[3].event.callback_source ==
+        DoctorCallbackSource::None);
+    CHECK(sizeof(EventRecord) == 64);
     return 0;
 }
 
@@ -1040,7 +2239,35 @@ struct TestCase {
 
 constexpr TestCase kTests[] = {
     {"fixed-health-without-input", test_health_has_fixed_cadence_without_any_input_source},
+    {
+        "resources-cadence-identity",
+        test_resource_sampling_cadence_identity_and_persistence,
+    },
+    {
+        "resources-metric-failures",
+        test_resource_metric_failures_rebaseline_without_fail_closed,
+    },
+    {
+        "resources-wrong-creation",
+        test_resource_wrong_creation_rejected_without_query,
+    },
     {"bounded-producer-lifetime", test_attachment_capacity_reclaims_exited_producers},
+    {
+        "resources-drain-exited-tail",
+        test_resource_drain_persists_exited_tail_before_reap,
+    },
+    {
+        "resources-attach-exited-tail",
+        test_resource_attach_persists_exited_tail_before_reap,
+    },
+    {
+        "resources-disable-enable-clear",
+        test_resource_disable_enable_and_clear_lifecycle,
+    },
+    {
+        "resources-append-recovery",
+        test_resource_append_fault_recovery_advances_only_on_success,
+    },
     {
         "writer-ownership-global-conflict",
         test_writer_ownership_is_global_and_precedes_store_open,
@@ -1061,6 +2288,11 @@ constexpr TestCase kTests[] = {
         "queue-canonical-drain",
         test_queue_drain_uses_canonical_codec_and_suppresses_private_input,
     },
+    {
+        "dictionary-load-mapping-gate",
+        test_dictionary_load_mapping_and_gate,
+    },
+    {"phase-event-mapping", test_phase_events_share_operation_and_mapping},
     {
         "disable-discards-queue",
         test_disable_discards_pending_queue_and_preserves_history,

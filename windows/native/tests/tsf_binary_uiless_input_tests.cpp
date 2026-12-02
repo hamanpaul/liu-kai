@@ -7,6 +7,7 @@
 #include <iostream>
 #include <string>
 #include "../tsf/activation_diagnostics.hpp"
+#include "tsf_test_manager.hpp"
 
 #define CHECK(x) do { if (!(x)) { std::cerr << #x << " line " << __LINE__ << '\n'; return 1; } } while (0)
 
@@ -81,7 +82,15 @@ int wmain(int argc,wchar_t** argv) {
     CHECK(manager->CreateDocumentMgr(&document)==S_OK);
     CHECK(document->CreateContext(client,0,nullptr,&context,&cookie)==S_OK);
     CHECK(document->Push(context)==S_OK);
-    CHECK(tip->ActivateEx(manager,client,TF_TMAE_UIELEMENTENABLEDONLY)==S_OK);
+    auto service_manager=std::make_unique<TsfTestManager>(manager,client);
+    CHECK(tip->ActivateEx(
+        service_manager->get(),client,
+        TF_TMAE_UIELEMENTENABLEDONLY)==S_OK);
+    CHECK(tip->ActivateEx(
+        service_manager->get(),client,
+        TF_TMAE_UIELEMENTENABLEDONLY)==S_OK);
+    CHECK(service_manager->advised_once_to(client,keys));
+    CHECK(service_manager->preserved_key_count()==2);
     auto press=[&](WPARAM key){BOOL eaten=FALSE;HRESULT hr=keys->OnKeyDown(context,key,0,&eaten);return hr==S_OK&&eaten;};
     CHECK(press('A')&&press(VK_SPACE));
     std::wstring text;CHECK(read_context(context,client,&text)==S_OK&&text==L"\u5c0d");
@@ -92,7 +101,12 @@ int wmain(int argc,wchar_t** argv) {
     CHECK(press(VK_BACK));english.pop_back();
     CHECK(press(VK_RETURN));
     CHECK(read_context(context,client,&text)==S_OK&&text==L"\u5c0d\u5638"+english);
-    CHECK(tip->Deactivate()==S_OK);keys->Release();tip->Release();
+    CHECK(tip->Deactivate()==S_OK);
+    CHECK(service_manager->unadvised_once());
+    CHECK(service_manager->preserved_key_count()==0);
+    keys->Release();tip->Release();
+    CHECK(service_manager->ref_count()==1);
+    service_manager.reset();
     CHECK(document->Pop(TF_POPF_ALL)==S_OK);context->Release();document->Release();
     CHECK(manager->Deactivate()==S_OK);manager->Release();CoUninitialize();
     CHECK(canUnload()==S_OK);CHECK(FreeLibrary(module));

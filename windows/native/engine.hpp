@@ -5,6 +5,7 @@
 #include <cctype>
 #include <map>
 #include <memory>
+#include <new>
 #include <set>
 #include <string>
 #include <utility>
@@ -17,6 +18,7 @@
 #include "modes.hpp"
 #include "recommended_codes.hpp"
 #include "associated_phrases.hpp"
+#include "analysis_records.hpp"
 #include <limits>
 #include <tuple>
 
@@ -46,6 +48,7 @@ struct Outcome {
     bool related_stage = false;
     std::string hint;
     HintKind hint_kind = HintKind::Shortest;
+    std::optional<analysis::ObservationKey> no_match;
 };
 
 class Engine {
@@ -59,7 +62,11 @@ public:
         traditional_eligible_texts_.reset();
     }
 
-    Outcome snapshot() const { return outcome_; }
+    Outcome snapshot() const {
+        Outcome result = outcome_;
+        result.no_match.reset();
+        return result;
+    }
     bool is_phonetic_input() const noexcept {
         return query_ == QueryStage::PhoneticInput || phonetic_homophones_;
     }
@@ -168,9 +175,10 @@ public:
         mode_ = mode; composition_.clear(); clear_query();close_related_state();page_ = 0; outcome_.commit.clear();outcome_.hint.clear(); refresh();
     }
 
-    Outcome key(Key key, bool shift = false) {
+    Outcome key(Key key, bool shift = false, bool capture_no_match = false) {
         outcome_.commit.clear();
         outcome_.hint.clear();
+        outcome_.no_match.reset();
         if(related_stage_)return related_key(key);
         if(!preview_.empty()) {
             if(key==Key::Backspace){preview_.clear();fast_preview_code_.clear();query_preview_codes_.clear();}
@@ -182,6 +190,7 @@ public:
                 composition_.clear();clear_query();page_=0;refresh();return outcome_;
             }else return outcome_;
         }
+        std::optional<analysis::ObservationKey> no_match;
         switch (key) {
         case Key::Enter:
             if(query_==QueryStage::Homophones){
@@ -200,10 +209,10 @@ public:
             }
             break;
         case Key::Space:
-            if(query_==QueryStage::PhoneticInput) open_phonetic(true,' ');
+            if(query_==QueryStage::PhoneticInput) no_match=open_phonetic(true,' ',capture_no_match);
             else if(query_==QueryStage::Homophones){phonetic_confirmation_key_=0;return this->key(Key::PageDown);}
-            else if (query_!=QueryStage::None) select(0, true);
-            else if (!run_command()&&!open_related_after_seed()) select(0, true);
+            else if (query_!=QueryStage::None) no_match=select(0, true, capture_no_match);
+            else if (!run_command()&&!open_related_after_seed()) no_match=select(0, true, capture_no_match);
             break;
         case Key::Backspace:
             if(query_==QueryStage::Homophones&&phonetic_homophones_){
@@ -250,10 +259,11 @@ public:
         }
         }
         (void)shift; // Shift+comma/period are also supplied as page keys by the adapter.
-        return outcome_;
+        return outcome_with_no_match(std::move(no_match));
     }
 
-    Outcome key(char input, bool shift = false, bool shift_lower_symbols = false) {
+    Outcome key(char input, bool shift = false, bool shift_lower_symbols = false, bool capture_no_match = false) {
+        outcome_.no_match.reset();
         if(related_stage_){outcome_.commit.clear();outcome_.hint.clear();return related_key(input,shift);}
         char raw_character = input;
         if (shift && shift_lower_symbols) {
@@ -278,15 +288,18 @@ public:
         if(!preview_.empty()){
             if(is_root(c)){
                 auto selected=preview_;composition_.clear();clear_query();page_=0;
-                key(input,shift,shift_lower_symbols);outcome_.commit=std::move(selected);return outcome_;
+                key(input,shift,shift_lower_symbols,capture_no_match);outcome_.commit=std::move(selected);return outcome_;
             }
             if(c>='0'&&c<='9'){composition_.clear();clear_query();page_=0;refresh();}
             return outcome_;
         }
         if(query_==QueryStage::PhoneticInput){
             if(zhuyin::is_symbol(c)||zhuyin::is_tone(c)){
+                std::optional<analysis::ObservationKey> no_match;
                 composition_=zhuyin::append_canonical(std::move(composition_),c);page_=0;
-                if(zhuyin::has_tone(composition_))open_phonetic(false,raw_character);else refresh();
+                if(zhuyin::has_tone(composition_))no_match=open_phonetic(false,raw_character,capture_no_match);
+                else refresh();
+                return outcome_with_no_match(std::move(no_match));
             }
             return outcome_;
         }
@@ -530,7 +543,11 @@ private:
             }else candidate.reverse_code=values.front();
         }
     }
-    void open_phonetic(bool explicit_confirmation=false,char confirming_key=0){
+    std::optional<analysis::ObservationKey> open_phonetic(
+        bool explicit_confirmation=false,
+        char confirming_key=0,
+        bool capture_no_match=false
+    ){
         const auto reading=zhuyin::reading(composition_);
         const bool neutral=reading&&reading->rfind("˙",0)==0;
         const bool confirmed = reading && (!neutral || explicit_confirmation);
@@ -543,6 +560,11 @@ private:
         }
         phonetic_confirmation_key_=phonetic_homophones_?confirming_key:0;
         page_=0;refresh();
+        if(!capture_no_match||!confirmed||phonetic_homophones_)return std::nullopt;
+        return try_make_no_match_observation(
+            analysis::ObservationReason::ZHUYIN_NO_MATCH,
+            composition_
+        );
     }
     void preview_selection(std::size_t index){
         auto all=lookup(composition_);const auto starts=page_starts(all);
@@ -677,30 +699,88 @@ private:
         outcome_.query_preview = !preview_.empty();
         outcome_.related_stage=related_stage_;
     }
-    void select(std::size_t index, bool cancel_unmatched = false) {
+    analysis::Language analysis_language() const {
+        switch(mode_){
+        case Mode::Simplified:return analysis::Language::SIMPLIFIED;
+        case Mode::TradToSimplified:return analysis::Language::TW_SIMPLIFIED;
+        case Mode::Japanese:return analysis::Language::JAPANESE;
+        case Mode::Traditional:
+        case Mode::Fast:return analysis::Language::TRADITIONAL;
+        }
+        return analysis::Language::TRADITIONAL;
+    }
+    analysis::CodeKind no_match_code_kind() const {
+        if(query_==QueryStage::HomophoneSeed)return analysis::CodeKind::HOMOPHONE;
+        return analysis::CodeKind::LIU;
+    }
+    std::optional<analysis::ObservationKey> try_make_no_match_observation(
+        analysis::ObservationReason reason,
+        const std::string& code
+    ) const noexcept {
+        try {
+            analysis::ObservationKey result;
+            result.kind=analysis::ObservationKind::NO_MATCH;
+            result.reason=reason;
+            result.code_kind=reason==analysis::ObservationReason::ZHUYIN_NO_MATCH
+                ? analysis::CodeKind::ZHUYIN
+                : no_match_code_kind();
+            result.language=analysis_language();
+            const auto unavailable=analysis::analysis_text_problem(code);
+            if(unavailable)result.unavailable_reason=unavailable;
+            else result.code_snapshot=code;
+            return result;
+        } catch(const std::bad_alloc&) {
+            return std::nullopt;
+        }
+    }
+    Outcome outcome_with_no_match(
+        std::optional<analysis::ObservationKey> no_match
+    ) const {
+        Outcome result=outcome_;
+        result.no_match=std::move(no_match);
+        return result;
+    }
+    std::optional<analysis::ObservationKey> select(
+        std::size_t index,
+        bool cancel_unmatched=false,
+        bool capture_no_match=false
+    ) {
         auto all = lookup(composition_);
         const auto starts = page_starts(all);
         const auto at = starts.empty() ? all.size() : starts[page_] + index;
         const auto end = !starts.empty() && page_ + 1 < starts.size() ? starts[page_ + 1] : all.size();
         if (!starts.empty() && at < end) {
             const auto text=all[at].text;
-            if(query_==QueryStage::HomophoneSeed){open_homophones(text);return;}
+            if(query_==QueryStage::HomophoneSeed){open_homophones(text);return std::nullopt;}
             if(query_==QueryStage::Homophones){
-                outcome_.commit=text;composition_.clear();clear_query();page_=0;refresh();return;
+                outcome_.commit=text;composition_.clear();clear_query();page_=0;refresh();return std::nullopt;
             }
             const bool fast_input=mode_==Mode::Fast&&query_==QueryStage::None;
             const auto shortest=fast_input?best_code(text):std::string{};
             const bool longer=fast_input&&!shortest.empty()&&composition_.size()>shortest.size();
             if(longer&&!speed_hint_only_){
-                preview_=text;fast_preview_code_=shortest;page_=0;refresh();return;
+                preview_=text;fast_preview_code_=shortest;page_=0;refresh();return std::nullopt;
             }
             if(longer){outcome_.hint=shortest;outcome_.hint_kind=HintKind::Shortest;}
             const bool suppress=longer&&speed_hint_only_;
             if(!suppress)outcome_.commit = text;
             composition_.clear();clear_query(); page_ = 0;
         }
-        else if (cancel_unmatched && all.empty()) { composition_.clear();clear_query(); page_ = 0; }
+        else if (cancel_unmatched && all.empty()) {
+            std::optional<analysis::ObservationKey> no_match;
+            const bool query_marker_only=query_==QueryStage::None&&composition_=="'";
+            if(capture_no_match&&!composition_.empty()&&!query_marker_only){
+                no_match=try_make_no_match_observation(
+                    analysis::ObservationReason::NO_MATCH_AT_CONFIRMATION,
+                    raw_input_
+                );
+            }
+            composition_.clear();clear_query(); page_ = 0;
+            refresh();
+            return no_match;
+        }
         refresh();
+        return std::nullopt;
     }
     std::vector<std::size_t> page_starts(const std::vector<Candidate>& all) const {
         if (!related_stage_ && !candidate_page_indices_.empty()) return candidate_page_indices_;

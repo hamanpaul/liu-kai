@@ -48,5 +48,7 @@ try {
     if($LASTEXITCODE -ne 0){throw 'WiX failure collector test failed.'}
     & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'tests\wix-diagnostics-tests.ps1') -WorkDir (Join-Path $work 'wix-diagnostics')
     if($LASTEXITCODE -ne 0){throw 'WiX diagnostic collection test failed.'}
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'tests\run-input-performance-load-tests.ps1') -WorkDir (Join-Path $work 'input-performance-load')
+    if($LASTEXITCODE -ne 0){throw 'Input performance load test failed.'}
     Write-Output 'release_preflight_passed=true'
 } finally {$env:PATH=$oldPath}

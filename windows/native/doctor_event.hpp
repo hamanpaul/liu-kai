@@ -34,6 +34,11 @@ enum class DoctorEventCode : std::uint32_t {
     ExtendedInterfaceQuery = 11,
     ShiftTestUp = 12,
     ShiftUp = 13,
+    EngineAction = 14,
+    CandidateUpdate = 15,
+    CandidatePublish = 16,
+    SettingsReload = 17,
+    DictionaryLoad = 18,
     Touch = 64,
     Health = 65,
 };
@@ -178,6 +183,11 @@ inline bool valid_event_code(DoctorEventCode value) {
     case DoctorEventCode::ExtendedInterfaceQuery:
     case DoctorEventCode::ShiftTestUp:
     case DoctorEventCode::ShiftUp:
+    case DoctorEventCode::EngineAction:
+    case DoctorEventCode::CandidateUpdate:
+    case DoctorEventCode::CandidatePublish:
+    case DoctorEventCode::SettingsReload:
+    case DoctorEventCode::DictionaryLoad:
     case DoctorEventCode::Touch:
     case DoctorEventCode::Health:
         return true;
@@ -221,6 +231,33 @@ inline DoctorEventFailure validate_record(const DoctorEventRecord &record) {
         !valid_enum<DoctorEventPhase, 6>(record.phase) ||
         !valid_enum<DoctorResultCode, 4>(record.result_code))
         return DoctorEventFailure::InvalidEnum;
+
+    if (record.event_code == DoctorEventCode::DictionaryLoad) {
+        if (record.scope != DoctorInputScope::Unknown)
+            return DoctorEventFailure::RestrictedInputEvent;
+        if (record.operation_id != 0)
+            return DoctorEventFailure::RestrictedCorrelation;
+        if (record.callback_source != DoctorCallbackSource::None ||
+            record.mode != DoctorEventMode::None ||
+            record.phase != DoctorEventPhase::Health ||
+            record.focus || record.handled)
+            return DoctorEventFailure::RestrictedInputEvent;
+        if (record.gesture_token || record.pointer_count || record.pressed ||
+            record.drop_count || record.gap_from_sequence)
+            return DoctorEventFailure::RestrictedCountField;
+
+        constexpr std::uint32_t kEFail = 0x80004005u;
+        const bool ok = record.result_code == DoctorResultCode::Ok &&
+            !record.platform_result_code;
+        const bool failed =
+            record.result_code == DoctorResultCode::Failed &&
+            record.platform_result_code &&
+            static_cast<std::uint32_t>(*record.platform_result_code) ==
+                kEFail;
+        return ok || failed
+            ? DoctorEventFailure::None
+            : DoctorEventFailure::RestrictedInputEvent;
+    }
 
     if (record.scope == DoctorInputScope::Ordinary) {
         const bool has_any_touch = record.gesture_token || record.pointer_count || record.pressed;

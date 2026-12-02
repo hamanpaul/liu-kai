@@ -37,7 +37,8 @@ try {
     if($LASTEXITCODE -ne 0){throw 'TSF DLL compilation failed.'}
     foreach($tool in @('lookup','settings')) {
         $name=if($tool -eq 'lookup'){'LiuKaiLookup.exe'}else{'LiuKaiSettings.exe'}
-        & $compiler @windowsTargetFlags @cpp -municode -mwindows (Join-Path $PSScriptRoot ('tools\'+$tool+'_main.cpp')) $resource -lcomdlg32 -lcomctl32 -lshell32 -lgdi32 -ladvapi32 -lbcrypt -o (Join-Path $x64 $name)
+        if($tool -eq 'settings'){$toolLibs=@('-lmsctfmonitor')}else{$toolLibs=@()}
+        & $compiler @windowsTargetFlags @cpp -municode -mwindows (Join-Path $PSScriptRoot ('tools\'+$tool+'_main.cpp')) $resource -lcomdlg32 -lcomctl32 -lshell32 -lgdi32 -ladvapi32 -lbcrypt @toolLibs -o (Join-Path $x64 $name)
         if($LASTEXITCODE -ne 0){throw "Compilation failed: $name"}
     }
     $cli=Join-Path $work 'LiuKaiInstaller.exe'; $register=Join-Path $work 'LiuKaiRegister.exe'; $branding=Join-Path $work 'branding.dll'

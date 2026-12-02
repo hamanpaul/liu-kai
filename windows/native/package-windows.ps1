@@ -75,8 +75,10 @@ $x86Root = $null
 if (-not $X64Only) { $x86Root = Get-CanonicalExistingDirectory $X86BuildDir }
 $cli = Get-CanonicalExistingFile $CLI64Path
 $branding = Get-CanonicalExistingFile $BrandingDLLPath
+if ($OutputDir -notmatch '^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+(?:[\\/]|$))') {
+    throw 'OutputDir must be an absolute path'
+}
 $output = [IO.Path]::GetFullPath($OutputDir)
-if (-not [IO.Path]::IsPathFullyQualified($OutputDir)) { throw 'OutputDir must be an absolute path' }
 if (Test-Path -LiteralPath $output) { throw "Output already exists; refusing to overwrite: $output" }
 $parent = Split-Path -Parent $output
 if (-not (Test-Path -LiteralPath $parent -PathType Container)) { throw "Output parent directory must already exist: $parent" }
@@ -150,7 +152,8 @@ try {
         files=$fileRows
         manifest_sha256_scope='All staged files except manifest.json itself.'
     }
-    $manifest | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $stage 'manifest.json') -Encoding utf8
+    [IO.File]::WriteAllText((Join-Path $stage 'manifest.json'),
+        ($manifest | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding($false)))
     if (Test-Path -LiteralPath $output) { throw "Output appeared during staging; refusing to overwrite: $output" }
     [IO.Directory]::Move($stage, $output)
 } catch {
