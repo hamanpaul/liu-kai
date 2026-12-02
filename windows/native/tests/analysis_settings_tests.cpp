@@ -1576,9 +1576,10 @@ static int test_preview_save_retry_keeps_frozen_snapshot() {
         AnalysisHostCommand::Save,
         write_failed);
     analysis.queue_picker(retry);
-    analysis.queue(
+    auto retry_save = analysis.queue(
         AnalysisHostCommand::Save,
-        ack_reply(status(true, true)));
+        ack_reply(status(true, true)),
+        true);
 
     SettingsWindow window(
         GetModuleHandleW(nullptr),
@@ -1644,14 +1645,27 @@ static int test_preview_save_retry_keeps_frozen_snapshot() {
         SettingsWindow::
             ID_ANALYSIS_PAIR_LIST)) == 3);
 
-    CHECK(click(window.control(
-        SettingsWindow::ID_ANALYSIS_EXPORT)));
-    CHECK(pump_messages_until(hwnd, [&] {
-        return analysis.request_count() == 8 &&
+    const auto save_completed = [&] {
+        return analysis_ready(
+                window, analysis, 8) &&
             !IsWindowEnabled(window.control(
                 SettingsWindow::
                     ID_ANALYSIS_EXPORT_CANCEL));
-    }));
+    };
+    CHECK(click(window.control(
+        SettingsWindow::ID_ANALYSIS_EXPORT)));
+    const bool retry_save_entered =
+        pump_messages_until(hwnd, [&] {
+            return WaitForSingleObject(
+                retry_save->entered, 0) ==
+                WAIT_OBJECT_0;
+        });
+    const bool completed_while_reply_held =
+        save_completed();
+    SetEvent(retry_save->release);
+    CHECK(retry_save_entered);
+    CHECK(!completed_while_reply_held);
+    CHECK(pump_messages_until(hwnd, save_completed));
     const auto requests = analysis.requests();
     CHECK(requests[4].command ==
         AnalysisHostCommand::Prepare);
@@ -1760,7 +1774,8 @@ static int test_busy_and_cancel_release_only_preview() {
         SettingsWindow::
             ID_ANALYSIS_EXPORT_CANCEL)));
     CHECK(pump_messages_until(hwnd, [&] {
-        return analysis.request_count() == 8 &&
+        return analysis_ready(
+                window, analysis, 8) &&
             !IsWindowEnabled(window.control(
                 SettingsWindow::
                     ID_ANALYSIS_EXPORT_CANCEL));
@@ -2255,7 +2270,8 @@ static int test_transport_timeout_keeps_preview_retryable() {
         SettingsWindow::
             ID_ANALYSIS_EXPORT_CANCEL)));
     CHECK(pump_messages_until(hwnd, [&] {
-        return analysis.request_count() == 8 &&
+        return analysis_ready(
+                window, analysis, 8) &&
             !IsWindowEnabled(window.control(
                 SettingsWindow::
                     ID_ANALYSIS_EXPORT_CANCEL));

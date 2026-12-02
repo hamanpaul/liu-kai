@@ -8,6 +8,8 @@ R1 產品 DLL 未再修改。固定來源的六組比較／18 對全部通過同
 
 PR 36 的第一次 Windows CI 在宿主拒絕契約停止：caller 把 WorkDir 放在 repo 內，使 probe 的 OutputRoot 先觸發 source/output 重疊保護，尚未到預期的非 guest 帳戶拒絕。相同路徑關係已獨立重現。MAI 僅改 `run-input-host-tests.ps1` 的合成 source／packet fixture，保留五個 probe 的輸出位置、全部斷言、雜湊與負向案例；來源 SHA-256 為 `f8abac16d7c04743c8a619ee7bda9b5d62c32938515ffaaef33f0c6de97b838d`。相同巢狀 WorkDir 的本機純契約與既有沙盒內一次性標準帳戶各通過 46 案，Neon 窄範圍複審 CLEAR。沙盒原包裝器誤先建立子目錄的前置 FAIL 保留，修正為只建立父目錄後驗證通過、測試帳戶已移除。此處沒有實際 OS 輸入，不取代上面的文字矩陣；完整新來源 CI 仍以 PR 的最新結果為準。
 
+第二次 Windows CI 已通過上述 guard，後續 `immutable-preview-save-retry` 在過早檢查成功文字時失敗。假請求會先增加計數，取消鈕在忙碌期間亦停用，兩者不足以證明 UI 已處理回覆。沿用既有 ReplyStep 阻塞事件，沙盒實際編譯成功後於 `!completed_while_reply_held` 得到語意 RED（測試來源 `26a303b3603c612b7107977c582b3676a3b5a7427d67e969f824bf0cb8dfc2bd`）；回覆先釋放再斷言，未留下等待程序。MAI 僅將同檔案三個有相同歧義的終止等待改用既有 `analysis_ready`，保留全部原斷言與受控負向。完整 16 項 Analysis UI 契約在沙盒標準帳戶通過，Neon 複審 CLEAR；GREEN 測試來源為 `8b7b4a8d0f06448da7698d5b9c5a326c27f596bf3b7fc1f03f94db61fa4003d3`。RED／GREEN 的產品 UI header 均為 `9dd98188e0ec30dad46c0c6cb40e2ed8ff87a74ded02989aec065556acd675d3`，沒有改產品或逾時門檻。GitHub review 指出的三份新規格 Purpose 佔位亦已補齊。
+
 具名限制：本機桌面、Terminal／WSL、另一 interactive session、逐鍵 paint、八小時洩漏觀察與原主機高負載未涵蓋；另一測試帳戶 HKCU enable 葉的嚴格卸載檢查 FAIL，以及較早管理員 linked-token 的 Doctor 維護失敗均保留。本次交易帳戶的卸載與三類資料保留通過，不宣稱全帳戶清理。Windows JVM Directory.force 的平台限制由 https://github.com/hamanpaul/liu-kai/issues/34 追蹤，不算本地測試通過。其餘分時紀錄內的「待驗」只描述當時狀態；由本節明列補齊的項目不需重跑。
 
 ## 20:18 UTC 及較早的交付紀錄

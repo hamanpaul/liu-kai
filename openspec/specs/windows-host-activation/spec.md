@@ -1,7 +1,7 @@
 # windows-host-activation Specification
 
 ## Purpose
-TBD - created by archiving change windows-input-reliability. Update Purpose after archive.
+Define first and returning Windows text-host activation reliability, verified through actual keyboard routing, focused editor/profile identity and complete output across WinForms, WPF and RichEdit.
 ## Requirements
 ### Requirement: Reliable initial and returning text-host activation
 The Windows TIP SHALL accept and commit Chinese in a normal enabled WinForms TextBox on first and later activations, with WPF TextBox and RichEdit controls retained. Activation testing SHALL confirm actual focused editor, profile/language, registered candidate DLL identity and real keyboard route rather than infer readiness from an API success code alone.

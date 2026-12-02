@@ -1,7 +1,7 @@
 # windows-input-analysis Specification
 
 ## Purpose
-TBD - created by archiving change windows-input-reliability. Update Purpose after archive.
+Provide independently consented, bounded local Windows input analysis with manual correction-pair review, privacy-safe engine observations and explicit preview/export controls.
 ## Requirements
 ### Requirement: Independent private analysis
 Windows SHALL default analysis to disabled and require independent explicit consent. Confirmed pairs and actual engine observations SHALL remain distinct and local. Doctor/performance exports and ordinary logs SHALL exclude all analysis content. It SHALL NOT read host surrounding text, infer corrections from editing, auto-correct, or reorder candidates.

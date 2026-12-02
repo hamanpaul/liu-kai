@@ -1,7 +1,7 @@
 # windows-input-performance Specification
 
 ## Purpose
-TBD - created by archiving change windows-input-reliability. Update Purpose after archive.
+Measure anonymous Windows input phases and resource context, and validate text integrity and performance with reproducible workloads and clearly separated timing boundaries.
 ## Requirements
 ### Requirement: Anonymous attributable phases and bounded context
 Windows SHALL measure engine actions including lookup, candidate, settings/table-load and existing TSF boundaries using monotonic time and operation identity. It SHALL provide slow-event context derived offline from bounded existing event streams and fixed resource samples, with explicit missing/drop/epoch/scope. Diagnostic failure SHALL NOT change input results. No input text, code, candidate or raw key SHALL enter anonymous diagnostics.
