@@ -37,5 +37,5 @@
 本檔記錄封存時的實作與本地驗收狀態；5.3／5.4 的外部交付結果由後續 PR、CI 與合併紀錄追蹤，不預先宣稱通過。
 - [x] 5.1 `final-canonical-staged-02` 完整原生入口 exit 0；R1 安裝身分、repair／uninstall 後客體重啟與三類資料保留通過。Neon 最終程式複審 CLEAR，獨立交付稽核未發現新 P1／P2 或 CI 漏接；其他帳戶 HKCU 葉與歷史 linked-token 限制具名保留。
 - [x] 5.2 使用／驗證文件、五份 changelog fragment、固定比較公開數據及 source／artifact hash 已同步；OpenSpec 封存為 `2026-12-02-windows-input-reliability`，全七份 spec strict validate 通過。
-- [ ] 5.3 同CI pin與PR metadata跑canonical preflight、commit/push/PR。
+- [x] 5.3 同 CI pin 與完整 PR metadata 的 canonical preflight 通過，首提交 `76bad0b` 已 push 並建立 https://github.com/hamanpaul/liu-kai/pull/36 。Windows CI 的巢狀 WorkDir fixture 缺陷另以同斷言 46 案本機／沙盒 GREEN、Neon CLEAR 核銷；每次後續 push 仍須依新來源重驗 preflight，CI／merge 以 5.4 的外部紀錄為準。
 - [ ] 5.4 等待CI綠、核實修正GitHub review並resolve，重驗後merge；逐張issue更新實際交付範圍。

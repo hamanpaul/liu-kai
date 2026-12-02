@@ -6,6 +6,8 @@ R1 產品 DLL 未再修改。固定來源的六組比較／18 對全部通過同
 
 #20 依原 issue 允許的核實宿主條件分支交付：當前正常選用的 WinForms、RichEdit 與有明確 focused-view-ready 前置的 WPF 完整文字通過；已證實的 sink 註冊／失敗清理及跨 context composition 缺陷有固定 RED→GREEN。歷史約 5 ms API0 首鍵先進宿主字元路徑的成因不能推定與 WPF 相同，立即 WPF FAIL 也未被就緒模式覆蓋。未加入產品 sleep、重送鍵或人工攔截來掩蓋失敗。
 
+PR 36 的第一次 Windows CI 在宿主拒絕契約停止：caller 把 WorkDir 放在 repo 內，使 probe 的 OutputRoot 先觸發 source/output 重疊保護，尚未到預期的非 guest 帳戶拒絕。相同路徑關係已獨立重現。MAI 僅改 `run-input-host-tests.ps1` 的合成 source／packet fixture，保留五個 probe 的輸出位置、全部斷言、雜湊與負向案例；來源 SHA-256 為 `f8abac16d7c04743c8a619ee7bda9b5d62c32938515ffaaef33f0c6de97b838d`。相同巢狀 WorkDir 的本機純契約與既有沙盒內一次性標準帳戶各通過 46 案，Neon 窄範圍複審 CLEAR。沙盒原包裝器誤先建立子目錄的前置 FAIL 保留，修正為只建立父目錄後驗證通過、測試帳戶已移除。此處沒有實際 OS 輸入，不取代上面的文字矩陣；完整新來源 CI 仍以 PR 的最新結果為準。
+
 具名限制：本機桌面、Terminal／WSL、另一 interactive session、逐鍵 paint、八小時洩漏觀察與原主機高負載未涵蓋；另一測試帳戶 HKCU enable 葉的嚴格卸載檢查 FAIL，以及較早管理員 linked-token 的 Doctor 維護失敗均保留。本次交易帳戶的卸載與三類資料保留通過，不宣稱全帳戶清理。Windows JVM Directory.force 的平台限制由 https://github.com/hamanpaul/liu-kai/issues/34 追蹤，不算本地測試通過。其餘分時紀錄內的「待驗」只描述當時狀態；由本節明列補齊的項目不需重跑。
 
 ## 20:18 UTC 及較早的交付紀錄

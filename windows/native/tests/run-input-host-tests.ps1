@@ -267,15 +267,24 @@ try {
     Require (Test-Path -LiteralPath $sandboxRunner -PathType Leaf) (
         "Required sandbox runner is missing: $sandboxRunner")
     $sandboxProbeOutput = Join-Path $work 'sandbox-host-probe'
-    $repoRoot = (Resolve-Path -LiteralPath (
-        Join-Path $PSScriptRoot '..\..\..')).Path
+    $probeFixtureRoot = Join-Path $work 'sandbox-host-probe-fixture'
+    $probeSourceRoot = Join-Path $probeFixtureRoot 'source'
+    $probePacketRoot = Join-Path $probeFixtureRoot 'packet'
+    $probeTestsRoot = Join-Path $probeSourceRoot 'windows\native\tests'
+    [IO.Directory]::CreateDirectory($probeTestsRoot) | Out-Null
+    [IO.Directory]::CreateDirectory($probePacketRoot) | Out-Null
+    foreach ($fixtureSource in @($cppSource, $csSource, $oracleHeader)) {
+        Copy-Item -LiteralPath $fixtureSource `
+            -Destination (Join-Path $probeTestsRoot (
+                Split-Path -Leaf $fixtureSource))
+    }
     $sandboxProbe = Invoke-InputHostProcess -FilePath 'powershell.exe' -Arguments @(
         '-NoProfile'
         '-NonInteractive'
         '-ExecutionPolicy Bypass'
         ('-File "' + $sandboxRunner + '"')
-        ('-SourceRoot "' + $repoRoot + '"')
-        ('-PacketRoot "' + $PSScriptRoot + '"')
+        ('-SourceRoot "' + $probeSourceRoot + '"')
+        ('-PacketRoot "' + $probePacketRoot + '"')
         ('-OutputRoot "' + $sandboxProbeOutput + '"')
         ('-ExpectedDllSha256 ' + ('a' * 64))
         ('-HostKind ' + $HostKind)
@@ -339,8 +348,8 @@ try {
         '-NonInteractive'
         '-ExecutionPolicy Bypass'
         ('-File "' + $sandboxRunner + '"')
-        ('-SourceRoot "' + $repoRoot + '"')
-        ('-PacketRoot "' + $PSScriptRoot + '"')
+        ('-SourceRoot "' + $probeSourceRoot + '"')
+        ('-PacketRoot "' + $probePacketRoot + '"')
         ('-OutputRoot "' + $prebuiltValidOutput + '"')
         ('-PrebuiltDirectory "' + $prebuiltValid + '"')
         ('-ExpectedDllSha256 ' + ('a' * 64))
@@ -392,8 +401,8 @@ try {
         '-NonInteractive'
         '-ExecutionPolicy Bypass'
         ('-File "' + $sandboxRunner + '"')
-        ('-SourceRoot "' + $repoRoot + '"')
-        ('-PacketRoot "' + $PSScriptRoot + '"')
+        ('-SourceRoot "' + $probeSourceRoot + '"')
+        ('-PacketRoot "' + $probePacketRoot + '"')
         ('-OutputRoot "' + $prebuiltPackagedOutput + '"')
         ('-PrebuiltDirectory "' + $prebuiltPackaged + '"')
         ('-ExpectedDllSha256 ' + ('a' * 64))
@@ -436,8 +445,8 @@ try {
         '-NonInteractive'
         '-ExecutionPolicy Bypass'
         ('-File "' + $sandboxRunner + '"')
-        ('-SourceRoot "' + $repoRoot + '"')
-        ('-PacketRoot "' + $PSScriptRoot + '"')
+        ('-SourceRoot "' + $probeSourceRoot + '"')
+        ('-PacketRoot "' + $probePacketRoot + '"')
         ('-OutputRoot "' + $prebuiltBadBinaryOutput + '"')
         ('-PrebuiltDirectory "' + $prebuiltBadBinary + '"')
         ('-ExpectedDllSha256 ' + ('a' * 64))
@@ -480,8 +489,8 @@ try {
         '-NonInteractive'
         '-ExecutionPolicy Bypass'
         ('-File "' + $sandboxRunner + '"')
-        ('-SourceRoot "' + $repoRoot + '"')
-        ('-PacketRoot "' + $PSScriptRoot + '"')
+        ('-SourceRoot "' + $probeSourceRoot + '"')
+        ('-PacketRoot "' + $probePacketRoot + '"')
         ('-OutputRoot "' + $prebuiltMissingOutput + '"')
         ('-PrebuiltDirectory "' + $prebuiltMissingSource + '"')
         ('-ExpectedDllSha256 ' + ('a' * 64))
