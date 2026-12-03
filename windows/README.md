@@ -4,7 +4,7 @@
 
 原生 Windows TSF 輸入法，使用 Android 手 key 字表與無改圖示。字碼以原字根表為準；品牌保持彩色，另有獨立中／英狀態。不包含自訂字詞、關聯詞或品牌灰階切換。
 
-Windows 新發行線從 **0.1.0** 開始；**0.1.2** 已發布，本分支正在驗證後續版本。請使用 EXE 安裝或原地升級；再次開啟同一支安裝檔可選擇解除安裝。[下載 Windows 0.1.2 安裝檔](https://github.com/hamanpaul/liu-kai/releases/download/windows-v0.1.2/liu-kai-windows-0.1.2-x64-setup.exe) · [版本與 SHA-256](https://github.com/hamanpaul/liu-kai/releases/tag/windows-v0.1.2) · [先前 R70 發行紀錄](https://github.com/hamanpaul/liu-kai_win/releases/tag/r70)
+Windows 新發行線從 **0.1.0** 開始；本次發行目標為 **0.1.3**，公開狀態以 Release 為準。請使用 EXE 安裝或原地升級；再次開啟同一支安裝檔可選擇解除安裝。[下載 Windows 0.1.3 安裝檔](https://github.com/hamanpaul/liu-kai/releases/download/windows-v0.1.3/liu-kai-windows-0.1.3-x64-setup.exe) · [版本與 SHA-256](https://github.com/hamanpaul/liu-kai/releases/tag/windows-v0.1.3) · [先前 R70 發行紀錄](https://github.com/hamanpaul/liu-kai_win/releases/tag/r70)
 
 ## R60 歷史驗收紀錄
 
