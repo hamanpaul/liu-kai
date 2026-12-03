@@ -15,9 +15,9 @@
 
 批次 `0.1.3` 先交付 Android Doctor 與標點輸入修正；該批次沒有升級 Windows。後續 Windows Doctor 的交付見下節，雙端驗收結果共用[同一議題](https://github.com/hamanpaul/liu-kai/issues/11)。
 
-### Android 0.1.2（準備中）
+### Android 0.1.2
 
-批次 `0.1.6` 的目標版本：修正快打按鍵生命週期，新增匿名效能診斷、獨立同意的本機輸入分析，以及錯誤後固定預覽／另存完整診斷的本機回報。沒有登入、網路上傳或 GitHub 建單；Windows 維持 `0.1.2`。使用者於 2026-11-30 接受[具名驗收範圍及限制](docs/android-coverage-acceptance-20261130.md)：原始行覆蓋率 97.69%、分支 87.85%，100% gate 仍為 FAIL，沒有降低門檻或宣稱全覆蓋。成品仍須完成 CI、review、合併與正式 APK 驗證，公開狀態以 Release 為準；功能紀錄分別見[效能](docs/input-performance-validation.md)、[分析](docs/input-analysis-validation.md)及[本機回報](docs/local-error-report-validation.md)。
+批次 `0.1.6` 已正式發布 [Android 0.1.2](https://github.com/hamanpaul/liu-kai/releases/tag/android-v0.1.2)：修正快打按鍵生命週期，新增匿名效能診斷、獨立同意的本機輸入分析，以及錯誤後固定預覽／另存完整診斷的本機回報。沒有登入、網路上傳或 GitHub 建單；該批 Windows 維持 `0.1.2`。使用者於 2026-11-30 接受[具名驗收範圍及限制](docs/android-coverage-acceptance-20261130.md)：原始行覆蓋率 97.69%、分支 87.85%，100% gate 仍為 FAIL，沒有降低門檻或宣稱全覆蓋。公開成品的來源與雜湊見對應 Release；功能紀錄分別見[效能](docs/input-performance-validation.md)、[分析](docs/input-analysis-validation.md)及[本機回報](docs/local-error-report-validation.md)。
 
 ### Windows 0.1.1
 
