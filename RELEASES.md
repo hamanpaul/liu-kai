@@ -6,10 +6,10 @@
 
 | 平台 | 正式版、標籤與來源 | 下載檔 | 系統升級身分 |
 | --- | --- | --- | --- |
-| Android | [android-v0.1.2](https://github.com/hamanpaul/liu-kai/releases/tag/android-v0.1.2)（本輪目標，尚未發布） | `liu-kai-android-0.1.2.apk` | `com.hamanpaul.liukai`，versionName 0.1.2、versionCode 4；保留相容簽章 |
-| Windows x64 | [windows-v0.1.2](https://github.com/hamanpaul/liu-kai/releases/tag/windows-v0.1.2) | `liu-kai-windows-0.1.2-x64-setup.exe` | MSI／Burn 70.1.4；沿用原 MSI 與 Bundle 的 UpgradeCode |
+| Android | [android-v0.1.2](https://github.com/hamanpaul/liu-kai/releases/tag/android-v0.1.2) | `liu-kai-android-0.1.2.apk` | `com.hamanpaul.liukai`，versionName 0.1.2、versionCode 4；保留相容簽章 |
+| Windows x64 | [windows-v0.1.3](https://github.com/hamanpaul/liu-kai/releases/tag/windows-v0.1.3) | `liu-kai-windows-0.1.3-x64-setup.exe` | MSI／Burn 70.1.5；沿用原 MSI 與 Bundle 的 UpgradeCode |
 
-本表隨發行 PR 更新為目前來源的目標版本，成品是否已公開以對應 GitHub Release 為準。Android 公開版號在 [app/VERSION](app/VERSION)，Android 內部安裝序號在 [app/VERSION_CODE](app/VERSION_CODE)，每個正式版須大於所有已分發 APK 的安裝序號。Windows 公開版號在 [windows/VERSION](windows/VERSION)，安裝版號的換算與驗證見 [Windows 發行說明](windows/RELEASE_FLOW.md)。根層 [VERSION](VERSION) 和無平台前綴的 annotated tag 是 paulsha-conventions 的整合批次，例如這次 `v0.1.3`；兩個產品各自使用自己的 lightweight tag 和 GitHub Release。
+本表隨發行 PR 更新為目前來源的目標版本，成品是否已公開以對應 GitHub Release 為準。Android 公開版號在 [app/VERSION](app/VERSION)，Android 內部安裝序號在 [app/VERSION_CODE](app/VERSION_CODE)，每個正式版須大於所有已分發 APK 的安裝序號。Windows 公開版號在 [windows/VERSION](windows/VERSION)，安裝版號的換算與驗證見 [Windows 發行說明](windows/RELEASE_FLOW.md)。根層 [VERSION](VERSION) 和無平台前綴的 annotated tag 是 paulsha-conventions 的整合批次，本次為 `v0.1.7`；兩個產品各自使用自己的 lightweight tag 和 GitHub Release。
 
 ### Android 0.1.1
 
@@ -28,6 +28,12 @@
 批次 `0.1.5` 的目標版本，補齊繁中安裝提示與字形、顯示原生 MSI 作業，並透過官方 WiX BAFunctions 在 Detect 前拒絕同時啟動的新安裝器。MSI 仍負責全部檔案與註冊交易。另增加離線讀音核對與 CI 門禁，兩入口維持主要音規則，未裁定讀音不自動改表。Android 維持 `0.1.1`。
 
 本批依使用者指示只在單一 Windows Sandbox 驗證，不在本機安裝。成品來源與雜湊以 Release 的 `SOURCE.txt`、`SHA256SUMS.txt` 為準；公開與否以對應 Release 為準。實測與保留限制見 [Windows 驗證紀錄](windows/VALIDATION.md)。防重入保護只適用含新 guard 的版本，不能追溯保護舊 EXE；歷史中斷恢復及未裁定讀音仍分別保留在 [安裝議題](https://github.com/hamanpaul/liu-kai/issues/16) 與 [資料議題](https://github.com/hamanpaul/liu-kai/issues/19)。
+
+### Windows 0.1.3
+
+批次 `0.1.7` 發行 [PR 36](https://github.com/hamanpaul/liu-kai/pull/36) 已合併的 Windows 變更：獨立同意、預設關閉的本機輸入分析，匿名輸入階段／程序資源與離線效能摘要，以及已有重現證據的 TSF 啟用、跨 context 組字及 Doctor 所有權／收集排他修正。Android 維持已發布的 `0.1.2`，本批不重新封裝 APK。
+
+功能驗收見 [Windows 輸入可靠性紀錄](docs/windows-input-reliability-validation.md) 及[效能分布](docs/windows-input-fixed-pairs-2026-12-02.json)。歷史首鍵漏失的共同根因仍未證實；WPF 保留 focused-view-ready 前置，Terminal／WSL 與本機安裝未納入本批新版驗收。正式成品以同一來源提交建置，草稿下載後在單一沙盒驗證安裝／升級、離線輸入、資料保留與同一 EXE 卸載，再以驗收 SHA-256 發布；具體成品來源與雜湊見 Release 的 `SOURCE.txt`、`SHA256SUMS.txt`。
 
 ### 發行流程
 
