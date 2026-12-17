@@ -1156,6 +1156,48 @@ int corrupt_resources_are_visible_and_blocked() {
     return 0;
 }
 
+int performance_append_io_scales_with_payload() {
+    TempDirectory temporary;
+    StoreContext context(temporary.path());
+    auto store = context.open();
+    CHECK(store->enable().ok());
+    const auto first = performance_sample(*store, 1, context.clock);
+    CHECK(store->append(first).ok());
+    const auto first_line = performance_line(first);
+    // Size the segment so the last record brings it close to the rotation limit.
+    constexpr int count = 97;
+    context.limits.max_record_bytes = count * performance_line(
+        performance_sample(*store, count, context.clock)).size();
+    store.reset();
+    store = context.open();
+    std::string payload;
+    // Isolate appends within one segment from rotation, startup and readback.
+    IO_COUNTERS before{}, after{};
+    CHECK(GetProcessIoCounters(GetCurrentProcess(), &before));
+    for (int i = 2; i <= count; ++i) {
+        const auto sample = performance_sample(*store, i, context.clock);
+        CHECK(store->append(sample).ok());
+        payload += performance_line(sample);
+    }
+    CHECK(GetProcessIoCounters(GetCurrentProcess(), &after));
+    const auto bytes_read = after.ReadTransferCount - before.ReadTransferCount;
+    const auto bytes_written = after.WriteTransferCount - before.WriteTransferCount;
+    std::cout << "performance append bytes: payload=" << payload.size()
+              << " read=" << bytes_read << " written=" << bytes_written << '\n';
+    const auto files = performance_files(context.root);
+    CHECK(files.size() == 1);
+    CHECK(read_bytes(files.front()) == first_line + payload);
+    CHECK(payload.size() >= context.limits.max_record_bytes * 9 / 10);
+    store.reset();
+    store = context.open();
+    CHECK(store->read_performance_samples().value.size() == count);
+    // Allow incidental process I/O, but not a read/rewrite of every prefix.
+    const auto budget = payload.size() * 3 + 4096;
+    CHECK(bytes_read <= budget);
+    CHECK(bytes_written <= budget);
+    return 0;
+}
+
 int append_faults_are_fail_closed_and_restart_safe() {
     TempDirectory temporary;
     StoreContext context(temporary.path());
@@ -1185,17 +1227,26 @@ int append_faults_are_fail_closed_and_restart_safe() {
     CHECK(store->read_performance_samples().value.size() == 1);
 
     auto next = performance_sample(*store, 2, context.clock);
-    auto stage = path;
-    stage += ".tmp";
-    std::error_code error;
-    CHECK(fs::create_directory(stage, error));
-    CHECK(!error);
-    const auto replace_failed = store->append(next);
-    CHECK(!replace_failed.ok());
+    const auto reader = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    CHECK(reader != INVALID_HANDLE_VALUE);
+    const auto blocked = store->append(next);
+    CHECK(CloseHandle(reader));
+    CHECK(blocked.failure == DoctorStoreFailure::PermissionDenied);
+    CHECK(blocked.platform_result_code ==
+        static_cast<std::int32_t>(HRESULT_FROM_WIN32(ERROR_SHARING_VIOLATION)));
     CHECK(read_bytes(path) == original);
     CHECK(store->status().raw_bytes == raw_before);
-    CHECK(fs::remove(stage, error));
-    CHECK(!error);
+    const auto alias = context.root / L"alias.jsonl";
+    CHECK(CreateHardLinkW(alias.c_str(), path.c_str(), nullptr));
+    CHECK(!store->append(next).ok());
+    CHECK(read_bytes(alias) == original);
+    CHECK(DeleteFileW(alias.c_str()));
+    CHECK(write_bytes(path, original + "partial"));
+    CHECK(!store->append(next).ok());
+    CHECK(read_bytes(path) == original + "partial");
+    CHECK(store->status().raw_bytes == raw_before);
+    CHECK(write_bytes(path, original));
     CHECK(store->append(next).ok());
     CHECK(store->read_performance_samples().value.size() == 2);
     store.reset();
@@ -4406,6 +4457,7 @@ int main(int argc, char *argv[]) {
         {"typed-append-read-lifecycle", typed_append_read_and_lifecycle},
         {"shared-cap-ttl", shared_cap_and_ttl_cover_both_raw_kinds},
         {"corrupt-resource-fail-closed", corrupt_resources_are_visible_and_blocked},
+        {"performance-append-linear-io", performance_append_io_scales_with_payload},
         {"append-fault-restart", append_faults_are_fail_closed_and_restart_safe},
         {"clear-pending-owned-files", clear_pending_disable_and_owned_files_are_accurate},
         {"reparse-never-followed", reparse_resource_is_never_followed_or_deleted},
