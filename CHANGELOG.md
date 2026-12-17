@@ -5,6 +5,20 @@
 格式基於 [Keep a Changelog 1.1.0](https://keepachangelog.com/zh-TW/1.1.0/)，
 本專案遵循 hamanpaul project policy v1.0.19。未發行的變更以 `changelog.d/` fragment 累積。
 
+## [0.1.8] - 2026-12-17
+
+本批次包含 Android 0.1.3（versionCode 5）與 Windows 0.1.4（MSI／Burn 70.1.6）。
+
+### Fixed
+
+- Android 與 Windows 在一般中文組字中切換英文會先送出原始字根。Android 標點頁與長按標點保留原行為。
+- Windows Doctor 逐筆附加效能取樣，避免重寫整個分段。設定頁會顯示停止收集的原因與可用錯誤碼。
+- Windows 安裝程式辨識 R60 開發版登錄路徑，提示舊版 TSF 語言設定或能力類別衝突的處理方式。
+
+### Changed
+
+- 說明完整 JVM 儲存測試所需的 Linux 環境，固定跨平台檔案換行並啟用 CI 的 Gradle 快取。
+
 ## [0.1.7] - 2026-12-03
 
 本批次發行 Windows 0.1.3（MSI／Burn 70.1.5）；Android 維持已發布的 0.1.2。既有功能與限制見 Windows 輸入可靠性驗證紀錄。
