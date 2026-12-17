@@ -93,6 +93,62 @@ class ImeControllerTest {
     }
 
     @Test
+    fun `一般組字按 En 只提交一次小寫字根，接著直接輸入英文`() {
+        c.softKey(SoftKey.Text('a'), 0, classText)
+        assertEquals(listOf(IcOp.SetComposing("AB")), c.softKey(SoftKey.Text('b'), 0, classText))
+        assertEquals(listOf(IcOp.Commit("ab")), c.softKey(SoftKey.ToggleEnglish, 0, classText))
+        assertFalse(c.needsCandidates)
+        assertEquals(listOf(IcOp.Commit("c")), c.softKey(SoftKey.Text('c'), 0, classText))
+        assertEquals(emptyList(), c.softKey(SoftKey.ToggleEnglish, 0, classText))
+        assertEquals(InputMode.CHINESE, c.engine.mode)
+    }
+
+    @Test
+    fun `一般組字單按實體 Shift 在放開時提交字根並放行 Shift`() {
+        down(keyA, 'a')
+        c.keyUp(keyA)
+        down(keyB, 'b')
+        c.keyUp(keyB)
+        assertEquals(ImeOutcome(false, emptyList()), down(shiftLeft))
+        assertEquals(ImeOutcome(false, listOf(IcOp.Commit("ab"))), c.keyUp(shiftLeft))
+        assertFalse(c.needsCandidates)
+        assertEquals(InputMode.ENGLISH, c.engine.mode)
+    }
+
+    @Test
+    fun `標點頁與常用標點暫切英文時仍取消一般組字`() {
+        c.softKey(SoftKey.Text('a'), 0, classText)
+        c.softKey(SoftKey.Text('b'), 0, classText)
+        assertEquals(listOf(IcOp.ClearComposing), c.softKey(SoftKey.EnterSymbols, 0, classText))
+        assertEquals(InputMode.ENGLISH, c.engine.mode)
+        assertEquals(listOf(IcOp.Commit("@")), c.softKey(SoftKey.Text('@'), 0, classText))
+        assertEquals(emptyList(), c.softKey(SoftKey.ToggleEnglish, 0, classText))
+        assertEquals(InputMode.CHINESE, c.engine.mode)
+    }
+
+    @Test
+    fun `切英文時取消同音、注音與萬用字元查詢`() {
+        fun cancelQuery() {
+            assertTrue(c.needsCandidates)
+            assertEquals(listOf(IcOp.ClearComposing), c.softKey(SoftKey.ToggleEnglish, 0, classText))
+            assertFalse(c.needsCandidates)
+            c.softKey(SoftKey.ToggleEnglish, 0, classText)
+        }
+        c.softKey(SoftKey.Homophone, 0, classText)
+        c.softKey(SoftKey.Text('q'), 0, classText)
+        cancelQuery()
+        c.softKey(SoftKey.Text('q'), 0, classText)
+        c.softKey(SoftKey.Text('`'), 0, classText)
+        cancelQuery()
+        enterZhuyin()
+        c.softKey(SoftKey.Text('5'), 0, classText)
+        cancelQuery()
+        c.softKey(SoftKey.Text('q'), 0, classText)
+        c.softKey(SoftKey.Text('*'), 0, classText)
+        cancelQuery()
+    }
+
+    @Test
     fun `單按 Shift 切換中英；Shift 本身一律放行給系統`() {
         assertEquals(ImeOutcome(false, emptyList()), down(shiftLeft))
         assertEquals(ImeOutcome(false, emptyList()), c.keyUp(shiftLeft))

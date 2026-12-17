@@ -1,0 +1,37 @@
+id: soft-toggle-composing
+name: 組字中按 En 或單按實體 Shift 保留字根
+description: 合成字表的 ab 有候選「天」。切英文應留下小寫 ab，接著打 c 不得補送候選或重複字根。
+topology:
+  devices:
+    EMU:
+      role: dut
+      transport: adb
+      note: Android 模擬器（testbed.yaml 的 serial）
+preconditions:
+  keyboard: soft
+  prefs:
+    auto_cap: 'false'
+steps:
+- {id: a, action: tap_key, target: EMU, key: a}
+- {id: b, action: tap_key, target: EMU, key: b}
+- {id: soft_before, action: ime_state, target: EMU}
+- {id: en, action: tap_key, target: EMU, key: toggle_english}
+- {id: soft_after, action: ime_state, target: EMU}
+- {id: soft_read, action: read_field, target: EMU, field: plain}
+- {id: c, action: tap_key, target: EMU, key: c}
+- {id: zh, action: tap_key, target: EMU, key: toggle_english}
+- {id: type, action: keys, target: EMU, keys: [a, b]}
+- {id: hw_before, action: ime_state, target: EMU}
+- {id: shift, action: keys, target: EMU, keys: [SHIFT_LEFT]}
+- {id: hw_after, action: ime_state, target: EMU}
+- {id: hw_c, action: keys, target: EMU, keys: [c]}
+- {id: read, action: read_field, target: EMU, field: plain}
+pass_criteria:
+- {field: soft_before.composing, operator: equals, value: ab}
+- {field: soft_after.mode, operator: equals, value: ENGLISH}
+- {field: soft_after.composing, operator: equals, value: ''}
+- {field: soft_read.text, operator: equals, value: ab}
+- {field: hw_before.composing, operator: equals, value: ab}
+- {field: hw_after.mode, operator: equals, value: ENGLISH}
+- {field: hw_after.composing, operator: equals, value: ''}
+- {field: read.text, operator: equals, value: abcabc}

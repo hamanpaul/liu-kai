@@ -411,7 +411,10 @@ class EngineTimingTest {
             ImeEvent.Key('v'), ImeEvent.Space, ImeEvent.Select(999), EngineEvent.ToggleEnglish,
             ImeEvent.Key('z'), EngineEvent.ToggleEnglish, ImeEvent.HomophoneKey,
             ImeEvent.HomophoneKey, ImeEvent.Key('5'), ImeEvent.Key('j'), ImeEvent.Key('/'),
-            ImeEvent.Space, ImeEvent.Select(0), ImeEvent.Key('a'), ImeEvent.Escape)
+            ImeEvent.Space, ImeEvent.Select(0), ImeEvent.Key('a'), ImeEvent.Escape,
+            ImeEvent.Key('a'), ImeEvent.Key('b'), EngineEvent.ToggleEnglish, EngineEvent.ToggleEnglish,
+            ImeEvent.Key('q'), ImeEvent.HomophoneKey, EngineEvent.ToggleEnglish, EngineEvent.ToggleEnglish,
+            ImeEvent.Key('a'), EngineEvent.EnterSymbols, EngineEvent.ToggleEnglish)
         for (event in events) {
             assertEquals(plain.handle(event), observed.handle(event))
             assertEquals(plain.mode, observed.mode)

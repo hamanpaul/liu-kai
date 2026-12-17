@@ -2260,6 +2260,8 @@ void case_shift_reentry_retires_unavailable_release(
         initial_display.mode);
     REQUIRE(toggled_display.fullwidth ==
         initial_display.fullwidth);
+    require_exact_text(fixture.text(), L"a", __LINE__);
+    fixture.clear_text();
 
     fixture.service()->set_shift_toggle_enabled(false);
     BOOL reset_eaten = FALSE;
