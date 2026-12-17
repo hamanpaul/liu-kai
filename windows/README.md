@@ -112,6 +112,22 @@ $toolchain = 'C:\tools\w64devkit\bin'
 `native/tests/run-doctor-host-probe.ps1` 的 Start／Snapshot／Stop／AccessCheck 供 Terra 以真實 host token
 及不同帳號／AppContainer identity 驗證。受控宿主、AppContainer 與相容設定測試保留原本範圍；正式成品另完成本機 SearchHost、Store 及 Terminal／WSL 驗證。預設 Terminal 仍為 Unknown，不把它的輸入正常誤寫成有逐鍵診斷；各項結果見 [驗證紀錄](VALIDATION.md)。
 
+## Windows 安裝說明 #35　R60 舊版註冊衝突
+
+若安裝失敗碼是 `0x80070643`，先在 MSI 記錄檔找 `LiuKai registration:`。以下兩種情況的 `HRESULT=2147942583`（`0x800700B7`）都表示既有註冊阻擋安裝。
+
+- `legacy-profile` 表示已有這個輸入法的 TSF 語言設定。`HKLM` 影響整台電腦，`HKCU` 只影響目前使用者。若 64 位元 COM 路徑指向 R60 開發版，安裝程式會在此錯誤中標示。這項判斷只讀登錄，無法證明檔案存在、來源可信或可以刪除。
+- `modern-categories` 表示註冊輸入法能力時發生衝突。即使舊版的語言設定已解除，仍可能留下 Immersive 或 InputMode 類別。單憑此錯誤無法判定舊版版號。
+
+**從舊版轉裝**
+
+1. 請先保留失敗記錄與 `%LOCALAPPDATA%\LiuKai\diagnostics` 內最新的 ZIP。若沒有 ZIP，請依[診斷說明](native/INSTALL-DIAGNOSTICS.md)收集。分享前請檢查帳號、路徑等個人資料。
+2. 使用原安裝帳號，儲存工作並關閉正在用輸入法的程式。若「設定 → 應用程式」有已確認的 WuGai 舊版，請用其解除安裝入口。**最初的 R60 與 R60.1 未附後續版本的解除安裝入口**，不要套用下方 R60.2 的指令。
+3. 若沒有入口、無法確認來源、卸載未完成或仍有類別衝突，請停止重試，將錯誤階段及代碼提供給維護者，參閱[原始案例 #35](https://github.com/hamanpaul/liu-kai/issues/35)。請勿手動刪除整個 CLSID、TIP、類別或交易紀錄。新版的自動復原只處理經驗證的使用者層殘留，無法代為移除機器層註冊。
+4. 確認舊版已移除後，重新執行正式版 EXE，並測試 `a`＋空白鍵與 `oek`＋空白鍵是否分別輸出「對」與「嘸」。
+
+維護者可在已核對來源的原版安裝目錄內，以 `LiuKaiInstaller.exe --status --machine-com-x64` 唯讀檢查機器層及使用者層狀態。請先備份，再核對原安裝帳號、產品擁有權、安裝根目錄、兩種位元架構及共用類別。`LiuKaiRegister.exe --unregister` 遇到機器層 COM 會拒絕操作。原版 `LiuKaiInstaller.exe --uninstall-x64 <原版 x64 DLL 的完整路徑> --machine-com-x64` 僅適用於已核對的受管理註冊，無法保證清掉其他架構或所有類別。若交易驗證失敗或仍有不明項目，請保留原狀逐項查核。
+
 ## R60 系列舊安裝器的解除安裝方式
 
 R60.20 起，安裝或移除發生錯誤時，安裝程式會嘗試自動收集 WuGai 安裝紀錄、交易及相關狀態，在 `%LOCALAPPDATA%\LiuKai\diagnostics` 產生診斷 ZIP，並在錯誤視窗與安裝 LOG 中記錄路徑。診斷資料留在本機，不會自動上傳；可能包含 Windows 帳號路徑。若收集失敗且 LOG 可寫入，會記錄原始錯誤與收集失敗原因。取消安裝確認不視為錯誤。

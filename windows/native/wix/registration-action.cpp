@@ -6,6 +6,7 @@
 #include <vector>
 #include <wix-binding.hpp>
 #include "fresh-registration.hpp"
+#include "registration-error.hpp"
 #include "fresh-root.hpp"
 #include "retired-files.hpp"
 #include "modern-categories.hpp"
@@ -40,8 +41,8 @@ static void collect_early_failure(MSIHANDLE install,const wchar_t* stage,HRESULT
     MsiCloseHandle(database);
     MSIHANDLE record=MsiCreateRecord(1);if(record){const auto message=std::wstring(L"LiuKai early diagnostics exit=")+std::to_wstring(result);MsiRecordSetStringW(record,0,message.c_str());MsiProcessMessage(install,INSTALLMESSAGE_INFO,record);MsiCloseHandle(record);}
 }
-static UINT failed(MSIHANDLE install,const wchar_t* stage,HRESULT result) {
-    const auto message=std::wstring(L"LiuKai registration: ")+stage+L" HRESULT="+std::to_wstring(static_cast<unsigned long>(result));
+static UINT failed(MSIHANDLE install,const wchar_t* stage,HRESULT result,bool machine_profile=false) {
+    const auto message=liukai::wix_registration::failure_message(stage,result,machine_profile,HKEY_LOCAL_MACHINE);
     MSIHANDLE record=MsiCreateRecord(1);
     if(record){MsiRecordSetStringW(record,0,message.c_str());MsiProcessMessage(install,INSTALLMESSAGE_ERROR,record);MsiCloseHandle(record);}
     try {collect_early_failure(install,stage,result);} catch(...) {}
@@ -385,7 +386,7 @@ extern "C" __declspec(dllexport) UINT __stdcall RegisterFresh(MSIHANDLE install)
         profile_uninstall::WindowsStore raw(boshiamy::profile_display::windows_detail::profile_key_path());
         profile_uninstall::UserState user;bool machine=false;
         if((hr=raw.machine_present(&machine))!=S_OK||(hr=raw.read_user(&user))!=S_OK)return failed(install,L"profile-state",hr);
-        if(machine||user.present)return failed(install,L"legacy-profile",HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS));
+        if(machine||user.present)return failed(install,L"legacy-profile",HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS),machine);
         durable_journal::Identity identity;identity.schema_version=3;identity.owner="LiuKai-TSF-v1";identity.token=token;
         identity.package_version=version;identity.package_manifest_sha256=hash;identity.install_root=canonical.wstring();
         const auto base=canonical.parent_path()/durable_journal::detail::ledger_namespace(identity)/L"LiuKai-TSF-v1";
