@@ -254,6 +254,22 @@ class ImeControllerTest {
     }
 
     @Test
+    fun `切英文只送出中文模式的一般字根，日文組字仍取消`() {
+        c.engine.setTables(Fixtures.traditional, Fixtures.readings, Fixtures.languageTables)
+        for (language in Language.entries) {
+            c.selectLanguage(language)
+            assertEquals(language, c.engine.language)
+            c.softKey(SoftKey.Text('a'), 0, classText)
+            assertEquals("a", c.engine.composing)
+            val expected = if (language == Language.JAPANESE) IcOp.ClearComposing else IcOp.Commit("a")
+            assertEquals(listOf(expected), c.softKey(SoftKey.ToggleEnglish, 0, classText))
+            assertEquals(InputMode.ENGLISH, c.engine.mode)
+            assertEquals("", c.engine.composing)
+            c.softKey(SoftKey.ToggleEnglish, 0, classText)
+        }
+    }
+
+    @Test
     fun `切換語言模式時清除欄位內的組字`() {
         c.engine.setTables(Fixtures.traditional, Fixtures.readings, Fixtures.languageTables)
         c.softKey(SoftKey.Text('b'), 0, classText)

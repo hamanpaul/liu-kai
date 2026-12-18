@@ -1198,6 +1198,13 @@ int performance_append_io_scales_with_payload() {
     return 0;
 }
 
+BOOL WINAPI write_partial_then_fail(
+    HANDLE file, LPCVOID data, DWORD count, LPDWORD written, LPOVERLAPPED overlap) {
+    if (!WriteFile(file, data, count / 2, written, overlap)) return FALSE;
+    SetLastError(ERROR_DISK_FULL);
+    return FALSE;
+}
+
 int append_faults_are_fail_closed_and_restart_safe() {
     TempDirectory temporary;
     StoreContext context(temporary.path());
@@ -1209,6 +1216,16 @@ int append_faults_are_fail_closed_and_restart_safe() {
     const auto path = performance_files(context.root).front();
     const auto original = read_bytes(path);
     const auto raw_before = store->status().raw_bytes;
+
+    // Leave a real partial line on disk before reporting a failed WriteFile.
+    const auto partial = doctor_store_detail::append_file(
+        path, original.size(), "partial\n", write_partial_then_fail);
+    CHECK(partial.failure == DoctorStoreFailure::DiskFull);
+    CHECK(read_bytes(path) == original);
+    store.reset();
+    store = context.open();
+    CHECK(store->read_performance_samples().ok());
+    CHECK(store->read_performance_samples().value.size() == 1);
 
     context.faults.fail_next(
         DoctorIoOperation::AppendRecord,

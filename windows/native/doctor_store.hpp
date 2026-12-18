@@ -519,11 +519,12 @@ inline DoctorStoreActionResult replace_file_atomic(
 inline DoctorStoreActionResult append_file(
     const std::filesystem::path &path,
     std::uint64_t expected_size,
-    std::string_view bytes) noexcept {
+    std::string_view bytes,
+    decltype(&WriteFile) write = WriteFile) noexcept {
     const auto open = [&] {
         return CreateFileW(
             path.c_str(),
-            FILE_APPEND_DATA | FILE_READ_ATTRIBUTES,
+            GENERIC_WRITE | FILE_READ_ATTRIBUTES,
             FILE_SHARE_READ,
             nullptr,
             OPEN_EXISTING,
@@ -556,6 +557,14 @@ inline DoctorStoreActionResult append_file(
         return action_result(DoctorStoreFailure::IoError,
             static_cast<std::int32_t>(HRESULT_FROM_WIN32(ERROR_INVALID_DATA)));
     }
+    // The handle excludes other writers. Keep the verified EOF for rollback.
+    LARGE_INTEGER original{};
+    original.QuadPart = static_cast<LONGLONG>(size);
+    if (!SetFilePointerEx(file, original, nullptr, FILE_BEGIN)) {
+        const DWORD error = GetLastError();
+        CloseHandle(file);
+        return action_result(map_win32(error), hresult_from_win32(error));
+    }
     std::size_t offset = 0;
     bool ok = true;
     DWORD last_error = ERROR_SUCCESS;
@@ -564,7 +573,7 @@ inline DoctorStoreActionResult append_file(
         const DWORD chunk = static_cast<DWORD>(
             remaining > 0x7fffffffU ? 0x7fffffffU : remaining);
         DWORD written = 0;
-        if (!WriteFile(file, bytes.data() + offset, chunk, &written, nullptr)) {
+        if (!write(file, bytes.data() + offset, chunk, &written, nullptr)) {
             ok = false;
             last_error = GetLastError();
             break;
@@ -576,14 +585,18 @@ inline DoctorStoreActionResult append_file(
         }
         offset += written;
     }
-    if (!CloseHandle(file) && ok) {
-        ok = false;
-        last_error = GetLastError();
+    if (!ok && (!SetFilePointerEx(file, original, nullptr, FILE_BEGIN) ||
+                !SetEndOfFile(file))) {
+        const DWORD error = GetLastError();
+        CloseHandle(file);
+        return action_result(DoctorStoreFailure::TornTail, hresult_from_win32(error));
     }
+    // Never retry an uncertain commit or truncate a reopened path.
+    if (!CloseHandle(file))
+        return action_result(DoctorStoreFailure::TornTail, hresult_from_win32(GetLastError()));
     if (!ok) {
         if (last_error == ERROR_SUCCESS) last_error = ERROR_WRITE_FAULT;
-        return action_result(
-            map_win32(last_error), hresult_from_win32(last_error));
+        return action_result(map_win32(last_error), hresult_from_win32(last_error));
     }
     return {};
 }
@@ -1540,6 +1553,11 @@ public:
                 active_performance_segment_index_];
             const auto appended = doctor_store_detail::append_file(
                 segment.path, segment.bytes, line);
+            if (appended.failure == DoctorStoreFailure::TornTail) {
+                // Block further samples until a scan reconciles the on-disk tail.
+                performance_failure_ = appended.failure;
+                performance_platform_result_ = appended.platform_result_code;
+            }
             if (!appended.ok()) return set_runtime_failure(appended);
             segment.bytes += line.size();
             ++segment.count;

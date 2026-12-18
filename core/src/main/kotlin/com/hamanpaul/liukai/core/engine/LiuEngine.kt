@@ -191,10 +191,7 @@ class LiuEngine(
         failed = false
         codeHint = null
         when (event) {
-            EngineEvent.ToggleEnglish -> when (mode) {
-                InputMode.CHINESE -> switchMode(InputMode.ENGLISH, composing.takeIf { it.isNotEmpty() && codeKind == CodeKind.LIU })
-                InputMode.ENGLISH -> switchMode(InputMode.CHINESE)
-            }
+            EngineEvent.ToggleEnglish -> toggleEnglish()
             EngineEvent.EnterSymbols -> switchMode(InputMode.ENGLISH)
             is ImeEvent -> {
                 val table = currentTable()
@@ -210,6 +207,12 @@ class LiuEngine(
     ): T {
         val active = timing ?: return action()
         return active.measure(phase, failed, action)
+    }
+
+    private fun toggleEnglish(): EngineResult {
+        if (mode == InputMode.ENGLISH) return switchMode(InputMode.CHINESE)
+        val raw = composing.takeIf { it.isNotEmpty() && language != Language.JAPANESE && codeKind == CodeKind.LIU }
+        return switchMode(InputMode.ENGLISH, raw)
     }
 
     private fun switchMode(target: InputMode, commit: String? = null): EngineResult {
