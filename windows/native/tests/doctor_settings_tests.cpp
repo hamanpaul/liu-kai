@@ -729,6 +729,8 @@ static int test_status_refresh_observes_collector_failure() {
     doctor.queue(DoctorHostCommand::Status, status_reply(doctor_state(true, true)));
     auto failed = doctor_state(true, false);
     failed.failure = DoctorStoreFailure::PermissionDenied;
+    failed.platform_result_code =
+        static_cast<std::int32_t>(HRESULT_FROM_WIN32(ERROR_SHARING_VIOLATION));
     const auto refresh = doctor.queue(DoctorHostCommand::Status, status_reply(failed), true);
     SettingsWindow window(GetModuleHandleW(nullptr), temp.path() / L"settings.conf",
         {}, doctor_options(doctor));
@@ -748,6 +750,12 @@ static int test_status_refresh_observes_collector_failure() {
         return IsWindowEnabled(window.control(SettingsWindow::ID_DOCTOR_TOGGLE)) &&
             contains(control_text(window.control(SettingsWindow::ID_DOCTOR_STATUS)), L"中斷");
     }));
+    CHECK(contains(control_text(window.control(SettingsWindow::ID_DOCTOR_STATUS)), L"0x80070020"));
+    const auto toggle = window.control(SettingsWindow::ID_DOCTOR_TOGGLE);
+    CHECK(SendMessageW(toggle, BM_GETCHECK, 0, 0) == BST_CHECKED);
+    CHECK(contains(control_text(toggle), L"已停止收集"));
+    CHECK(contains(control_text(toggle), L"檔案正被其他程序使用"));
+    CHECK(contains(control_text(toggle), L"0x80070020"));
     DoctorHostClientResult disconnected;
     disconnected.failure = DoctorHostClientFailure::EndpointUnavailable;
     doctor.queue(DoctorHostCommand::Status, disconnected);
@@ -755,6 +763,7 @@ static int test_status_refresh_observes_collector_failure() {
     CHECK(pump_messages_until(hwnd, [&] {
         return contains(control_text(window.control(SettingsWindow::ID_DOCTOR_STATUS)), L"無法確認");
     }));
+    CHECK(contains(control_text(toggle), L"無法確認"));
     CHECK(!IsWindowEnabled(
         window.control(SettingsWindow::ID_DOCTOR_MARK)));
     CHECK(!IsWindowEnabled(

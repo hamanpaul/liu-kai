@@ -101,6 +101,7 @@ class ImeController(val engine: LiuEngine) {
             SoftKey.Homophone -> ImeEvent.HomophoneKey
             SoftKey.Zhuyin -> ImeEvent.HomophoneKey
             SoftKey.ToggleEnglish -> return tracker.sync(engine.handle(EngineEvent.ToggleEnglish), engine)
+            SoftKey.EnterSymbols -> return tracker.sync(engine.handle(EngineEvent.EnterSymbols), engine)
         }
         if (!imeActive) return passThrough(key, imeOptions, inputType)
         val result = engine.handle(event)

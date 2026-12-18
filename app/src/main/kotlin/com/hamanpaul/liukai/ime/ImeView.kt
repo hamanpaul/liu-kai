@@ -1423,7 +1423,7 @@ class ImeView internal constructor(
                 if (layer == Layer.LETTERS) {
                     layer = Layer.SYMBOLS
                     modeBeforeSymbols = if (chinese) mode else null
-                    if (modeBeforeSymbols != null) actions.onSoftKey(SoftKey.ToggleEnglish)
+                    if (modeBeforeSymbols != null) actions.onSoftKey(SoftKey.EnterSymbols)
                 } else {
                     layer = Layer.LETTERS
                     restoreModeAfterSymbols()
@@ -1464,7 +1464,7 @@ class ImeView internal constructor(
     private fun typePeriodPopupChar(char: Char) {
         val restoreChinese = mode == InputMode.CHINESE
         try {
-            if (restoreChinese) actions.onSoftKey(SoftKey.ToggleEnglish)
+            if (restoreChinese) actions.onSoftKey(SoftKey.EnterSymbols)
             typeChar(char)
         } finally {
             if (restoreChinese) actions.onSoftKey(SoftKey.ToggleEnglish)

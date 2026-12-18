@@ -518,27 +518,51 @@ inline DoctorStoreActionResult replace_file_atomic(
 
 inline DoctorStoreActionResult append_file(
     const std::filesystem::path &path,
-    std::string_view bytes) noexcept {
-    if (!is_safe_regular(path)) {
-        const DWORD attributes = GetFileAttributesW(path.c_str());
-        if (attributes == INVALID_FILE_ATTRIBUTES) {
-            const DWORD error = GetLastError();
-            return action_result(map_win32(error), hresult_from_win32(error));
-        }
-        return action_result(
-            DoctorStoreFailure::IoError,
-            static_cast<std::int32_t>(E_INVALIDARG));
+    std::uint64_t expected_size,
+    std::string_view bytes,
+    decltype(&WriteFile) write = WriteFile) noexcept {
+    const auto open = [&] {
+        return CreateFileW(
+            path.c_str(),
+            GENERIC_WRITE | FILE_READ_ATTRIBUTES,
+            FILE_SHARE_READ,
+            nullptr,
+            OPEN_EXISTING,
+            FILE_FLAG_OPEN_REPARSE_POINT,
+            nullptr);
+    };
+    HANDLE file = open();
+    // Retry a transient sharing conflict once, only before any bytes were sent.
+    if (file == INVALID_HANDLE_VALUE && GetLastError() == ERROR_SHARING_VIOLATION) {
+        Sleep(10);
+        file = open();
     }
-    HANDLE file = CreateFileW(
-        path.c_str(),
-        FILE_APPEND_DATA,
-        FILE_SHARE_READ,
-        nullptr,
-        OPEN_EXISTING,
-        FILE_ATTRIBUTE_NORMAL,
-        nullptr);
     if (file == INVALID_HANDLE_VALUE) {
         const DWORD error = GetLastError();
+        return action_result(map_win32(error), hresult_from_win32(error));
+    }
+    // Check the opened file, not a separate path lookup. Rotation and the
+    // retention budget both rely on this segment still having the known size.
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!GetFileInformationByHandle(file, &info)) {
+        const DWORD error = GetLastError();
+        CloseHandle(file);
+        return action_result(map_win32(error), hresult_from_win32(error));
+    }
+    const auto size = (static_cast<std::uint64_t>(info.nFileSizeHigh) << 32) |
+        info.nFileSizeLow;
+    if ((info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY)) ||
+        info.nNumberOfLinks != 1 || size != expected_size) {
+        CloseHandle(file);
+        return action_result(DoctorStoreFailure::IoError,
+            static_cast<std::int32_t>(HRESULT_FROM_WIN32(ERROR_INVALID_DATA)));
+    }
+    // The handle excludes other writers. Keep the verified EOF for rollback.
+    LARGE_INTEGER original{};
+    original.QuadPart = static_cast<LONGLONG>(size);
+    if (!SetFilePointerEx(file, original, nullptr, FILE_BEGIN)) {
+        const DWORD error = GetLastError();
+        CloseHandle(file);
         return action_result(map_win32(error), hresult_from_win32(error));
     }
     std::size_t offset = 0;
@@ -549,22 +573,30 @@ inline DoctorStoreActionResult append_file(
         const DWORD chunk = static_cast<DWORD>(
             remaining > 0x7fffffffU ? 0x7fffffffU : remaining);
         DWORD written = 0;
-        if (!WriteFile(file, bytes.data() + offset, chunk, &written, nullptr) ||
-            written != chunk) {
+        if (!write(file, bytes.data() + offset, chunk, &written, nullptr)) {
             ok = false;
             last_error = GetLastError();
             break;
         }
+        if (written != chunk) {
+            ok = false;
+            last_error = ERROR_WRITE_FAULT;
+            break;
+        }
         offset += written;
     }
-    if (!CloseHandle(file) && ok) {
-        ok = false;
-        last_error = GetLastError();
+    if (!ok && (!SetFilePointerEx(file, original, nullptr, FILE_BEGIN) ||
+                !SetEndOfFile(file))) {
+        const DWORD error = GetLastError();
+        CloseHandle(file);
+        return action_result(DoctorStoreFailure::TornTail, hresult_from_win32(error));
     }
+    // Never retry an uncertain commit or truncate a reopened path.
+    if (!CloseHandle(file))
+        return action_result(DoctorStoreFailure::TornTail, hresult_from_win32(GetLastError()));
     if (!ok) {
         if (last_error == ERROR_SUCCESS) last_error = ERROR_WRITE_FAULT;
-        return action_result(
-            map_win32(last_error), hresult_from_win32(last_error));
+        return action_result(map_win32(last_error), hresult_from_win32(last_error));
     }
     return {};
 }
@@ -1442,11 +1474,11 @@ public:
 
         const auto fault = inject(DoctorIoOperation::AppendRecord);
         if (!fault.ok()) return set_runtime_failure(fault);
+        auto &segment = segments_[active_segment_index_];
         const auto appended = doctor_store_detail::append_file(
-            segments_[active_segment_index_].path, line);
+            segment.path, segment.bytes, line);
         if (!appended.ok()) return set_runtime_failure(appended);
 
-        auto &segment = segments_[active_segment_index_];
         segment.bytes += line.size();
         ++segment.count;
         segment.min_wall_ms =
@@ -1519,15 +1551,14 @@ public:
         } else {
             auto &segment = performance_segments_[
                 active_performance_segment_index_];
-            std::string bytes;
-            const auto loaded = doctor_store_detail::read_file_bounded(
-                segment.path, limits_.max_record_bytes, &bytes);
-            if (!loaded.ok()) return set_runtime_failure(loaded);
-            bytes += line;
-            const auto replaced =
-                doctor_store_detail::replace_file_atomic(
-                    segment.path, bytes);
-            if (!replaced.ok()) return set_runtime_failure(replaced);
+            const auto appended = doctor_store_detail::append_file(
+                segment.path, segment.bytes, line);
+            if (appended.failure == DoctorStoreFailure::TornTail) {
+                // Block further samples until a scan reconciles the on-disk tail.
+                performance_failure_ = appended.failure;
+                performance_platform_result_ = appended.platform_result_code;
+            }
+            if (!appended.ok()) return set_runtime_failure(appended);
             segment.bytes += line.size();
             ++segment.count;
             segment.min_wall_ms =

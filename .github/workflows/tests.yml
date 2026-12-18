@@ -24,6 +24,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+          cache: gradle
 
       - name: Unit tests, coverage gates and debug build
         run: ./gradlew --no-daemon :core:check :cli:check :app:testDebugUnitTest assembleDebug

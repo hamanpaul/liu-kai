@@ -24,6 +24,8 @@ data class Candidate(val text: String, val annotation: String? = null)
 
 sealed interface EngineEvent {
     data object ToggleEnglish : EngineEvent
+    /** 進入標點頁或選取常用標點，取消組字並暫時使用英文直出。 */
+    data object EnterSymbols : EngineEvent
 }
 
 /** 輸入事件（切換模式以外的事件）；只在中文模式且有字表時由引擎處理。 */
@@ -190,6 +192,7 @@ class LiuEngine(
         codeHint = null
         when (event) {
             EngineEvent.ToggleEnglish -> toggleEnglish()
+            EngineEvent.EnterSymbols -> switchMode(InputMode.ENGLISH)
             is ImeEvent -> {
                 val table = currentTable()
                 if (mode == InputMode.ENGLISH || table == null) EngineResult.PASS else handleIme(event, table)
@@ -207,9 +210,15 @@ class LiuEngine(
     }
 
     private fun toggleEnglish(): EngineResult {
+        if (mode == InputMode.ENGLISH) return switchMode(InputMode.CHINESE)
+        val raw = composing.takeIf { it.isNotEmpty() && language != Language.JAPANESE && codeKind == CodeKind.LIU }
+        return switchMode(InputMode.ENGLISH, raw)
+    }
+
+    private fun switchMode(target: InputMode, commit: String? = null): EngineResult {
         reset()
-        mode = if (mode == InputMode.ENGLISH) InputMode.CHINESE else InputMode.ENGLISH
-        return EngineResult.CONSUMED
+        mode = target
+        return if (commit == null) EngineResult.CONSUMED else EngineResult(true, commit)
     }
 
     private fun handleIme(event: ImeEvent, table: CompiledTable): EngineResult = when (event) {
@@ -393,16 +402,18 @@ class LiuEngine(
         return EngineResult.CONSUMED
     }
 
+    private val codeKind: CodeKind
+        get() = when {
+            zhuyinInput || zhuyinLookup -> CodeKind.ZHUYIN
+            homophonePrefix || homophoneOf != null -> CodeKind.HOMOPHONE
+            hasWildcard() -> CodeKind.WILDCARD
+            else -> CodeKind.LIU
+        }
+
     /** 僅由既有拒絕／無匹配分支呼叫；關閉時不讀原碼、不做驗證或配置 DTO。 */
     private fun observe(kind: ObservationKind, reason: ObservationReason) {
         val observer = analysisObserver ?: return
         try {
-            val codeKind = when {
-                zhuyinInput || zhuyinLookup -> CodeKind.ZHUYIN
-                homophonePrefix || homophoneOf != null -> CodeKind.HOMOPHONE
-                hasWildcard() -> CodeKind.WILDCARD
-                else -> CodeKind.LIU
-            }
             val raw = if (zhuyinInput || zhuyinLookup) zhuyinKeys else composing
             val problem = analysisTextProblem(raw)
             observer(ObservationKey(kind, reason, codeKind, language, if (problem == null) raw else null, problem))

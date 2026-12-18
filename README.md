@@ -4,8 +4,8 @@
 
 | 平台 | 來源目標版本 | 使用說明 |
 | --- | --- | --- |
-| Android 11 以上 | [Android 0.1.2 APK](https://github.com/hamanpaul/liu-kai/releases/tag/android-v0.1.2) | 下方的 Android 安裝與操作說明 |
-| Windows x64 | [Windows 0.1.3 安裝程式](https://github.com/hamanpaul/liu-kai/releases/tag/windows-v0.1.3) | [Windows 安裝、升級與卸載](windows/README.md) |
+| Android 11 以上 | [Android 0.1.3 APK](https://github.com/hamanpaul/liu-kai/releases/tag/android-v0.1.3) | 下方的 Android 安裝與操作說明 |
+| Windows x64 | [Windows 0.1.4 安裝程式](https://github.com/hamanpaul/liu-kai/releases/tag/windows-v0.1.4) | [Windows 安裝、升級與卸載](windows/README.md) |
 
 本表隨發行 PR 更新來源目標，成品是否已公開以對應 Release 為準。每個平台的安裝檔、SHA-256、版本與來源可從發行頁查到。[版本對照](RELEASES.md) · [原 Windows issue、PR 與版本索引](docs/windows-history.md)
 
@@ -31,6 +31,8 @@ export ANDROID_HOME=~/Android/Sdk
 1. 開啟 liu-kai 設定頁，依引導啟用並切換輸入法。
 2. 在設定頁「匯入字表」同時選擇 `liu_ibus_final.txt` 與 `lime_liu7.txt`；匯入後會顯示各區段筆數與來源雜湊。
 3. 在任何輸入欄位以嘸蝦米字碼輸入；空白上屏首選，點選候選列可直接上屏。
+
+中文一般組字時，按 Android 的 En 或單按實體 Shift 切到英文，會先送出已輸入的字根。例如打 `ab` 後切換，接著打 `c`，欄位會得到 `abc`。同音及注音查詢會取消。Android 的標點頁和長按標點仍會取消未完成組字。
 
 支援的匯入組合：`liu_ibus_final.txt`＋`lime_liu7.txt`（以後者切分區段、沿用前者頻率）、單一 CIN／LIME 多區段檔、或 `liu-kai-cli convert` 產生的中性 TSV。只有 IBus 檔時無法切分區段，會拒絕匯入。
 
@@ -58,7 +60,7 @@ App 圖示為使用者設計的「嘸＋改」logo（黑底橘圈，自適應圖
 - 「其他設定」：官方 PRO 的鍵盤主題（質感白、沉勁黑、經典灰、魅力紅、奇想綠、星空藍、甜蜜紫、櫻花粉、靜謐黃、濃可可）、顯示按鍵、閒置時顯示常用標點（沒有組字時候選列顯示 ! ? , " : ( ) - 與麥克風），使用者 2026-09-28 決定保留為選用設定，預設照非 PRO。
 - 官方的英文拼字建議、自動完成、輕觸修正與關聯字詞不提供（使用者 2026-09-27、09-28 裁決）；HTC Desire Z 切換鍵是舊機型實體鍵的支援，不適用；官方 PRO 的數字列與空白鍵滑動移游標已移除（使用者 2026-09-28 裁決）。
 
-開發者工具：
+完整 JVM 預檢請在 Linux 或 WSL 2 的 Linux 檔案系統執行，參見 [Doctor 的測試環境與重跑方式](docs/doctor-validation.md#ci-與本機單元測試)。
 
 ```bash
 ./gradlew :core:check :cli:check                 # JVM 單元測試＋JaCoCo 100%（行＋分支）門檻

@@ -3349,7 +3349,7 @@ private:
                 render_doctor_status();
                 set_doctor_result(
                     action == DoctorAction::Enable
-                        ? L"Doctor 已啟用。"
+                        ? L"已同意 Doctor 資料收集。"
                         : L"Doctor 已停用。");
             } else {
                 set_doctor_result(
@@ -3676,6 +3676,19 @@ private:
         return store_failure_text(result.reply.failure);
     }
 
+    std::wstring doctor_failure_detail() const {
+        const auto code = doctor_status_.platform_result_code;
+        auto reason = store_failure_text(doctor_status_.failure);
+        if (code == static_cast<std::int32_t>(HRESULT_FROM_WIN32(ERROR_SHARING_VIOLATION)))
+            reason = L"檔案正被其他程序使用";
+        if (code != 0) {
+            wchar_t hex[16]{};
+            std::swprintf(hex, std::size(hex), L" (0x%08X)", static_cast<unsigned>(code));
+            reason += hex;
+        }
+        return reason;
+    }
+
     void render_doctor_status() {
         if (!control(ID_DOCTOR_STATUS)) return;
         std::wstring text =
@@ -3687,10 +3700,7 @@ private:
             : L"實際收集：未進行。 ";
         if (doctor_status_.failure !=
             doctor::DoctorStoreFailure::None) {
-            text += L"狀態中斷：" +
-                store_failure_text(
-                    doctor_status_.failure) +
-                L"。 ";
+            text += L"狀態中斷：" + doctor_failure_detail() + L"。 ";
         }
         if (doctor_status_.pending_clear) {
             text += L"清除未完成。 ";
@@ -3823,9 +3833,18 @@ private:
         }
 
         if (!doctor_busy_) {
+            // The check mark controls consent, even if the collector has stopped.
+            std::wstring toggle = L"啟用 Doctor 資料收集";
+            if (!doctor_status_known_) {
+                toggle = L"無法確認 Doctor 收集狀態";
+            } else if (doctor_status_.enabled && !doctor_status_.collecting) {
+                toggle = L"Doctor 已停止收集";
+                const auto reason = doctor_failure_detail();
+                if (!reason.empty()) toggle += L"（" + reason + L"）";
+            }
             SetWindowTextW(
                 control(ID_DOCTOR_TOGGLE),
-                L"啟用 Doctor 資料收集");
+                toggle.c_str());
             SetWindowTextW(
                 control(ID_DOCTOR_MARK),
                 L"標記問題");

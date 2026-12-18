@@ -21,6 +21,7 @@ sealed interface SoftKey {
     data object Space : SoftKey
     data object Enter : SoftKey
     data object ToggleEnglish : SoftKey
+    data object EnterSymbols : SoftKey
     /** 中文模式的「同音」鍵。 */
     data object Homophone : SoftKey
     /** 同音前置查詢的第二步「注音」鍵。 */

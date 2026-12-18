@@ -339,12 +339,18 @@ int wmain(int argc,wchar_t** argv) {
         return *doctor_scope_state;
     };
     std::vector<std::pair<std::filesystem::path,std::wstring>> doctor_commands;
+    bool reject_next_edit=false;
+    AnalysisServiceTestHooks hooks;
+    hooks.request_edit=[&](ITfContext* ctx,TfClientId id,ITfEditSession* edit,DWORD flags,HRESULT* result){
+        if(reject_next_edit){reject_next_edit=false;*result=E_FAIL;return S_OK;}
+        return ctx->RequestEditSession(id,edit,flags,result);
+    };
     auto* service=new Service(launch_tool_process,
         settings_reload_focus_switch_only?settings:std::filesystem::path{},
         boshiamy::AssociatedPhrases{},std::move(doctor_scope_reader),
         [&](const std::filesystem::path& executable,const std::wstring& argument){
             doctor_commands.emplace_back(executable,argument);return S_OK;
-        });
+        },std::move(hooks));
     auto service_manager=std::make_unique<TsfTestManager>(manager,client);
 #if LIUKAI_TSF_COLD_START_DIAGNOSTICS
     if(GetEnvironmentVariableW(
@@ -884,6 +890,43 @@ int wmain(int argc,wchar_t** argv) {
     expected+=zero_candidate;CHECK(context_is(expected));
     CHECK(press('O')&&press('E')&&press('K')&&press(VK_SPACE));
     expected+=L"\u5638";CHECK(context_is(expected));
+    // A standalone Shift commits literal roots once, even with a candidate or a long buffer.
+    auto tap_shift=[&](unsigned scan,bool handled=true){
+        const auto down=static_cast<LPARAM>((scan<<16)|1u);
+        const auto up=static_cast<LPARAM>(down|0xc0000000u);
+        BOOL tested=FALSE,eaten=FALSE;
+        return service->OnTestKeyDown(context,VK_SHIFT,down,&tested)==S_OK&&
+            service->OnTestKeyUp(context,VK_SHIFT,up,&tested)==S_OK&&tested&&
+            service->OnKeyUp(context,VK_SHIFT,up,&eaten)==S_OK&&!!eaten==handled;
+    };
+    auto english=[&](){return service->language_bar_item()->display_state().english;};
+    CHECK(press('A')&&press('B')&&context_is(expected+L"AB")&&composition_count_is(context,1));
+    CHECK(tap_shift(0x2a)&&english());
+    expected+=L"ab";CHECK(context_is(expected)&&composition_count_is(context,0));
+    CHECK(tap_shift(0x36)&&!english());
+    CHECK(press('A')&&press('B')&&press('C')&&press('D')&&press('E')&&press('F')&&press('G')&&press(VK_BACK));
+#if !LIUKAI_TSF_COLD_START_DIAGNOSTICS
+    // The cold-start fixture separately requires a failure-free session.
+    reject_next_edit=true;
+    CHECK(tap_shift(0x36,false)&&!reject_next_edit&&!english());
+    CHECK(context_is(expected+L"ABCDEF")&&composition_count_is(context,1));
+#endif
+    CHECK(tap_shift(0x36)&&english());
+    expected+=L"abcdef";CHECK(context_is(expected)&&composition_count_is(context,0));
+    CHECK(tap_shift(0x2a)&&!english());
+    // Query keys must not become literal text or commit the selected character.
+    CHECK(press(VK_OEM_7)&&tap_shift(0x2a)&&english()&&context_is(expected));
+    CHECK(tap_shift(0x2a)&&!english());
+    CHECK(press(VK_OEM_7)&&press('B')&&press(VK_SPACE));
+    CHECK(tap_shift(0x2a)&&english()&&context_is(expected)&&composition_count_is(context,0));
+    CHECK(tap_shift(0x2a)&&!english());
+    CHECK(begin_zhuyin()&&press('V'));
+    CHECK(tap_shift(0x2a)&&english()&&context_is(expected)&&composition_count_is(context,0));
+    CHECK(tap_shift(0x2a)&&!english());
+    CHECK(press('A')&&tap_shift(0x2a)&&english());
+    expected+=L"a";CHECK(context_is(expected)&&composition_count_is(context,0));
+    CHECK(tap_shift(0x2a)&&!english()&&press('A')&&press(VK_SPACE));
+    expected+=L"\u5c0d";CHECK(context_is(expected));
 #if LIUKAI_TSF_COLD_START_DIAGNOSTICS
     CHECK(!std::filesystem::exists(summary_path));
 #endif

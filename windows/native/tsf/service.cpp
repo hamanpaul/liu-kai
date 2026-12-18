@@ -2062,16 +2062,21 @@ HRESULT STDMETHODCALLTYPE OnKeyDown(ITfContext* ctx,WPARAM w,LPARAM flags,BOOL* 
    if(owns_phonetic_confirmation_key(ctx,w)){
     engine->clear_phonetic_confirmation_key();*eaten=TRUE;return S_OK;
    }
-  bool same=same_context(ctx,shift_context),composing=!engine->snapshot().composition.empty();
+  const auto state=engine->snapshot();
+  const bool same=same_context(ctx,shift_context),composing=!state.composition.empty();
   if(composing&&!control&&!alt&&(w==VK_SPACE||w==VK_BACK)){*eaten=TRUE;return S_OK;}
   bool toggle=shift_toggle.key_up(shift_key(w,flags),control,alt,composing);
   if(!shift_toggle.pending())reset_shift_gesture();
   if(!same||!toggle)return S_OK;
   if(composing){
    const auto engine_started=boshiamy::doctor::monotonic_nanoseconds();
-   boshiamy::Engine trial=*engine;auto out=trial.key(boshiamy::Key::Escape);
+   // Only live Chinese roots use Enter's raw input. Never replay a retired
+   // range, query marker, preview or selected character into the document.
+   const bool commit_roots=composition&&!modes.english()&&state.mode!=boshiamy::Mode::Japanese&&
+    state.query==boshiamy::QueryStage::None&&state.composition!="'"&&!state.query_preview&&!state.related_stage;
+   boshiamy::Engine trial=*engine;
+   auto out=trial.key(commit_roots?boshiamy::Key::Enter:boshiamy::Key::Escape);
    trace_operation(boshiamy::doctor::Event::EngineAction,ctx,S_OK,S_OK,operation,FALSE,doctor_elapsed_us(engine_started));
-   doctor_composing=!out.composition.empty();
    auto* edit=new(std::nothrow)EditRequest(this,ctx,out,std::move(trial),operation);if(!edit)return E_OUTOFMEMORY;
    HRESULT session=E_FAIL;HRESULT h=request_doctor_edit(ctx,edit,TF_ES_SYNC|TF_ES_READWRITE,&session,operation);edit->Release();
    if(FAILED(h)||FAILED(session))return S_OK;

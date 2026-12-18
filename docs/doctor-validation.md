@@ -4,6 +4,28 @@
 
 ## CI 與本機單元測試
 
+完整 JVM 預檢使用 Linux、一般使用者、JDK 17 和 Android SDK。在 Windows 開發時，可在 WSL 2 的 Linux 主目錄下用 Git 取出要驗證的版本，將 `ANDROID_HOME` 指向 Linux 版 SDK。請讓工作目錄和 JVM 暫存目錄都位於 Linux 檔案系統，例如 ext4。直接使用 `/mnt/c`、`/mnt/e` 等 NTFS 掛載目錄不符合這項條件。
+
+Windows 原生 JDK 17 在 NTFS 上即使能讀取目錄，也可能無法用 `FileChannel.open(directory, READ).force(true)` 同步目錄項目。儲存測試還需要 POSIX 權限及建立符號連結的能力。因此 Windows 原生 Gradle 僅適合個別平台無關測試，不能作為整套預檢的驗收環境。保留目錄同步、失敗回報與所有測試。這項限制只適用於 JVM 預檢，Windows 產品的 C++ Doctor 另用原生測試驗證。
+
+若已有 Linux 工作樹，直接在根目錄跑下方預檢。若來源在 Windows，先在該 repo 的 PowerShell 封存已提交的版本。範例只含 HEAD，未提交的修改需另外同步。
+
+```powershell
+$archive = Join-Path $env:TEMP ("liu-kai-" + [guid]::NewGuid() + ".tar")
+git -c core.autocrlf=false -c core.eol=lf archive --format=tar --output=$archive HEAD
+wsl.exe wslpath -u "$archive"
+```
+
+在 WSL 2 的 Bash 將下方路徑替換成上述命令印出的路徑。
+
+```bash
+archive=/mnt/c/path/to/liu-kai.tar
+work=$(mktemp -d "$HOME/liu-kai-check.XXXXXX")
+tar -xf "$archive" -C "$work" && cd "$work"
+```
+
+在 Linux 工作樹根目錄執行預檢。
+
 ```sh
 ./gradlew --no-daemon :core:check :cli:check :app:testDebugUnitTest assembleDebug
 python3 -m unittest discover -s scripts/tests
