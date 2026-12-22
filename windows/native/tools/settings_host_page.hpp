@@ -2,11 +2,13 @@
 #define BOSHIAMY_SETTINGS_HOST_PAGE_HPP
 #include "settings_async.hpp"
 #include "settings_controls.hpp"
-#include "window_base.hpp"
+
+#include <commdlg.h>
 
 #include <algorithm>
 #include <cstdint>
 #include <cwchar>
+#include <filesystem>
 #include <initializer_list>
 #include <limits>
 #include <sstream>
@@ -47,19 +49,45 @@ struct HostCommandText {
     const wchar_t *busy = L"", *done = L"", *failed = L"", *retained = L"";
 };
 
+struct HostQuestion { const wchar_t *title, *message; };
+
+/** 頁面對外的動作；預設值是正式行為，測試可以逐項替換。 */
+template <class Traits> struct HostPageHooks {
+    std::function<typename Traits::Result(const typename Traits::Request&)> request = Traits::request;
+    std::function<bool(HWND, typename Traits::Consent)> confirm = [](HWND owner, auto kind) {
+        const auto& [title, message] = Traits::kQuestions[static_cast<int>(kind)];
+        // 預設選「否」，按 Enter 不會誤答。
+        return MessageBoxW(owner, message, title, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES;
+    };
+    std::function<std::optional<std::filesystem::path>(HWND)> pick_save_path =
+        [](HWND owner) -> std::optional<std::filesystem::path> {
+        std::wstring destination(4096, L'\0');
+        OPENFILENAMEW dialog{};
+        dialog.lStructSize = sizeof(dialog);
+        dialog.hwndOwner = owner;
+        dialog.lpstrFilter = Traits::kSaveFilter;
+        dialog.lpstrFile = destination.data();
+        dialog.nMaxFile = destination.size();
+        dialog.lpstrDefExt = Traits::kSaveExtension;
+        dialog.lpstrTitle = Traits::kSaveTitle;
+        dialog.Flags = OFN_EXPLORER | OFN_NOCHANGEDIR | OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
+        if (!GetSaveFileNameW(&dialog) || !destination[0]) return std::nullopt;
+        return destination.c_str();
+    };
+};
+
 /**
  * 「診斷」與「輸入分析」兩頁共用的部分：開關、狀態輪詢、固定預覽與按鈕文字。
- * Traits 提供背景協定（Host）、對外動作（Hooks）、狀態型別與各控制項 ID。
+ * Traits 提供背景協定、對外動作（Hooks）、狀態型別、文字與各控制項 ID。
  */
 template <class Traits>
-class HostPage : protected SettingsControlIds {
+class HostPage : protected SettingsControls {
 public:
-    using Host = typename Traits::Host;
-    using Request = typename Host::Request;
-    using Result = typename Host::Result;
-    using Command = decltype(Request::command);
-
-    virtual ~HostPage() = default;
+    using Request = typename Traits::Request;
+    using Completion = HostCompletion<Traits>;
+    using Command = typename Completion::Command;
+    using Consent = typename Traits::Consent;
+    using Failure = typename Traits::Failure;
 
     /** 只有看得到的那一頁會輪詢狀態。 */
     virtual void show(bool visible) {
@@ -78,8 +106,7 @@ public:
         const auto completion = async_->take();
         if (!completion) return;
         busy_ = false;
-        const auto& [command, result] = *completion;
-        finished(command, result);
+        finished(*completion);
     }
     void close() { async_->close(); }
     /** 使用者按了本頁某個可用的控制項。 */
@@ -88,18 +115,16 @@ public:
 
 protected:
     HostPage(HWND window, const typename Traits::Hooks& hooks)
-        : window_(window), hooks_(hooks), async_(std::make_shared<AsyncState<Host>>(window, hooks.request)) {}
+        : window_(window), hooks_(hooks), async_(std::make_shared<AsyncState<Traits>>(window, hooks.request)) {}
 
-    virtual void finished(Command command, const Result& result) = 0;
+    virtual void finished(const Completion& completion) = 0;
     virtual void show_result(const std::wstring& text) = 0;
     virtual std::wstring toggle_text() const = 0;
 
-    void set_text(int id, const std::wstring& text) const { SetDlgItemTextW(window_, id, text.c_str()); }
+    HWND control(int id) const { return GetDlgItem(window_, id); }
+    void set_text(int id, const std::wstring& text) const { SetWindowTextW(control(id), text.c_str()); }
     void enable(bool enabled, std::initializer_list<int> ids) const {
-        for (const int id : ids) EnableWindow(GetDlgItem(window_, id), enabled);
-    }
-    LRESULT send_control(int id, UINT message, WPARAM wparam = 0, const void* lparam = nullptr) const {
-        return SendDlgItemMessageW(window_, id, message, wparam, reinterpret_cast<LPARAM>(lparam));
+        for (const int id : ids) EnableWindow(control(id), enabled);
     }
     static const HostCommandText& text_for(Command command) {
         return Traits::kCommands[static_cast<std::size_t>(command)];
@@ -119,7 +144,7 @@ protected:
     void poll() {
         if (!busy_ && !modal_) requested_ = send(Command::Status);
     }
-    template <class Kind> bool confirm(Kind kind) {
+    bool confirm(Consent kind) {
         modal_ = true;
         const bool confirmed = hooks_.confirm(window_, kind);
         modal_ = false;
@@ -136,10 +161,10 @@ protected:
         send(Command::Save, std::move(request));
         return true;
     }
-    template <class Kind> void toggle(Kind consent, const wchar_t* declined) {
+    void toggle(const wchar_t* declined) {
         const bool requested = IsDlgButtonChecked(window_, Traits::kToggle) == BST_CHECKED;
         if (requested == status_.enabled) return;
-        if (!requested || confirm(consent)) {
+        if (!requested || confirm(Consent::Enable)) {
             send(requested ? Command::Enable : Command::Disable);
             return;
         }
@@ -167,8 +192,8 @@ protected:
             set_text(text_for(command_).button, text_for(command_).busy);
             return;
         }
-        for (const auto& control : settings_controls::kControls)
-            if (control.page == Traits::kPage && &control.kind == &settings_controls::kButton)
+        for (const auto& control : kControls)
+            if (control.page == Traits::kPage && &control.kind == &kButton)
                 set_text(control.id, control.text);
         if (has_preview_) set_text(Traits::kExport, preview_ready_ ? L"儲存預覽" : L"重試預覽");
         set_text(Traits::kToggle, toggle_text());
@@ -177,7 +202,7 @@ protected:
 
     const HWND window_;
     const typename Traits::Hooks hooks_;
-    const std::shared_ptr<AsyncState<Host>> async_;
+    const std::shared_ptr<AsyncState<Traits>> async_;
     typename Traits::Status status_{};
     decltype(Request::snapshot) snapshot_{};
     Command command_ = Command::Status;

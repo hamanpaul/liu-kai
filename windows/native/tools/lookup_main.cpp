@@ -12,8 +12,7 @@ static int fail(const std::wstring& message, int result, const wchar_t* title = 
 
 static std::filesystem::path installed_dictionary(HINSTANCE instance) {
     std::wstring executable(32768, L'\0');
-    const DWORD length = GetModuleFileNameW(instance, executable.data(), static_cast<DWORD>(executable.size()));
-    if (!length || length >= executable.size()) throw std::runtime_error("could not locate executable directory");
+    GetModuleFileNameW(instance, executable.data(), executable.size());
     return std::filesystem::path(executable.c_str()).replace_filename(L"dictionary.tsv");
 }
 

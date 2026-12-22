@@ -21,16 +21,16 @@ public:
 
     bool create(HWND owner) {
         if (hwnd()) return true;
-        MONITORINFO monitor{sizeof(monitor), {}, {0, 0, 1320, 820}, 0};
+        MONITORINFO monitor{sizeof(monitor)};
         GetMonitorInfoW(MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST), &monitor);
         const RECT& work = monitor.rcWork;
-        // 置中於工作區並留邊；工作區太小時仍保留可用的最小尺寸。
-        const int width = std::clamp<int>(work.right - work.left - 16, 100, 1320);
-        const int height = std::clamp<int>(work.bottom - work.top - 16, 100, 820);
-        const int x = work.left + std::max<int>(0, (work.right - work.left - width) / 2);
-        const int y = work.top + std::max<int>(0, (work.bottom - work.top - height) / 2);
+        // 置中於工作區並留邊。
+        const int width = std::min<int>(work.right - work.left - 16, 1320);
+        const int height = std::min<int>(work.bottom - work.top - 16, 820);
         return open(L"BoshiamyRootChartWindowClass", L"嘸蝦米字根表", WS_EX_TOOLWINDOW,
-                    WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | WS_VSCROLL | WS_HSCROLL, x, y, width, height, owner);
+                    WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN | WS_VSCROLL | WS_HSCROLL,
+                    work.left + (work.right - work.left - width) / 2,
+                    work.top + (work.bottom - work.top - height) / 2, width, height, owner);
     }
 
 private:
@@ -115,7 +115,7 @@ private:
         FillRect(dc, &box, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
     }
     static void draw_text(HDC dc, std::wstring_view text, RECT box, UINT flags) {
-        if (!text.empty()) DrawTextW(dc, text.data(), static_cast<int>(text.size()), &box, flags | DT_NOPREFIX);
+        DrawTextW(dc, text.data(), text.size(), &box, flags | DT_NOPREFIX);
     }
     static const RootChartGlyph* glyph_of(wchar_t character) {
         const unsigned index = character - 0xE000u;
@@ -138,7 +138,7 @@ private:
 
     /** 逐字排版夾雜字根圖的文字；同一行的字根用同一倍率，以免高的字根超出列高。 */
     static void draw_shapes(HDC dc, std::wstring_view text, const RECT& box) {
-        const int line_count = 1 + static_cast<int>(std::count(text.begin(), text.end(), L'\n'));
+        const int line_count = 1 + std::count(text.begin(), text.end(), L'\n');
         const int box_height = box.bottom - box.top;
         const int line_height = std::max(18, box_height / line_count);
         TEXTMETRICW metrics{};
@@ -150,14 +150,14 @@ private:
             double scale = (metrics.tmHeight - metrics.tmInternalLeading) / 11.0;
             for (const wchar_t character : line)
                 if (const auto* glyph = glyph_of(character))
-                    scale = std::min(scale, static_cast<double>(line_height - 5) / glyph->height);
+                    scale = std::min(scale, (line_height - 5.0) / glyph->height);
             int x = box.left;
             for (const wchar_t character : line) {
                 if (character == L' ') {
                     x += 7;
                 } else if (const auto* glyph = glyph_of(character)) {
-                    const int width = static_cast<int>(std::ceil(glyph->width * scale));
-                    const int height = static_cast<int>(std::ceil(glyph->height * scale));
+                    const int width = std::ceil(glyph->width * scale);
+                    const int height = std::ceil(glyph->height * scale);
                     draw_glyph(dc, *glyph, x + 1, y + (line_height - height) / 2, width, height);
                     x += width + 2;
                 } else {

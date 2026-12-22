@@ -126,10 +126,9 @@ public:
 };
 
 inline std::filesystem::path settings_file_path() {
-    std::wstring base(GetEnvironmentVariableW(L"LOCALAPPDATA", nullptr, 0), L'\0');
-    const DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", base.data(), static_cast<DWORD>(base.size()));
-    if (!length || length >= base.size()) throw std::runtime_error("LOCALAPPDATA unavailable");
-    base.resize(length);
+    std::wstring base(32767, L'\0'); // 環境變數的長度上限。
+    base.resize(GetEnvironmentVariableW(L"LOCALAPPDATA", base.data(), base.size()));
+    if (base.empty()) throw std::runtime_error("LOCALAPPDATA unavailable");
     return std::filesystem::path(base) / L"LiuKai" / L"settings.conf";
 }
 } // namespace boshiamy

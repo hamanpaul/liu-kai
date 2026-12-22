@@ -11,26 +11,23 @@
 #include <utility>
 
 namespace boshiamy {
-/** 背景程序收到要求並依協定回覆；回覆的內容仍可能是失敗。 */
-template <class Result> bool host_replied(const Result& result) {
-    return result.failure == decltype(result.failure)::None &&
+/** 一個已結束的背景要求，以及設定視窗在意的幾種結果。 */
+template <class Host> struct HostCompletion {
+    using Command = decltype(Host::Request::command);
+    Command command;
+    typename Host::Result result;
+    /** 背景程序收到要求並依協定回覆；回覆的內容仍可能是失敗。 */
+    bool replied = result.failure == decltype(result.failure)::None &&
         result.reply.protocol_failure == decltype(result.reply.protocol_failure)::None;
-}
-template <class Host> bool host_succeeded(const typename Host::Result& result) {
-    return host_replied(result) && Host::succeeded(result.reply);
-}
-/** 背景程序明確表示快照已經不存在，不需要再釋放。 */
-template <class Host> bool host_expired(const typename Host::Result& result) {
-    return host_replied(result) && Host::expired(result.reply);
-}
-/** 這次要求結束後，背景程序已不再保留快照。 */
-template <class Host>
-bool host_released(decltype(Host::Request::command) command, const typename Host::Result& result) {
-    using Command = decltype(command);
-    const bool ends = command == Command::Save || command == Command::Cancel;
-    return (ends && host_succeeded<Host>(result)) ||
-        ((ends || command == Command::Preview) && host_expired<Host>(result));
-}
+    bool succeeded = replied && Host::succeeded(result.reply);
+    /** 背景程序固定了一份新的快照。 */
+    bool prepared = succeeded && command == Command::Prepare && Host::valid(result.reply.snapshot);
+    /** 背景程序明確表示快照已經不存在，不需要再釋放。 */
+    bool expired = replied && Host::expired(result.reply);
+    /** 背景程序已不再保留快照。 */
+    bool released = command == Command::Save || command == Command::Cancel ? succeeded || expired
+                                                                           : command == Command::Preview && expired;
+};
 
 /**
  * 在背景執行緒送出要求，完成後以 kCompletionMessage 通知視窗；同時只有一個要求。
@@ -41,9 +38,9 @@ class AsyncState : public std::enable_shared_from_this<AsyncState<Host>> {
 public:
     using Request = typename Host::Request;
     using Result = typename Host::Result;
-    using Command = decltype(Request::command);
+    using Completion = HostCompletion<Host>;
+    using Command = typename Completion::Command;
     using Callback = std::function<Result(const Request&)>;
-    using Completion = std::pair<Command, Result>;
     static constexpr UINT kCompletionMessage = Host::kCompletionMessage;
 
     AsyncState(HWND window, Callback callback) : window_(window), callback_(std::move(callback)) {}
@@ -86,19 +83,18 @@ private:
         }
     }
     void run(const Request& request, std::shared_ptr<void> gate) {
-        Result result = invoke(request);
+        Completion completion{request.command, invoke(request)};
         gate.reset();
         std::unique_lock<std::mutex> guard(mutex_);
-        if (host_released<Host>(request.command, result)) snapshot_.reset();
-        if (request.command == Command::Prepare && host_succeeded<Host>(result) && Host::valid(result.reply.snapshot))
-            snapshot_ = result.reply.snapshot;
+        if (completion.released) snapshot_.reset();
+        if (completion.prepared) snapshot_ = completion.result.reply.snapshot;
         if (closing_) {
             guard.unlock();
             if (snapshot_ && request.command != Command::Cancel) release();
             return;
         }
         busy_ = false;
-        completion_.emplace(request.command, std::move(result));
+        completion_ = std::move(completion);
         PostMessageW(window_, kCompletionMessage, 0, 0);
     }
     /** 只在關閉後呼叫一次；此時不會再有其他執行緒存取 snapshot_。 */

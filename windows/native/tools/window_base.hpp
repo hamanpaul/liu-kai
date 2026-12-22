@@ -5,6 +5,8 @@
 #include <string>
 
 namespace boshiamy {
+struct Box { int x, y, width, height; };
+
 /** 一個最上層視窗：註冊類別、把訊息轉給物件，視窗消失後可以再建立一次。衍生類別的解構子要呼叫 destroy()。 */
 class WindowBase {
 public:
@@ -38,10 +40,11 @@ protected:
         return CreateWindowExW(extended_style, class_name, title, style, x, y, width, height, owner, nullptr,
                                instance_, this) != nullptr;
     }
-    HWND add_child(const wchar_t* class_name, const wchar_t* text, DWORD style, int x, int y, int width, int height,
-                   int id, DWORD extended_style = 0) {
-        return CreateWindowExW(extended_style, class_name, text, WS_CHILD | WS_VISIBLE | style, x, y, width, height,
-                               hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), instance_, nullptr);
+    HWND add_child(const wchar_t* class_name, const wchar_t* text, DWORD style, int id, DWORD extended_style = 0,
+                   const Box& box = {}) {
+        return CreateWindowExW(extended_style, class_name, text, WS_CHILD | WS_VISIBLE | style, box.x, box.y,
+                               box.width, box.height, hwnd_, reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)),
+                               instance_, nullptr);
     }
     void destroy() {
         if (hwnd_) DestroyWindow(hwnd_);
@@ -75,9 +78,13 @@ private:
     HWND hwnd_ = nullptr;
 };
 
+/** lparam 可以是數值或指標。 */
+template <class Value = LPARAM> int send_message(HWND window, UINT message, WPARAM wparam = 0, Value lparam = 0) {
+    return SendMessageW(window, message, wparam, (LPARAM)lparam);
+}
 inline std::wstring window_text(HWND window) {
     std::wstring text(GetWindowTextLengthW(window) + 1, L'\0');
-    text.resize(GetWindowTextW(window, text.data(), static_cast<int>(text.size())));
+    text.resize(GetWindowTextW(window, text.data(), text.size()));
     return text;
 }
 
@@ -90,7 +97,7 @@ inline int run_message_loop(const WindowBase* dialog = nullptr) {
         TranslateMessage(&message);
         DispatchMessageW(&message);
     }
-    return received < 0 ? 1 : static_cast<int>(message.wParam);
+    return received < 0 ? 1 : message.wParam;
 }
 } // namespace boshiamy
 #endif

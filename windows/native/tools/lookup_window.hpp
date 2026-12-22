@@ -23,11 +23,11 @@ public:
             return false;
         constexpr DWORD list_style = WS_TABSTOP | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT;
         // 位置由 layout() 決定；加上選單後的 WM_SIZE 會先排一次。
-        query_ = add_child(L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, 0, 0, 0, 0, kQuery, WS_EX_CLIENTEDGE);
-        button_ = add_child(L"BUTTON", L"查詢", WS_TABSTOP, 0, 0, 0, 0, kQuery);
-        language_ = add_child(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, 0, 0, 0, 0, kLanguage);
-        results_ = add_child(L"LISTBOX", L"", list_style, 0, 0, 0, 0, kResults, WS_EX_CLIENTEDGE);
-        status_ = add_child(L"STATIC", L"", 0, 0, 0, 0, 0, kStatus);
+        query_ = add_child(L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, kQuery, WS_EX_CLIENTEDGE);
+        button_ = add_child(L"BUTTON", L"查詢", WS_TABSTOP, kQuery);
+        language_ = add_child(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, kLanguage);
+        results_ = add_child(L"LISTBOX", L"", list_style, kResults, WS_EX_CLIENTEDGE);
+        status_ = add_child(L"STATIC", L"", 0, kStatus);
         if (!query_ || !button_ || !language_ || !results_ || !status_) return false;
         for (const HWND control : {query_, results_}) {
             const auto replacement = reinterpret_cast<LONG_PTR>(key_procedure);
@@ -47,11 +47,11 @@ public:
         };
         int command = kFirstMode;
         for (const auto& [option, item] : names) {
-            SendMessageW(language_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(option));
+            send_message(language_, CB_ADDSTRING, 0, option);
             AppendMenuW(modes, command == kFirstMode ? MF_CHECKED : MF_STRING, command, item);
             ++command;
         }
-        SendMessageW(language_, CB_SETCURSEL, 0, 0);
+        send_message(language_, CB_SETCURSEL);
         AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(modes), L"輸入模式");
         SetMenu(hwnd(), menu);
         query_clipboard();
@@ -134,20 +134,20 @@ private:
                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         CheckMenuItem(GetMenu(hwnd()), kTopmost, topmost_ ? MF_CHECKED : MF_UNCHECKED);
     }
-    int mode() const { return static_cast<int>(SendMessageW(language_, CB_GETCURSEL, 0, 0)); }
+    int mode() const { return send_message(language_, CB_GETCURSEL); }
     void select_mode(int mode) {
-        SendMessageW(language_, CB_SETCURSEL, mode, 0);
+        send_message(language_, CB_SETCURSEL, mode);
         CheckMenuRadioItem(GetSubMenu(GetMenu(hwnd()), 1), kFirstMode, kLastMode, kFirstMode + mode, MF_BYCOMMAND);
         search_live();
     }
 
-    int selected() const { return static_cast<int>(SendMessageW(results_, LB_GETCURSEL, 0, 0)); }
+    int selected() const { return send_message(results_, LB_GETCURSEL); }
     /** 選到分隔列時往 step 的方向多走一格；分隔列前後一定有結果。 */
     void select(int row, int step) {
         if (rows_.empty()) return;
         row = std::clamp(row, 0, static_cast<int>(rows_.size()) - 1);
         if (rows_[row].empty()) row += step < 0 ? -1 : 1;
-        SendMessageW(results_, LB_SETCURSEL, row, 0);
+        send_message(results_, LB_SETCURSEL, row);
     }
     /** 改查選取的文字。 */
     void activate() {
@@ -157,7 +157,7 @@ private:
         SetWindowTextW(query_, text.c_str());
         search(text, false);
         SetFocus(query_);
-        SendMessageW(query_, EM_SETSEL, 0, -1);
+        send_message(query_, EM_SETSEL, 0, -1);
     }
 
     void submit() {
@@ -187,11 +187,11 @@ private:
 
     void clear() {
         rows_.clear();
-        SendMessageW(results_, LB_RESETCONTENT, 0, 0);
+        send_message(results_, LB_RESETCONTENT);
     }
     void add(std::wstring text, const std::wstring& label) {
         rows_.push_back(std::move(text));
-        SendMessageW(results_, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+        send_message(results_, LB_ADDSTRING, 0, label.c_str());
     }
     static std::wstring upper(const std::string& code) {
         std::wstring text = win32::to_wide(code);

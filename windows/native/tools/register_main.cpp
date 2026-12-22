@@ -39,16 +39,15 @@ static int run(const std::wstring& action, wchar_t** paths) {
     const Apartment apartment;
     if (FAILED(apartment.status)) throw std::runtime_error("COM initialization failed");
     RegistrationLifecycleLock mutation_lock;
-    const HRESULT locked = action == L"--status" ? S_OK : mutation_lock.acquire();
+    const DWORD locked = action == L"--status" ? S_OK : mutation_lock.acquire();
     if (locked != S_OK)
-        throw std::runtime_error("Shared registration lifecycle lock unavailable: " +
-                                 std::to_string(static_cast<unsigned long>(locked)));
+        throw std::runtime_error("Shared registration lifecycle lock unavailable: " + std::to_string(locked));
 
     WindowsRegistration backend(dll);
     HRESULT result = backend.ready(), cleanup = S_OK;
     const char* rejected = nullptr;
     const HRESULT machine_presence = backend.machine_com_presence();
-    const HRESULT machine_com = backend.machine_com_status();
+    const DWORD machine_com = backend.machine_com_status();
     // 機器層級的 COM 登錄由安裝程式管理；這裡只能在它完全一致時補使用者的部分。
     if (SUCCEEDED(result) && machine_presence != S_FALSE) {
         if (upgrade || action == L"--unregister") {
@@ -77,53 +76,48 @@ static int run(const std::wstring& action, wchar_t** paths) {
         }
     }
 
-    const HRESULT com = backend.com_status(), profile = backend.profile_status(), keyboard = backend.category_status();
-    const HRESULT tray = backend.system_tray_category_status();
+    const DWORD com = backend.com_status(), profile = backend.profile_status(), keyboard = backend.category_status();
+    const DWORD tray = backend.system_tray_category_status();
     DWORD caps = 0;
-    const HRESULT caps_result = backend.profile_caps(&caps);
+    const DWORD caps_result = backend.profile_caps(&caps);
     BOOL tray_supported = FALSE;
-    const HRESULT tray_supported_result = backend.system_tray_supported(&tray_supported);
+    const DWORD tray_supported_result = backend.system_tray_supported(&tray_supported);
     BOOL user_enabled = FALSE;
-    const HRESULT user_result = profile == S_OK ? backend.user_enabled_status(&user_enabled) : S_FALSE;
-    const HRESULT immersive = backend.immersive_category_status(), input_mode = backend.input_mode_category_status();
+    const DWORD user_result = profile == S_OK ? backend.user_enabled_status(&user_enabled) : S_FALSE;
+    const DWORD immersive = backend.immersive_category_status(), input_mode = backend.input_mode_category_status();
 
-    const auto number = [](const char* name, unsigned long value) {
-        std::cout << "\"" << name << "\":" << value << ",";
-    };
-    const auto flag = [](const char* name, bool value) {
-        std::cout << "\"" << name << "\":" << (value ? "true" : "false") << ",";
-    };
-    std::cout << "{";
-    number("machine_com", machine_com);
-    flag("machine_com_registered", machine_com == S_OK);
-    number("input_mode_category", input_mode);
-    flag("input_mode_supported", input_mode == S_OK);
-    number("immersive_category", immersive);
-    flag("immersive_supported", immersive == S_OK);
-    number("result", result);
-    number("cleanup_result", cleanup);
-    number("com", com);
-    number("profile", profile);
-    number("keyboard_category", keyboard);
-    flag("registered", com == S_OK && profile == S_OK && keyboard == S_OK);
-    number("system_tray_category", tray);
-    number("profile_caps_result", caps_result);
-    number("profile_dw_caps", caps);
-    flag("system_tray_supported", tray_supported);
-    number("system_tray_supported_result", tray_supported_result);
-    flag("user_enabled", user_result == S_OK && user_enabled);
-    number("user_enabled_result", user_result);
+    // HRESULT 以無號數輸出，所以狀態都用 DWORD 存。
+    const auto field = [](const char* name, auto value) { std::cout << "\"" << name << "\":" << value << ","; };
+    std::cout << std::boolalpha << "{";
+    field("machine_com", machine_com);
+    field("machine_com_registered", machine_com == S_OK);
+    field("input_mode_category", input_mode);
+    field("input_mode_supported", input_mode == S_OK);
+    field("immersive_category", immersive);
+    field("immersive_supported", immersive == S_OK);
+    field("result", DWORD(result));
+    field("cleanup_result", DWORD(cleanup));
+    field("com", com);
+    field("profile", profile);
+    field("keyboard_category", keyboard);
+    field("registered", com == S_OK && profile == S_OK && keyboard == S_OK);
+    field("system_tray_category", tray);
+    field("profile_caps_result", caps_result);
+    field("profile_dw_caps", caps);
+    field("system_tray_supported", tray_supported != FALSE);
+    field("system_tray_supported_result", tray_supported_result);
+    field("user_enabled", user_result == S_OK && user_enabled);
+    field("user_enabled_result", user_result);
     const auto& diagnostics = backend.diagnostics();
     std::cout << "\"failure_stage\":\"" << (rejected ? rejected : diagnostics.failure_stage()) << "\",\"events\":[";
     const char* separator = "";
     for (const auto& event : diagnostics.events()) {
-        std::cout << separator << "{\"stage\":\"" << event.stage << "\",\"result\":"
-                  << static_cast<unsigned long>(event.status) << "}";
+        std::cout << separator << "{\"stage\":\"" << event.stage << "\",\"result\":" << DWORD(event.status) << "}";
         separator = ",";
     }
     std::cout << "]}\n";
-    for (const HRESULT status : {result, cleanup, machine_com, com, profile, keyboard, tray, input_mode, caps_result,
-                                 tray_supported_result, user_result})
+    for (const DWORD status : {DWORD(result), DWORD(cleanup), machine_com, com, profile, keyboard, tray, input_mode,
+                               caps_result, tray_supported_result, user_result})
         if (FAILED(status)) return 1;
     return 0;
 }
