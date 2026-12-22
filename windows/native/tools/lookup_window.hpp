@@ -232,7 +232,8 @@ private:
         if (!pattern && !live) found = lookup_.lookup_code(code, mode);
         if (found.empty()) found = lookup_.match(pattern ? code : code + "*", mode);
         for (const LookupResult& result : found) {
-            const std::wstring text = win32::to_wide(result.text);
+            std::wstring text = win32::to_wide(result.text);
+            if (text.empty()) text = L"\uFFFD";
             add(text, upper(result.code) + L"    " + text);
         }
     }

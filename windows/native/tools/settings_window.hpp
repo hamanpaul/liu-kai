@@ -61,8 +61,9 @@ private:
         case WM_NOTIFY: notify(*reinterpret_cast<const NMHDR*>(lparam)); return 0;
         case WM_CLOSE: destroy(); return 0;
         case WM_NCDESTROY:
-            doctor_->close();
-            analysis_->close();
+            // 視窗可能在頁面建好之前就建立失敗。
+            if (doctor_) doctor_->close();
+            if (analysis_) analysis_->close();
         }
         return default_handle(message, wparam, lparam);
     }
