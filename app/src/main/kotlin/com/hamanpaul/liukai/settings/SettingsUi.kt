@@ -87,12 +87,11 @@ internal val DOWNLOAD_FOLDER: Uri =
     DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Download")
 
 /** 請使用者從下載資料夾開始選擇要開啟的檔案；結果由 onActivityResult 以 [request] 收到。 */
-internal fun Activity.openDocument(request: Int, multiple: Boolean = false) = startActivityForResult(
-    documentIntent(Intent.ACTION_OPEN_DOCUMENT, "*/*")
-        .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple)
-        .putExtra(DocumentsContract.EXTRA_INITIAL_URI, DOWNLOAD_FOLDER),
-    request,
-)
+internal fun Activity.openDocument(request: Int, multiple: Boolean = false) {
+    val document = documentIntent(Intent.ACTION_OPEN_DOCUMENT, "*/*")
+    if (multiple) document.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+    startActivityForResult(document.putExtra(DocumentsContract.EXTRA_INITIAL_URI, DOWNLOAD_FOLDER), request)
+}
 
 /** 請使用者選擇新檔案的儲存位置（可指定從 [folder] 開始）；結果由 onActivityResult 以 [request] 收到。 */
 internal fun Activity.createDocument(
