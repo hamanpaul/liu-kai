@@ -50,17 +50,16 @@ internal class PerformanceSettingsSection(
                 "慢事件前後各最多 ${ms(timing.beforeNs)}／${ms(timing.afterNs)} ms；重疊事件可合併至首次觸發後最多 ${ms(timing.maxEpisodeNs)} ms，另含前文最多 ${ms(timing.beforeNs)} ms。記錄與待寫佇列有上限，超出會計入略過數。\n" +
                 "本機效能檔案最多 ${files.maxTotalBytes / (1024 * 1024)} MiB、${files.maxOwnedFiles} 檔、${files.ttlMillis / 86_400_000} 天。關閉 Doctor 停止新記錄，既有記錄保留。效能 ZIP 與原 Doctor ZIP 格式不同，請分別匯出。",
         )
+        fun button(label: String, action: () -> Unit) = root.button(label) { if (idle) action() }
         buttons = listOf(
-            root.button("檢視效能摘要") {
-                if (idle) {
-                    refresh()
-                    dialog = AlertDialog.Builder(activity).setTitle("本機效能摘要")
-                        .setMessage(statusText(controller.performanceStatus()))
-                        .setPositiveButton("關閉", null).show()
-                }
+            button("檢視效能摘要") {
+                refresh()
+                dialog = AlertDialog.Builder(activity).setTitle("本機效能摘要")
+                    .setMessage(statusText(controller.performanceStatus()))
+                    .setPositiveButton("關閉", null).show()
             },
-            root.button("預覽效能匯出") {
-                if (idle) request(PerformanceOperation.PREPARE, controller::preparePerformanceExport)
+            button("預覽效能匯出") {
+                request(PerformanceOperation.PREPARE, controller::preparePerformanceExport)
             },
         )
         message = root.label()

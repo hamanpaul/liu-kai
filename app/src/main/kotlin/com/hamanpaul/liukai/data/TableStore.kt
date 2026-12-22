@@ -89,7 +89,7 @@ object TableStore {
         }
         // 字表檔或自訂字詞（加字加詞）有變更時重新編譯
         val stamp = stamp(table) * 31 + UserPhraseStore.stamp(context)
-        if (stamp == cachedStamp && cached != null) return cached
+        if (cached != null && stamp == cachedStamp) return cached
         // 編譯結果存在快取目錄，下次啟動直接對應到記憶體；app 更新（APK 檔變更）後重新編譯
         val imageStamp = stamp * 31 + File(context.packageCodePath).lastModified()
         val image = TableImage.open(File(context.cacheDir, "table.image"), imageStamp) {

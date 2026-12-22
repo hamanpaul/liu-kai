@@ -139,7 +139,7 @@ internal class AndroidAnalysisController(
     fun confirmPair(key: PairKey, reply: (Reply) -> Unit) {
         val denied = !state.captureEnabled || isFaulted(state.generation) ||
             state.savedSnapshot?.control?.consentVersion != 1
-        val failure = unavailable() ?: Failure.NOT_ENABLED.takeIf { denied }
+        val failure = unavailable() ?: Failure.NOT_ENABLED.takeIf { denied } ?: rejection { deletePair(key) }
         if (failure != null) return notSaved(failure, reply)
         val eventUtcMs = try {
             nowUtcMs()
@@ -157,14 +157,9 @@ internal class AndroidAnalysisController(
 
     fun deleteObservation(key: ObservationKey, reply: (Reply) -> Unit) = change(reply) { deleteObservation(key) }
 
-    /** 先在空的紀錄上試做以檢查參數，再交給 worker 修改真正的紀錄。 */
+    /** 檢查參數後交給 worker 修改真正的紀錄。 */
     private fun change(reply: (Reply) -> Unit, action: AnalysisRecords.() -> Unit) {
-        val failure = unavailable() ?: try {
-            AnalysisRecords().action()
-            null
-        } catch (_: IllegalArgumentException) {
-            Failure.INVALID_COMMAND
-        }
+        val failure = unavailable() ?: rejection(action)
         if (failure != null) return notSaved(failure, reply)
         submitManual(reply) { command ->
             val current = records!!
@@ -177,6 +172,14 @@ internal class AndroidAnalysisController(
                 finishFailure(command, unresolved.failure)
             }
         }
+    }
+
+    /** 在空的紀錄上試做 [action]，檢查參數是否有效。 */
+    private fun rejection(action: AnalysisRecords.() -> Unit): Failure? = try {
+        AnalysisRecords().action()
+        null
+    } catch (_: IllegalArgumentException) {
+        Failure.INVALID_COMMAND
     }
 
     private fun unavailable(): Failure? =
@@ -280,8 +283,10 @@ internal class AndroidAnalysisController(
         }
     }
 
-    private fun takeBatch(): Pair<List<Observation>, Long> = synchronized(coordination) {
-        val events = List(minOf(BATCH, observations.size)) { observations.removeFirst() }
+    private fun takeBatch(): Pair<List<Observation>, Long> = takeBatch(BATCH)
+
+    private fun takeBatch(limit: Int): Pair<List<Observation>, Long> = synchronized(coordination) {
+        val events = List(minOf(limit, BATCH, observations.size)) { observations.removeFirst() }
         events to dropped.also { dropped = 0L }
     }
 
@@ -323,12 +328,14 @@ internal class AndroidAnalysisController(
     /** Fold a bounded cohort of accepted DTOs without granting a lease or doing filesystem I/O. */
     private fun settleAccepted(current: AnalysisRecords) {
         current.boundedSnapshot(nowUtcMs())
-        val batches = synchronized(coordination) { observations.size } / BATCH + 1
-        repeat(batches) {
-            val (events, loss) = takeBatch()
+        var remaining = synchronized(coordination) { observations.size }
+        do {
+            val (events, loss) = takeBatch(remaining)
+            if (events.isEmpty() && loss == 0L) return
             current.fold(events, loss)
             current.boundedSnapshot(nowUtcMs())
-        }
+            remaining -= events.size
+        } while (remaining > 0)
     }
 
     private fun load(command: Command) {

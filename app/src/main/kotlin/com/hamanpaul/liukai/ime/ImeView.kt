@@ -964,7 +964,7 @@ class ImeView internal constructor(
         val last = draft?.lastResult
         val open = draft != null && !(last?.operation == DoctorLocalReportOperation.LOCAL_SAVE && last.failure == null)
         val label = when {
-            open -> if (draft?.pendingOperation != null) "診斷準備中" else "問題回報，點此查看"
+            open -> if (draft.pendingOperation != null) "診斷準備中" else "問題回報，點此查看"
             status.collecting -> "Doctor 收集中"
             status.enabled -> "Doctor 中斷"
             else -> "Doctor 關閉"

@@ -115,7 +115,7 @@ class UserPhrasesActivity : Activity() {
                 !UserPhrases.validCode(code) -> toast("拆碼不合法")
                 text.isEmpty() -> toast("請輸入字詞")
                 index == null -> update(phrases + phrase, phrases.size)
-                else -> update(phrases.mapIndexed { i, old -> if (i == index) phrase else old }, index)
+                else -> update(phrases.toMutableList().apply { set(index, phrase) }, index)
             }
         }.show()
     }
