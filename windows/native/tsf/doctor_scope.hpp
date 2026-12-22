@@ -168,15 +168,15 @@ private:
     ComOwner<ITfContext> context_;
 };
 
-/** 建立並送出一次唯讀編輯工作；context 是空的或配置失敗時 outer 直接是原因。 */
+/** 建立並送出一次唯讀編輯工作；context 是空的或配置失敗時 outer 直接是原因，unset 是應用程式沒填 inner 時的值。 */
 template <typename... Arguments>
-ScopeRequestResult request_scope_read(TfClientId client_id, ITfContext *context, DWORD mode,
+ScopeRequestResult request_scope_read(TfClientId client_id, ITfContext *context, DWORD mode, HRESULT unset,
                                       Arguments &&...arguments) noexcept {
     if (!context) return {E_INVALIDARG};
     const ComOwner<ScopeReadSession> session(
         new (std::nothrow) ScopeReadSession(context, std::forward<Arguments>(arguments)...));
     if (!session) return {E_OUTOFMEMORY};
-    ScopeRequestResult result;
+    ScopeRequestResult result{E_PENDING, unset};
     result.outer = context->RequestEditSession(client_id, session.get(), mode | TF_ES_READ, &result.inner);
     return result;
 }
@@ -184,7 +184,7 @@ ScopeRequestResult request_scope_read(TfClientId client_id, ITfContext *context,
 inline ScopeObservation read_input_scope(TfClientId client_id, ITfContext *context) noexcept {
     ScopeObservation result;
     result.context_available = context != nullptr;
-    const auto request = request_scope_read(client_id, context, TF_ES_SYNC, 0, &result);
+    const auto request = request_scope_read(client_id, context, TF_ES_SYNC, E_UNEXPECTED, 0, &result);
     if (context) result.request_outer_hr = request.outer;
     if (SUCCEEDED(request.outer)) result.request_inner_hr = request.inner;
     const HRESULT failure = FAILED(request.outer) ? request.outer : request.inner;
@@ -196,15 +196,17 @@ inline HRESULT request_input_scope(TfClientId client_id, ITfContext *context, st
                                    ScopeReadCompletion completion, ScopeRequestResult *status = nullptr,
                                    std::shared_ptr<void> lifetime = {}) noexcept {
     const auto request = request_scope_read(
-        client_id, context, TF_ES_ASYNC, generation, nullptr, std::move(completion), std::move(lifetime));
+        client_id, context, TF_ES_ASYNC, E_PENDING, generation, nullptr, std::move(completion), std::move(lifetime));
     if (status) *status = request;
     if (FAILED(request.outer)) return request.outer;
     return FAILED(request.inner) && request.inner != E_PENDING ? request.inner : S_OK;
 }
 
 inline ITfContext *document_context(ITfDocumentMgr *document) noexcept {
-    ITfContext *context = nullptr;
-    return document && SUCCEEDED(document->GetTop(&context)) ? context : nullptr;
+    ITfContext *top = nullptr;
+    const HRESULT result = document ? document->GetTop(&top) : E_INVALIDARG;
+    ComOwner<ITfContext> context(top);
+    return SUCCEEDED(result) ? context.release() : nullptr;
 }
 
 inline ITfContext *focused_context(ITfThreadMgr *manager) noexcept {
@@ -217,8 +219,10 @@ inline ITfContext *focused_context(ITfThreadMgr *manager) noexcept {
 inline bool input_scope_property_changed(ITfEditRecord *record) noexcept {
     const GUID *properties[] = {&kInputScopeProperty};
     IEnumTfRanges *updates = nullptr;
-    if (!record || FAILED(record->GetTextAndPropertyUpdates(0, properties, 1, &updates)) || !updates) return false;
+    if (!record) return false;
+    const HRESULT query = record->GetTextAndPropertyUpdates(0, properties, 1, &updates);
     const ComOwner<IEnumTfRanges> ranges(updates);
+    if (FAILED(query) || !ranges) return false;
     ITfRange *first = nullptr;
     ULONG fetched = 0;
     const HRESULT next = ranges->Next(1, &first, &fetched);
