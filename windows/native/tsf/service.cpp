@@ -176,11 +176,17 @@ class Service final
     };
     template <typename Controller> struct UiElement {
         std::shared_ptr<Controller> controller;
-        std::shared_ptr<candidate_ui::Callbacks> callbacks;
-        std::shared_ptr<Target> target;
         bool missing() const { return !controller || controller->id() == 0xffffffffu; }
         bool suppressed() const { return controller && controller->suppressed(); }
     };
+    /** 主機的要求可能讓服務釋放自己，呼叫期間要保留服務。 */
+    template <typename... Arguments>
+    std::function<HRESULT(Arguments...)> bound(HRESULT (Service::*method)(Arguments...)) {
+        return [this, method](Arguments... arguments) {
+            const Ref pin(this);
+            return (this->*method)(arguments...);
+        };
+    }
     struct CandidatePlacement {
         HWND owner = nullptr; // 沒有可用位置時為空。
         RECT anchor{}, workarea{};
@@ -241,6 +247,13 @@ class Service final
     CandidatePlacement candidate_placement;
     UiElement<candidate_ui::CandidateUiController> candidates;
     UiElement<candidate_ui::ReadingUiController> reading;
+    // 兩種元素共用；元素結束時會先放掉自己的弱參考，之後主機的要求就到不了服務。
+    const std::shared_ptr<candidate_ui::Callbacks> element_callbacks =
+        std::make_shared<candidate_ui::Callbacks>(candidate_ui::Callbacks{
+            bound(&Service::set_page_indices), bound(&Service::behavior_set_selection),
+            bound(&Service::behavior_finalize), bound(&Service::behavior_abort), bound(&Service::show_requested),
+            bound(&Service::report_shown)});
+    bool candidates_begun = false;
     std::optional<std::vector<std::wstring>> published_strings;
     bool candidate_ui_publishing = false;
     // A Show request changes native visibility, not the host notification role
@@ -749,9 +762,6 @@ class Service final
         return S_FALSE;
     }
     template <typename Element> HRESULT end_element(Element& element) {
-        if (element.target) element.target->owner = nullptr;
-        element.target.reset();
-        element.callbacks.reset();
         const auto controller = element.controller;
         const ValueScope publishing(candidate_ui_publishing, true);
         return controller ? controller->end() : S_OK;
@@ -759,6 +769,7 @@ class Service final
     HRESULT end_reading_ui() { return end_element(reading); }
     HRESULT end_candidate_ui() {
         published_strings.reset();
+        candidates_begun = false;
         return end_element(candidates);
     }
     void end_candidates() {
@@ -768,23 +779,6 @@ class Service final
         end_reading_ui();
     }
 
-    /** 元件已結束就回傳 fallback，否則呼叫期間保留服務。 */
-    template <typename... Arguments>
-    static auto bound(const std::shared_ptr<Target>& target, HRESULT (Service::*method)(Arguments...),
-                      HRESULT fallback = E_UNEXPECTED) {
-        return [target, method, fallback](Arguments... arguments) {
-            if (!target->owner) return fallback;
-            const Ref service(target->owner);
-            return (*service.*method)(arguments...);
-        };
-    }
-    template <typename Element> candidate_ui::Callbacks& open_callbacks(Element& element) {
-        element.target = std::make_shared<Target>(Target{this});
-        element.callbacks = std::make_shared<candidate_ui::Callbacks>();
-        element.callbacks->show = bound(element.target, &Service::show_requested);
-        element.callbacks->is_shown = bound(element.target, &Service::report_shown, S_FALSE);
-        return *element.callbacks;
-    }
     HRESULT show_requested(BOOL show) {
         if (!show) hide_candidate();
         const ValueScope request(candidate_ui_show_request, show ? 1 : 0);
@@ -882,9 +876,8 @@ class Service final
             : out.hint_kind == HintKind::All                          ? L"所有拆碼："
                                                                       : L"最簡碼：";
         const candidate_ui::ReadingSnapshot snapshot{context, label + to_wide(composition_display(out.hint))};
-        if (!reading.callbacks) open_callbacks(reading);
         const HRESULT hr =
-            reading.missing() ? controller->begin(snapshot, reading.callbacks) : controller->update(snapshot);
+            reading.missing() ? controller->begin(snapshot, element_callbacks) : controller->update(snapshot);
         if (reading.controller != controller || !mgr || !has_focus) return hr;
         if (FAILED(hr)) {
             end_reading_ui();
@@ -907,21 +900,16 @@ class Service final
         // A host sink can synchronously deactivate the TIP during Begin/Update.
         const auto current = [&] { return candidates.controller == controller && mgr && has_focus; };
         const auto live = [&] { return SUCCEEDED(hr) && current() && !candidates.missing(); };
-        if (!candidates.callbacks) {
-            auto& callbacks = open_callbacks(candidates);
-            callbacks.set_page_indices = bound(candidates.target, &Service::set_page_indices);
-            callbacks.set_selection = bound(candidates.target, &Service::behavior_set_selection);
-            callbacks.finalize = bound(candidates.target, &Service::behavior_finalize);
-            callbacks.abort = bound(candidates.target, &Service::behavior_abort);
+        if (!std::exchange(candidates_begun, true)) {
             // 先以空清單開始，主機在 Begin 內設定的分頁才會反映在第一次內容。
             auto empty = empty_snapshot(document);
-            hr = controller->begin(empty, candidates.callbacks);
+            hr = controller->begin(empty, element_callbacks);
             const bool notify = controller->host_notifications();
-            if (notify && live() && candidates.callbacks) {
+            if (notify && live() && candidates_begun) {
                 empty.updated_flags = kSelectionChanged;
                 hr = controller->update(empty);
             }
-            if (live() && candidates.callbacks) {
+            if (live() && candidates_begun) {
                 auto accepted = candidate_snapshot(document);
                 const bool filled = notify && !accepted.strings.empty();
                 accepted.updated_flags = filled ? kContentChanged : notify ? kSelectionChanged : 0;
@@ -960,7 +948,9 @@ class Service final
     }
     void attach_language_bar() {
         menu_target = std::make_shared<Target>(Target{this});
-        const auto run = bound(menu_target, &Service::menu_command);
+        const auto run = [target = menu_target](MenuCommand command) {
+            return target->owner ? target->owner->menu_command(command) : E_UNEXPECTED;
+        };
         language_bar = com::adopt(new LanguageBarItem(CLSID_BoshiamyTsf, run, {}, module_pin));
         const auto version = to_wide(build_info::product_version);
         try {
@@ -1439,6 +1429,7 @@ class Service final
     // 主機沒有呼叫 Deactivate 就釋放時由這裡收尾。
     ~Service() {
         lifetime->owner = nullptr;
+        advised = false; // 主機訂閱期間會持有參考，走到這裡代表已經沒有訂閱。
         deactivate_impl();
         cold_recorder.publish();
     }
