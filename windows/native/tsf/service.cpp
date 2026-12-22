@@ -3,2115 +3,1824 @@
 #include <objbase.h>
 #include <msctf.h>
 #include <atomic>
-#include <cstdio>
-#include <cwchar>
-#include <fstream>
-#include <memory>
-#include <string>
+#include <cstring>
 #include <filesystem>
-#include "../engine_loader.hpp"
-#include "../keyboard_modes.hpp"
-#include "candidate_window.hpp"
-#include "candidate_ui_element.hpp"
-#include "language_bar.hpp"
-#include "text_layout.hpp"
-#include "../shift_toggle.hpp"
-#include "../settings.hpp"
-#include "preserved_keys.hpp"
-#include "open_close_binding.hpp"
-#include "compartment_ids.hpp"
-#include "activation_diagnostics.hpp"
-#include "doctor_scope.hpp"
+#include <functional>
+#include <memory>
+#include <optional>
+#include <string>
+#include <type_traits>
+#include <vector>
+#include "../analysis_transport.hpp"
 #include "../build_info.hpp"
 #include "../doctor_paths.hpp"
-#include "../analysis_transport.hpp"
+#include "../engine_loader.hpp"
+#include "../keyboard_modes.hpp"
+#include "../settings.hpp"
+#include "../shift_toggle.hpp"
+#include "../win32.hpp"
+#include "activation_diagnostics.hpp"
+#include "candidate_ui_element.hpp"
+#include "candidate_window.hpp"
+#include "cold_start_summary.hpp"
+#include "com_support.hpp"
+#include "compartment_ids.hpp"
+#include "doctor_scope.hpp"
+#include "edit_steps.hpp"
+#include "language_bar.hpp"
+#include "open_close_binding.hpp"
+#include "preserved_keys.hpp"
+#include "text_layout.hpp"
 
-#if LIUKAI_TSF_COLD_START_DIAGNOSTICS
-namespace {
-using ColdStartSummary = boshiamy::tsf_activation::cold_start::Summary;
+static const CLSID CLSID_BoshiamyTsf = {
+    0x5d7c4291, 0x2b34, 0x4ce8, {0x8a, 0x11, 0x39, 0x62, 0x71, 0x05, 0xc4, 0x2e}};
+static const GUID GUID_BoshiamyProfile = {
+    0x7254a21f, 0x6eb1, 0x4217, {0xa4, 0x2c, 0xc2, 0x73, 0x01, 0x17, 0x5d, 0x90}};
 
-bool encode_cold_start_summary(const ColdStartSummary& summary,
- char* output,std::size_t capacity,std::size_t* length) noexcept {
- if(!output||!length||capacity==0)return false;
- const int count=std::snprintf(output,capacity,
-  "{\"schema\":\"liukai-tsf-cold-start-summary-v1\","
-  "\"activationEntryPoint\":%u,\"activationArgumentFlags\":%u,"
-  "\"activationEndHresult\":%d,\"keySinkAdviceHresult\":%d,"
-  "\"inheritedOpenHresult\":%d,\"inheritedOpenValue\":%d,"
-  "\"inheritedConversionHresult\":%d,"
-  "\"inheritedConversionValue\":%d,\"modeEnglishInitial\":%d,"
-  "\"modeEnglishCurrent\":%d,\"modeFullwidthInitial\":%d,"
-  "\"modeFullwidthCurrent\":%d,\"modeEnglishTransitionTotal\":%u,"
-  "\"modeFullwidthTransitionTotal\":%u,\"callbackTotal\":%u,"
-  "\"gateTotal\":%u,\"englishTotal\":%u,\"unhandledTotal\":%u,"
-  "\"editRequestedTotal\":%u,\"editAppliedTotal\":%u,"
-  "\"editFailureTotal\":%u,\"firstEditOuterHresult\":%d,"
-  "\"firstEditInnerHresult\":%d,"
-  "\"activationBeginOrder\":%u,\"activationEndOrder\":%u,"
-  "\"keySinkAdviceOrder\":%u,\"inheritedOpenOrder\":%u,"
-  "\"inheritedConversionOrder\":%u,\"modeEnglishTransitionOrder\":%u,"
-  "\"modeFullwidthTransitionOrder\":%u,\"callbackOrder\":%u,"
-  "\"gateOrder\":%u,\"englishOrder\":%u,\"unhandledOrder\":%u,"
-  "\"editRequestedOrder\":%u,\"editAppliedOrder\":%u,"
-  "\"editFailureOrder\":%u}\n",
-  static_cast<unsigned>(summary.activation_entry_point),
-  static_cast<unsigned>(summary.activation_argument_flags),
-  static_cast<int>(summary.activation_end_hresult),
-  static_cast<int>(summary.key_sink_advice_hresult),
-  static_cast<int>(summary.inherited_open_hresult),
-  static_cast<int>(summary.inherited_open_value),
-  static_cast<int>(summary.inherited_conversion_hresult),
-  static_cast<int>(summary.inherited_conversion_value),
-  static_cast<int>(summary.mode_english_initial),
-  static_cast<int>(summary.mode_english_current),
-  static_cast<int>(summary.mode_fullwidth_initial),
-  static_cast<int>(summary.mode_fullwidth_current),
-  static_cast<unsigned>(summary.mode_english_transition_total),
-  static_cast<unsigned>(summary.mode_fullwidth_transition_total),
-  static_cast<unsigned>(summary.callback_total),
-  static_cast<unsigned>(summary.gate_total),
-  static_cast<unsigned>(summary.english_total),
-  static_cast<unsigned>(summary.unhandled_total),
-  static_cast<unsigned>(summary.edit_requested_total),
-  static_cast<unsigned>(summary.edit_applied_total),
-  static_cast<unsigned>(summary.edit_failure_total),
-  static_cast<int>(summary.first_edit_outer_hresult),
-  static_cast<int>(summary.first_edit_inner_hresult),
-  static_cast<unsigned>(summary.activation_begin_order),
-  static_cast<unsigned>(summary.activation_end_order),
-  static_cast<unsigned>(summary.key_sink_advice_order),
-  static_cast<unsigned>(summary.inherited_open_order),
-  static_cast<unsigned>(summary.inherited_conversion_order),
-  static_cast<unsigned>(summary.mode_english_transition_order),
-  static_cast<unsigned>(summary.mode_fullwidth_transition_order),
-  static_cast<unsigned>(summary.callback_order),
-  static_cast<unsigned>(summary.gate_order),
-  static_cast<unsigned>(summary.english_order),
-  static_cast<unsigned>(summary.unhandled_order),
-  static_cast<unsigned>(summary.edit_requested_order),
-  static_cast<unsigned>(summary.edit_applied_order),
-  static_cast<unsigned>(summary.edit_failure_order));
- if(count<0||static_cast<std::size_t>(count)>=capacity)return false;
- *length=static_cast<std::size_t>(count);return true;
-}
+namespace boshiamy::text_service {
+using cold_start::CallbackDisposition;
+using doctor::Event;
+using doctor::monotonic_nanoseconds;
+using doctor::ScopeClass;
+using doctor::ScopeObservation;
+using win32::to_wide;
+using Path = std::filesystem::path;
+using OperationId = std::uint64_t; // 0 表示不記錄。
 
-bool write_cold_start_summary(
- const ColdStartSummary& summary,void*) noexcept {
- wchar_t local_app_data[32768]{};
- const DWORD copied=GetEnvironmentVariableW(
-  L"LOCALAPPDATA",local_app_data,
-  static_cast<DWORD>(sizeof(local_app_data)/sizeof(local_app_data[0])));
- if(!copied||copied>=sizeof(local_app_data)/sizeof(local_app_data[0]))
-  return false;
- wchar_t directory[32768+16]{},path[32768+128]{};
- const int directory_length=std::swprintf(
-  directory,sizeof(directory)/sizeof(directory[0]),L"%ls\\LiuKai",
-  local_app_data);
- const int path_length=std::swprintf(
-  path,sizeof(path)/sizeof(path[0]),L"%ls\\LiuKai\\%ls-%lu.json",
-  local_app_data,
-  boshiamy::tsf_activation::cold_start::kSummaryFileStem,
-  static_cast<unsigned long>(GetCurrentProcessId()));
- if(directory_length<0||
-    directory_length>=static_cast<int>(sizeof(directory)/sizeof(directory[0]))||
-    path_length<0||
-    path_length>=static_cast<int>(sizeof(path)/sizeof(path[0])))
-  return false;
- if(!CreateDirectoryW(directory,nullptr)&&
-    GetLastError()!=ERROR_ALREADY_EXISTS)return false;
- char encoded[8192]{};
- std::size_t length=0;
- if(!encode_cold_start_summary(
-    summary,encoded,sizeof(encoded),&length))
-  return false;
- HANDLE file=CreateFileW(path,GENERIC_WRITE,FILE_SHARE_READ,nullptr,
-  CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
- if(file==INVALID_HANDLE_VALUE)return false;
- DWORD written=0;
- const BOOL ok=WriteFile(
-  file,encoded,static_cast<DWORD>(length),&written,nullptr);
- const BOOL closed=CloseHandle(file);
- return ok&&written==length&&closed;
-}
-
-boshiamy::tsf_activation::cold_start::Recorder&
- cold_start_summary() noexcept {
- static boshiamy::tsf_activation::cold_start::Recorder recorder(
-  write_cold_start_summary,nullptr);
- return recorder;
-}
-} // namespace
-#define LIUKAI_COLD_START_DIAGNOSTIC(...) \
- do{cold_start_summary().__VA_ARGS__;}while(false)
-#else
-#define LIUKAI_COLD_START_DIAGNOSTIC(...) do{}while(false)
-#endif
-
-static const CLSID CLSID_BoshiamyTsf={0x5d7c4291,0x2b34,0x4ce8,{0x8a,0x11,0x39,0x62,0x71,0x05,0xc4,0x2e}};
-static const GUID GUID_BoshiamyProfile={0x7254a21f,0x6eb1,0x4217,{0xa4,0x2c,0xc2,0x73,0x01,0x17,0x5d,0x90}};
-static std::atomic<long> objects{0}, locks{0};
-struct ModuleObjectLifetime {ModuleObjectLifetime(){++objects;}~ModuleObjectLifetime(){--objects;}};
-static HMODULE dll_module() {
- HMODULE self=nullptr;GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,reinterpret_cast<LPCWSTR>(&CLSID_BoshiamyTsf),&self);return self;
-}
-static std::filesystem::path dll_directory() {
- wchar_t path[MAX_PATH]{};HMODULE self=dll_module();DWORD n=self?GetModuleFileNameW(self,path,MAX_PATH):0;
- return n?std::filesystem::path(path).parent_path():std::filesystem::path();
-}
-static std::unique_ptr<boshiamy::Engine> load_engine() {
- // Without a usable dictionary every key stays available to the application.
- try{return boshiamy::load_engine_from(dll_directory());}catch(...){return {};}
-}
-static std::wstring to_wide(const std::string& s) {
- if(s.empty())return {};int n=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,s.data(),(int)s.size(),nullptr,0);if(n<=0)return {};
- std::wstring out((size_t)n,L'\0');MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,s.data(),(int)s.size(),out.data(),n);return out;
-}
-static HRESULT launch_tool_process_arguments(const std::filesystem::path& executable,const std::wstring& argument){
- std::wstring command=L"\""+executable.wstring()+L"\"";
- if(!argument.empty())command+=L" "+argument;
- STARTUPINFOW startup{};startup.cb=sizeof(startup);PROCESS_INFORMATION process{};
- auto directory=executable.parent_path();
- if(!CreateProcessW(executable.c_str(),command.data(),nullptr,nullptr,FALSE,0,nullptr,directory.c_str(),&startup,&process))return HRESULT_FROM_WIN32(GetLastError());
- CloseHandle(process.hThread);CloseHandle(process.hProcess);return S_OK;
-}
-static HRESULT launch_tool_process(const std::filesystem::path& executable){return launch_tool_process_arguments(executable,L"");}
-class Service;
-using DoctorScopeReader=std::function<boshiamy::doctor::ScopeObservation(
- ITfThreadMgr*,TfClientId,ITfContext**)>;
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-enum class TsfEditRoute:std::uint8_t {
- none=0,
- committed_prefix=1,
- commit_existing=2,
- commit_direct=3,
- clear_existing=4,
- update_existing=5,
- start_composition=6,
- no_op=7
+std::atomic<long> objects{0}, locks{0};
+struct ModuleObjectLifetime {
+    ModuleObjectLifetime() { ++objects; }
+    ~ModuleObjectLifetime() { --objects; }
 };
-enum class TsfEditStage:std::uint8_t {
- none=0,
- get_selection=1,
- query_context_composition=2,
- start_composition=3,
- composition_get_range=4,
- set_text=5,
- clone_range=6,
- collapse=7,
- set_selection=8,
- end_composition=9,
- create_range_backup=10,
- get_text=11,
- shift_range_start=12,
- shift_composition_start=13,
- validate_length=14,
- no_composition=15
-};
-struct EditStageDiagnostic {
- std::uint32_t process_id=0;
- std::uint32_t thread_id=0;
- std::uint64_t operation_id=0;
- HRESULT write_session_hresult=S_OK;
- bool in_write_session=false;
- TsfEditRoute route=TsfEditRoute::none;
- TsfEditStage first_failed_stage=TsfEditStage::none;
- HRESULT failure_hresult=S_OK;
- HRESULT result_hresult=S_OK;
- HRESULT range_context_hresult=E_PENDING;
- std::uint8_t range_context_identity=0; // 0 unknown, 1 same, 2 different
- HRESULT old_document_hresult=E_PENDING,new_document_hresult=E_PENDING;
- std::uint8_t document_identity=0; // 0 unknown, 1 same, 2 different
- HRESULT focus_document_hresult=E_PENDING,focus_top_hresult=E_PENDING;
- std::uint8_t focus_document_relation=0,focus_top_relation=0; // 0 unknown, 1 old, 2 new, 3 other
- HRESULT old_view_hresult=E_PENDING,new_view_hresult=E_PENDING;
- HRESULT old_window_hresult=E_PENDING,new_window_hresult=E_PENDING;
- std::uint8_t window_identity=0; // 0 unknown, 1 same, 2 different
- void note_failure(TsfEditStage stage,HRESULT hr) noexcept {
-  if(first_failed_stage!=TsfEditStage::none)return;
-  first_failed_stage=stage;failure_hresult=hr;
- }
-};
-static void write_edit_stage_diagnostic(const EditStageDiagnostic& diagnostic) noexcept {
- wchar_t temporary[MAX_PATH+1]{};
- const DWORD temp_length=GetTempPathW(MAX_PATH+1,temporary);
- if(!temp_length||temp_length>=MAX_PATH+1||
-    temp_length<3||temporary[1]!=L':'||temporary[2]!=L'\\'||
-    temporary[temp_length-1]!=L'\\')return;
- const DWORD temp_attributes=GetFileAttributesW(temporary);
- if(temp_attributes==INVALID_FILE_ATTRIBUTES||
-    !(temp_attributes&FILE_ATTRIBUTE_DIRECTORY)||
-    (temp_attributes&FILE_ATTRIBUTE_REPARSE_POINT))return;
- wchar_t path[MAX_PATH+64]{};
- const int path_length=std::swprintf(path,sizeof(path)/sizeof(path[0]),
-  L"%lsLiuKaiTsfEditStage-%lu.log",temporary,
-  static_cast<unsigned long>(diagnostic.process_id));
- if(path_length<0||path_length>=static_cast<int>(sizeof(path)/sizeof(path[0])))return;
- const DWORD existing_attributes=GetFileAttributesW(path);
- if(existing_attributes!=INVALID_FILE_ATTRIBUTES&&
-    (existing_attributes&FILE_ATTRIBUTE_REPARSE_POINT))return;
-   char line[640]{};
- const int line_length=std::snprintf(line,sizeof(line),
-    "pid=%u tid=%u operation=%llu write_hr=0x%08X write=%u route=%u stage=%u failure_hr=0x%08X result_hr=0x%08X range_context_hr=0x%08X range_identity=%u old_doc_hr=0x%08X new_doc_hr=0x%08X doc_identity=%u focus_doc_hr=0x%08X focus_doc_relation=%u focus_top_hr=0x%08X focus_top_relation=%u old_view_hr=0x%08X new_view_hr=0x%08X old_window_hr=0x%08X new_window_hr=0x%08X window_identity=%u\n",
-  static_cast<unsigned>(diagnostic.process_id),
-  static_cast<unsigned>(diagnostic.thread_id),
-  static_cast<unsigned long long>(diagnostic.operation_id),
-  static_cast<unsigned>(diagnostic.write_session_hresult),
-  diagnostic.in_write_session?1u:0u,
-   static_cast<unsigned>(diagnostic.route),
-  static_cast<unsigned>(diagnostic.first_failed_stage),
-   static_cast<unsigned>(diagnostic.failure_hresult),
-   static_cast<unsigned>(diagnostic.result_hresult),
-    static_cast<unsigned>(diagnostic.range_context_hresult),
-    static_cast<unsigned>(diagnostic.range_context_identity),
-    static_cast<unsigned>(diagnostic.old_document_hresult),
-    static_cast<unsigned>(diagnostic.new_document_hresult),
-    static_cast<unsigned>(diagnostic.document_identity),
-    static_cast<unsigned>(diagnostic.focus_document_hresult),
-    static_cast<unsigned>(diagnostic.focus_document_relation),
-    static_cast<unsigned>(diagnostic.focus_top_hresult),
-    static_cast<unsigned>(diagnostic.focus_top_relation),
-    static_cast<unsigned>(diagnostic.old_view_hresult),
-    static_cast<unsigned>(diagnostic.new_view_hresult),
-    static_cast<unsigned>(diagnostic.old_window_hresult),
-    static_cast<unsigned>(diagnostic.new_window_hresult),
-    static_cast<unsigned>(diagnostic.window_identity));
- if(line_length<0||line_length>=static_cast<int>(sizeof(line)))return;
- HANDLE file=CreateFileW(path,FILE_APPEND_DATA,FILE_SHARE_READ|FILE_SHARE_WRITE,
-  nullptr,OPEN_ALWAYS,FILE_ATTRIBUTE_NORMAL|FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
- if(file==INVALID_HANDLE_VALUE)return;
- DWORD written=0;
- (void)WriteFile(file,line,static_cast<DWORD>(line_length),&written,nullptr);
- CloseHandle(file);
+
+HMODULE dll_module() {
+    HMODULE self = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       reinterpret_cast<LPCWSTR>(&CLSID_BoshiamyTsf), &self);
+    return self;
 }
-#endif
+Path dll_directory() {
+    wchar_t path[MAX_PATH]{};
+    const HMODULE self = dll_module();
+    if (!self || !GetModuleFileNameW(self, path, MAX_PATH)) return {};
+    return Path(path).parent_path();
+}
+
+HRESULT launch_tool_process_arguments(const Path& executable, const std::wstring& argument) {
+    std::wstring command = L"\"" + executable.wstring() + L"\"";
+    if (!argument.empty()) command += L" " + argument;
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process{};
+    if (!CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr,
+                        executable.parent_path().c_str(), &startup, &process))
+        return HRESULT_FROM_WIN32(GetLastError());
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    return S_OK;
+}
+HRESULT launch_tool_process(const Path& executable) {
+    return launch_tool_process_arguments(executable, L"");
+}
+
+using ToolLauncher = std::function<HRESULT(const Path&)>;
+using DoctorLauncher = std::function<HRESULT(const Path&, const std::wstring&)>;
+using DoctorScopeReader = std::function<ScopeObservation(ITfThreadMgr*, TfClientId, ITfContext**)>;
 struct AnalysisServiceTestHooks {
- using EditRequester=std::function<HRESULT(
-  ITfContext*,TfClientId,ITfEditSession*,DWORD,HRESULT*)>;
- std::function<boshiamy::Settings(const std::filesystem::path&)> settings_loader;
- std::function<void()> language_bar_sync;
- boshiamy::analysis::AnalysisQueue::Storage* analysis_storage=nullptr;
- EditRequester request_edit;
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
- std::function<void(EditStageDiagnostic)> edit_stage_failure;
-#endif
+    using EditRequester = std::function<HRESULT(ITfContext*, TfClientId, ITfEditSession*, DWORD, HRESULT*)>;
+    std::function<Settings(const Path&)> settings_loader;
+    std::function<void()> language_bar_sync;
+    analysis::AnalysisQueue::Storage* analysis_storage = nullptr;
+    EditRequester request_edit;
 };
+
+/** 判斷設定檔是否換過；全部是 DWORD，沒有填補位元組，可以整塊比較。 */
 struct SettingsFileStamp {
- bool present=false;
- DWORD volume_serial=0,index_high=0,index_low=0,attributes=0;
- std::uint64_t created=0,last_written=0,size=0;
- bool operator==(const SettingsFileStamp& other)const noexcept{
-  return present==other.present&&volume_serial==other.volume_serial&&
-   index_high==other.index_high&&index_low==other.index_low&&
-   attributes==other.attributes&&created==other.created&&
-   last_written==other.last_written&&size==other.size;
- }
- bool operator!=(const SettingsFileStamp& other)const noexcept{return !(*this==other);}
+    DWORD present = FALSE, volume_serial = 0, index_high = 0, index_low = 0, attributes = 0;
+    FILETIME created{}, last_written{};
+    DWORD size_high = 0, size_low = 0;
+    bool operator==(const SettingsFileStamp& other) const noexcept { return !std::memcmp(this, &other, sizeof(other)); }
+    bool operator!=(const SettingsFileStamp& other) const noexcept { return !(*this == other); }
 };
-static std::optional<SettingsFileStamp> settings_file_stamp(const std::filesystem::path& path) noexcept{
- HANDLE file=CreateFileW(path.c_str(),FILE_READ_ATTRIBUTES,
-  FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,
-  FILE_ATTRIBUTE_NORMAL,nullptr);
- if(file==INVALID_HANDLE_VALUE){
-  const DWORD error=GetLastError();
-  if(error==ERROR_FILE_NOT_FOUND||error==ERROR_PATH_NOT_FOUND)
-   return SettingsFileStamp{};
-  return std::nullopt;
- }
- BY_HANDLE_FILE_INFORMATION info{};
- const bool known=GetFileInformationByHandle(file,&info)!=FALSE;
- CloseHandle(file);
- if(!known)return std::nullopt;
- SettingsFileStamp stamp;
- stamp.present=true;stamp.volume_serial=info.dwVolumeSerialNumber;
- stamp.index_high=info.nFileIndexHigh;stamp.index_low=info.nFileIndexLow;
- stamp.attributes=info.dwFileAttributes;
- stamp.created=(static_cast<std::uint64_t>(info.ftCreationTime.dwHighDateTime)<<32)|
-  info.ftCreationTime.dwLowDateTime;
- stamp.last_written=(static_cast<std::uint64_t>(info.ftLastWriteTime.dwHighDateTime)<<32)|
-  info.ftLastWriteTime.dwLowDateTime;
- stamp.size=(static_cast<std::uint64_t>(info.nFileSizeHigh)<<32)|info.nFileSizeLow;
- return stamp;
+static_assert(std::has_unique_object_representations_v<SettingsFileStamp>);
+
+/** 檔案不存在也是一種已知狀態；無法判斷時為空。 */
+std::optional<SettingsFileStamp> settings_file_stamp(const Path& path) noexcept {
+    const auto file = win32::open_file(path.native(), FILE_READ_ATTRIBUTES,
+                                       FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, OPEN_EXISTING);
+    const DWORD error = GetLastError();
+    if (!file && (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)) return SettingsFileStamp{};
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!file || !GetFileInformationByHandle(file.get(), &info)) return std::nullopt;
+    return SettingsFileStamp{TRUE, info.dwVolumeSerialNumber, info.nFileIndexHigh, info.nFileIndexLow,
+                             info.dwFileAttributes, info.ftCreationTime, info.ftLastWriteTime,
+                             info.nFileSizeHigh, info.nFileSizeLow};
 }
+
+bool pressed(int key) { return (GetKeyState(key) & 0x8000) != 0; }
+bool learning_hint(const Outcome& out) { return out.composition.empty() && !out.hint.empty(); }
+
 struct AnalysisEditCapture {
- boshiamy::analysis::AnalysisCaptureContext permit{};
- std::uint64_t scope_generation=0;
+    analysis::AnalysisCaptureContext permit{};
+    std::uint64_t scope_generation = 0;
 };
-class CompositionSink final: public ITfCompositionSink {
- std::atomic<ULONG> refs{1}; Service* owner;
-public: explicit CompositionSink(Service* s); ~CompositionSink();
- HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id,void** out) override {if(!out)return E_POINTER;*out=nullptr;if(IsEqualIID(id,IID_IUnknown)||IsEqualIID(id,IID_ITfCompositionSink))*out=this;else return E_NOINTERFACE;AddRef();return S_OK;}
- ULONG STDMETHODCALLTYPE AddRef() override{return ++refs;} ULONG STDMETHODCALLTYPE Release() override{ULONG n=--refs;if(!n)delete this;return n;}
- HRESULT STDMETHODCALLTYPE OnCompositionTerminated(TfEditCookie,ITfComposition*) override;
+
+/** 測試按鍵階段開始、留給真正按鍵接續的 Doctor 作業。 */
+struct PendingOperation {
+    OperationId id = 0;
+    ITfContext* context = nullptr; // 只比較位址，不持有參考。
+
+    OperationId take(ITfContext* from) noexcept {
+        if (!from || context != from) return 0;
+        context = nullptr;
+        return std::exchange(id, 0);
+    }
 };
-class EditRequest final: public ITfEditSession {
- std::atomic<ULONG> refs{1}; Service* owner; ITfContext* context; boshiamy::Outcome outcome;boshiamy::Engine accepted_engine;std::uint64_t doctor_operation_id=0;AnalysisEditCapture analysis_capture_;std::atomic<bool> analysis_offer_attempted{false};
- public: EditRequest(Service*,ITfContext*,const boshiamy::Outcome&,boshiamy::Engine&&,std::uint64_t,const AnalysisEditCapture& = AnalysisEditCapture()); ~EditRequest();
- HRESULT STDMETHODCALLTYPE QueryInterface(REFIID,void**) override; ULONG STDMETHODCALLTYPE AddRef() override{return ++refs;} ULONG STDMETHODCALLTYPE Release() override{ULONG n=--refs;if(!n)delete this;return n;}
- HRESULT STDMETHODCALLTYPE DoEditSession(TfEditCookie) override;
- HRESULT apply(TfEditCookie);
-};
-// A composition belongs to the context that created its range.  When a host
-// replaces that context, finish the old composition with an edit cookie from
-// its own context; never use the new key's cookie on the old range.
-class RetiredCompositionEdit final: public ITfEditSession {
- std::atomic<ULONG> refs{1};
- ITfComposition* retired;
+
+class Service final : public ITfTextInputProcessorEx, public ITfKeyEventSink, public ITfTextLayoutSink,
+                      public ITfThreadMgrEventSink, public ITfTextEditSink {
+    /** 交給主機的回呼只認得這個物件；元件結束時清掉 owner，之後的呼叫就不會碰到服務。 */
+    struct Target {
+        Service* owner;
+    };
+    class CompositionSink final : public ComObject<ITfCompositionSink, IID_ITfCompositionSink> {
+        const ComPtr<Service> owner;
+
+    public:
+        explicit CompositionSink(Service* service) : owner(share(service)) {}
+        STDMETHODIMP OnCompositionTerminated(TfEditCookie, ITfComposition* ended) override {
+            owner->clear_composition(ended);
+            return S_OK;
+        }
+    };
+    template <typename Controller> struct UiElement {
+        std::shared_ptr<Controller> controller;
+        std::shared_ptr<candidate_ui::Callbacks> callbacks;
+        std::shared_ptr<Target> target;
+        bool missing() const { return !controller || controller->id() == 0xffffffffu; }
+        bool suppressed() const { return controller && controller->suppressed(); }
+    };
+    struct CandidatePlacement {
+        HWND owner = nullptr; // 沒有可用位置時為空。
+        RECT anchor{}, workarea{};
+        UINT dpi = 96;
+    };
+    // GetUpdatedFlags 的組合：選取與目前頁；再加上數量、字串與分頁。
+    static constexpr DWORD kSelectionChanged = 0x24, kContentChanged = 0x3e;
+
+    // 最先宣告、最後釋放：其他成員釋放期間 DLL 不可被卸載。主機留住的物件也各持有一份。
+    const std::shared_ptr<void> module_pin = std::make_shared<ModuleObjectLifetime>();
+    std::atomic<ULONG> refs{1};
+    const AnalysisServiceTestHooks test_hooks;
+    const ToolLauncher launch_tool;
+    const DoctorLauncher launch_doctor_tool;
+
+    doctor::ProcessProducer doctor_producer;
+    analysis::AnalysisProducer analysis_producer;
+    doctor::ContextScopeCache scope_cache;
+    const DoctorScopeReader scope_reader;
+    const std::shared_ptr<Target> lifetime = std::make_shared<Target>(Target{this});
+    PendingOperation pending_test, pending_release;
+    bool doctor_composing = false, gate_blocked = false;
+    OpenCloseBinding gate_bindings[2];
+    SinkSubscription thread_events, context_events, layout_events;
+    ComPtr<ITfContext> doctor_context;
+    ComPtr<ITfReadOnlyProperty> tracked_property;
+
+    ComPtr<ITfThreadMgr> mgr;
+    ComPtr<ITfKeystrokeMgr> keys;
+    TfClientId client = 0;
+    bool advised = false, has_focus = true, ui_elements_only = false;
+    preserved_keys::PreservedKeys shortcuts;
+
+    std::unique_ptr<Engine> engine;
+    KeyboardModes modes;
+    ShiftToggleTracker shift_toggle;
+    ComPtr<ITfContext> shift_context, query_release_context;
+    unsigned query_release_keys = 0;
+    bool shift_uppercase = false, shift_lower_symbols = false;
+    const Path settings_path;
+    std::optional<Settings> applied_settings;
+    std::optional<SettingsFileStamp> applied_stamp;
+    std::string settings_error;
+    bool initial_settings_applied = false;
+
+    OpenCloseBinding open_close, conversion;
+    HRESULT conversion_status = E_UNEXPECTED;
+    bool publishing_open = false, publishing_conversion = false, handling_open_change = false;
+    std::optional<bool> pending_open;
+
+    ComPtr<ITfComposition> composition;
+    ComPtr<ITfDocumentMgr> composing_document;
+    ComPtr<CompositionSink> composition_sink;
+    ComPtr<ITfContext> candidate_context;
+    bool layout_refresh_pending = false, layout_subscription_active = false;
+    std::size_t layout_generation = 0;
+
+    std::unique_ptr<CandidateWindow> candidate_window;
+    CandidatePlacement candidate_placement;
+    UiElement<candidate_ui::CandidateUiController> candidates;
+    UiElement<candidate_ui::ReadingUiController> reading;
+    std::optional<std::vector<std::wstring>> published_strings;
+    bool candidate_ui_publishing = false;
+    // A Show request changes native visibility, not the host notification role
+    // selected by BeginUIElement. Only its synchronous publication uses this.
+    int candidate_ui_show_request = -1;
+
+    std::shared_ptr<Target> menu_target;
+    ComPtr<LanguageBarItem> language_bar;
+    ComPtr<ITfLangBarItemMgr> language_bar_manager;
+    HRESULT language_bar_status = E_UNEXPECTED;
+
+    bool composing() const { return engine && !engine->snapshot().composition.empty(); }
+    bool displayable(const Outcome& out) const {
+        return has_focus && (learning_hint(out) || (composition && !out.composition.empty()));
+    }
+    void clear_phonetic_key() {
+        if (engine) engine->clear_phonetic_confirmation_key();
+    }
+
+    // ---- Doctor 與使用分析 ----
+
+    bool ensure_analysis() noexcept {
+        auto* const storage = test_hooks.analysis_storage;
+        return storage ? analysis_producer.ensure(storage) : analysis_producer.ensure();
+    }
+    bool ensure_scope_transports() noexcept {
+        const bool doctor_ready = doctor_producer.ensure();
+        return ensure_analysis() || doctor_ready;
+    }
+    void publish_scope(const ScopeObservation& scope) noexcept {
+        doctor_producer.publish_scope(scope);
+        analysis_producer.publish_scope(scope);
+    }
+    ScopeClass scope_of(ITfContext* context) const noexcept {
+        return gate_blocked ? ScopeClass::Sensitive : scope_cache.classify(context);
+    }
+    bool analysis_allowed(ITfContext* context) const noexcept {
+        return has_focus && scope_of(context) == ScopeClass::Ordinary;
+    }
+    AnalysisEditCapture begin_analysis_edit(ITfContext* context) noexcept {
+        if (!analysis_allowed(context)) return {};
+        return {analysis_producer.capture(), scope_cache.generation()};
+    }
+    void offer_analysis(ITfContext* context, const AnalysisEditCapture& capture, const Outcome& outcome) noexcept {
+        if (outcome.no_match && capture.permit.valid() && analysis_allowed(context) &&
+            scope_cache.generation() == capture.scope_generation)
+            analysis_producer.offer(capture.permit, *outcome.no_match);
+    }
+
+    void scope_completed(ITfContext* context, std::uint64_t generation, const ScopeObservation& scope) noexcept {
+        if (!scope_cache.complete(context, generation, scope)) return;
+        if (gate_blocked && !scope.context_disabled) return observe_blocked_context(context);
+        publish_scope(scope);
+    }
+    void observe_blocked_context(ITfContext* context) noexcept {
+        gate_blocked = true;
+        ScopeObservation blocked;
+        blocked.context_available = blocked.context_disabled = true;
+        blocked.query_result = E_PENDING;
+        blocked.app_property_hr = S_OK;
+        if (context) scope_cache.replace(context, blocked);
+        publish_scope(blocked);
+    }
+    void request_scope(ITfContext* context) noexcept {
+        if (!ensure_scope_transports()) return;
+        if (gate_blocked) return observe_blocked_context(context);
+        const auto generation = scope_cache.invalidate(context);
+        ScopeObservation result = scope_cache.observation();
+        publish_scope(result);
+        try {
+            if (scope_reader) {
+                ComPtr<ITfContext> read_context;
+                result = scope_reader(mgr, client, read_context.out());
+            } else {
+                doctor::ScopeRequestResult status;
+                const auto completion = [target = lifetime](ITfContext* completed, std::uint64_t completed_generation,
+                                                            const ScopeObservation& scope) {
+                    if (target->owner) target->owner->scope_completed(completed, completed_generation, scope);
+                };
+                const HRESULT hr =
+                    doctor::request_input_scope(client, context, generation, completion, &status, module_pin);
+                if (FAILED(hr)) result.query_result = hr;
+                // 主機同步執行時結果已經寫入，不可再用等待中的狀態蓋掉。
+                else if (scope_cache.observation().query_result != E_PENDING) return;
+                result.request_outer_hr = status.outer;
+                result.request_inner_hr = status.inner;
+            }
+        } catch (...) {
+            result.query_result = result.request_outer_hr = E_UNEXPECTED;
+        }
+        scope_completed(context, generation, result);
+    }
+
+    static bool gates_open(const tsf_activation::ContextGates& gates) noexcept {
+        const auto known = [](HRESULT hr) { return hr == S_OK || hr == S_FALSE; };
+        const auto readable = [known](const tsf_activation::ContextFlag& flag) {
+            return known(flag.enumerate_result) && (!flag.present || known(flag.value_result));
+        };
+        return gates.manager_query_result == S_OK && gates.enumeration_result == S_OK &&
+            readable(gates.keyboard_disabled) && readable(gates.empty_context) &&
+            tsf_activation::classify_context(gates) != tsf_activation::ContextDisposition::Blocked;
+    }
+    void detach_gates() noexcept {
+        for (auto& binding : gate_bindings) binding.detach();
+    }
+    HRESULT bind_gates(ITfContext* context) {
+        const GUID* const ids[] = {&GUID_COMPARTMENT_KEYBOARD_DISABLED, &GUID_COMPARTMENT_EMPTYCONTEXT};
+        const auto changed = [target = lifetime] {
+            if (target->owner) target->owner->context_gate_changed();
+        };
+        ComPtr<ITfCompartmentMgr> manager;
+        ComPtr<ITfCompartment> gates[2];
+        HRESULT hr = query(context, IID_ITfCompartmentMgr, manager);
+        for (int i = 0; i < 2 && SUCCEEDED(hr); ++i) hr = manager->GetCompartment(*ids[i], gates[i].out());
+        for (int i = 0; i < 2 && SUCCEEDED(hr); ++i)
+            hr = gate_bindings[i].attach(gates[i], client, changed, module_pin, *ids[i]);
+        return hr;
+    }
+    void attach_gates(ITfContext* context) noexcept {
+        detach_gates();
+        gate_blocked = false;
+        HRESULT hr = E_OUTOFMEMORY;
+        try {
+            hr = bind_gates(context);
+        } catch (...) {
+        }
+        if (FAILED(hr)) detach_gates();
+        if (FAILED(hr) || !gates_open(tsf_activation::read_context_gates(context))) observe_blocked_context(context);
+    }
+    void context_gate_changed() noexcept {
+        if (!doctor_context) return;
+        const auto pin = share(this);
+        gate_blocked = !gates_open(tsf_activation::read_context_gates(doctor_context));
+        if (gate_blocked) observe_blocked_context(doctor_context);
+        else request_scope(doctor_context);
+    }
+
+    void detach_doctor_context() noexcept {
+        pending_test.take(doctor_context);
+        pending_release.take(doctor_context);
+        detach_gates();
+        context_events.cancel();
+        tracked_property.reset();
+        doctor_context.reset();
+    }
+    void clear_doctor_scope() noexcept {
+        pending_test = pending_release = {};
+        detach_doctor_context();
+        scope_cache.clear();
+        gate_blocked = false;
+        publish_scope(scope_cache.observation());
+    }
+    void attach_doctor_context(ITfContext* context, bool request = true) noexcept {
+        if (!context) return clear_doctor_scope();
+        if (!scope_cache.is_context(context)) scope_cache.invalidate(context);
+        if (!same_object(doctor_context, context)) {
+            detach_doctor_context();
+            doctor_context = share(context);
+            attach_gates(context);
+            const GUID* tracked[] = {&GUID_PROP_INPUTSCOPE};
+            context->TrackProperties(nullptr, 0, tracked, 1, tracked_property.out());
+            context_events.advise(context, IID_ITfTextEditSink, static_cast<ITfTextEditSink*>(this));
+        }
+        if (request) request_scope(context);
+    }
+    void refresh_doctor_scope() noexcept {
+        if (!ensure_scope_transports()) return;
+        attach_doctor_context(ComPtr<ITfContext>(doctor::focused_context(mgr)));
+    }
+
+    OperationId begin_operation(ITfContext* context) noexcept {
+        return doctor_producer.begin_per_key_operation(scope_of(context));
+    }
+    OperationId continue_operation(ITfContext* context, PendingOperation& pending) noexcept {
+        const auto operation = pending.take(context);
+        return operation && scope_of(context) == ScopeClass::Ordinary ? operation : begin_operation(context);
+    }
+    void write_event(Event event, ScopeClass scope, OperationId operation, HRESULT code, bool eaten = false,
+                     std::uint32_t duration_us = 0) noexcept {
+        if (!operation) return;
+        doctor::EventRecord record;
+        record.operation_id = operation;
+        record.monotonic_ns = monotonic_nanoseconds();
+        record.event_code = record.callback_source = static_cast<std::uint32_t>(event);
+        record.scope = static_cast<std::uint32_t>(scope);
+        record.result_code = code;
+        record.duration_us = duration_us;
+        record.flags = (has_focus ? 1 : 0) | (engine ? 2 : 0) | (modes.english() ? 4 : 0) |
+            (doctor_composing ? 8 : 0) | (eaten ? 16 : 0);
+        doctor_producer.try_write(record);
+    }
+    void trace_lifecycle(Event event, HRESULT hr = S_OK) noexcept {
+        write_event(event, scope_of(nullptr), doctor_producer.begin_operation(), FAILED(hr) ? hr : S_FALSE);
+    }
+    /** 按鍵相關事件只記錄一般輸入欄位。 */
+    void trace_key(Event event, ITfContext* context, OperationId operation, HRESULT code, std::uint64_t started,
+                   bool eaten = false) noexcept {
+        if (!operation || scope_of(context) != ScopeClass::Ordinary) return;
+        const auto now = monotonic_nanoseconds();
+        const std::uint64_t elapsed_us = now >= started ? (now - started) / 1000 : 0;
+        write_event(event, ScopeClass::Ordinary, operation, code, eaten,
+                    static_cast<std::uint32_t>(std::min<std::uint64_t>(elapsed_us, 0xffffffff)));
+    }
+
+    // ---- 中英、全半形與設定 ----
+
+    void observe_mode_state() noexcept { cold_recorder.mode_state(modes.english(), modes.fullwidth()); }
+    void observe_decline(bool routed) noexcept {
+        cold_recorder.callback_disposition(routed && modes.english() ? CallbackDisposition::English
+                                                                     : CallbackDisposition::Unhandled);
+    }
+    void update_language_bar() {
+        if (language_bar) language_bar->update_display(engine->snapshot().mode, modes);
+    }
+    void sync_language_bar() {
+        if (test_hooks.language_bar_sync) test_hooks.language_bar_sync();
+        apply_pending_open();
+        publish_open();
+        publish_fullshape();
+        observe_mode_state();
+        update_language_bar();
+    }
+    void apply_pending_open() {
+        if (!pending_open || composing()) return;
+        const bool open = *pending_open;
+        pending_open.reset();
+        reset_shift_gesture();
+        if (modes.english() == open) {
+            dismiss_learning_hint();
+            modes.toggle_english();
+        }
+        observe_mode_state();
+        update_language_bar();
+        publish_open();
+        publish_fullshape();
+    }
+    void open_close_changed() {
+        if (publishing_open || handling_open_change || !mgr) return;
+        const auto pin = share(this);
+        const ValueScope handling(handling_open_change, true);
+        bool open = false;
+        if (open_close.read(open) != S_OK) return;
+        pending_open = open;
+        apply_pending_open();
+    }
+    void publish_open() {
+        if (publishing_open || pending_open || !open_close.subscribed()) return;
+        const ValueScope publishing(publishing_open, true);
+        open_close.write(!modes.english());
+    }
+    void conversion_changed() {
+        if (publishing_conversion || handling_open_change || !mgr) return;
+        const auto pin = share(this);
+        const ValueScope handling(handling_open_change, true);
+        LONG flags = 0;
+        conversion_status = conversion.read_long(flags);
+        if (conversion_status != S_OK) return;
+        modes.set_fullwidth(flags & kFullshapeMask);
+        observe_mode_state();
+        pending_open = (flags & kNativeMask) != 0;
+        apply_pending_open();
+        update_language_bar();
+    }
+    void publish_fullshape() {
+        if (publishing_conversion || !conversion.subscribed()) return;
+        const ValueScope publishing(publishing_conversion, true);
+        // Keep a host's requested language bit while an active composition defers it.
+        const DWORD mask = pending_open ? kFullshapeMask : kFullshapeMask | kNativeMask;
+        const DWORD bits = (modes.fullwidth() ? kFullshapeMask : 0) | (modes.english() ? 0 : kNativeMask);
+        conversion_status = conversion.update_bits(mask, bits);
+    }
+    void attach_open_close() {
+        if (SUCCEEDED(open_close.attach(mgr, client, [this] { open_close_changed(); }, module_pin))) publish_open();
+        conversion_status =
+            conversion.attach(mgr, client, [this] { conversion_changed(); }, module_pin, kConversionCompartment);
+        if (SUCCEEDED(conversion_status)) publish_fullshape();
+    }
+
+    /** 啟用時主機已有的 compartment 整數；只有 S_OK 時 value 有效，尚未設定是 S_FALSE。 */
+    HRESULT read_inherited(REFGUID id, LONG& value) {
+        ComPtr<ITfCompartmentMgr> manager;
+        ComPtr<ITfCompartment> compartment;
+        HRESULT hr = query(mgr, IID_ITfCompartmentMgr, manager);
+        if (SUCCEEDED(hr)) hr = manager->GetCompartment(id, compartment.out());
+        if (!compartment) return first_failure({hr, E_UNEXPECTED});
+        VARIANT stored;
+        VariantInit(&stored);
+        hr = compartment->GetValue(&stored);
+        if (hr == S_OK) hr = stored.vt == VT_I4 ? S_OK : stored.vt == VT_EMPTY ? S_FALSE : DISP_E_TYPEMISMATCH;
+        if (hr == S_OK) value = stored.lVal;
+        VariantClear(&stored);
+        return hr;
+    }
+    void inherit_system_modes() {
+        LONG value = 0;
+        HRESULT hr = read_inherited(GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, value);
+        cold_recorder.inherited_open(hr, hr == S_OK ? value != 0 : -1);
+        if (hr == S_OK) modes.set_english(!value);
+        observe_mode_state();
+        hr = read_inherited(kConversionCompartment, value);
+        const bool fullwidth = value & kFullshapeMask;
+        cold_recorder.inherited_conversion(hr, hr == S_OK ? fullwidth : -1);
+        if (hr == S_OK) modes.set_fullwidth(fullwidth);
+        observe_mode_state();
+    }
+    void load_settings(bool initial, const std::optional<SettingsFileStamp>& observed) {
+        const auto& loader = test_hooks.settings_loader;
+        auto next = loader ? loader(settings_path) : Settings::load(settings_path);
+        if (next.reverse_mode == ReverseMode::Associated) next.reverse_mode = ReverseMode::Recommended;
+        if (applied_settings != next) {
+            if (!applied_settings || applied_settings->shift_toggle != next.shift_toggle)
+                set_shift_toggle_enabled(next.shift_toggle);
+            shift_uppercase = next.shift_uppercase;
+            shift_lower_symbols = next.shift_lower_symbols;
+            engine->set_show_extensions(next.show_extensions);
+            engine->set_speed_hint_only(next.speed_hint_only);
+            engine->set_reverse_mode(next.reverse_mode);
+            applied_settings = next;
+        }
+        if (initial && !initial_settings_applied) {
+            if (next.inherit_system) {
+                inherit_system_modes();
+            } else {
+                modes.set_english(next.default_english);
+                engine->set_mode(next.default_language);
+                composing_document.reset();
+            }
+            initial_settings_applied = true;
+        }
+        settings_error.clear();
+        sync_language_bar();
+        // 讀取期間檔案又換過就不記住，下一次按鍵會重讀。
+        const auto loaded = settings_file_stamp(settings_path);
+        applied_stamp = observed == loaded ? loaded : std::nullopt;
+    }
+    void reload_settings(bool initial = false, ITfContext* context = nullptr, OperationId operation = 0) {
+        if (settings_path.empty() || !engine) return;
+        const auto started = monotonic_nanoseconds();
+        const auto observed = settings_file_stamp(settings_path);
+        HRESULT result = S_OK;
+        if (initial || !observed || observed != applied_stamp) {
+            try {
+                load_settings(initial, observed);
+            } catch (const std::exception& error) {
+                applied_stamp.reset();
+                settings_error = error.what();
+                result = E_FAIL;
+            }
+        }
+        trace_key(Event::SettingsReload, context, operation, result, started);
+    }
+
+    // ---- 按鍵放開的歸屬與 Shift 手勢 ----
+
+    static unsigned release_bit(WPARAM key) {
+        return key == VK_RETURN ? 1 : key == VK_LEFT ? 2 : key == VK_PRIOR ? 4 : key == VK_NEXT ? 8 : 0;
+    }
+    void clear_query_releases() {
+        query_release_keys = 0;
+        query_release_context.reset();
+    }
+    void forget_query_release(WPARAM key) {
+        query_release_keys &= ~release_bit(key);
+        if (!query_release_keys) clear_query_releases();
+    }
+    void remember_query_release(ITfContext* ctx, WPARAM key) {
+        if (!same_object(ctx, query_release_context)) {
+            clear_query_releases();
+            query_release_context = share(ctx);
+        }
+        query_release_keys |= release_bit(key);
+    }
+    void reset_shift_gesture() {
+        shift_toggle.reset();
+        shift_context.reset();
+    }
+    static unsigned shift_key(WPARAM key, LPARAM flags) {
+        const auto scan = (flags >> 16) & 0xff;
+        if (key == VK_SHIFT && scan == 0x2a) return VK_LSHIFT;
+        if (key == VK_SHIFT && scan == 0x36) return VK_RSHIFT;
+        return static_cast<unsigned>(key);
+    }
+    static bool is_shift(WPARAM key) { return key == VK_SHIFT || key == VK_LSHIFT || key == VK_RSHIFT; }
+    void observe_shift_down(ITfContext* ctx, WPARAM key, LPARAM flags, bool control, bool alt, bool is_composing) {
+        if (!has_focus || !shift_toggle.enabled()) return reset_shift_gesture();
+        if (shift_context && !same_object(ctx, shift_context)) reset_shift_gesture();
+        const unsigned observed = shift_key(key, flags);
+        // Use the state attached to this queued key message. The physical state
+        // may already reflect a later press when fast taps are processed.
+        const bool other_shift_down = is_shift(observed) && (observed == VK_LSHIFT || pressed(VK_LSHIFT)) &&
+            (observed == VK_RSHIFT || pressed(VK_RSHIFT));
+        shift_toggle.key_down(observed, control, alt, is_composing, (flags & (1 << 30)) != 0, other_shift_down);
+        if (shift_toggle.pending() && !shift_context) shift_context = share(ctx);
+    }
+    // Some TSF hosts omit WM_KEYDOWN's previous-state bit on repeats. Keep the
+    // engine's confirmation key pending until this context reports its release.
+    bool owns_phonetic_confirmation_key(ITfContext* ctx, WPARAM key) const {
+        const char confirming = engine->phonetic_confirmation_key();
+        return confirming && key == static_cast<WPARAM>(confirming) && same_object(ctx, candidate_context);
+    }
+
+    // ---- 候選位置與版面更新 ----
+
+    HRESULT stop_watching_context() {
+        ++layout_generation;
+        layout_refresh_pending = layout_subscription_active = false;
+        const HRESULT hr = layout_events.unadvise();
+        if (FAILED(hr)) return hr;
+        const auto context = std::move(candidate_context);
+        layout_events.drop();
+        return S_OK;
+    }
+    void watch_context(ITfContext* ctx) {
+        const bool same = same_object(ctx, candidate_context);
+        if (layout_subscription_active && same) return;
+        if (candidate_context && !same) clear_phonetic_key();
+        if (FAILED(stop_watching_context())) return;
+        candidate_context = share(ctx);
+        layout_subscription_active =
+            SUCCEEDED(layout_events.advise(ctx, layout_sink_iid, static_cast<ITfTextLayoutSink*>(this)));
+    }
+    bool layout_refreshable() const {
+        return mgr && layout_subscription_active && has_focus &&
+            (composition || !engine->snapshot().hint.empty());
+    }
+    void request_candidate_refresh() {
+        if (!layout_refreshable() || !candidate_context || layout_refresh_pending) return;
+        const auto generation = layout_generation;
+        const auto read = edit_session(
+            [this, pin = share(this), context = candidate_context, generation](TfEditCookie ec) {
+                if (generation != layout_generation) return S_FALSE;
+                layout_refresh_pending = false;
+                if (!layout_refreshable() || !same_object(context, candidate_context)) return S_FALSE;
+                update_candidate(context, ec, engine->snapshot(), false);
+                return S_OK;
+            });
+        if (!read) return;
+        layout_refresh_pending = true;
+        HRESULT session = E_FAIL;
+        const HRESULT hr =
+            candidate_context->RequestEditSession(client, read, TF_ES_ASYNC | TF_ES_READ, &session);
+        if ((FAILED(hr) || FAILED(session)) && generation == layout_generation) {
+            layout_refresh_pending = false;
+            hide_candidate();
+        }
+    }
+    HRESULT locate_candidate(ITfContext* ctx, TfEditCookie ec, const Outcome& out, bool in_edit) {
+        const bool hint = learning_hint(out);
+        ComPtr<ITfContextView> view;
+        ComPtr<ITfRange> range, caret;
+        TF_SELECTION selection{};
+        RECT anchor{};
+        BOOL clipped = FALSE;
+        HWND owner = nullptr;
+        HRESULT hr = ctx->GetActiveView(view.out());
+        if (SUCCEEDED(hr)) hr = hint ? read_selection(ctx, ec, selection, range) : composition->GetRange(range.out());
+        if (SUCCEEDED(hr)) hr = range->Clone(caret.out());
+        if (SUCCEEDED(hr)) hr = caret->Collapse(ec, hint ? TF_ANCHOR_END : TF_ANCHOR_START);
+        if (SUCCEEDED(hr)) hr = view->GetTextExt(ec, caret, &anchor, &clipped);
+        if (SUCCEEDED(hr) && (FAILED(view->GetWnd(&owner)) || !owner)) owner = GetFocus();
+        // A host can finish layout only after this write session ends. Queue one
+        // read instead of leaving the popup hidden until another physical key.
+        // The read path does not retry itself, so a persistently missing layout
+        // cannot create an endless chain of edit sessions.
+        if (hr == TF_E_NOLAYOUT && in_edit) request_candidate_refresh();
+        MONITORINFO monitor{};
+        monitor.cbSize = sizeof(monitor);
+        if (FAILED(hr) || !IsWindow(owner) || anchor.bottom <= anchor.top || anchor.right < anchor.left ||
+            !GetMonitorInfoW(MonitorFromRect(&anchor, MONITOR_DEFAULTTONEAREST), &monitor)) {
+            hide_candidate();
+            return FAILED(hr) ? hr : S_FALSE;
+        }
+        using DpiForWindow = UINT(WINAPI*)(HWND);
+        const auto dpi_for_window =
+            reinterpret_cast<DpiForWindow>(GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetDpiForWindow"));
+        const UINT dpi = dpi_for_window ? dpi_for_window(owner) : 0;
+        candidate_placement = {owner, anchor, monitor.rcWork, dpi ? dpi : 96};
+        return S_OK;
+    }
+    void update_candidate(ITfContext* ctx, TfEditCookie ec, const Outcome& out, bool in_edit,
+                          OperationId operation = 0) {
+        const auto started = monotonic_nanoseconds();
+        candidate_placement = {};
+        if (displayable(out)) {
+            const HRESULT located = locate_candidate(ctx, ec, out, in_edit);
+            trace_key(Event::CandidateUpdate, ctx, operation, located, started, located == S_OK);
+        } else {
+            hide_candidate();
+        }
+        // Publish only after the accepted trial has become the engine state. A host
+        // can call SetPageIndex synchronously from Begin/Update; committing a stale
+        // trial after that callback would silently discard the host's page layout.
+        if (!in_edit) publish_candidate(ctx, operation);
+    }
+
+    // ---- 候選視窗與 UIElement ----
+
+    void hide_candidate() {
+        if (candidate_window) candidate_window->hide();
+    }
+    void paint_candidate() {
+        const auto place = candidate_placement;
+        if (!IsWindow(place.owner)) return hide_candidate();
+        const auto out = engine->snapshot();
+        const bool hint = learning_hint(out);
+        const bool missing = hint ? reading.missing() : candidates.missing();
+        if (!displayable(out) || (hint ? reading.suppressed() : candidates.suppressed()) ||
+            (ui_elements_only && missing))
+            return hide_candidate();
+        if (!candidate_window || !candidate_window->hwnd() || candidate_window->owner() != place.owner)
+            candidate_window = std::make_unique<CandidateWindow>(place.owner);
+        candidate_window->update(out, place.anchor, place.dpi, place.workarea);
+    }
+    /** 沒有可用的 UIElement 時，只有不受限的主機可以看到自繪視窗。 */
+    HRESULT paint_without_element() {
+        if (ui_elements_only) hide_candidate();
+        else paint_candidate();
+        return S_FALSE;
+    }
+    template <typename Element> HRESULT end_element(Element& element) {
+        if (element.target) element.target->owner = nullptr;
+        element.target.reset();
+        element.callbacks.reset();
+        const auto controller = element.controller;
+        const ValueScope publishing(candidate_ui_publishing, true);
+        return controller ? controller->end() : S_OK;
+    }
+    HRESULT end_reading_ui() { return end_element(reading); }
+    HRESULT end_candidate_ui() {
+        published_strings.reset();
+        return end_element(candidates);
+    }
+    void end_candidates() {
+        candidate_placement = {};
+        hide_candidate();
+        end_candidate_ui();
+        end_reading_ui();
+    }
+
+    /** 元件已結束就回傳 fallback，否則呼叫期間保留服務。 */
+    template <typename... Arguments>
+    static auto bound(const std::shared_ptr<Target>& target, HRESULT (Service::*method)(Arguments...),
+                      HRESULT fallback = E_UNEXPECTED) {
+        return [target, method, fallback](Arguments... arguments) {
+            if (!target->owner) return fallback;
+            const auto service = share(target->owner);
+            return (*service.*method)(arguments...);
+        };
+    }
+    template <typename Element> candidate_ui::Callbacks& open_callbacks(Element& element) {
+        element.target = std::make_shared<Target>(Target{this});
+        element.callbacks = std::make_shared<candidate_ui::Callbacks>();
+        element.callbacks->show = bound(element.target, &Service::show_requested);
+        element.callbacks->is_shown = bound(element.target, &Service::report_shown, S_FALSE);
+        return *element.callbacks;
+    }
+    HRESULT show_requested(BOOL show) {
+        if (!show) hide_candidate();
+        const ValueScope request(candidate_ui_show_request, show ? 1 : 0);
+        publish_candidate(candidate_context);
+        return S_OK;
+    }
+    HRESULT report_shown(BOOL* shown) {
+        *shown = candidate_window && candidate_window->visible();
+        return S_OK;
+    }
+    HRESULT set_page_indices(const std::vector<UINT>& starts) {
+        if (!composition || !has_focus) return E_UNEXPECTED;
+        // The UIElement setter writes its own page map after this callback.
+        // Setter-only changes send no Update and do not resize the native popup;
+        // the next accepted edit refreshes its contents and page selection.
+        return engine->set_candidate_page_indices({starts.begin(), starts.end()}) ? S_OK : E_INVALIDARG;
+    }
+    bool behavior_ready() const { return mgr && composition && has_focus && candidate_context; }
+    HRESULT behavior_set_selection(UINT index) {
+        if (!behavior_ready()) return E_UNEXPECTED;
+        if (!engine->set_candidate_selection_global(index)) return E_INVALIDARG;
+        publish_candidate(candidate_context);
+        return S_OK;
+    }
+    HRESULT behavior_finalize(UINT index) {
+        if (!behavior_ready() || candidate_ui_publishing) return E_UNEXPECTED;
+        Engine trial = *engine;
+        Outcome out;
+        if (!trial.finalize_candidate_selection_global(index, out)) return E_INVALIDARG;
+        return adopt_now(candidate_context, std::move(trial), out, begin_operation(candidate_context));
+    }
+    HRESULT behavior_abort() {
+        if (!behavior_ready() || candidate_ui_publishing) return E_UNEXPECTED;
+        Engine trial = *engine;
+        const auto out = trial.key(Key::Escape);
+        return adopt_now(candidate_context, std::move(trial), out, begin_operation(candidate_context));
+    }
+
+    static candidate_ui::Snapshot empty_snapshot(ITfDocumentMgr* document) {
+        candidate_ui::Snapshot snapshot;
+        snapshot.description = L"嘸．改";
+        snapshot.guid = {0x22fa1048, 0xf1d3, 0x465c, {0x92, 0xc8, 0xee, 0xb1, 0xd5, 0x86, 0x86, 0xe1}};
+        snapshot.document = document;
+        return snapshot;
+    }
+    candidate_ui::Snapshot candidate_snapshot(ITfDocumentMgr* document) const {
+        auto snapshot = empty_snapshot(document);
+        const auto& out = engine->snapshot();
+        if (out.layout_candidates)
+            for (const auto& value : *out.layout_candidates)
+                snapshot.strings.push_back(to_wide(candidate_display_text(value)));
+        // An active empty list still describes page zero. Keep the same host object
+        // and its Show/Begin policy while the user edits an unmatched composition.
+        if (snapshot.strings.empty()) snapshot.page_starts = {0};
+        else snapshot.page_starts.assign(out.candidate_page_indices.begin(), out.candidate_page_indices.end());
+        snapshot.current_page = static_cast<UINT>(out.page);
+        if (out.candidate_selection < snapshot.strings.size())
+            snapshot.selection = static_cast<UINT>(out.candidate_selection);
+        return snapshot;
+    }
+    void publish_candidate(ITfContext* context, OperationId operation = 0) noexcept {
+        if (candidate_ui_publishing) return;
+        const auto started = monotonic_nanoseconds();
+        HRESULT hr = E_FAIL;
+        try {
+            hr = publish_elements(context);
+        } catch (...) {
+            end_candidates();
+        }
+        trace_key(Event::CandidatePublish, context, operation, hr, started, hr == S_OK);
+    }
+    HRESULT publish_elements(ITfContext* context) {
+        const auto pin = share(this);
+        const ValueScope publishing(candidate_ui_publishing, true);
+        if (!displayable(engine->snapshot())) {
+            end_candidate_ui();
+            end_reading_ui();
+            hide_candidate();
+            return S_FALSE;
+        }
+        if (learning_hint(engine->snapshot())) {
+            end_candidate_ui();
+            return publish_reading(context);
+        }
+        end_reading_ui();
+        return publish_list(context);
+    }
+    HRESULT publish_reading(ITfContext* context) {
+        const auto controller = reading.controller;
+        if (!controller || !context) return paint_without_element();
+        const auto& out = engine->snapshot();
+        const wchar_t* label = out.hint_kind == HintKind::Recommended ? L"建議碼："
+            : out.hint_kind == HintKind::All                          ? L"所有拆碼："
+                                                                      : L"最簡碼：";
+        const candidate_ui::ReadingSnapshot snapshot{context, label + to_wide(composition_display(out.hint))};
+        if (!reading.callbacks) open_callbacks(reading);
+        const HRESULT hr =
+            reading.missing() ? controller->begin(snapshot, reading.callbacks) : controller->update(snapshot);
+        if (reading.controller != controller || !mgr || !has_focus) return hr;
+        if (FAILED(hr)) {
+            end_reading_ui();
+            paint_without_element();
+        } else if (!reading.missing()) {
+            paint_candidate();
+        }
+        return hr;
+    }
+    HRESULT publish_list(ITfContext* context) {
+        const auto controller = candidates.controller;
+        if (!controller) return paint_without_element();
+        ComPtr<ITfDocumentMgr> document;
+        HRESULT hr = context ? context->GetDocumentMgr(document.out()) : E_POINTER;
+        if (FAILED(hr) || !document) {
+            end_candidate_ui();
+            hide_candidate();
+            return FAILED(hr) ? hr : S_FALSE;
+        }
+        // A host sink can synchronously deactivate the TIP during Begin/Update.
+        const auto current = [&] { return candidates.controller == controller && mgr && has_focus; };
+        const auto live = [&] { return SUCCEEDED(hr) && current() && !candidates.missing(); };
+        if (!candidates.callbacks) {
+            auto& callbacks = open_callbacks(candidates);
+            callbacks.set_page_indices = bound(candidates.target, &Service::set_page_indices);
+            callbacks.set_selection = bound(candidates.target, &Service::behavior_set_selection);
+            callbacks.finalize = bound(candidates.target, &Service::behavior_finalize);
+            callbacks.abort = bound(candidates.target, &Service::behavior_abort);
+            // 先以空清單開始，主機在 Begin 內設定的分頁才會反映在第一次內容。
+            auto empty = empty_snapshot(document);
+            hr = controller->begin(empty, candidates.callbacks);
+            const bool notify = controller->host_notifications();
+            if (notify && live() && candidates.callbacks) {
+                empty.updated_flags = kSelectionChanged;
+                hr = controller->update(empty);
+            }
+            if (live() && candidates.callbacks) {
+                auto accepted = candidate_snapshot(document);
+                const bool filled = notify && !accepted.strings.empty();
+                accepted.updated_flags = filled ? kContentChanged : notify ? kSelectionChanged : 0;
+                hr = filled ? controller->update(accepted) : controller->silent_replace(accepted);
+            }
+        } else {
+            auto snapshot = candidate_snapshot(document);
+            const bool hiding = candidate_ui_show_request == 0;
+            if (hiding || (candidate_ui_show_request < 0 && controller->host_notifications())) {
+                snapshot.updated_flags =
+                    hiding || published_strings == snapshot.strings ? kSelectionChanged : kContentChanged;
+                hr = controller->update(snapshot);
+            } else {
+                hr = controller->silent_replace(snapshot, true);
+            }
+        }
+        if (FAILED(hr)) {
+            end_candidate_ui();
+            hide_candidate();
+            return hr;
+        }
+        if (live()) published_strings = candidate_snapshot(document).strings;
+        if (current()) paint_candidate();
+        return hr;
+    }
+
+    // ---- 語言列 ----
+
+    void detach_language_bar() {
+        if (menu_target) menu_target->owner = nullptr;
+        if (language_bar_manager && SUCCEEDED(language_bar_status)) language_bar_manager->RemoveItem(language_bar);
+        language_bar_manager.reset();
+        language_bar.reset();
+        menu_target.reset();
+        language_bar_status = E_UNEXPECTED;
+    }
+    void attach_language_bar() {
+        menu_target = std::make_shared<Target>(Target{this});
+        const auto target = menu_target;
+        language_bar = ComPtr<LanguageBarItem>(new LanguageBarItem(
+            CLSID_BoshiamyTsf,
+            [target](MenuCommand command) {
+                return target->owner ? target->owner->menu_command(command) : E_UNEXPECTED;
+            },
+            IconSource::from_resource(dll_module(), 101), module_pin));
+        const auto version = to_wide(build_info::product_version);
+        try {
+            language_bar->set_doctor_metadata(version, doctor::doctor_directory().wstring());
+            language_bar->set_doctor_status_reader(
+                [target] { return target->owner && target->owner->doctor_producer.can_write(); });
+        } catch (...) {
+            language_bar->set_doctor_metadata(version, L"無法取得資料夾");
+        }
+        sync_language_bar();
+        HRESULT hr = query(mgr, IID_ITfLangBarItemMgr, language_bar_manager);
+        if (SUCCEEDED(hr)) hr = language_bar_manager->AddItem(language_bar);
+        language_bar_status = hr;
+    }
+
+    // ---- 組字與文件寫入 ----
+
+    void dismiss_learning_hint(bool stop_watch = true) {
+        if (engine && !engine->snapshot().hint.empty()) {
+            engine->dismiss_hint();
+            if (stop_watch && !composition) stop_watching_context();
+            hide_candidate();
+        }
+        end_reading_ui();
+    }
+    void clear_composition(ITfComposition* ended) {
+        if (!ended || composition != ended) return;
+        const auto pin = share(this);
+        composition.reset();
+        stop_watching_context();
+        end_candidates();
+    }
+    bool key_has_new_focused_document(ITfContext* context) const {
+        if (!composing_document || !composing()) return false;
+        ComPtr<ITfDocumentMgr> key_document, focused;
+        return SUCCEEDED(context->GetDocumentMgr(key_document.out())) &&
+            !same_object(key_document, composing_document) && SUCCEEDED(mgr->GetFocus(focused.out())) &&
+            same_object(key_document, focused);
+    }
+    ComPtr<ITfContext> composition_owner() const {
+        ComPtr<ITfRange> range;
+        ComPtr<ITfContext> owner;
+        if (composition && SUCCEEDED(composition->GetRange(range.out())) && range) range->GetContext(owner.out());
+        return owner;
+    }
+    bool composition_matches_context(ITfContext* context) const {
+        return !composition || same_object(composition_owner(), context);
+    }
+    // A composition belongs to the context that created its range.  When a host
+    // replaces that context, finish the old composition with an edit cookie from
+    // its own context; never use the new key's cookie on the old range.
+    void retire_composition() {
+        const auto owner = composition_owner();
+        ComPtr<ITfEditSession> cleanup;
+        if (owner) cleanup = edit_session([retired = composition](TfEditCookie ec) {
+            ComPtr<ITfRange> range;
+            HRESULT hr = retired->GetRange(range.out());
+            if (SUCCEEDED(hr)) hr = range ? write_text(range, ec, {}) : E_UNEXPECTED;
+            return SUCCEEDED(hr) ? retired->EndComposition(ec) : hr;
+        });
+        // Keep the cleanup's own reference before dropping the service's slot.
+        // A late OnCompositionTerminated for old cannot clear a new composition.
+        clear_composition(composition);
+        if (!cleanup) return;
+        // A key callback precedes the new context's write session.  Try to remove
+        // the old provisional text now, so a late cleanup cannot race the new key.
+        HRESULT session = E_FAIL;
+        const HRESULT hr = owner->RequestEditSession(client, cleanup, TF_ES_SYNC | TF_ES_READWRITE, &session);
+        if (FAILED(hr) || FAILED(session))
+            owner->RequestEditSession(client, cleanup, TF_ES_ASYNC | TF_ES_READWRITE, &session);
+    }
+    /** 離開組字所在的文件：只收回文件裡的組字，字根由下一個按鍵決定去留。 */
+    void leave_composition() {
+        retire_composition();
+        clear_phonetic_key();
+        doctor_composing = false;
+        clear_query_releases();
+        reset_shift_gesture();
+    }
+
+    /** 送出前半段並讓組字只剩後半段；中途失敗時還原原文字、組字範圍與選取。 */
+    HRESULT write_committed_prefix(EditSteps& edit, const std::wstring& commit, const std::wstring& combined) {
+        if (!edit.ok(EditStage::no_composition, composition ? S_OK : E_UNEXPECTED)) return edit.result;
+        const TfEditCookie ec = edit.cookie;
+        ComPtr<ITfRange> range, original_start, next, selected;
+        ComPtr<ITfRangeBackup> backup;
+        TF_SELECTION before{};
+        std::wstring original;
+        const auto back_up = [&] {
+            const HRESULT hr = edit.context->CreateRangeBackup(ec, range, backup.out());
+            if (hr != E_NOTIMPL) return edit.ok(EditStage::create_range_backup, hr);
+            // 主機不支援備份時自己記住原文字；裝不下就不動文件。
+            wchar_t text[512]{};
+            ULONG length = 0;
+            if (!edit.ok(EditStage::get_text, range->GetText(ec, 0, text, 512, &length)) ||
+                !edit.ok(EditStage::validate_length, length < 512 ? S_OK : E_INVALIDARG))
+                return false;
+            original.assign(text, length);
+            return true;
+        };
+        if (!edit.ok(EditStage::composition_get_range, composition->GetRange(range.out())) ||
+            !edit.ok(EditStage::clone_range, range->Clone(original_start.out())) ||
+            !edit.ok(EditStage::collapse, original_start->Collapse(ec, TF_ANCHOR_START)) ||
+            !edit.get_selection(before, selected) || !back_up() || !edit.set_text(range, combined))
+            return edit.result;
+        const LONG length = static_cast<LONG>(commit.size());
+        LONG shifted = 0;
+        if (edit.ok(EditStage::clone_range, range->Clone(next.out())) &&
+            edit.ok(EditStage::shift_range_start, next->ShiftStart(ec, length, &shifted, nullptr)) &&
+            edit.ok(EditStage::shift_range_start, shifted == length ? S_OK : E_FAIL) &&
+            edit.ok(EditStage::shift_composition_start, composition->ShiftStart(ec, next)) &&
+            edit.place_caret_after(next))
+            return edit.result;
+        const HRESULT start_restored = composition->ShiftStart(ec, original_start);
+        const HRESULT text_restored = backup ? backup->Restore(ec, range) : write_text(range, ec, original);
+        const HRESULT selection_restored = edit.context->SetSelection(ec, 1, &before);
+        return first_failure({start_restored, text_restored, selection_restored, edit.result});
+    }
+    HRESULT apply_edit(EditSteps& edit, const Outcome& out) {
+        // Every route below may touch the active composition.  Its range must
+        // belong to the context that issued this edit cookie.
+        if (!composition_matches_context(edit.context)) return TF_E_NOLOCK;
+        const std::wstring commit = to_wide(out.commit);
+        const std::wstring text = commit + to_wide(composition_display(out.composition));
+        const bool fits = text.size() <= static_cast<std::size_t>(MAXLONG);
+        if (!edit.ok(EditStage::validate_length, fits ? S_OK : E_INVALIDARG)) return edit.result;
+
+        const bool commits = !out.commit.empty(), composes = text.size() > commit.size();
+        const EditRoute route = !commit.empty() && composes ? EditRoute::committed_prefix
+            : commits     ? (composition ? EditRoute::commit_existing : EditRoute::commit_direct)
+            : composition ? (composes ? EditRoute::update_existing : EditRoute::clear_existing)
+            : composes    ? EditRoute::start_composition
+                          : EditRoute::no_op;
+        edit.observe("route", static_cast<std::uint64_t>(route));
+        ComPtr<ITfRange> range;
+        TF_SELECTION selection{};
+        if (route == EditRoute::no_op) return S_OK;
+        if (route == EditRoute::committed_prefix) return write_committed_prefix(edit, commit, text);
+        if (!composition && !edit.get_selection(selection, range)) return edit.result;
+        if (route == EditRoute::commit_direct) {
+            if (edit.set_text(range, commit)) edit.select_end(range);
+            return edit.result;
+        }
+        if (route == EditRoute::start_composition) {
+            ComPtr<ITfContextComposition> host;
+            if (!edit.ok(EditStage::query_context_composition,
+                         query(edit.context, IID_ITfContextComposition, host)) ||
+                !edit.ok(EditStage::start_composition,
+                         host->StartComposition(edit.cookie, range, composition_sink, composition.out())))
+                return edit.result;
+        }
+        if (!edit.ok(EditStage::composition_get_range, composition->GetRange(range.out()))) return edit.result;
+        if (route == EditRoute::commit_existing || route == EditRoute::update_existing)
+            edit.observe_owner(mgr, range);
+        if (!edit.set_text(range, commits ? commit : text)) return edit.result;
+        if (!commits && composes) {
+            edit.place_caret_after(range);
+            return edit.result;
+        }
+        ITfComposition* const ended = composition;
+        const bool closed = edit.ok(EditStage::end_composition, ended->EndComposition(edit.cookie));
+        // 文字已經送出，就算主機拒絕結束也不可再當成組字改寫。
+        if (commits || closed) clear_composition(ended);
+        if (commits && closed) edit.select_end(range);
+        return edit.result;
+    }
+    void adopt_composing_document(ITfContext* context, const Outcome& outcome) {
+        ComPtr<ITfDocumentMgr> document;
+        if (!outcome.composition.empty()) context->GetDocumentMgr(document.out());
+        composing_document = std::move(document);
+    }
+    /** 寫入文件，成功後才採用試算的引擎；配置失敗時為空。 */
+    ComPtr<ITfEditSession> edit_request(ITfContext* ctx, const Outcome& accepted, Engine&& accepted_engine,
+                                        OperationId operation, const AnalysisEditCapture& allowed = {}) {
+        return edit_session([this, pin = share(this), context = share(ctx), out = accepted,
+                             trial = std::move(accepted_engine), operation,
+                             capture = allowed](TfEditCookie ec) mutable {
+            const auto started = monotonic_nanoseconds();
+            EditSteps edit(context, ec, client);
+            const HRESULT hr = apply_edit(edit, out);
+            edit.finish(hr, operation);
+            doctor_composing = !out.composition.empty();
+            trace_key(Event::EditApplied, context, operation, FAILED(hr) ? hr : S_OK, started, SUCCEEDED(hr));
+            if (FAILED(hr)) return hr;
+            cold_recorder.edit_applied();
+            *engine = std::move(trial);
+            adopt_composing_document(context, out);
+            // 主機可能重複執行同一個 session，觀察只提供一次。
+            offer_analysis(context, std::exchange(capture, {}), out);
+            if (mgr) {
+                if (!out.composition.empty() || !out.hint.empty()) watch_context(context);
+                update_candidate(context, ec, out, true, operation);
+            }
+            return hr;
+        });
+    }
+    HRESULT run_edit(ITfContext* context, ITfEditSession* edit, OperationId operation) {
+        const auto started = monotonic_nanoseconds();
+        cold_recorder.edit_requested();
+        constexpr DWORD flags = TF_ES_SYNC | TF_ES_READWRITE;
+        HRESULT session = E_FAIL;
+        const HRESULT outer = test_hooks.request_edit
+            ? test_hooks.request_edit(context, client, edit, flags, &session)
+            : context->RequestEditSession(client, edit, flags, &session);
+        const HRESULT hr = FAILED(outer) ? outer : session;
+        if (FAILED(hr)) cold_recorder.edit_failed(outer, FAILED(outer) ? cold_start::kUnobservedHresult : session);
+        trace_key(Event::EditRequest, context, operation, hr, started, SUCCEEDED(hr));
+        return hr;
+    }
+    /** 立即套用並回報主機的結果，供預覽鍵與主機的選字要求使用。 */
+    HRESULT adopt_now(ITfContext* ctx, Engine&& trial, const Outcome& out, OperationId operation) {
+        doctor_composing = !out.composition.empty();
+        const auto edit = edit_request(ctx, out, std::move(trial), operation);
+        if (!edit) return E_OUTOFMEMORY;
+        const HRESULT hr = run_edit(ctx, edit, operation);
+        if (FAILED(hr)) return hr;
+        if (mgr) {
+            publish_candidate(ctx, operation);
+            sync_language_bar();
+        }
+        clear_query_releases();
+        return S_OK;
+    }
+
+    // ---- 按鍵 ----
+
+    /** 組字會用到的字元；數字鍵盤與其他按鍵是 0。 */
+    static char input_symbol(WPARAM key) {
+        const bool typing = (key >= '0' && key <= 'Z') || key >= VK_OEM_1;
+        const char symbol = typing ? printable_ascii(key, false, false).value_or(0) : 0;
+        return std::string_view("=`\\<").find(symbol) == std::string_view::npos ? symbol : 0;
+    }
+    static std::optional<Key> control_key(WPARAM key) {
+        static constexpr std::pair<WPARAM, Key> table[] = {
+            {VK_SPACE, Key::Space}, {VK_RETURN, Key::Enter}, {VK_BACK, Key::Backspace}, {VK_ESCAPE, Key::Escape},
+            {VK_PRIOR, Key::PageUp}, {VK_NEXT, Key::PageDown}, {VK_UP, Key::Up}, {VK_DOWN, Key::Down}};
+        for (const auto& [code, action] : table)
+            if (code == key) return action;
+        return std::nullopt;
+    }
+    bool handles_key(WPARAM w, bool shift, bool control, bool alt, const Outcome& state, bool english) const {
+        const bool active = !state.composition.empty(), listed = !state.candidates.empty();
+        if (alt) return false;
+        if (control) return w == VK_SPACE && !shift && !active;
+        if (w == VK_SPACE && shift) return true;
+        if (english) return modes.fullwidth() && printable_ascii(w, shift, false);
+        switch (w) {
+        case VK_SPACE:
+        case VK_RETURN:
+        case VK_BACK:
+        case VK_ESCAPE: return active;
+        case VK_LEFT: return !shift && state.query_preview;
+        case VK_UP:
+        case VK_DOWN: return !shift && listed && state.query == QueryStage::Homophones;
+        case VK_PRIOR:
+        case VK_NEXT: return listed || (active && state.query == QueryStage::None);
+        }
+        const char symbol = input_symbol(w);
+        if (symbol >= '0' && symbol <= '9') return active;
+        if (symbol == ';' || symbol == '/' || symbol == '-') return active && !shift;
+        if (symbol == ',' || symbol == '.') return !shift || listed || shift_lower_symbols;
+        return symbol != 0;
+    }
+    /** 主機的輸入限制在每個按鍵前重查，焦點事件不一定先到。 */
+    bool key_available(ITfContext* ctx) {
+        if (!engine || !mgr || !ctx || candidate_ui_publishing) {
+            observe_decline(false);
+            return false;
+        }
+        const auto gates = tsf_activation::read_context_gates(ctx);
+        if (tsf_activation::classify_context(gates) != tsf_activation::ContextDisposition::Blocked) return true;
+        cold_recorder.callback_disposition(CallbackDisposition::Gate);
+        observe_blocked_context(ctx);
+        return false;
+    }
+    bool repeats_phonetic_confirmation(ITfContext* ctx, WPARAM key, bool modified) const {
+        return !modified && has_focus && owns_phonetic_confirmation_key(ctx, key);
+    }
+    static bool finishes_preview(const Outcome& state, WPARAM key, bool modified) {
+        return state.query_preview && !modified && (key == VK_TAB || (key >= '0' && key <= '9'));
+    }
+    HRESULT finish_query_preview(ITfContext* ctx, bool preserve, OperationId operation) {
+        const auto started = monotonic_nanoseconds();
+        Engine trial = *engine;
+        const auto out = preserve ? trial.commit_query_preview() : trial.key(Key::Escape);
+        trace_key(Event::EngineAction, ctx, operation, S_OK, started);
+        return adopt_now(ctx, std::move(trial), out, operation);
+    }
+    template <typename Body> HRESULT traced_key_down(Event event, ITfContext* ctx, BOOL* eaten, Body body) {
+        cold_recorder.callback();
+        if (!eaten) return E_POINTER;
+        *eaten = FALSE;
+        const auto pin = share(this);
+        const auto started = monotonic_nanoseconds();
+        OperationId operation = 0;
+        const HRESULT hr = body(operation);
+        trace_key(event, ctx, operation, FAILED(hr) ? hr : S_FALSE, started, *eaten);
+        if (event == Event::TestDown && *eaten) pending_test = {operation, ctx};
+        return hr;
+    }
+    bool key_up_available(ITfContext* ctx) const noexcept {
+        return engine && mgr && ctx && has_focus && !candidate_ui_publishing;
+    }
+    /** 放開的按鍵是否屬於先前吃掉的按下；consume 表示真正的放開，同時結束這個歸屬。 */
+    bool claims_release(ITfContext* ctx, WPARAM w, bool modified, bool consume) {
+        if (query_release_context && !same_object(ctx, query_release_context)) clear_query_releases();
+        if (modified) forget_query_release(w);
+        if (query_release_keys & release_bit(w)) {
+            if (consume) forget_query_release(w);
+            return true;
+        }
+        if (owns_phonetic_confirmation_key(ctx, w)) {
+            if (consume) clear_phonetic_key();
+            return true;
+        }
+        return composing() && !modified && (w == VK_SPACE || w == VK_BACK);
+    }
+    HRESULT ignore_key_up() {
+        pending_release = {};
+        clear_query_releases();
+        reset_shift_gesture();
+        return S_OK;
+    }
+
+    // ---- 啟用與停用 ----
+
+    HRESULT activate_from(ITfThreadMgr* manager, TfClientId id, std::uint32_t entry, DWORD flags) {
+        const bool ui_only = (flags & TF_TMAE_UIELEMENTENABLEDONLY) != 0;
+        ui_elements_only = ui_only;
+        cold_recorder.activation_begin(entry, flags);
+        observe_mode_state();
+        trace_lifecycle(Event::ActivateBegin);
+        const HRESULT hr = activate_impl(manager, id, ui_only);
+        trace_lifecycle(Event::ActivateEnd, hr);
+        cold_recorder.activation_end(hr);
+        if (FAILED(hr)) cold_recorder.publish();
+        return hr;
+    }
+    HRESULT activate_impl(ITfThreadMgr* manager, TfClientId id, bool ui_only) {
+        if (!manager) return E_INVALIDARG;
+        if (mgr == manager) {
+            ensure_analysis();
+            analysis_producer.publish_focus(has_focus);
+            refresh_doctor_scope();
+            return S_OK;
+        }
+        if (mgr || keys || layout_events || candidate_context || candidates.controller || reading.controller ||
+            open_close.subscribed() || conversion.subscribed()) {
+            const HRESULT cleanup = Deactivate();
+            if (FAILED(cleanup)) return cleanup;
+        }
+        has_focus = true;
+        analysis_producer.publish_focus(true);
+        ensure_analysis();
+        ui_elements_only = ui_only;
+        mgr = share(manager);
+        client = id;
+        thread_events.advise(mgr, IID_ITfThreadMgrEventSink, static_cast<ITfThreadMgrEventSink*>(this));
+        refresh_doctor_scope();
+        reload_settings(true);
+        composition_sink = ComPtr<CompositionSink>(new (std::nothrow) CompositionSink(this));
+        if (!composition_sink) {
+            Deactivate();
+            return E_OUTOFMEMORY;
+        }
+        // With no local dictionary, activation succeeds while every key remains available to the application.
+        if (!engine) return S_OK;
+        ComPtr<ITfUIElementMgr> ui_manager;
+        query(manager, IID_ITfUIElementMgr, ui_manager);
+        try {
+            candidates.controller = candidate_ui::CandidateUiController::Create(ui_manager, module_pin);
+            reading.controller = candidate_ui::ReadingUiController::Create(ui_manager, module_pin);
+        } catch (...) {
+            Deactivate();
+            return E_OUTOFMEMORY;
+        }
+        HRESULT hr = query(manager, IID_ITfKeystrokeMgr, keys);
+        if (SUCCEEDED(hr)) hr = keys->AdviseKeyEventSink(id, this, TRUE);
+        trace_lifecycle(Event::KeySinkAdvice, hr);
+        cold_recorder.key_sink_advice(hr);
+        if (FAILED(hr)) {
+            Deactivate();
+            return hr;
+        }
+        advised = true;
+        shortcuts.register_all(*keys, client);
+        attach_open_close();
+        attach_language_bar();
+        return S_OK;
+    }
+    HRESULT deactivate_impl() {
+        has_focus = false;
+        analysis_producer.publish_focus(false);
+        clear_doctor_scope();
+        thread_events.cancel();
+        clear_phonetic_key();
+        candidate_placement = {};
+        hide_candidate();
+        const HRESULT reading_ended = end_reading_ui();
+        const HRESULT candidates_ended = end_candidate_ui();
+        if (SUCCEEDED(candidates_ended)) candidates.controller.reset();
+        if (SUCCEEDED(reading_ended)) reading.controller.reset();
+        clear_query_releases();
+        dismiss_learning_hint(false);
+        const HRESULT conversion_detached = conversion.detach();
+        const HRESULT open_close_detached = open_close.detach();
+        pending_open.reset();
+        reset_shift_gesture();
+        const HRESULT layout_stopped = stop_watching_context();
+        detach_language_bar();
+        candidate_window.reset();
+        ui_elements_only = false;
+        HRESULT shortcuts_cleared = S_OK, keys_unadvised = S_OK;
+        if (keys) {
+            shortcuts_cleared = shortcuts.clear(*keys).operation;
+            if (advised) keys_unadvised = keys->UnadviseKeyEventSink(client);
+            advised = false;
+            // 還有快速鍵沒取消時留住管理員，下次啟用前可以重試。
+            if (SUCCEEDED(shortcuts_cleared)) keys.reset();
+        }
+        composing_document.reset();
+        composition.reset();
+        composition_sink.reset();
+        mgr.reset();
+        client = 0;
+        analysis_producer.deactivate();
+        return first_failure({candidates_ended, reading_ended, layout_stopped, conversion_detached,
+                              open_close_detached, shortcuts_cleared, keys_unadvised});
+    }
+
+    // 主機沒有呼叫 Deactivate 就釋放時由這裡收尾；此時參考計數已是 0，不可再 share(this)。
+    ~Service() {
+        lifetime->owner = nullptr;
+        clear_doctor_scope();
+        analysis_producer.deactivate();
+        thread_events.cancel();
+        end_reading_ui();
+        end_candidate_ui();
+        reading.controller.reset();
+        candidates.controller.reset();
+        conversion.detach();
+        open_close.detach();
+        reset_shift_gesture();
+        clear_query_releases();
+        stop_watching_context();
+        composing_document.reset();
+        detach_language_bar();
+        candidate_window.reset();
+        composition.reset();
+        composition_sink.reset();
+        if (keys) shortcuts.clear(*keys);
+        keys.reset();
+        mgr.reset();
+        cold_recorder.publish();
+    }
+
 public:
- explicit RetiredCompositionEdit(ITfComposition* value):retired(value){retired->AddRef();}
- ~RetiredCompositionEdit(){retired->Release();}
- HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id,void** out) override {
-  if(!out)return E_POINTER;*out=nullptr;
-  if(!IsEqualIID(id,IID_IUnknown)&&!IsEqualIID(id,IID_ITfEditSession))return E_NOINTERFACE;
-  *out=this;AddRef();return S_OK;
- }
- ULONG STDMETHODCALLTYPE AddRef() override{return ++refs;}
- ULONG STDMETHODCALLTYPE Release() override{ULONG n=--refs;if(!n)delete this;return n;}
- HRESULT STDMETHODCALLTYPE DoEditSession(TfEditCookie ec) override {
-  ITfRange* range=nullptr;HRESULT hr=retired->GetRange(&range);
-  if(FAILED(hr)||!range)return FAILED(hr)?hr:E_UNEXPECTED;
-  hr=range->SetText(ec,0,L"",0);range->Release();
-  if(SUCCEEDED(hr))hr=retired->EndComposition(ec);
-  return hr;
- }
+    explicit Service(ToolLauncher launcher = launch_tool_process, Path configuration = {}, AssociatedPhrases = {},
+                     DoctorScopeReader reader = {}, DoctorLauncher doctor_launcher = launch_tool_process_arguments,
+                     AnalysisServiceTestHooks hooks = {})
+        : test_hooks(std::move(hooks)), launch_tool(std::move(launcher)),
+          launch_doctor_tool(std::move(doctor_launcher)), scope_reader(std::move(reader)),
+          settings_path(std::move(configuration)) {
+        // Without a usable dictionary every key stays available to the application.
+        doctor::ColdLoad load;
+        engine = doctor::measure_cold_load(load, [] { return load_engine_from(dll_directory()); });
+        const bool doctor_ready = doctor_producer.ensure();
+        const auto record = doctor::make_cold_load_record(load);
+        if (doctor_ready && record && doctor_producer.can_write()) doctor_producer.try_write(*record);
+        shift_toggle.set_enabled(true);
+        trace_lifecycle(Event::Created);
+    }
+
+    STDMETHODIMP QueryInterface(REFIID id, void** out) override {
+        if (!out) return E_POINTER;
+        *out = nullptr;
+        const struct {
+            const IID& id;
+            void* value;
+        } interfaces[] = {
+            {IID_IUnknown, static_cast<ITfTextInputProcessor*>(this)},
+            {IID_ITfTextInputProcessor, static_cast<ITfTextInputProcessor*>(this)},
+            {tsf_activation::kTextInputProcessorExIid, static_cast<ITfTextInputProcessorEx*>(this)},
+            {IID_ITfKeyEventSink, static_cast<ITfKeyEventSink*>(this)},
+            {IID_ITfThreadMgrEventSink, static_cast<ITfThreadMgrEventSink*>(this)},
+            {IID_ITfTextEditSink, static_cast<ITfTextEditSink*>(this)},
+            {layout_sink_iid, static_cast<ITfTextLayoutSink*>(this)},
+        };
+        for (const auto& entry : interfaces)
+            if (IsEqualIID(id, entry.id)) *out = entry.value;
+        if (!*out) return E_NOINTERFACE;
+        AddRef();
+        return S_OK;
+    }
+    STDMETHODIMP_(ULONG) AddRef() override { return ++refs; }
+    STDMETHODIMP_(ULONG) Release() override {
+        const ULONG left = --refs;
+        if (!left) delete this;
+        return left;
+    }
+    STDMETHODIMP Activate(ITfThreadMgr* manager, TfClientId id) override {
+        return activate_from(manager, id, 1, 0);
+    }
+    STDMETHODIMP ActivateEx(ITfThreadMgr* manager, TfClientId id, DWORD flags) override {
+        return activate_from(manager, id, 2, flags);
+    }
+    STDMETHODIMP Deactivate() override {
+        const auto pin = share(this);
+        const HRESULT hr = deactivate_impl();
+        trace_lifecycle(Event::Deactivate, hr);
+        cold_recorder.publish();
+        return hr;
+    }
+
+    LanguageBarItem* language_bar_item() const { return language_bar; }
+    HRESULT language_bar_result() const { return language_bar_status; }
+    HRESULT conversion_result() const { return conversion_status; }
+    const std::string& settings_load_error() const { return settings_error; }
+    void set_shift_uppercase(bool uppercase) { shift_uppercase = uppercase; }
+    void set_shift_toggle_enabled(bool enabled) {
+        reset_shift_gesture();
+        shift_toggle.set_enabled(enabled);
+    }
+    HRESULT menu_command(MenuCommand command) {
+        if (!engine || !mgr) return E_UNEXPECTED;
+        const auto settings = dll_directory() / L"LiuKaiSettings.exe";
+        if (command == MenuCommand::DoctorSettings) return launch_doctor_tool(settings, L"--doctor-settings");
+        if (command == MenuCommand::DoctorFolder) return launch_doctor_tool(settings, L"--doctor-folder");
+        apply_pending_open();
+        if (composing()) return E_PENDING;
+        dismiss_learning_hint();
+        switch (command) {
+        case MenuCommand::Settings: return launch_tool(settings);
+        case MenuCommand::Lookup: return launch_tool(dll_directory() / L"LiuKaiLookup.exe");
+        case MenuCommand::Traditional: engine->set_mode(Mode::Traditional); break;
+        case MenuCommand::Simplified: engine->set_mode(Mode::Simplified); break;
+        case MenuCommand::TradToSimplified: engine->set_mode(Mode::TradToSimplified); break;
+        case MenuCommand::Japanese: engine->set_mode(Mode::Japanese); break;
+        case MenuCommand::Fast: engine->set_mode(Mode::Fast); break;
+        case MenuCommand::English: modes.set_english(true); break;
+        case MenuCommand::Chinese: modes.set_english(false); break;
+        case MenuCommand::Fullwidth: modes.set_fullwidth(true); break;
+        case MenuCommand::Halfwidth: modes.set_fullwidth(false); break;
+        default: return E_INVALIDARG;
+        }
+        composing_document.reset();
+        sync_language_bar();
+        return S_OK;
+    }
+
+    STDMETHODIMP OnInitDocumentMgr(ITfDocumentMgr*) override { return S_OK; }
+    STDMETHODIMP OnUninitDocumentMgr(ITfDocumentMgr* document) override {
+        const ComPtr<ITfContext> context(doctor::document_context(document));
+        if (scope_cache.is_context(context)) clear_doctor_scope();
+        return S_OK;
+    }
+    STDMETHODIMP OnSetFocus(ITfDocumentMgr* focus, ITfDocumentMgr*) override {
+        const auto pin = share(this);
+        // Focus may round-trip while the same field is active.  Retire only the
+        // TSF composition; the next key resets roots if its focused document differs.
+        if (composing() && composing_document && !same_object(focus, composing_document)) leave_composition();
+        attach_doctor_context(ComPtr<ITfContext>(doctor::document_context(focus)));
+        return S_OK;
+    }
+    STDMETHODIMP OnPushContext(ITfContext* context) override {
+        if (!context) return E_POINTER;
+        const ComPtr<ITfContext> focused(doctor::focused_context(mgr));
+        if (same_object(focused, context)) attach_doctor_context(context);
+        return S_OK;
+    }
+    STDMETHODIMP OnPopContext(ITfContext* context) override {
+        if (scope_cache.is_context(context)) refresh_doctor_scope();
+        return S_OK;
+    }
+    STDMETHODIMP OnEndEdit(ITfContext* context, TfEditCookie cookie, ITfEditRecord* record) override {
+        if (!context) return E_POINTER;
+        const bool invalid = scope_cache.needs_refresh(context);
+        if (!scope_cache.is_context(context)) attach_doctor_context(context, false);
+        if (invalid || doctor::input_scope_property_changed(record)) {
+            const auto generation = scope_cache.invalidate(context);
+            scope_completed(context, generation, doctor::read_input_scope_with_cookie(context, cookie));
+        }
+        return S_OK;
+    }
+    STDMETHODIMP OnSetFocus(BOOL focused) override {
+        const auto pin = share(this);
+        has_focus = focused != FALSE;
+        analysis_producer.publish_focus(has_focus);
+        if (has_focus) {
+            refresh_doctor_scope();
+            if (!composing()) reload_settings();
+            request_candidate_refresh();
+        } else {
+            clear_doctor_scope();
+            clear_phonetic_key();
+            clear_query_releases();
+            dismiss_learning_hint();
+            reset_shift_gesture();
+            ++layout_generation;
+            layout_refresh_pending = false;
+            end_candidate_ui();
+            if (candidate_window) candidate_window->on_focus_lost();
+        }
+        trace_lifecycle(Event::Focus);
+        return S_OK;
+    }
+    STDMETHODIMP OnLayoutChange(ITfContext* ctx, TfLayoutCode code, ITfContextView*) override {
+        if (!layout_subscription_active || !same_object(ctx, candidate_context)) return S_OK;
+        if (code != TF_LC_DESTROY) {
+            request_candidate_refresh();
+            return S_OK;
+        }
+        const auto pin = share(this);
+        clear_phonetic_key();
+        if (!composition) engine->dismiss_hint();
+        stop_watching_context();
+        end_candidates();
+        return S_OK;
+    }
+
+    HRESULT test_key_down_for_state(ITfContext* ctx, WPARAM w, LPARAM flags, bool shift, bool control, bool alt,
+                                    BOOL* eaten) {
+        return traced_key_down(Event::TestDown, ctx, eaten, [&](OperationId& operation) {
+            if (!key_available(ctx)) return S_OK;
+            const bool modified = control || alt;
+            operation = begin_operation(ctx);
+            apply_pending_open();
+            const bool new_document = key_has_new_focused_document(ctx);
+            if (new_document || !composing()) reload_settings(false, ctx, operation);
+            if (repeats_phonetic_confirmation(ctx, w, shift || modified)) {
+                *eaten = TRUE;
+                return S_OK;
+            }
+            const Outcome state = new_document ? Engine(*engine).key(Key::Escape) : engine->snapshot();
+            doctor_composing = !state.composition.empty();
+            observe_shift_down(ctx, w, flags, control, alt, doctor_composing);
+            if (finishes_preview(state, w, modified)) return finish_query_preview(ctx, w == VK_TAB, operation);
+            const bool english = new_document && pending_open ? !*pending_open : modes.english();
+            *eaten = handles_key(w, shift, control, alt, state, english);
+            if (!*eaten) {
+                observe_decline(!modified);
+                dismiss_learning_hint();
+            }
+            return S_OK;
+        });
+    }
+    HRESULT key_down_for_state(ITfContext* ctx, WPARAM w, bool shift, bool control, bool alt, BOOL* eaten,
+                               bool caps = false, LPARAM flags = 0, bool independent_operation = false) {
+        return traced_key_down(Event::KeyDown, ctx, eaten, [&](OperationId& operation) {
+            if (!key_available(ctx)) return S_OK;
+            const bool modified = control || alt;
+            if (key_has_new_focused_document(ctx)) {
+                // The focus event may arrive after this key.  Reset now when TSF already
+                // reports the new document as focused, then process this same key below.
+                leave_composition();
+                engine->key(Key::Escape);
+                composing_document.reset();
+                end_candidates();
+            } else if (!composition_matches_context(ctx)) {
+                // WPF can replace an edit context while the focused document is unchanged.
+                // Keep the roots and rebuild their TSF range for this key's context.
+                retire_composition();
+            }
+            operation = independent_operation ? begin_operation(ctx) : continue_operation(ctx, pending_test);
+            apply_pending_open();
+            if (!composing()) reload_settings(false, ctx, operation);
+            const Outcome& current = engine->snapshot();
+            const bool active = composing();
+            doctor_composing = active;
+            if (repeats_phonetic_confirmation(ctx, w, shift || modified)) {
+                *eaten = TRUE;
+                return S_OK;
+            }
+            if (finishes_preview(current, w, modified)) return finish_query_preview(ctx, w == VK_TAB, operation);
+            dismiss_learning_hint();
+            observe_shift_down(ctx, w, flags, control, alt, active);
+            if (!handles_key(w, shift, control, alt, current, modes.english())) {
+                observe_decline(!modified);
+                return S_OK;
+            }
+            if (w == VK_LEFT) {
+                remember_query_release(ctx, w);
+                *eaten = TRUE;
+                return S_OK;
+            }
+            if (w == VK_SPACE && (control || shift)) {
+                if (control) modes.toggle_english();
+                else modes.toggle_fullwidth();
+                sync_language_bar();
+                *eaten = TRUE;
+                return S_OK;
+            }
+            const auto capture = begin_analysis_edit(ctx);
+            const bool observed = capture.permit.valid();
+            const auto started = monotonic_nanoseconds();
+            Engine trial = *engine;
+            Outcome out;
+            if (modes.english()) {
+                out = trial.snapshot();
+                out.commit = fullwidth_utf8(w, shift, caps);
+            } else if (shift && w >= 'A' && w <= 'Z') {
+                out = trial.key(Key::Escape, false, observed);
+                // Shift requests literal English in Chinese mode. CapsLock still controls
+                // case; the explicit uppercase preference inverts that base consistently.
+                const char literal = *printable_ascii(w, shift_uppercase, caps);
+                if (active && !engine->is_phonetic_input())
+                    out.commit = composition_display(current.composition) + literal;
+                else if (modes.fullwidth()) out.commit = fullwidth_utf8(w, shift_uppercase, caps);
+                else out.commit.assign(1, literal);
+            } else if (const auto action = control_key(w)) {
+                out = trial.key(*action, false, observed);
+            } else {
+                out = trial.key(input_symbol(w), shift, shift_lower_symbols, observed);
+            }
+            trace_key(Event::EngineAction, ctx, operation, S_OK, started);
+            const auto edit = edit_request(ctx, out, std::move(trial), operation, capture);
+            if (!edit) return E_OUTOFMEMORY;
+            if (FAILED(run_edit(ctx, edit, operation))) return S_OK;
+            *eaten = TRUE;
+            if (!mgr) return S_OK;
+            publish_candidate(ctx, operation);
+            sync_language_bar();
+            forget_query_release(w);
+            const bool paging = w == VK_PRIOR || w == VK_NEXT || w == VK_UP || w == VK_DOWN;
+            if ((w == VK_RETURN && out.query_preview) || (paging && !out.composition.empty()))
+                remember_query_release(ctx, w);
+            return S_OK;
+        });
+    }
+    HRESULT test_key_up_for_state(ITfContext* ctx, WPARAM w, LPARAM flags, bool control, bool alt, BOOL* eaten) {
+        if (!eaten) return E_POINTER;
+        *eaten = FALSE;
+        if (!key_up_available(ctx)) return ignore_key_up();
+        const unsigned key = shift_key(w, flags);
+        const bool same = same_object(ctx, shift_context);
+        *eaten = claims_release(ctx, w, control || alt, false) ||
+            (same && shift_toggle.would_toggle(key, control, alt, composing()));
+        if (*eaten) return S_OK;
+        // Unclaimed releases still update modifier tracking; they will not reach OnKeyUp.
+        if (same || !shift_context) shift_toggle.key_up(key, control, alt, composing());
+        if (!same || !shift_toggle.pending()) reset_shift_gesture();
+        return S_OK;
+    }
+    HRESULT key_up_for_state(ITfContext* ctx, WPARAM w, LPARAM flags, bool control, bool alt, BOOL* eaten,
+                             OperationId operation = 0) {
+        const auto pin = share(this);
+        if (!eaten) return E_POINTER;
+        *eaten = FALSE;
+        if (!key_up_available(ctx)) return ignore_key_up();
+        if (!composition_matches_context(ctx)) retire_composition();
+        *eaten = claims_release(ctx, w, control || alt, true);
+        if (*eaten) return S_OK;
+        const bool same = same_object(ctx, shift_context);
+        const bool toggle = shift_toggle.key_up(shift_key(w, flags), control, alt, composing());
+        if (!shift_toggle.pending()) reset_shift_gesture();
+        if (!same || !toggle) return S_OK;
+        if (composing()) {
+            const auto started = monotonic_nanoseconds();
+            // Only live Chinese roots use Enter's raw input. Never replay a retired
+            // range, query marker, preview or selected character into the document.
+            const auto& state = engine->snapshot();
+            const bool commit_roots = composition && !modes.english() && state.mode != Mode::Japanese &&
+                state.query == QueryStage::None && state.composition != "'" && !state.query_preview;
+            Engine trial = *engine;
+            const auto out = trial.key(commit_roots ? Key::Enter : Key::Escape);
+            trace_key(Event::EngineAction, ctx, operation, S_OK, started);
+            const auto edit = edit_request(ctx, out, std::move(trial), operation);
+            if (!edit) return E_OUTOFMEMORY;
+            if (FAILED(run_edit(ctx, edit, operation))) return S_OK;
+            publish_candidate(ctx, operation);
+        }
+        pending_open.reset();
+        modes.toggle_english();
+        sync_language_bar();
+        *eaten = TRUE;
+        return S_OK;
+    }
+
+    STDMETHODIMP OnTestKeyDown(ITfContext* ctx, WPARAM w, LPARAM flags, BOOL* eaten) override {
+        return test_key_down_for_state(ctx, w, flags, pressed(VK_SHIFT), pressed(VK_CONTROL), pressed(VK_MENU), eaten);
+    }
+    STDMETHODIMP OnKeyDown(ITfContext* ctx, WPARAM w, LPARAM flags, BOOL* eaten) override {
+        return key_down_for_state(ctx, w, pressed(VK_SHIFT), pressed(VK_CONTROL), pressed(VK_MENU), eaten,
+                                  (GetKeyState(VK_CAPITAL) & 1) != 0, flags);
+    }
+    STDMETHODIMP OnTestKeyUp(ITfContext* ctx, WPARAM w, LPARAM flags, BOOL* eaten) override {
+        if (!eaten) return E_POINTER;
+        const bool observed = is_shift(w) && key_up_available(ctx);
+        const auto started = monotonic_nanoseconds();
+        const auto operation = observed ? begin_operation(ctx) : 0;
+        const HRESULT hr = test_key_up_for_state(ctx, w, flags, pressed(VK_CONTROL), pressed(VK_MENU), eaten);
+        trace_key(Event::ShiftTestUp, ctx, operation, S_FALSE, started, *eaten);
+        if (observed && *eaten) pending_release = {operation, ctx};
+        return hr;
+    }
+    STDMETHODIMP OnKeyUp(ITfContext* ctx, WPARAM w, LPARAM flags, BOOL* eaten) override {
+        if (!eaten) return E_POINTER;
+        const bool observed = is_shift(w) && key_up_available(ctx);
+        const auto started = monotonic_nanoseconds();
+        const auto operation = observed ? continue_operation(ctx, pending_release) : 0;
+        const HRESULT hr = key_up_for_state(ctx, w, flags, pressed(VK_CONTROL), pressed(VK_MENU), eaten, operation);
+        trace_key(Event::ShiftUp, ctx, operation, FAILED(hr) ? hr : S_FALSE, started, *eaten);
+        return hr;
+    }
+    STDMETHODIMP OnPreservedKey(ITfContext* context, REFGUID command, BOOL* eaten) override {
+        if (!eaten) return E_POINTER;
+        *eaten = FALSE;
+        const bool language = IsEqualGUID(command, preserved_keys::kLanguageToggleCommand);
+        if (!context || !has_focus || (!language && !IsEqualGUID(command, preserved_keys::kShapeToggleCommand)))
+            return S_OK;
+        return key_down_for_state(context, VK_SPACE, !language, language, false, eaten, false, 0, true);
+    }
 };
-class LayoutRefresh final: public ITfEditSession {
- std::atomic<ULONG> refs{1};Service* owner;ITfContext* context;std::size_t generation;
+
+class Factory final : public ComObject<IClassFactory, IID_IClassFactory> {
+    const ModuleObjectLifetime module_pin;
+
 public:
- LayoutRefresh(Service*,ITfContext*,std::size_t);~LayoutRefresh();
- HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id,void** out) override {if(!out)return E_POINTER;*out=nullptr;if(IsEqualIID(id,IID_IUnknown)||IsEqualIID(id,IID_ITfEditSession))*out=this;else return E_NOINTERFACE;AddRef();return S_OK;}
- ULONG STDMETHODCALLTYPE AddRef() override{return ++refs;}
- ULONG STDMETHODCALLTYPE Release() override{ULONG n=--refs;if(!n)delete this;return n;}
- HRESULT STDMETHODCALLTYPE DoEditSession(TfEditCookie ec) override;
+    STDMETHODIMP CreateInstance(IUnknown* outer, REFIID id, void** out) override {
+        if (!out) return E_POINTER;
+        *out = nullptr;
+        if (outer) return CLASS_E_NOAGGREGATION;
+        try {
+            const ComPtr<Service> service(new Service(launch_tool_process, settings_file_path()));
+            return service->QueryInterface(id, out);
+        } catch (const std::bad_alloc&) {
+            return E_OUTOFMEMORY;
+        } catch (...) {
+            return E_FAIL;
+        }
+    }
+    STDMETHODIMP LockServer(BOOL lock) override {
+        if (lock) {
+            ++locks;
+            return S_OK;
+        }
+        for (long held = locks; held > 0;)
+            if (locks.compare_exchange_weak(held, held - 1)) return S_OK;
+        return E_UNEXPECTED;
+    }
 };
-class Service final: public ITfTextInputProcessorEx, public ITfKeyEventSink,
- public ITfTextLayoutSink, public ITfThreadMgrEventSink, public ITfTextEditSink {
- struct DoctorScopeLifetime {Service* owner=nullptr;};
- boshiamy::doctor::ProcessProducer doctor;
- boshiamy::analysis::AnalysisProducer analysis;
- AnalysisServiceTestHooks analysis_test_hooks;
- boshiamy::doctor::ContextScopeCache doctor_scope_cache;
- DoctorScopeReader doctor_scope_reader;
- std::shared_ptr<DoctorScopeLifetime> doctor_scope_lifetime;
- std::shared_ptr<void> doctor_scope_pin;
- std::uint64_t doctor_operation_id=0;
- std::uint64_t doctor_pending_test_operation=0;
- ITfContext* doctor_pending_test_context=nullptr;
- std::uint64_t doctor_pending_release_operation=0;
- ITfContext* doctor_pending_release_context=nullptr;
- bool doctor_composing=false;
- bool doctor_context_blocked=false;
- bool doctor_context_gate_blocked=false;
- boshiamy::OpenCloseBinding doctor_keyboard_disabled;
- boshiamy::OpenCloseBinding doctor_empty_context;
- ITfSource* doctor_thread_source=nullptr;DWORD doctor_thread_cookie=TF_INVALID_COOKIE;
- ITfSource* doctor_context_source=nullptr;ITfContext* doctor_context=nullptr;
- ITfReadOnlyProperty* doctor_tracked_property=nullptr;DWORD doctor_context_cookie=TF_INVALID_COOKIE;
- std::uint32_t activation_entry_point=0;DWORD activation_argument_flags=0;bool ui_elements_only_activation=false;
- bool ensure_scope_transports() noexcept {
-  const bool doctor_ready=doctor.ensure();
-  bool analysis_ready=false;
-  if(analysis_test_hooks.analysis_storage)
-   analysis_ready=analysis.ensure(
-    analysis_test_hooks.analysis_storage);
-  else analysis_ready=analysis.ensure();
-  return doctor_ready||analysis_ready;
- }
- void publish_analysis_scope(
-  const boshiamy::doctor::ScopeObservation& scope) noexcept {
-  (void)analysis.publish_scope(scope);
- }
- void publish_analysis_focus(bool focused) noexcept {
-  (void)analysis.publish_focus(focused);
- }
- AnalysisEditCapture begin_analysis_edit(ITfContext* context) noexcept {
-  AnalysisEditCapture result;
-  if(!context||!has_focus||doctor_context_gate_blocked||
-     !doctor_scope_cache.is_context(context)||
-     doctor_scope_cache.classify(context)!=
-      boshiamy::doctor::ScopeClass::Ordinary)return result;
-  result.scope_generation=doctor_scope_cache.generation();
-  result.permit=analysis.capture();
-  return result;
- }
- void offer_analysis_after_adoption(
-  ITfContext* context,const AnalysisEditCapture& capture,
-  const boshiamy::Outcome& outcome) noexcept {
-  if(!outcome.no_match||!capture.permit.valid()||
-     !context||!has_focus||doctor_context_gate_blocked||
-     !doctor_scope_cache.is_context(context)||
-     doctor_scope_cache.classify(context)!=
-      boshiamy::doctor::ScopeClass::Ordinary||
-     doctor_scope_cache.generation()!=capture.scope_generation)return;
-  (void)analysis.offer(capture.permit,*outcome.no_match);
- }
- void doctor_scope_completed(ITfContext* context,std::uint64_t generation,const boshiamy::doctor::ScopeObservation& scope) noexcept {
-  if(!doctor_scope_cache.complete(context,generation,scope))return;
-  if(doctor_context_gate_blocked&&!scope.context_disabled){
-   doctor_observe_blocked_context(context);
-   return;
-  }
-  doctor_context_blocked=doctor_context_gate_blocked||scope.context_disabled;
-  doctor.publish_scope(scope);
-  publish_analysis_scope(scope);
- }
- void doctor_request_scope(ITfContext* context) noexcept {
-  if(!ensure_scope_transports())return;
-  if(!context){clear_doctor_scope();return;}
-  if(doctor_context_gate_blocked){
-   doctor_observe_blocked_context(context);
-   return;
-  }
-  const auto generation=doctor_scope_cache.invalidate(context);
-  doctor_context_blocked=doctor_context_gate_blocked;
-  doctor.publish_scope(doctor_scope_cache.observation());
-  publish_analysis_scope(doctor_scope_cache.observation());
-  try{
-   if(doctor_scope_reader){
-    ITfContext* reader_context=nullptr;
-    auto scope=doctor_scope_reader(mgr,client,&reader_context);
-    if(reader_context)reader_context->Release();
-    doctor_scope_completed(context,generation,scope);
-   }
-   else{
-    std::weak_ptr<DoctorScopeLifetime> lifetime=doctor_scope_lifetime;
-    boshiamy::doctor::ScopeRequestResult request_status;
-    const auto hr=boshiamy::doctor::request_input_scope(client,context,generation,
-     [lifetime](ITfContext* completed,std::uint64_t completed_generation,const boshiamy::doctor::ScopeObservation& scope){
-      auto target=lifetime.lock();if(target&&target->owner)target->owner->doctor_scope_completed(completed,completed_generation,scope);
-     },&request_status,doctor_scope_pin);
-    if(FAILED(hr)){
-     boshiamy::doctor::ScopeObservation failed;
-     failed.context_available=true;failed.query_result=static_cast<std::int32_t>(hr);
-     failed.request_outer_hr=static_cast<std::int32_t>(request_status.outer);
-     failed.request_inner_hr=static_cast<std::int32_t>(request_status.inner);
-     doctor_scope_completed(context,generation,failed);
-    }else if(static_cast<HRESULT>(
-        doctor_scope_cache.observation().query_result)==E_PENDING){
-     auto pending=doctor_scope_cache.observation();
-     pending.request_outer_hr=static_cast<std::int32_t>(request_status.outer);
-     pending.request_inner_hr=static_cast<std::int32_t>(request_status.inner);
-     doctor_scope_completed(context,generation,pending);
-    }
-   }
-  }catch(...){
-   boshiamy::doctor::ScopeObservation failed;
-   failed.context_available=true;failed.query_result=static_cast<std::int32_t>(E_UNEXPECTED);
-   failed.request_outer_hr=static_cast<std::int32_t>(E_UNEXPECTED);
-   doctor_scope_completed(context,generation,failed);
-  }
- }
- std::function<void()> doctor_gate_callback() {
-  std::weak_ptr<DoctorScopeLifetime> lifetime=doctor_scope_lifetime;
-  return [lifetime](){
-   auto target=lifetime.lock();
-   if(target&&target->owner)target->owner->doctor_context_gate_changed();
-  };
- }
- static bool doctor_gate_flag_readable(
-  const boshiamy::tsf_activation::ContextFlag& flag) noexcept {
-  if(flag.enumerate_result!=S_OK&&flag.enumerate_result!=S_FALSE)return false;
-  return !flag.present||
-   flag.value_result==S_OK||flag.value_result==S_FALSE;
- }
- static bool doctor_gate_readable(
-  const boshiamy::tsf_activation::ContextGates& gates) noexcept {
-  return gates.manager_query_result==S_OK&&
-   gates.enumeration_result==S_OK&&
-   doctor_gate_flag_readable(gates.keyboard_disabled)&&
-   doctor_gate_flag_readable(gates.empty_context);
- }
- static bool doctor_gate_blocked(
-  const boshiamy::tsf_activation::ContextGates& gates) noexcept {
-  return (gates.keyboard_disabled.known&&
-    gates.keyboard_disabled.value)||
-   (gates.empty_context.known&&gates.empty_context.value);
- }
- void doctor_detach_gate_bindings() noexcept {
-  doctor_keyboard_disabled.detach();
-  doctor_empty_context.detach();
- }
- void doctor_attach_gate_bindings(ITfContext* context) noexcept {
-  doctor_detach_gate_bindings();
-  doctor_context_gate_blocked=false;
-  ITfCompartmentMgr* compartments=nullptr;
-  HRESULT hr=context?context->QueryInterface(
-   IID_ITfCompartmentMgr,reinterpret_cast<void**>(&compartments)):E_POINTER;
-  ITfCompartment* disabled=nullptr;
-  ITfCompartment* empty=nullptr;
-  if(SUCCEEDED(hr))
-   hr=compartments->GetCompartment(
-    GUID_COMPARTMENT_KEYBOARD_DISABLED,&disabled);
-  if(SUCCEEDED(hr))
-   hr=compartments->GetCompartment(
-    GUID_COMPARTMENT_EMPTYCONTEXT,&empty);
-  try{
-   auto callback=doctor_gate_callback();
-   if(SUCCEEDED(hr))
-    hr=doctor_keyboard_disabled.attach(
-     disabled,client,callback,doctor_scope_pin,
-     GUID_COMPARTMENT_KEYBOARD_DISABLED);
-   if(SUCCEEDED(hr))
-    hr=doctor_empty_context.attach(
-     empty,client,std::move(callback),doctor_scope_pin,
-     GUID_COMPARTMENT_EMPTYCONTEXT);
-  }catch(...){
-   hr=E_OUTOFMEMORY;
-  }
-  if(disabled)disabled->Release();
-  if(empty)empty->Release();
-  if(compartments)compartments->Release();
-  if(FAILED(hr)){
-   doctor_detach_gate_bindings();
-   doctor_context_gate_blocked=true;
-   doctor_observe_blocked_context(context);
-   return;
-  }
-  const auto gates=boshiamy::tsf_activation::read_context_gates(context);
-  if(!doctor_gate_readable(gates)||doctor_gate_blocked(gates)){
-   doctor_context_gate_blocked=true;
-   doctor_observe_blocked_context(context);
-  }
- }
- void doctor_context_gate_changed() noexcept {
-  if(!doctor_context)return;
-  ServicePin pin(this);
-  const auto gates=boshiamy::tsf_activation::read_context_gates(
-   doctor_context);
-  if(!doctor_gate_readable(gates)||doctor_gate_blocked(gates)){
-   doctor_context_gate_blocked=true;
-   doctor_observe_blocked_context(doctor_context);
-   return;
-  }
-  doctor_context_gate_blocked=false;
-  doctor_request_scope(doctor_context);
- }
-  static std::uint64_t retire_doctor_pending_operation(
-   ITfContext* context,std::uint64_t& pending,ITfContext*& pending_context) noexcept {
-   if(!context||pending_context!=context)return 0;
-   const auto operation=pending;
-   pending=0;pending_context=nullptr;
-   return operation;
-  }
- void doctor_detach_context() noexcept {
-   retire_doctor_pending_operation(doctor_context,doctor_pending_test_operation,doctor_pending_test_context);
-   retire_doctor_pending_operation(doctor_context,doctor_pending_release_operation,doctor_pending_release_context);
-  doctor_detach_gate_bindings();
-  if(doctor_context_source&&doctor_context_cookie!=TF_INVALID_COOKIE){
-   doctor_context_source->UnadviseSink(doctor_context_cookie);
-  }
-  if(doctor_context_source){doctor_context_source->Release();doctor_context_source=nullptr;}
-  doctor_context_cookie=TF_INVALID_COOKIE;
-  if(doctor_tracked_property){doctor_tracked_property->Release();doctor_tracked_property=nullptr;}
-  if(doctor_context){doctor_context->Release();doctor_context=nullptr;}
- }
- void doctor_attach_context(ITfContext* context,bool request_scope=true) noexcept {
-  if(context&&!doctor_scope_cache.is_context(context))doctor_scope_cache.invalidate(context);
-  if(!context){doctor_detach_context();doctor_request_scope(nullptr);return;}
-  if(!doctor_context||!same_context(doctor_context,context)){
-   doctor_detach_context();
-   doctor_context=context;doctor_context->AddRef();
-   doctor_attach_gate_bindings(context);
-   doctor_context->QueryInterface(IID_ITfSource,reinterpret_cast<void**>(&doctor_context_source));
-   const GUID* tracked[]={&GUID_PROP_INPUTSCOPE};
-   doctor_context->TrackProperties(nullptr,0,tracked,1,&doctor_tracked_property);
-   if(doctor_context_source){
-    doctor_context_source->AdviseSink(IID_ITfTextEditSink,
-     static_cast<ITfTextEditSink*>(this),&doctor_context_cookie);
-   }
-  }
-  if(request_scope)doctor_request_scope(context);
- }
- void doctor_advise_thread_events() noexcept {
-  if(!mgr||doctor_thread_source)return;
-  mgr->QueryInterface(IID_ITfSource,reinterpret_cast<void**>(&doctor_thread_source));
-  if(doctor_thread_source&&FAILED(doctor_thread_source->AdviseSink(
-      IID_ITfThreadMgrEventSink,static_cast<ITfThreadMgrEventSink*>(this),
-      &doctor_thread_cookie))){
-   doctor_thread_source->Release();doctor_thread_source=nullptr;
-   doctor_thread_cookie=TF_INVALID_COOKIE;
-  }
- }
- void doctor_unadvise_thread_events() noexcept {
-  if(doctor_thread_source&&doctor_thread_cookie!=TF_INVALID_COOKIE)
-   doctor_thread_source->UnadviseSink(doctor_thread_cookie);
-  if(doctor_thread_source)doctor_thread_source->Release();
-  doctor_thread_source=nullptr;doctor_thread_cookie=TF_INVALID_COOKIE;
- }
- void refresh_doctor_scope() noexcept {
-  if(!ensure_scope_transports())return;
-  ITfContext* context=boshiamy::doctor::focused_context(mgr);
-  doctor_attach_context(context);
-  if(context)context->Release();
- }
- void clear_doctor_scope() noexcept {
-  doctor_pending_test_operation=0;doctor_pending_test_context=nullptr;
-  doctor_pending_release_operation=0;doctor_pending_release_context=nullptr;
-  doctor_detach_context();
-  doctor_scope_cache.clear();
-  doctor_context_blocked=false;
-  doctor_context_gate_blocked=false;
-  doctor.publish_scope(doctor_scope_cache.observation());
- publish_analysis_scope(doctor_scope_cache.observation());
- }
- boshiamy::doctor::ScopeClass doctor_scope_for_context(ITfContext* context) const noexcept {
-  if(doctor_context_gate_blocked||doctor_context_blocked)
-   return boshiamy::doctor::ScopeClass::Sensitive;
-  return doctor_scope_cache.classify(context);
- }
- std::uint64_t begin_doctor_operation(ITfContext* context) noexcept {
-  doctor_operation_id=doctor.begin_per_key_operation(
-   doctor_scope_for_context(context));
-  return doctor_operation_id;
- }
- std::uint64_t continue_doctor_operation(ITfContext* context,std::uint64_t& pending,ITfContext*& pending_context) noexcept {
-   const auto operation=retire_doctor_pending_operation(context,pending,pending_context);
-   if(operation&&doctor_scope_for_context(context)==boshiamy::doctor::ScopeClass::Ordinary)
-    doctor_operation_id=operation;
-   else begin_doctor_operation(context);
-  return doctor_operation_id;
- }
- void doctor_observe_blocked_context(ITfContext* context) noexcept {
-  doctor_context_blocked=true;
-  doctor_context_gate_blocked=true;
-  doctor_operation_id=0;
-  boshiamy::doctor::ScopeObservation blocked;
-  blocked.context_available=true;blocked.context_disabled=true;
-  blocked.query_result=static_cast<std::int32_t>(E_PENDING);
-  blocked.app_property_hr=static_cast<std::int32_t>(S_OK);
-  if(context){
-   const auto generation=doctor_scope_cache.invalidate(context);
-   doctor_scope_cache.complete(context,generation,blocked);
-  }
-  doctor.publish_scope(blocked);
-  publish_analysis_scope(blocked);
- }
- static bool doctor_per_key_event(boshiamy::doctor::Event event) noexcept {
-  switch(event){
-   case boshiamy::doctor::Event::TestDown:
-   case boshiamy::doctor::Event::KeyDown:
-   case boshiamy::doctor::Event::EditRequest:
-   case boshiamy::doctor::Event::EditApplied:
-   case boshiamy::doctor::Event::ShiftTestUp:
-    case boshiamy::doctor::Event::ExtendedInterfaceQuery:
-   case boshiamy::doctor::Event::ShiftUp:
-   case boshiamy::doctor::Event::EngineAction:
-   case boshiamy::doctor::Event::CandidateUpdate:
-   case boshiamy::doctor::Event::CandidatePublish:
-   case boshiamy::doctor::Event::SettingsReload:return true;
-   default:return false;
-  }
- }
- static std::uint32_t doctor_elapsed_us(std::uint64_t started) noexcept {
-  const auto now=boshiamy::doctor::monotonic_nanoseconds();
-  const auto elapsed=now>=started?(now-started)/1000:0;
-  return elapsed>0xffffffffULL?0xffffffffu:static_cast<std::uint32_t>(elapsed);
- }
- std::uint64_t trace(boshiamy::doctor::Event event,ITfContext* context=nullptr,HRESULT result=S_OK,HRESULT session=S_FALSE,BOOL eaten=FALSE,ITfThreadMgr* inspection_manager=nullptr,std::uint64_t operation_id=0,std::uint32_t duration_us=0) noexcept {
-  (void)context;(void)inspection_manager;
-  const auto scope=doctor_scope_for_context(context);
-  if(doctor_per_key_event(event)&&(scope!=boshiamy::doctor::ScopeClass::Ordinary||operation_id==0))return 0;
-  if(operation_id==0)operation_id=doctor.begin_operation();
-  if(operation_id==0)return 0;
-  boshiamy::doctor::EventRecord record;
-  record.operation_id=operation_id;
-  record.monotonic_ns=boshiamy::doctor::monotonic_nanoseconds();
-  record.event_code=static_cast<std::uint32_t>(event);
-  record.callback_source=static_cast<std::uint32_t>(event);
-  record.scope=static_cast<std::uint32_t>(scope);
-  record.result_code=static_cast<std::int32_t>(FAILED(result)?result:session);
-  record.duration_us=duration_us;
-  record.flags=(has_focus?1u:0u)|(engine?2u:0u)|(modes.english()?4u:0u)|(doctor_composing?8u:0u)|(eaten?16u:0u);
-  return doctor.try_write(record)==boshiamy::doctor::WriteResult::Written?operation_id:0;
- }
- std::uint64_t trace_operation(boshiamy::doctor::Event event,ITfContext* context,HRESULT result,HRESULT session,std::uint64_t operation_id,BOOL eaten=FALSE,std::uint32_t duration_us=0) noexcept {
-  return trace(event,context,result,session,eaten,nullptr,operation_id,duration_us);
- }
- HRESULT request_doctor_edit(ITfContext* context,ITfEditSession* edit,DWORD flags,HRESULT* session,std::uint64_t operation) {
-  const auto started=boshiamy::doctor::monotonic_nanoseconds();
-  LIUKAI_COLD_START_DIAGNOSTIC(edit_requested());
-  HRESULT hr=E_UNEXPECTED;
-  if(analysis_test_hooks.request_edit)
-   hr=analysis_test_hooks.request_edit(context,client,edit,flags,session);
-  else hr=context->RequestEditSession(client,edit,flags,session);
-  if(FAILED(hr)||(session&&FAILED(*session)))
-   LIUKAI_COLD_START_DIAGNOSTIC(edit_failed(
-    hr,FAILED(hr)||!session?
-     boshiamy::tsf_activation::cold_start::kUnobservedHresult:*session));
-  trace_operation(boshiamy::doctor::Event::EditRequest,context,hr,session?*session:E_POINTER,
-   operation,SUCCEEDED(hr)&&session&&SUCCEEDED(*session),doctor_elapsed_us(started));
-  return hr;
- }
- std::atomic<ULONG> refs{1}; ITfThreadMgr* mgr=nullptr; ITfKeystrokeMgr* keys=nullptr; TfClientId client=0; bool advised=false;
- boshiamy::preserved_keys::PreservedKeys preserved_keys;
- boshiamy::preserved_keys::OperationResult preserved_registration{E_UNEXPECTED,S_OK};
- HRESULT preserved_cleanup_status=S_FALSE;
- boshiamy::ShiftToggleTracker shift_toggle;
- bool shift_uppercase=false,shift_lower_symbols=false;
- std::filesystem::path settings_path;
- std::optional<boshiamy::Settings> applied_settings;
- std::optional<SettingsFileStamp> applied_settings_stamp;
- std::string settings_error;
- bool initial_settings_applied=false;
- HRESULT inherited_open_status=S_FALSE;
- boshiamy::OpenCloseBinding open_close;
- HRESULT open_close_status=E_UNEXPECTED,open_close_cleanup_status=S_FALSE;
- boshiamy::OpenCloseBinding conversion;
- HRESULT conversion_status=E_UNEXPECTED,conversion_cleanup_status=S_FALSE,shape_inheritance_status=S_FALSE;
- bool publishing_open=false,publishing_conversion=false,handling_open_change=false;
- struct FlagScope {bool& flag;explicit FlagScope(bool& value):flag(value){flag=true;}~FlagScope(){flag=false;}};
- struct ServicePin {Service* owner;explicit ServicePin(Service* value):owner(value){owner->AddRef();}~ServicePin(){owner->Release();}};
- void observe_mode_state() noexcept {
-  LIUKAI_COLD_START_DIAGNOSTIC(mode_state(
-   modes.english(),modes.fullwidth()));
- }
- void observe_callback_decline(bool english_routing=false) noexcept {
-  LIUKAI_COLD_START_DIAGNOSTIC(callback_disposition(
-   english_routing&&modes.english()?
-    boshiamy::tsf_activation::cold_start::CallbackDisposition::English:
-    boshiamy::tsf_activation::cold_start::CallbackDisposition::Unhandled));
- }
- std::optional<bool> pending_open;
- void apply_pending_open(){
-  if(!pending_open||!engine||!engine->snapshot().composition.empty())return;
-  bool desired=*pending_open;pending_open.reset();reset_shift_gesture();
-  if(modes.english()==desired){dismiss_learning_hint();modes.toggle_english();}
-  observe_mode_state();
-  if(language_bar)language_bar->update_display(engine->snapshot().mode,modes);
-  publish_open();publish_fullshape();
- }
- void open_close_changed(){
-  if(publishing_open||handling_open_change||!mgr||!engine)return;
-  ServicePin pin(this);
-  FlagScope notification(handling_open_change);
-  bool open=false;open_close_status=open_close.read(open);
-  if(open_close_status==S_OK){pending_open=open;apply_pending_open();}
- }
- void publish_open(){
-  if(publishing_open||pending_open||!open_close.subscribed())return;
-  FlagScope publishing(publishing_open);open_close_status=open_close.write(!modes.english());
- }
- void conversion_changed(){
-  if(publishing_conversion||handling_open_change||!mgr||!engine)return;
-  ServicePin pin(this);FlagScope notification(handling_open_change);
-  LONG flags=0;conversion_status=conversion.read_long(flags);
-  if(conversion_status==S_OK){
-   bool fullwidth=(static_cast<DWORD>(flags)&boshiamy::kFullshapeMask)!=0;
-   if(modes.fullwidth()!=fullwidth)modes.toggle_fullwidth();
-   observe_mode_state();
-   pending_open=(static_cast<DWORD>(flags)&boshiamy::kNativeMask)!=0;
-   apply_pending_open();
-   if(language_bar)language_bar->update_display(engine->snapshot().mode,modes);
-  }
- }
- void publish_fullshape(){
-  if(publishing_conversion||!conversion.subscribed())return;
-  FlagScope publishing(publishing_conversion);
-  DWORD mask=boshiamy::kFullshapeMask;
-  DWORD bits=modes.fullwidth()?boshiamy::kFullshapeMask:0;
-  // Keep a host's requested language bit while an active composition defers it.
-  if(!pending_open){mask|=boshiamy::kNativeMask;if(!modes.english())bits|=boshiamy::kNativeMask;}
-  conversion_status=conversion.update_bits(mask,bits);
- }
- void attach_open_close(){
-  open_close_status=open_close.attach(mgr,client,[this](){open_close_changed();},std::make_shared<ModuleObjectLifetime>());
-  if(SUCCEEDED(open_close_status))publish_open();
-  conversion_status=conversion.attach(mgr,client,[this](){conversion_changed();},std::make_shared<ModuleObjectLifetime>(),boshiamy::kConversionCompartment);
-  if(SUCCEEDED(conversion_status))publish_fullshape();
- }
- std::optional<bool> inherited_fullshape(){
-  ITfCompartmentMgr* cm=nullptr;ITfCompartment* value=nullptr;std::optional<bool> result;
-  shape_inheritance_status=mgr->QueryInterface(IID_ITfCompartmentMgr,reinterpret_cast<void**>(&cm));
-  if(SUCCEEDED(shape_inheritance_status))shape_inheritance_status=cm->GetCompartment(boshiamy::kConversionCompartment,&value);
-  if(cm)cm->Release();
-  if(value){VARIANT flags;VariantInit(&flags);shape_inheritance_status=value->GetValue(&flags);if(shape_inheritance_status==S_OK){if(flags.vt==VT_I4)result=(static_cast<DWORD>(flags.lVal)&boshiamy::kFullshapeMask)!=0;else if(flags.vt==VT_EMPTY)shape_inheritance_status=S_FALSE;else shape_inheritance_status=DISP_E_TYPEMISMATCH;}VariantClear(&flags);value->Release();}
-  return result;
- }
- std::optional<bool> inherited_open(){
-  ITfCompartmentMgr* compartments=nullptr;ITfCompartment* compartment=nullptr;std::optional<bool> result;
-  inherited_open_status=mgr->QueryInterface(IID_ITfCompartmentMgr,(void**)&compartments);
-  if(SUCCEEDED(inherited_open_status))inherited_open_status=compartments->GetCompartment(GUID_COMPARTMENT_KEYBOARD_OPENCLOSE,&compartment);
-  if(compartments)compartments->Release();
-  if(compartment){VARIANT value;VariantInit(&value);inherited_open_status=compartment->GetValue(&value);if(SUCCEEDED(inherited_open_status)){if(value.vt==VT_I4)result=value.lVal!=0;else if(value.vt==VT_EMPTY)inherited_open_status=S_FALSE;else inherited_open_status=DISP_E_TYPEMISMATCH;}VariantClear(&value);compartment->Release();}
-  return result;
- }
- void reload_settings(bool initial=false,ITfContext* doctor_context=nullptr,std::uint64_t operation_id=0){
-  if(settings_path.empty()||!engine)return;
-  ITfContext* const context=doctor_context;
-  const auto operation=operation_id;
-  const auto started=boshiamy::doctor::monotonic_nanoseconds();
-  const auto observed_stamp=settings_file_stamp(settings_path);
-  if(!initial&&observed_stamp&&applied_settings_stamp&&
-     *observed_stamp==*applied_settings_stamp){
-   trace_operation(boshiamy::doctor::Event::SettingsReload,context,S_OK,S_OK,operation,FALSE,doctor_elapsed_us(started));
-   return;
-  }
-  try{
-   auto next=analysis_test_hooks.settings_loader?
-    analysis_test_hooks.settings_loader(settings_path):boshiamy::Settings::load(settings_path);
-   bool first_profile=initial&&!initial_settings_applied;
-   if(next.reverse_mode==boshiamy::ReverseMode::Associated)next.reverse_mode=boshiamy::ReverseMode::Recommended;
-   if(!applied_settings||*applied_settings!=next){
-    if(!applied_settings||applied_settings->shift_toggle!=next.shift_toggle)set_shift_toggle_enabled(next.shift_toggle);
-    shift_uppercase=next.shift_uppercase;shift_lower_symbols=next.shift_lower_symbols;engine->set_show_extensions(next.show_extensions);engine->set_speed_hint_only(next.speed_hint_only);engine->set_reverse_mode(next.reverse_mode);applied_settings=next;
-   }
-   if(first_profile){
-    if(next.inherit_system){
-     auto open=inherited_open();
-     LIUKAI_COLD_START_DIAGNOSTIC(inherited_open(
-      inherited_open_status,open?(*open?1:0):-1));
-     if(open&&modes.english()==*open)modes.toggle_english();
-     observe_mode_state();
-     auto shape=inherited_fullshape();
-     LIUKAI_COLD_START_DIAGNOSTIC(inherited_conversion(
-      shape_inheritance_status,shape?(*shape?1:0):-1));
-     if(shape&&modes.fullwidth()!=*shape)modes.toggle_fullwidth();
-     observe_mode_state();
-    }
-    else {if(modes.english()!=next.default_english)modes.toggle_english();engine->set_mode(next.default_language);clear_composing_document();}
-    initial_settings_applied=true;
-   }
-   settings_error.clear();sync_language_bar();
-   const auto loaded_stamp=settings_file_stamp(settings_path);
-   if(observed_stamp&&loaded_stamp&&*observed_stamp==*loaded_stamp)
-    applied_settings_stamp=*loaded_stamp;
-   else applied_settings_stamp.reset();
-   trace_operation(boshiamy::doctor::Event::SettingsReload,context,S_OK,S_OK,operation,FALSE,doctor_elapsed_us(started));
-  }catch(const std::exception& error){
-   applied_settings_stamp.reset();
-   settings_error=error.what();
-   const HRESULT load_failure=E_FAIL;
-   trace_operation(boshiamy::doctor::Event::SettingsReload,context,load_failure,S_OK,operation,FALSE,doctor_elapsed_us(started));
-  }
- }
- ITfContext* shift_context=nullptr;
- ITfContext* query_release_context=nullptr;unsigned query_release_keys=0;
- static unsigned query_release_bit(WPARAM key){return key==VK_RETURN?1u:key==VK_LEFT?2u:key==VK_PRIOR?4u:key==VK_NEXT?8u:0u;}
- void clear_query_releases(){query_release_keys=0;if(query_release_context){query_release_context->Release();query_release_context=nullptr;}}
- void forget_query_release(WPARAM key){query_release_keys&=~query_release_bit(key);if(!query_release_keys)clear_query_releases();}
- void remember_query_release(ITfContext* ctx,WPARAM key){
-  if(!same_context(ctx,query_release_context))clear_query_releases();
-  if(!query_release_context){query_release_context=ctx;ctx->AddRef();}
-  query_release_keys|=query_release_bit(key);
- }
- bool owns_query_release(ITfContext* ctx,WPARAM key)const{return (query_release_keys&query_release_bit(key))&&same_context(ctx,query_release_context);}
- void reset_shift_gesture(){shift_toggle.reset();if(shift_context){shift_context->Release();shift_context=nullptr;}}
- void reset_unavailable_key_up_state(){
-  doctor_pending_release_operation=0;doctor_pending_release_context=nullptr;
-  clear_query_releases();reset_shift_gesture();
- }
- static unsigned shift_key(WPARAM key,LPARAM flags){if(key==VK_SHIFT){unsigned scan=(static_cast<ULONG_PTR>(flags)>>16)&0xff;if(scan==0x2a)return VK_LSHIFT;if(scan==0x36)return VK_RSHIFT;}return static_cast<unsigned>(key);}
- static bool is_shift(WPARAM key){return key==VK_SHIFT||key==VK_LSHIFT||key==VK_RSHIFT;}
- void observe_shift_down(ITfContext* ctx,WPARAM key,LPARAM flags,bool control,bool alt,bool composing){
-  if(!has_focus||!shift_toggle.enabled()){reset_shift_gesture();return;}
-  if(shift_context&&!same_context(ctx,shift_context))reset_shift_gesture();
-  const unsigned observed=shift_key(key,flags);
-  // Use the state attached to this queued key message. The physical state
-  // may already reflect a later press when fast taps are processed.
-  bool other_shift_down=false;
-  if(observed==VK_LSHIFT)other_shift_down=(GetKeyState(VK_RSHIFT)&0x8000)!=0;
-  else if(observed==VK_RSHIFT)other_shift_down=(GetKeyState(VK_LSHIFT)&0x8000)!=0;
-  else if(observed==VK_SHIFT)other_shift_down=(GetKeyState(VK_LSHIFT)&0x8000)!=0&&(GetKeyState(VK_RSHIFT)&0x8000)!=0;
-  shift_toggle.key_down(observed,control,alt,composing,(static_cast<ULONG_PTR>(flags)&(1ull<<30))!=0,other_shift_down);
-  if(shift_toggle.pending()&&!shift_context){shift_context=ctx;ctx->AddRef();}
- }
- bool has_focus=true,layout_refresh_pending=false,layout_subscription_active=false;
- std::size_t layout_generation=0;
- ITfContext* candidate_context=nullptr;ITfSource* layout_source=nullptr;DWORD layout_cookie=TF_INVALID_COOKIE;
- HRESULT layout_watch_status=E_UNEXPECTED,layout_cleanup_status=S_OK;
- static bool same_context(ITfContext* a,ITfContext* b){if(!a||!b)return false;IUnknown *x=nullptr,*y=nullptr;HRESULT hx=a->QueryInterface(IID_IUnknown,(void**)&x),hy=b->QueryInterface(IID_IUnknown,(void**)&y);bool same=SUCCEEDED(hx)&&SUCCEEDED(hy)&&x==y;if(x)x->Release();if(y)y->Release();return same;}
- static bool same_document(ITfDocumentMgr* a,ITfDocumentMgr* b){if(!a||!b)return false;IUnknown *x=nullptr,*y=nullptr;HRESULT hx=a->QueryInterface(IID_IUnknown,(void**)&x),hy=b->QueryInterface(IID_IUnknown,(void**)&y);bool same=SUCCEEDED(hx)&&SUCCEEDED(hy)&&x==y;if(x)x->Release();if(y)y->Release();return same;}
- // Some TSF hosts omit WM_KEYDOWN's previous-state bit on repeats. Keep the
- // engine's confirmation key pending until this context reports its release.
- bool owns_phonetic_confirmation_key(ITfContext* ctx,WPARAM key) const {
-  if(!engine||!candidate_context)return false;
-  const char confirming_key=engine->phonetic_confirmation_key();
-  return confirming_key!=0&&key==static_cast<WPARAM>(confirming_key)&&candidate_context&&same_context(ctx,candidate_context);
- }
- bool suppress_phonetic_confirmation_repeat(ITfContext* ctx,WPARAM key,bool shift,bool control,bool alt) const {
-  return !shift&&!control&&!alt&&has_focus&&owns_phonetic_confirmation_key(ctx,key);
- }
- HRESULT stop_watching_context(){
-  ++layout_generation;layout_refresh_pending=false;layout_subscription_active=false;
-  if(layout_source&&layout_cookie!=TF_INVALID_COOKIE){
-   HRESULT h=layout_source->UnadviseSink(layout_cookie);
-   if(FAILED(h)&&h!=CONNECT_E_NOCONNECTION){layout_cleanup_status=h;return h;}
-  }
-  auto* source=layout_source;auto* context=candidate_context;
-  layout_source=nullptr;layout_cookie=TF_INVALID_COOKIE;candidate_context=nullptr;layout_watch_status=E_UNEXPECTED;
-  if(source)source->Release();
-  if(context)context->Release();
-  layout_cleanup_status=S_OK;return S_OK;
- }
- void watch_context(ITfContext* ctx){
-  if(layout_subscription_active&&same_context(ctx,candidate_context))return;
-   if(candidate_context&&!same_context(ctx,candidate_context)&&engine)engine->clear_phonetic_confirmation_key();
-  if(FAILED(stop_watching_context()))return;
-  candidate_context=ctx;candidate_context->AddRef();
-  layout_watch_status=ctx->QueryInterface(IID_ITfSource,(void**)&layout_source);
-  if(SUCCEEDED(layout_watch_status))layout_watch_status=layout_source->AdviseSink(boshiamy::layout_sink_iid,static_cast<ITfTextLayoutSink*>(this),&layout_cookie);
-  if(FAILED(layout_watch_status)&&layout_source){layout_source->Release();layout_source=nullptr;layout_cookie=TF_INVALID_COOKIE;}
-  layout_subscription_active=SUCCEEDED(layout_watch_status);
- }
- void request_candidate_refresh(){
-  if(!mgr||!engine||!layout_subscription_active||(!composition&&engine->snapshot().hint.empty())||!candidate_context||!has_focus||layout_refresh_pending)return;
-  std::size_t generation=layout_generation;auto* read=new(std::nothrow) LayoutRefresh(this,candidate_context,generation);if(!read)return;
-  layout_refresh_pending=true;HRESULT session=E_FAIL;HRESULT h=candidate_context->RequestEditSession(client,read,TF_ES_ASYNC|TF_ES_READ,&session);read->Release();
-  if((FAILED(h)||FAILED(session))&&generation==layout_generation){layout_refresh_pending=false;if(candidate_window)candidate_window->hide();}
- }
- HRESULT refresh_candidate(ITfContext* ctx,TfEditCookie ec,std::size_t generation){
-  if(generation!=layout_generation)return S_FALSE;
-  layout_refresh_pending=false;
-  if(!mgr||!engine||!layout_subscription_active||(!composition&&engine->snapshot().hint.empty())||!has_focus||!same_context(ctx,candidate_context))return S_FALSE;
-  const auto current=engine->snapshot();update_candidate(ctx,ec,current);return S_OK;
- }
- std::function<HRESULT(const std::filesystem::path&)> launch_tool;
- std::function<HRESULT(const std::filesystem::path&,const std::wstring&)> launch_doctor_tool;
- boshiamy::KeyboardModes modes;
- std::unique_ptr<boshiamy::CandidateWindow> candidate_window;
- std::shared_ptr<boshiamy::candidate_ui::CandidateUiController> candidate_ui;
- std::shared_ptr<boshiamy::candidate_ui::Callbacks> candidate_ui_callbacks;
- std::vector<std::wstring> candidate_ui_last_strings;
- bool candidate_ui_last_valid=false;
- std::shared_ptr<boshiamy::candidate_ui::ReadingUiController> reading_ui;
- std::shared_ptr<boshiamy::candidate_ui::Callbacks> reading_ui_callbacks;
- struct CandidateTarget {Service* owner=nullptr;};
- std::shared_ptr<CandidateTarget> candidate_ui_target;
- std::shared_ptr<CandidateTarget> reading_ui_target;
- bool candidate_ui_publishing=false;
- // A Show request changes native visibility, not the host notification role
- // selected by BeginUIElement. Only its synchronous publication uses this.
- int candidate_ui_show_request=-1;
- struct CandidatePlacement {HWND owner=nullptr;RECT anchor{},workarea{};UINT dpi=96;bool valid=false;} candidate_placement;
- void hide_candidate(){if(candidate_window)candidate_window->hide();}
- void paint_candidate(){
-  if(!has_focus||!engine||!candidate_placement.valid){hide_candidate();return;}
-  const auto out=engine->snapshot();
-  const bool hint=out.composition.empty()&&!out.hint.empty();
-  const bool element_suppressed=hint?(reading_ui&&reading_ui->suppressed()):(candidate_ui&&candidate_ui->suppressed());
-  const bool element_missing=hint?(!reading_ui||reading_ui->id()==0xffffffffu):(!candidate_ui||candidate_ui->id()==0xffffffffu);
-  if((!hint&&(!composition||out.composition.empty()))||element_suppressed||(ui_elements_only_activation&&element_missing)){hide_candidate();return;}
-  const auto place=candidate_placement;
-  if(!place.owner||!IsWindow(place.owner)){hide_candidate();return;}
-  if(!candidate_window||!candidate_window->hwnd()||candidate_window->owner()!=place.owner)candidate_window=std::make_unique<boshiamy::CandidateWindow>(place.owner);
-  candidate_window->update(out,place.anchor,place.dpi,place.workarea);
- }
- HRESULT end_candidate_ui(){
-  candidate_ui_last_strings.clear();candidate_ui_last_valid=false;
-  if(candidate_ui_target)candidate_ui_target->owner=nullptr;
-  candidate_ui_target.reset();candidate_ui_callbacks.reset();
-  auto controller=candidate_ui;
-  const bool publishing=candidate_ui_publishing;candidate_ui_publishing=true;
-  const HRESULT ended=controller?controller->end():S_OK;
-  candidate_ui_publishing=publishing;return ended;
- }
- HRESULT end_reading_ui(){
-  if(reading_ui_target)reading_ui_target->owner=nullptr;
-  reading_ui_target.reset();reading_ui_callbacks.reset();
-  auto controller=reading_ui;
-  const bool publishing=candidate_ui_publishing;candidate_ui_publishing=true;
-  const HRESULT ended=controller?controller->end():S_OK;
-  candidate_ui_publishing=publishing;return ended;
- }
- boshiamy::candidate_ui::Snapshot candidate_snapshot(ITfDocumentMgr* document,const boshiamy::Outcome& out){
-  boshiamy::candidate_ui::Snapshot snapshot;snapshot.description=L"嘸．改";
-  snapshot.guid={0x22fa1048,0xf1d3,0x465c,{0x92,0xc8,0xee,0xb1,0xd5,0x86,0x86,0xe1}};
-  snapshot.document=document;snapshot.updated_flags=0x3e;
-  if(out.layout_candidates)for(const auto& value:*out.layout_candidates)snapshot.strings.push_back(to_wide(boshiamy::candidate_display_text(value)));
-  for(auto start:out.candidate_page_indices)snapshot.page_starts.push_back(static_cast<UINT>(start));
-  // An active empty list still describes page zero. Keep the same host object
-  // and its Show/Begin policy while the user edits an unmatched composition.
-  if(snapshot.strings.empty())snapshot.page_starts={0};
-  snapshot.current_page=static_cast<UINT>(out.page);
-  snapshot.selection=out.candidate_selection<snapshot.strings.size()?static_cast<UINT>(out.candidate_selection):0;
-  return snapshot;
- }
- bool behavior_context_ready() const {
-  return mgr&&engine&&composition&&has_focus&&candidate_context&&candidate_ui_target&&
-      candidate_ui_target->owner==this;
- }
- HRESULT behavior_set_selection(UINT index){
-  if(!behavior_context_ready())return E_UNEXPECTED;
-  if(!engine->set_candidate_selection_global(index))return E_INVALIDARG;
-  if(!candidate_ui_publishing)publish_candidate(candidate_context);
-  return S_OK;
- }
- HRESULT behavior_apply(boshiamy::Engine&& trial,const boshiamy::Outcome& out){
-  if(!behavior_context_ready()||candidate_ui_publishing)return E_UNEXPECTED;
-  const auto operation=begin_doctor_operation(candidate_context);doctor_composing=!out.composition.empty();
-  auto* context=candidate_context;context->AddRef();
-  auto* edit=new(std::nothrow) EditRequest(this,context,out,std::move(trial),operation);
-  if(!edit){context->Release();return E_OUTOFMEMORY;}
-  HRESULT session=E_FAIL;
-  HRESULT hr=request_doctor_edit(context,edit,TF_ES_SYNC|TF_ES_READWRITE,&session,operation);
-  edit->Release();context->Release();
-  if(FAILED(hr)||FAILED(session))return FAILED(hr)?hr:session;
-  if(mgr){publish_candidate(candidate_context,operation);sync_language_bar();}
-  clear_query_releases();
-  return S_OK;
- }
- HRESULT behavior_finalize(UINT index){
-  if(!behavior_context_ready()||candidate_ui_publishing)return E_UNEXPECTED;
-  boshiamy::Engine trial=*engine;boshiamy::Outcome out;
-  if(!trial.finalize_candidate_selection_global(index,out))return E_INVALIDARG;
-  return behavior_apply(std::move(trial),out);
- }
- HRESULT behavior_abort(){
-  if(!behavior_context_ready()||candidate_ui_publishing)return E_UNEXPECTED;
-  boshiamy::Engine trial=*engine;auto out=trial.key(boshiamy::Key::Escape);
-  return behavior_apply(std::move(trial),out);
- }
- std::wstring reading_hint_display(const boshiamy::Outcome& out){
-  std::wstring value=to_wide(out.hint);for(auto& ch:value)if(ch>=L'a'&&ch<=L'z')ch-=L'a'-L'A';
-  const wchar_t* label=out.hint_kind==boshiamy::HintKind::Recommended?L"建議碼：":out.hint_kind==boshiamy::HintKind::All?L"所有拆碼：":L"最簡碼：";
-  return std::wstring(label)+value;
- }
- void publish_candidate(ITfContext* context,std::uint64_t operation_id=0) noexcept {
-  if(candidate_ui_publishing)return;
-  ITfContext* const publication_context=context;
-  const auto operation=operation_id;
-  const auto started=boshiamy::doctor::monotonic_nanoseconds();
-  try{
-   const HRESULT publication=publish_candidate_impl(publication_context);
-   trace_operation(boshiamy::doctor::Event::CandidatePublish,publication_context,publication,publication,operation,publication==S_OK,doctor_elapsed_us(started));
-  }catch(...){
-   hide_candidate();end_candidate_ui();end_reading_ui();
-   trace_operation(boshiamy::doctor::Event::CandidatePublish,publication_context,E_FAIL,E_FAIL,operation,FALSE,doctor_elapsed_us(started));
-  }
- }
- HRESULT publish_candidate_impl(ITfContext* context){
-  if(candidate_ui_publishing)return S_FALSE;
-  ServicePin pin(this);FlagScope publishing(candidate_ui_publishing);
-  const auto out=engine?engine->snapshot():boshiamy::Outcome{};
-  const bool learning_hint=out.composition.empty()&&!out.hint.empty();
-  if(!has_focus||(!learning_hint&&(!composition||out.composition.empty()))){
-   end_candidate_ui();end_reading_ui();paint_candidate();return S_FALSE;
-  }
-  if(learning_hint){
-   end_candidate_ui();
-   if(!reading_ui||!context){if(ui_elements_only_activation)hide_candidate();else paint_candidate();return S_FALSE;}
-   auto controller=reading_ui;
-   boshiamy::candidate_ui::ReadingSnapshot snapshot{};snapshot.context=context;snapshot.text=reading_hint_display(out);snapshot.updated_flags=0x1f;
-   if(!reading_ui_callbacks){
-    reading_ui_target=std::make_shared<CandidateTarget>();reading_ui_target->owner=this;
-    std::weak_ptr<CandidateTarget> target=reading_ui_target;
-    reading_ui_callbacks=std::make_shared<boshiamy::candidate_ui::Callbacks>();
-    reading_ui_callbacks->show=[target](BOOL show)->HRESULT{auto handle=target.lock();if(!handle||!handle->owner)return E_UNEXPECTED;ServicePin service(handle->owner);if(!show)service.owner->hide_candidate();if(!service.owner->candidate_ui_publishing)service.owner->publish_candidate(service.owner->candidate_context);return S_OK;};
-    reading_ui_callbacks->is_shown=[target](BOOL* shown)->HRESULT{if(!shown)return E_POINTER;*shown=FALSE;auto handle=target.lock();if(!handle||!handle->owner)return S_FALSE;ServicePin service(handle->owner);*shown=service.owner->candidate_window&&service.owner->candidate_window->visible();return S_OK;};
-   }
-   auto callbacks=reading_ui_callbacks;
-   HRESULT publication=controller->id()==0xffffffffu?controller->begin(snapshot,callbacks):controller->update(snapshot);
-   if(reading_ui!=controller||!mgr||!has_focus)return publication;
-   if(FAILED(publication)){end_reading_ui();if(ui_elements_only_activation)hide_candidate();else paint_candidate();return publication;}
-   if(controller->id()!=0xffffffffu)paint_candidate();
-   return publication;
-  }
-  end_reading_ui();
-  auto controller=candidate_ui;
-  if(!controller){if(ui_elements_only_activation)hide_candidate();else paint_candidate();return S_FALSE;}
-  ITfDocumentMgr* document=nullptr;
-  const HRESULT document_result=context?context->GetDocumentMgr(&document):E_POINTER;
-  if(FAILED(document_result)||!document){if(document)document->Release();end_candidate_ui();hide_candidate();return FAILED(document_result)?document_result:S_FALSE;}
-  auto release_document=[](ITfDocumentMgr* value){value->Release();};
-  std::unique_ptr<ITfDocumentMgr,decltype(release_document)> document_scope(document,release_document);
-  auto snapshot=candidate_snapshot(document,out);
-  HRESULT publication=S_FALSE;
-  if(!candidate_ui_callbacks){
-   candidate_ui_target=std::make_shared<CandidateTarget>();candidate_ui_target->owner=this;
-   std::weak_ptr<CandidateTarget> target=candidate_ui_target;
-   candidate_ui_callbacks=std::make_shared<boshiamy::candidate_ui::Callbacks>();
-   candidate_ui_callbacks->show=[target](BOOL show)->HRESULT{
-    auto handle=target.lock();if(!handle||!handle->owner)return E_UNEXPECTED;
-    ServicePin service(handle->owner);
-    if(!show)service.owner->hide_candidate();
-    if(!service.owner->candidate_ui_publishing){
-     const int previous=service.owner->candidate_ui_show_request;
-     service.owner->candidate_ui_show_request=show?1:0;
-     service.owner->publish_candidate(service.owner->candidate_context);
-     service.owner->candidate_ui_show_request=previous;
-    }
-    return S_OK;
-   };
-   candidate_ui_callbacks->is_shown=[target](BOOL* shown)->HRESULT{
-    if(!shown)return E_POINTER;*shown=FALSE;
-    auto handle=target.lock();if(!handle||!handle->owner)return S_FALSE;
-    ServicePin service(handle->owner);
-    *shown=service.owner->candidate_window&&service.owner->candidate_window->visible();return S_OK;
-   };
-   candidate_ui_callbacks->set_page_indices=[target](const std::vector<UINT>& starts)->HRESULT{
-    auto handle=target.lock();if(!handle||!handle->owner)return E_UNEXPECTED;
-    ServicePin service(handle->owner);auto* owner=service.owner;
-    if(!owner->engine||!owner->composition||!owner->has_focus)return E_UNEXPECTED;
-    std::vector<std::size_t> indices(starts.begin(),starts.end());
-    if(!owner->engine->set_candidate_page_indices(indices))return E_INVALIDARG;
-    // The UIElement setter writes its own page map after this callback.
-    // Setter-only changes send no Update and do not resize the native popup;
-    // the next accepted edit refreshes its contents and page selection.
-    return S_OK;
-   };
-   candidate_ui_callbacks->set_selection=[target](UINT index)->HRESULT{
-    auto handle=target.lock();if(!handle||!handle->owner)return E_UNEXPECTED;
-    ServicePin service(handle->owner);return service.owner->behavior_set_selection(index);
-   };
-   candidate_ui_callbacks->finalize=[target](UINT index)->HRESULT{
-    auto handle=target.lock();if(!handle||!handle->owner)return E_UNEXPECTED;
-    ServicePin service(handle->owner);return service.owner->behavior_finalize(index);
-   };
-   candidate_ui_callbacks->abort=[target]()->HRESULT{
-    auto handle=target.lock();if(!handle||!handle->owner)return E_UNEXPECTED;
-    ServicePin service(handle->owner);return service.owner->behavior_abort();
-   };
-   auto empty=snapshot;
-   empty.strings.clear();empty.page_starts.clear();empty.selection=0;empty.current_page=0;
-   empty.updated_flags=0;
-   publication=controller->begin(empty,candidate_ui_callbacks);
-   if(SUCCEEDED(publication)&&candidate_ui==controller&&mgr&&has_focus&&candidate_ui_callbacks&&controller->id()!=0xffffffffu){
-    if(controller->host_notifications()){
-     empty.updated_flags=0x24;
-     publication=controller->update(empty);
-     if(SUCCEEDED(publication)&&candidate_ui==controller&&mgr&&has_focus&&candidate_ui_callbacks&&controller->id()!=0xffffffffu){
-      auto accepted=candidate_snapshot(document,engine->snapshot());
-      if(!accepted.strings.empty()){
-       accepted.updated_flags=0x3e;
-       publication=controller->update(accepted);
-      }else{accepted.updated_flags=0x24;publication=controller->silent_replace(accepted);}
-     }
-    }else{
-     auto accepted=candidate_snapshot(document,engine->snapshot());
-     accepted.updated_flags=0;
-     publication=controller->silent_replace(accepted);
-    }
-   }
-  }else{
-   if(candidate_ui_show_request==0){
-    snapshot.updated_flags=0x24;
-    publication=controller->update(snapshot);
-   }else if(candidate_ui_show_request==1){
-    publication=controller->silent_replace(snapshot,true);
-   }else if(controller->host_notifications()){
-    snapshot.updated_flags=candidate_ui_last_valid&&snapshot.strings==candidate_ui_last_strings?0x24:0x3e;
-    publication=controller->update(snapshot);
-   }else publication=controller->silent_replace(snapshot,true);
-  }
-  if(FAILED(publication)){end_candidate_ui();hide_candidate();return publication;}
-  if(candidate_ui==controller&&mgr&&has_focus&&controller->id()!=0xffffffffu){
-   auto accepted=candidate_snapshot(document,engine->snapshot());
-   candidate_ui_last_strings=std::move(accepted.strings);candidate_ui_last_valid=true;
-  }
-  // A host sink can synchronously deactivate the TIP during Begin/Update.
-  if(candidate_ui==controller&&mgr&&has_focus)paint_candidate();
-  return publication;
- }
- struct MenuTarget {Service* owner=nullptr;};
- std::shared_ptr<MenuTarget> menu_target;
- boshiamy::LanguageBarItem* language_bar=nullptr;
- ITfLangBarItemMgr* language_bar_manager=nullptr;
- bool language_bar_added=false;
- HRESULT language_bar_status=E_UNEXPECTED;
- void sync_language_bar(){if(analysis_test_hooks.language_bar_sync)analysis_test_hooks.language_bar_sync();apply_pending_open();publish_open();publish_fullshape();observe_mode_state();if(language_bar&&engine)language_bar->update_display(engine->snapshot().mode,modes);}
- void detach_language_bar(){
-  if(menu_target)menu_target->owner=nullptr;
-  if(language_bar_manager){if(language_bar_added&&language_bar)language_bar_manager->RemoveItem(language_bar);language_bar_manager->Release();language_bar_manager=nullptr;}
-  language_bar_added=false;
-  if(language_bar){language_bar->Release();language_bar=nullptr;}
-  menu_target.reset();language_bar_status=E_UNEXPECTED;
- }
- void attach_language_bar(){
-  menu_target=std::make_shared<MenuTarget>();menu_target->owner=this;auto target=menu_target;
-  language_bar=new boshiamy::LanguageBarItem(CLSID_BoshiamyTsf,[target](boshiamy::MenuCommand command)->HRESULT {return target->owner?target->owner->menu_command(command):E_UNEXPECTED;},boshiamy::IconSource::from_resource(dll_module(),101),std::make_shared<ModuleObjectLifetime>());
-  try{
-   language_bar->set_doctor_metadata(to_wide(boshiamy::build_info::product_version),boshiamy::doctor::doctor_directory().wstring());
-   language_bar->set_doctor_status_reader([target](){return target->owner&&target->owner->doctor.can_write();});
-  }
-  catch(...){language_bar->set_doctor_metadata(to_wide(boshiamy::build_info::product_version),L"無法取得資料夾");}
-  sync_language_bar();
-  language_bar_status=mgr->QueryInterface(IID_ITfLangBarItemMgr,(void**)&language_bar_manager);
-  if(SUCCEEDED(language_bar_status)){language_bar_status=language_bar_manager->AddItem(language_bar);language_bar_added=SUCCEEDED(language_bar_status);}
- }
- boshiamy::doctor::ColdLoad doctor_cold_load;
- std::unique_ptr<boshiamy::Engine> engine; ITfComposition* composition=nullptr; ITfDocumentMgr* composing_document=nullptr; CompositionSink* compSink=nullptr;
- friend class EditRequest; friend class CompositionSink; friend class LayoutRefresh;
- void dismiss_learning_hint(bool stop_watch=true){
-  if(engine&&!engine->snapshot().hint.empty()){engine->dismiss_hint();if(stop_watch&&!composition)stop_watching_context();if(candidate_window)candidate_window->hide();}
-  end_reading_ui();
- }
- void clear_composition(ITfComposition* c){if(c && composition==c){ServicePin pin(this);composition=nullptr;c->Release();stop_watching_context();candidate_placement.valid=false;hide_candidate();end_candidate_ui();end_reading_ui();}}
- void clear_composing_document(){ITfDocumentMgr* old=composing_document;composing_document=nullptr;if(old)old->Release();}
- void adopt_composing_document(ITfContext* context,const boshiamy::Outcome& outcome){
-  if(outcome.composition.empty()){clear_composing_document();return;}
-  ITfDocumentMgr* document=nullptr;
-  if(!context||FAILED(context->GetDocumentMgr(&document))||!document){clear_composing_document();return;}
-  clear_composing_document();composing_document=document;
- }
- bool key_has_new_focused_document(ITfContext* context) const {
-  if(!context||!mgr||!composing_document||!engine||
-     engine->snapshot().composition.empty())return false;
-  ITfDocumentMgr *key_document=nullptr,*focused=nullptr;
-  const HRESULT key_hr=context->GetDocumentMgr(&key_document);
-  const HRESULT focus_hr=mgr->GetFocus(&focused);
-  const bool changed=SUCCEEDED(key_hr)&&key_document&&
-   !same_document(key_document,composing_document)&&
-   SUCCEEDED(focus_hr)&&same_document(key_document,focused);
-  if(key_document)key_document->Release();
-  if(focused)focused->Release();
-  return changed;
- }
- ITfContext* composition_owner_context() const {
-  if(!composition)return nullptr;
-  ITfRange* range=nullptr;
-  if(FAILED(composition->GetRange(&range))||!range)return nullptr;
-  ITfContext* owner=nullptr;
-  range->GetContext(&owner);range->Release();
-  return owner;
- }
- bool composition_matches_context(ITfContext* context) const {
-  if(!composition)return true;
-  ITfContext* owner=composition_owner_context();
-  const bool matches=same_context(owner,context);
-  if(owner)owner->Release();
-  return matches;
- }
- void retire_composition(bool try_sync=false) {
-  if(!composition)return;
-  ITfComposition* old=composition;
-  ITfContext* owner=composition_owner_context();
-  auto* cleanup=owner?new(std::nothrow) RetiredCompositionEdit(old):nullptr;
-  // Keep the cleanup's own reference before dropping the service's slot.
-  // A late OnCompositionTerminated for old cannot clear a new composition.
-  clear_composition(old);
-  if(cleanup){
-   HRESULT session=E_FAIL;
-   HRESULT request=E_FAIL;
-   // A key callback precedes the new context's write session.  Try to remove
-   // the old provisional text now, so a late cleanup cannot race the new key.
-   if(try_sync)
-    request=owner->RequestEditSession(client,cleanup,TF_ES_SYNC|TF_ES_READWRITE,&session);
-   if(!try_sync||FAILED(request)||FAILED(session))
-    owner->RequestEditSession(client,cleanup,TF_ES_ASYNC|TF_ES_READWRITE,&session);
-   cleanup->Release();
-  }
-  if(owner)owner->Release();
- }
- void update_candidate(ITfContext* ctx,TfEditCookie ec,const boshiamy::Outcome& out,bool retry_layout=false,bool defer_publication=false,std::uint64_t operation_id=0) {
-  ITfContext* const update_context=ctx;
-  const auto operation=operation_id;
-  const auto started=boshiamy::doctor::monotonic_nanoseconds();
-  auto trace_update=[&](HRESULT result){
-   trace_operation(boshiamy::doctor::Event::CandidateUpdate,update_context,result,result,operation,result==S_OK,doctor_elapsed_us(started));
-  };
-  candidate_placement.valid=false;
-  const bool learning_hint=out.composition.empty()&&!out.hint.empty();
-  if(!has_focus||(!learning_hint&&(out.composition.empty()||!composition))){hide_candidate();if(!defer_publication)publish_candidate(update_context,operation);return;}
-  ITfContextView* view=nullptr;ITfRange* range=nullptr;ITfRange* caret=nullptr;
-  HRESULT h=ctx->GetActiveView(&view);
-  if(SUCCEEDED(h)){
-   if(learning_hint){TF_SELECTION selection{};ULONG fetched=0;h=ctx->GetSelection(ec,TF_DEFAULT_SELECTION,1,&selection,&fetched);range=selection.range;if(SUCCEEDED(h)&&(!fetched||!range))h=E_FAIL;}
-   else h=composition->GetRange(&range);
-  }
-  if(SUCCEEDED(h))h=range->Clone(&caret);
-  if(range)range->Release();
-  if(SUCCEEDED(h))h=caret->Collapse(ec,learning_hint?TF_ANCHOR_END:TF_ANCHOR_START);
-  RECT anchor{};BOOL clipped=FALSE;
-  if(SUCCEEDED(h))h=view->GetTextExt(ec,caret,&anchor,&clipped);
-  if(caret)caret->Release();
-  HWND owner=nullptr;
-  if(SUCCEEDED(h)&&(FAILED(view->GetWnd(&owner))||!owner))owner=GetFocus();
-  if(view)view->Release();
-  // A host can finish layout only after this write session ends. Queue one
-  // read instead of leaving the popup hidden until another physical key.
-  // The read path does not retry itself, so a persistently missing layout
-  // cannot create an endless chain of edit sessions.
-  if(h==TF_E_NOLAYOUT&&retry_layout)request_candidate_refresh();
-  if(FAILED(h)||!owner||!IsWindow(owner)||anchor.bottom<=anchor.top||anchor.right<anchor.left){hide_candidate();trace_update(FAILED(h)?h:S_FALSE);if(!defer_publication)publish_candidate(update_context,operation);return;}
-  MONITORINFO monitor{};monitor.cbSize=sizeof(monitor);
-  if(!GetMonitorInfoW(MonitorFromRect(&anchor,MONITOR_DEFAULTTONEAREST),&monitor)){hide_candidate();trace_update(S_FALSE);if(!defer_publication)publish_candidate(update_context,operation);return;}
-  using DpiForWindow=UINT(WINAPI*)(HWND);auto dpiForWindow=reinterpret_cast<DpiForWindow>(GetProcAddress(GetModuleHandleW(L"user32.dll"),"GetDpiForWindow"));
-  UINT dpi=dpiForWindow?dpiForWindow(owner):96;
-  candidate_placement={owner,anchor,monitor.rcWork,dpi?dpi:96,true};
-  trace_update(S_OK);
-  // Publish only after the accepted trial has become the engine state. A host
-  // can call SetPageIndex synchronously from Begin/Update; committing a stale
-  // trial after that callback would silently discard the host's page layout.
-  if(!defer_publication)publish_candidate(update_context,operation);
- }
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
- void observe_edit_range_context(ITfContext* expected,ITfRange* range,
-  EditStageDiagnostic* diagnostic) noexcept {
-  if(!diagnostic||!expected||!range)return;
-  ITfContext* actual=nullptr;
-  diagnostic->range_context_hresult=range->GetContext(&actual);
-  if(SUCCEEDED(diagnostic->range_context_hresult)&&actual){
-   diagnostic->range_context_identity=same_context(expected,actual)?1:2;
-   if(diagnostic->range_context_identity==2){
-    ITfDocumentMgr* focus_document=nullptr;
-    if(mgr)diagnostic->focus_document_hresult=mgr->GetFocus(&focus_document);
-    if(SUCCEEDED(diagnostic->focus_document_hresult)&&focus_document){
-     ITfContext* focus_top=nullptr;
-     diagnostic->focus_top_hresult=focus_document->GetTop(&focus_top);
-     if(SUCCEEDED(diagnostic->focus_top_hresult)&&focus_top){
-      IUnknown *old_id=nullptr,*new_id=nullptr,*focus_id=nullptr;
-      const HRESULT old_hr=actual->QueryInterface(IID_IUnknown,(void**)&old_id);
-      const HRESULT new_hr=expected->QueryInterface(IID_IUnknown,(void**)&new_id);
-      const HRESULT focus_hr=focus_top->QueryInterface(IID_IUnknown,(void**)&focus_id);
-      if(SUCCEEDED(old_hr)&&old_id&&SUCCEEDED(new_hr)&&new_id&&old_id!=new_id&&
-         SUCCEEDED(focus_hr)&&focus_id)
-       diagnostic->focus_top_relation=focus_id==old_id?1:focus_id==new_id?2:3;
-      if(old_id)old_id->Release();if(new_id)new_id->Release();if(focus_id)focus_id->Release();
-     }
-     if(focus_top)focus_top->Release();
-    }
-    ITfDocumentMgr *old_document=nullptr,*new_document=nullptr;
-    diagnostic->old_document_hresult=actual->GetDocumentMgr(&old_document);
-    diagnostic->new_document_hresult=expected->GetDocumentMgr(&new_document);
-    if(SUCCEEDED(diagnostic->old_document_hresult)&&old_document&&
-       SUCCEEDED(diagnostic->new_document_hresult)&&new_document){
-     IUnknown *old_id=nullptr,*new_id=nullptr;
-     const HRESULT old_id_hr=old_document->QueryInterface(IID_IUnknown,(void**)&old_id);
-     const HRESULT new_id_hr=new_document->QueryInterface(IID_IUnknown,(void**)&new_id);
-     if(SUCCEEDED(old_id_hr)&&old_id&&SUCCEEDED(new_id_hr)&&new_id)
-      diagnostic->document_identity=old_id==new_id?1:2;
-     if(SUCCEEDED(diagnostic->focus_document_hresult)&&focus_document&&
-        old_id&&new_id&&old_id!=new_id){
-      IUnknown* focus_id=nullptr;
-      const HRESULT focus_id_hr=focus_document->QueryInterface(IID_IUnknown,(void**)&focus_id);
-      if(SUCCEEDED(focus_id_hr)&&focus_id)
-       diagnostic->focus_document_relation=focus_id==old_id?1:focus_id==new_id?2:3;
-      if(focus_id)focus_id->Release();
-     }
-     if(old_id)old_id->Release();if(new_id)new_id->Release();
-    }
-    if(old_document)old_document->Release();if(new_document)new_document->Release();
-    if(focus_document)focus_document->Release();
-    ITfContextView *old_view=nullptr,*new_view=nullptr;
-    diagnostic->old_view_hresult=actual->GetActiveView(&old_view);
-    diagnostic->new_view_hresult=expected->GetActiveView(&new_view);
-    if(SUCCEEDED(diagnostic->old_view_hresult)&&old_view&&
-       SUCCEEDED(diagnostic->new_view_hresult)&&new_view){
-     HWND old_window=nullptr,new_window=nullptr;
-     diagnostic->old_window_hresult=old_view->GetWnd(&old_window);
-     diagnostic->new_window_hresult=new_view->GetWnd(&new_window);
-     if(SUCCEEDED(diagnostic->old_window_hresult)&&old_window&&
-        SUCCEEDED(diagnostic->new_window_hresult)&&new_window)
-      diagnostic->window_identity=old_window==new_window?1:2;
-    }
-    if(old_view)old_view->Release();if(new_view)new_view->Release();
-   }
-  }
-  if(actual)actual->Release();
- }
-#endif
- HRESULT write_composition(ITfContext* ctx,TfEditCookie ec,ITfRange* range,const std::wstring& text
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-  ,EditStageDiagnostic* diagnostic
-#endif
- ){
-   if(text.size()>static_cast<std::size_t>(std::numeric_limits<LONG>::max())){
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-    if(diagnostic)diagnostic->note_failure(TsfEditStage::validate_length,E_INVALIDARG);
-#endif
-    return E_INVALIDARG;
-   }
-  HRESULT hr=range->SetText(ec,0,text.data(),static_cast<LONG>(text.size()));
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-  if(diagnostic&&FAILED(hr))diagnostic->note_failure(TsfEditStage::set_text,hr);
-#endif
-  if(FAILED(hr))return hr;
-  ITfRange* caret=nullptr;hr=range->Clone(&caret);
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-  if(diagnostic&&FAILED(hr))diagnostic->note_failure(TsfEditStage::clone_range,hr);
-#endif
-  if(SUCCEEDED(hr))hr=caret->Collapse(ec,TF_ANCHOR_END);
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-  if(diagnostic&&FAILED(hr))diagnostic->note_failure(TsfEditStage::collapse,hr);
-#endif
-  if(SUCCEEDED(hr)){TF_SELECTION selection{};selection.range=caret;selection.style.ase=TF_AE_NONE;selection.style.fInterimChar=FALSE;hr=ctx->SetSelection(ec,1,&selection);}
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-  if(diagnostic&&FAILED(hr))diagnostic->note_failure(TsfEditStage::set_selection,hr);
-#endif
-  if(caret)caret->Release();return hr;
- }
-  HRESULT write_committed_prefix(ITfContext* ctx,TfEditCookie ec,const std::wstring& commit,const std::wstring& composing
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-   ,EditStageDiagnostic* diagnostic
-#endif
-  ){
-   if(!composition){
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-    if(diagnostic)diagnostic->note_failure(TsfEditStage::no_composition,E_UNEXPECTED);
-#endif
-    return E_UNEXPECTED;
-   }
-  const auto combined=commit+composing;
-   if(combined.size()>static_cast<std::size_t>(std::numeric_limits<LONG>::max())){
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-    if(diagnostic)diagnostic->note_failure(TsfEditStage::validate_length,E_INVALIDARG);
-#endif
-    return E_INVALIDARG;
-   }
-  ITfRange *range=nullptr,*original_start=nullptr,*next=nullptr,*caret=nullptr;ITfRangeBackup* backup=nullptr;
-  TF_SELECTION before{};ULONG fetched=0;bool changed=false;std::wstring original;
-  HRESULT h=composition->GetRange(&range);
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-   if(diagnostic&&FAILED(h))diagnostic->note_failure(TsfEditStage::composition_get_range,h);
-#endif
-  do{
-   if(FAILED(h))break;
-    h=range->Clone(&original_start);
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-    if(diagnostic&&FAILED(h))diagnostic->note_failure(TsfEditStage::clone_range,h);
-#endif
-    if(FAILED(h))break;
-    h=original_start->Collapse(ec,TF_ANCHOR_START);
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-    if(diagnostic&&FAILED(h))diagnostic->note_failure(TsfEditStage::collapse,h);
-#endif
-    if(FAILED(h))break;
-    h=ctx->GetSelection(ec,TF_DEFAULT_SELECTION,1,&before,&fetched);
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-    if(diagnostic&&(FAILED(h)||!fetched))diagnostic->note_failure(TsfEditStage::get_selection,FAILED(h)?h:E_FAIL);
-#endif
-    if(FAILED(h)||!fetched){if(SUCCEEDED(h))h=E_FAIL;break;}
-   h=ctx->CreateRangeBackup(ec,range,&backup);
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-    if(diagnostic&&FAILED(h)&&h!=E_NOTIMPL)diagnostic->note_failure(TsfEditStage::create_range_backup,h);
-#endif
-   if(h==E_NOTIMPL){
-    wchar_t buffer[512]{};ULONG length=0;h=range->GetText(ec,0,buffer,512,&length);
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-     if(diagnostic&&FAILED(h))diagnostic->note_failure(TsfEditStage::get_text,h);
-#endif
-    if(SUCCEEDED(h)&&length>=512)h=E_INVALIDARG;
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-     if(diagnostic&&h==E_INVALIDARG)diagnostic->note_failure(TsfEditStage::validate_length,h);
-#endif
-    if(SUCCEEDED(h))original.assign(buffer,length);
-   }
-   if(FAILED(h))break;
-    h=range->SetText(ec,0,combined.data(),static_cast<LONG>(combined.size()));
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-    if(diagnostic&&FAILED(h))diagnostic->note_failure(TsfEditStage::set_text,h);
-#endif
-    if(FAILED(h))break;changed=true;
-    h=range->Clone(&next);
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-    if(diagnostic&&FAILED(h))diagnostic->note_failure(TsfEditStage::clone_range,h);
-#endif
-    if(FAILED(h))break;
-   LONG shifted=0;h=next->ShiftStart(ec,static_cast<LONG>(commit.size()),&shifted,nullptr);
-   if(SUCCEEDED(h)&&shifted!=static_cast<LONG>(commit.size()))h=E_FAIL;
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-    if(diagnostic&&FAILED(h))diagnostic->note_failure(TsfEditStage::shift_range_start,h);
-#endif
-   if(FAILED(h))break;
-    h=composition->ShiftStart(ec,next);
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-    if(diagnostic&&FAILED(h))diagnostic->note_failure(TsfEditStage::shift_composition_start,h);
-#endif
-    if(FAILED(h))break;
-    h=next->Clone(&caret);
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-    if(diagnostic&&FAILED(h))diagnostic->note_failure(TsfEditStage::clone_range,h);
-#endif
-    if(FAILED(h))break;
-    h=caret->Collapse(ec,TF_ANCHOR_END);
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-    if(diagnostic&&FAILED(h))diagnostic->note_failure(TsfEditStage::collapse,h);
-#endif
-    if(FAILED(h))break;
-   TF_SELECTION after{};after.range=caret;after.style.ase=TF_AE_NONE;after.style.fInterimChar=FALSE;
-   h=ctx->SetSelection(ec,1,&after);
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-    if(diagnostic&&FAILED(h))diagnostic->note_failure(TsfEditStage::set_selection,h);
-#endif
-  }while(false);
-  if(FAILED(h)&&changed){
-   HRESULT restored=composition->ShiftStart(ec,original_start);
-   HRESULT text=backup?backup->Restore(ec,range):range->SetText(ec,0,original.data(),static_cast<LONG>(original.size()));
-   HRESULT selection=ctx->SetSelection(ec,1,&before);
-   if(FAILED(restored))h=restored;else if(FAILED(text))h=text;else if(FAILED(selection))h=selection;
-  }
-  if(before.range)before.range->Release();if(backup)backup->Release();if(caret)caret->Release();if(next)next->Release();if(original_start)original_start->Release();if(range)range->Release();return h;
- }
- HRESULT apply_edit(ITfContext* ctx,TfEditCookie ec,const boshiamy::Outcome& out
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-  ,EditStageDiagnostic* diagnostic
-#endif
- ) {
-  // Every route below may touch the active composition.  Its range must
-  // belong to the context that issued this edit cookie.
-  if(composition&&!composition_matches_context(ctx))return TF_E_NOLOCK;
-  const std::wstring commit=to_wide(out.commit), composing=to_wide(boshiamy::composition_display(out.composition));
-   if(commit.size()>static_cast<std::size_t>(std::numeric_limits<LONG>::max())||composing.size()>static_cast<std::size_t>(std::numeric_limits<LONG>::max())){
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-    if(diagnostic)diagnostic->note_failure(TsfEditStage::validate_length,E_INVALIDARG);
-#endif
-    return E_INVALIDARG;
-   }
-   if(!commit.empty()&&!composing.empty()){
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-    if(diagnostic)diagnostic->route=TsfEditRoute::committed_prefix;
-#endif
-    return write_committed_prefix(ctx,ec,commit,composing
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-     ,diagnostic
-#endif
-    );
-   }
-  if(!out.commit.empty()) {
-    if(composition){
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-     if(diagnostic)diagnostic->route=TsfEditRoute::commit_existing;
-#endif
-     ITfRange* r=nullptr;HRESULT h=composition->GetRange(&r);
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-     if(diagnostic&&FAILED(h))diagnostic->note_failure(TsfEditStage::composition_get_range,h);
-#endif
-     if(SUCCEEDED(h)){
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-      observe_edit_range_context(ctx,r,diagnostic);
-#endif
-      h=r->SetText(ec,0,commit.data(),(LONG)commit.size());
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-      if(diagnostic&&FAILED(h))diagnostic->note_failure(TsfEditStage::set_text,h);
-#endif
-     }
-     if(FAILED(h)){if(r)r->Release();return h;}
-     ITfComposition* old=composition;h=old->EndComposition(ec);
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-     if(diagnostic&&FAILED(h))diagnostic->note_failure(TsfEditStage::end_composition,h);
-#endif
-     clear_composition(old);
-     if(SUCCEEDED(h)){
-      h=r->Collapse(ec,TF_ANCHOR_END);
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-      if(diagnostic&&FAILED(h))diagnostic->note_failure(TsfEditStage::collapse,h);
-#endif
-      if(SUCCEEDED(h)){
-       TF_SELECTION selection{};selection.range=r;selection.style.ase=TF_AE_NONE;selection.style.fInterimChar=FALSE;
-       h=ctx->SetSelection(ec,1,&selection);
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-       if(diagnostic&&FAILED(h))diagnostic->note_failure(TsfEditStage::set_selection,h);
-#endif
-      }
-     }
-     r->Release();return h;
-    }
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-    if(diagnostic)diagnostic->route=TsfEditRoute::commit_direct;
-#endif
-    TF_SELECTION selection{};ULONG fetched=0;HRESULT h=ctx->GetSelection(ec,TF_DEFAULT_SELECTION,1,&selection,&fetched);
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-    if(diagnostic&&(FAILED(h)||!fetched))diagnostic->note_failure(TsfEditStage::get_selection,FAILED(h)?h:E_FAIL);
-#endif
-    if(FAILED(h)||!fetched)return FAILED(h)?h:E_FAIL;
-   h=selection.range->SetText(ec,0,commit.data(),(LONG)commit.size());
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-    if(diagnostic&&FAILED(h))diagnostic->note_failure(TsfEditStage::set_text,h);
-#endif
-   if(SUCCEEDED(h))h=selection.range->Collapse(ec,TF_ANCHOR_END);
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-    if(diagnostic&&FAILED(h))diagnostic->note_failure(TsfEditStage::collapse,h);
-#endif
-   if(SUCCEEDED(h)){selection.style.ase=TF_AE_NONE;selection.style.fInterimChar=FALSE;h=ctx->SetSelection(ec,1,&selection);}
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-    if(diagnostic&&FAILED(h))diagnostic->note_failure(TsfEditStage::set_selection,h);
-#endif
-   selection.range->Release();return h;
-  }
-  if(composing.empty()) {
-    if(!composition){
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-     if(diagnostic)diagnostic->route=TsfEditRoute::no_op;
-#endif
-     return S_OK;
-    }
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-    if(diagnostic)diagnostic->route=TsfEditRoute::clear_existing;
-#endif
-    ITfRange* r=nullptr;HRESULT h=composition->GetRange(&r);
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-    if(diagnostic&&FAILED(h))diagnostic->note_failure(TsfEditStage::composition_get_range,h);
-#endif
-    if(SUCCEEDED(h)){
-     h=r->SetText(ec,0,L"",0);
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-     if(diagnostic&&FAILED(h))diagnostic->note_failure(TsfEditStage::set_text,h);
-#endif
-     r->Release();
-    }
-    if(FAILED(h))return h;
-    ITfComposition* old=composition;h=old->EndComposition(ec);
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-    if(diagnostic&&FAILED(h))diagnostic->note_failure(TsfEditStage::end_composition,h);
-#endif
-    if(SUCCEEDED(h))clear_composition(old);return h;
-  }
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-   if(diagnostic)diagnostic->route=composition?TsfEditRoute::update_existing:TsfEditRoute::start_composition;
-#endif
-   if(composition){ITfRange* r=nullptr;HRESULT h=composition->GetRange(&r);
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-    if(diagnostic&&FAILED(h))diagnostic->note_failure(TsfEditStage::composition_get_range,h);
-#endif
-    if(SUCCEEDED(h)){
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-     observe_edit_range_context(ctx,r,diagnostic);
-#endif
-     h=write_composition(ctx,ec,r,composing
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-     ,diagnostic
-#endif
-     );r->Release();}return h;}
-  TF_SELECTION selection{};ULONG fetched=0;HRESULT h=ctx->GetSelection(ec,TF_DEFAULT_SELECTION,1,&selection,&fetched);
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-  if(diagnostic&&(FAILED(h)||!fetched))diagnostic->note_failure(TsfEditStage::get_selection,FAILED(h)?h:E_FAIL);
-#endif
-  if(FAILED(h)||!fetched)return FAILED(h)?h:E_FAIL;
-  ITfContextComposition* cc=nullptr;h=ctx->QueryInterface(IID_ITfContextComposition,(void**)&cc);
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-  if(diagnostic&&FAILED(h))diagnostic->note_failure(TsfEditStage::query_context_composition,h);
-#endif
-  if(FAILED(h)){selection.range->Release();return h;}
-  h=cc->StartComposition(ec,selection.range,compSink,&composition);cc->Release();selection.range->Release();
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-  if(diagnostic&&FAILED(h))diagnostic->note_failure(TsfEditStage::start_composition,h);
-#endif
-  if(FAILED(h))return h;
-  ITfRange* r=nullptr;h=composition->GetRange(&r);
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-  if(diagnostic&&FAILED(h))diagnostic->note_failure(TsfEditStage::composition_get_range,h);
-#endif
-  if(SUCCEEDED(h)){h=write_composition(ctx,ec,r,composing
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
-   ,diagnostic
-#endif
-   );r->Release();}return h;
- }
-public:
- explicit Service(std::function<HRESULT(const std::filesystem::path&)> launcher=launch_tool_process,std::filesystem::path configuration={},boshiamy::AssociatedPhrases={},DoctorScopeReader scope_reader={},std::function<HRESULT(const std::filesystem::path&,const std::wstring&)> doctor_launcher=launch_tool_process_arguments,AnalysisServiceTestHooks test_hooks={}):doctor_scope_reader(std::move(scope_reader)),settings_path(std::move(configuration)),launch_tool(std::move(launcher)),launch_doctor_tool(std::move(doctor_launcher)),engine(boshiamy::doctor::measure_cold_load(doctor_cold_load,load_engine)){analysis_test_hooks=std::move(test_hooks);doctor_scope_lifetime=std::make_shared<DoctorScopeLifetime>();doctor_scope_lifetime->owner=this;doctor_scope_pin=std::make_shared<ModuleObjectLifetime>();const bool doctor_ready=doctor.ensure();auto doctor_cold_record=boshiamy::doctor::make_cold_load_record(doctor_cold_load);doctor_cold_load.state=boshiamy::doctor::ColdLoad::State::Done;if(doctor_ready&&doctor_cold_record&&doctor.can_write())(void)doctor.try_write(*doctor_cold_record);shift_toggle.set_enabled(true);++objects;trace(boshiamy::doctor::Event::Created);} ~Service(){if(doctor_scope_lifetime)doctor_scope_lifetime->owner=nullptr;clear_doctor_scope();analysis.deactivate();doctor_unadvise_thread_events();end_reading_ui();end_candidate_ui();reading_ui.reset();candidate_ui.reset();conversion.detach();open_close.detach();reset_shift_gesture();clear_query_releases();stop_watching_context();clear_composing_document();detach_language_bar();candidate_window.reset();if(composition){composition->Release();composition=nullptr;}if(compSink){compSink->Release();compSink=nullptr;}if(keys){preserved_keys.clear(*keys);keys->Release();}if(mgr)mgr->Release();LIUKAI_COLD_START_DIAGNOSTIC(publish());--objects;}
- HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id,void** out) override {if(!out)return E_POINTER;*out=nullptr;if(IsEqualIID(id,IID_IUnknown)||IsEqualIID(id,IID_ITfTextInputProcessor))*out=static_cast<ITfTextInputProcessor*>(this);else if(IsEqualIID(id,boshiamy::tsf_activation::kTextInputProcessorExIid)){*out=static_cast<ITfTextInputProcessorEx*>(this);trace(boshiamy::doctor::Event::ExtendedInterfaceQuery,nullptr,S_OK);}else if(IsEqualIID(id,IID_ITfKeyEventSink))*out=static_cast<ITfKeyEventSink*>(this);else if(IsEqualIID(id,IID_ITfThreadMgrEventSink))*out=static_cast<ITfThreadMgrEventSink*>(this);else if(IsEqualIID(id,IID_ITfTextEditSink))*out=static_cast<ITfTextEditSink*>(this);else if(IsEqualIID(id,boshiamy::layout_sink_iid))*out=static_cast<ITfTextLayoutSink*>(this);else return E_NOINTERFACE;AddRef();return S_OK;}
- ULONG STDMETHODCALLTYPE AddRef() override{return ++refs;} ULONG STDMETHODCALLTYPE Release() override{ULONG n=--refs;if(!n)delete this;return n;}
- HRESULT STDMETHODCALLTYPE Activate(ITfThreadMgr* m,TfClientId c) override {
-  return activate_from(m,c,1,0);
- }
- HRESULT STDMETHODCALLTYPE ActivateEx(ITfThreadMgr* m,TfClientId c,DWORD flags) override {
-  return activate_from(m,c,2,flags);
- }
- HRESULT activate_from(ITfThreadMgr* m,TfClientId c,std::uint32_t entry,DWORD flags) {
-  activation_entry_point=entry;activation_argument_flags=flags;ui_elements_only_activation=entry==2&&(flags&TF_TMAE_UIELEMENTENABLEDONLY)!=0;
-  LIUKAI_COLD_START_DIAGNOSTIC(activation_begin(entry,flags));
-  observe_mode_state();
-  trace(boshiamy::doctor::Event::ActivateBegin,nullptr,S_OK,S_FALSE,FALSE,m);
-  HRESULT hr=activate_impl(m,c);trace(boshiamy::doctor::Event::ActivateEnd,nullptr,hr);
-  LIUKAI_COLD_START_DIAGNOSTIC(activation_end(hr));
-  if(FAILED(hr))LIUKAI_COLD_START_DIAGNOSTIC(publish());
-  return hr;
- }
- HRESULT activate_impl(ITfThreadMgr* m,TfClientId c) {if(!m)return E_INVALIDARG;if(mgr==m){analysis_test_hooks.analysis_storage?static_cast<void>(analysis.ensure(analysis_test_hooks.analysis_storage)):static_cast<void>(analysis.ensure());publish_analysis_focus(has_focus);refresh_doctor_scope();return S_OK;}if(mgr||keys||layout_source||candidate_context||candidate_ui||reading_ui||open_close.subscribed()||conversion.subscribed()){HRESULT cleanup=Deactivate();if(FAILED(cleanup))return cleanup;}has_focus=true;publish_analysis_focus(true);analysis_test_hooks.analysis_storage?static_cast<void>(analysis.ensure(analysis_test_hooks.analysis_storage)):static_cast<void>(analysis.ensure());ui_elements_only_activation=activation_entry_point==2&&(activation_argument_flags&TF_TMAE_UIELEMENTENABLEDONLY)!=0;mgr=m;mgr->AddRef();client=c;doctor_advise_thread_events();refresh_doctor_scope();reload_settings(true);
-  compSink=new(std::nothrow) CompositionSink(this);if(!compSink){Deactivate();return E_OUTOFMEMORY;}
-  // With no local dictionary, activation succeeds while every key remains available to the application.
-  if(!engine)return S_OK;
-  ITfUIElementMgr* ui_manager=nullptr;
-  if(SUCCEEDED(m->QueryInterface(IID_ITfUIElementMgr,reinterpret_cast<void**>(&ui_manager)))&&ui_manager){
-   try{candidate_ui=boshiamy::candidate_ui::CandidateUiController::Create(ui_manager,std::make_shared<ModuleObjectLifetime>());reading_ui=boshiamy::candidate_ui::ReadingUiController::Create(ui_manager,std::make_shared<ModuleObjectLifetime>());}
-   catch(...){ui_manager->Release();Deactivate();return E_OUTOFMEMORY;}
-   ui_manager->Release();
-  }
-  HRESULT hr=m->QueryInterface(IID_ITfKeystrokeMgr,(void**)&keys);if(SUCCEEDED(hr))hr=keys->AdviseKeyEventSink(c,this,TRUE);
-  trace(boshiamy::doctor::Event::KeySinkAdvice,nullptr,hr);
-  LIUKAI_COLD_START_DIAGNOSTIC(key_sink_advice(hr));
-  if(SUCCEEDED(hr)){advised=true;preserved_registration=preserved_keys.register_all(*keys,client);attach_open_close();attach_language_bar();return S_OK;}
-  Deactivate();return hr;
- }
- HRESULT STDMETHODCALLTYPE Deactivate() override {
-  ServicePin pin(this);
-  HRESULT result=deactivate_impl();trace(boshiamy::doctor::Event::Deactivate,nullptr,result);
-  LIUKAI_COLD_START_DIAGNOSTIC(publish());
-  return result;
- }
- HRESULT deactivate_impl() {
-  has_focus=false;publish_analysis_focus(false);clear_doctor_scope();doctor_unadvise_thread_events();if(engine)engine->clear_phonetic_confirmation_key();candidate_placement.valid=false;hide_candidate();HRESULT reading_cleanup=end_reading_ui();HRESULT ui_cleanup=end_candidate_ui();if(SUCCEEDED(ui_cleanup))candidate_ui.reset();if(SUCCEEDED(reading_cleanup))reading_ui.reset();clear_query_releases();dismiss_learning_hint(false);conversion_cleanup_status=conversion.detach();open_close_cleanup_status=open_close.detach();pending_open.reset();reset_shift_gesture();HRESULT layout_cleanup=stop_watching_context();detach_language_bar();candidate_window.reset();ui_elements_only_activation=false;HRESULT hr=FAILED(ui_cleanup)?ui_cleanup:FAILED(reading_cleanup)?reading_cleanup:FAILED(layout_cleanup)?layout_cleanup:FAILED(conversion_cleanup_status)?conversion_cleanup_status:FAILED(open_close_cleanup_status)?open_close_cleanup_status:S_OK;
-  if(keys){preserved_cleanup_status=preserved_keys.clear(*keys).operation;if(FAILED(preserved_cleanup_status)&&SUCCEEDED(hr))hr=preserved_cleanup_status;
-   if(advised){HRESULT unadvised=keys->UnadviseKeyEventSink(client);if(FAILED(unadvised)&&SUCCEEDED(hr))hr=unadvised;}advised=false;
-   if(!preserved_keys.owns(boshiamy::preserved_keys::Key::language_toggle)&&!preserved_keys.owns(boshiamy::preserved_keys::Key::shape_toggle)){keys->Release();keys=nullptr;}
-  }
-  clear_composing_document();if(composition){composition->Release();composition=nullptr;}if(compSink){compSink->Release();compSink=nullptr;}if(mgr){mgr->Release();mgr=nullptr;}client=0;analysis.deactivate();return hr;
- }
- boshiamy::preserved_keys::OperationResult preserved_key_result()const{return preserved_registration;}
- HRESULT preserved_key_cleanup_result()const{return preserved_cleanup_status;}
- boshiamy::LanguageBarItem* language_bar_item() const {return language_bar;}
- HRESULT language_bar_result() const {return language_bar_status;}
- const std::string& settings_load_error()const{return settings_error;}
- HRESULT inheritance_result()const{return inherited_open_status;}
- HRESULT open_close_result()const{return open_close_status;}
- HRESULT open_close_cleanup_result()const{return open_close_cleanup_status;}
- HRESULT layout_cleanup_result()const{return layout_cleanup_status;}
- HRESULT conversion_result()const{return conversion_status;}
- HRESULT shape_inheritance_result()const{return shape_inheritance_status;}
- HRESULT menu_command(boshiamy::MenuCommand command){
-  if(!engine||!mgr)return E_UNEXPECTED;
-  if(command==boshiamy::MenuCommand::DoctorSettings||command==boshiamy::MenuCommand::DoctorFolder)
-   return launch_doctor_tool?launch_doctor_tool(dll_directory()/L"LiuKaiSettings.exe",command==boshiamy::MenuCommand::DoctorSettings?L"--doctor-settings":L"--doctor-folder"):E_UNEXPECTED;
-  apply_pending_open();
-  if(!engine->snapshot().composition.empty())return E_PENDING;
-  dismiss_learning_hint();
-  using boshiamy::MenuCommand;using boshiamy::Mode;
-  switch(command){
-  case MenuCommand::Settings:return launch_tool?launch_tool(dll_directory()/L"LiuKaiSettings.exe"):E_UNEXPECTED;
-  case MenuCommand::Lookup:return launch_tool?launch_tool(dll_directory()/L"LiuKaiLookup.exe"):E_UNEXPECTED;
-  case MenuCommand::Traditional:engine->set_mode(Mode::Traditional);break;
-  case MenuCommand::Simplified:engine->set_mode(Mode::Simplified);break;
-  case MenuCommand::TradToSimplified:engine->set_mode(Mode::TradToSimplified);break;
-  case MenuCommand::Japanese:engine->set_mode(Mode::Japanese);break;
-  case MenuCommand::Fast:engine->set_mode(Mode::Fast);break;
-  case MenuCommand::English:if(!modes.english())modes.toggle_english();break;
-  case MenuCommand::Chinese:if(modes.english())modes.toggle_english();break;
-  case MenuCommand::Fullwidth:if(!modes.fullwidth())modes.toggle_fullwidth();break;
-  case MenuCommand::Halfwidth:if(modes.fullwidth())modes.toggle_fullwidth();break;
-  default:return E_INVALIDARG;
-  }
-  if(engine->snapshot().composition.empty())clear_composing_document();
-  sync_language_bar();return S_OK;
- }
- HWND candidate_window_handle() const{return candidate_window?candidate_window->hwnd():nullptr;}
- HRESULT layout_watch_result() const{return layout_watch_status;}
- HRESULT STDMETHODCALLTYPE OnInitDocumentMgr(ITfDocumentMgr*) override{return S_OK;}
- HRESULT STDMETHODCALLTYPE OnUninitDocumentMgr(ITfDocumentMgr* document) override{
-  auto* context=boshiamy::doctor::document_context(document);
-  if(context){if(doctor_scope_cache.is_context(context))clear_doctor_scope();context->Release();}
-  return S_OK;
- }
- HRESULT STDMETHODCALLTYPE OnSetFocus(ITfDocumentMgr* focus,ITfDocumentMgr*) override{
-  ServicePin pin(this);
-  // Focus may round-trip while the same field is active.  Retire only the
-  // TSF composition; the next key resets roots if its focused document differs.
-  const bool left_composition_document=engine&&
-   !engine->snapshot().composition.empty()&&composing_document&&
-   !same_document(focus,composing_document);
-  if(left_composition_document){
-   retire_composition(true);
-   if(engine)engine->clear_phonetic_confirmation_key();
-   doctor_composing=false;
-   clear_query_releases();reset_shift_gesture();
-  }
-  auto* context=boshiamy::doctor::document_context(focus);
-  if(context)doctor_attach_context(context);else clear_doctor_scope();
-  if(context)context->Release();
-  return S_OK;
- }
- HRESULT STDMETHODCALLTYPE OnPushContext(ITfContext* context) override{
-  if(!context)return E_POINTER;
-  auto* focused=boshiamy::doctor::focused_context(mgr);
-  if(focused&&same_context(focused,context))doctor_attach_context(context);
-  if(focused)focused->Release();
-  return S_OK;
- }
- HRESULT STDMETHODCALLTYPE OnPopContext(ITfContext* context) override{
-  if(context&&doctor_scope_cache.is_context(context))refresh_doctor_scope();
-  return S_OK;
- }
- HRESULT STDMETHODCALLTYPE OnEndEdit(ITfContext* context,TfEditCookie cookie,ITfEditRecord* record) override{
-  if(!context)return E_POINTER;
-  const bool invalid=doctor_scope_cache.needs_refresh(context);
-  if(!doctor_scope_cache.is_context(context))doctor_attach_context(context,false);
-  if(invalid||boshiamy::doctor::input_scope_property_changed(record)){
-   const auto generation=doctor_scope_cache.invalidate(context);
-   const auto observation=boshiamy::doctor::read_input_scope_with_cookie(context,cookie);
-   doctor_scope_completed(context,generation,observation);
-  }
-  return S_OK;
- }
- HRESULT STDMETHODCALLTYPE OnSetFocus(BOOL focused) override{ServicePin pin(this);has_focus=focused!=FALSE;publish_analysis_focus(has_focus);if(!has_focus){clear_doctor_scope();if(engine)engine->clear_phonetic_confirmation_key();clear_query_releases();dismiss_learning_hint();reset_shift_gesture();++layout_generation;layout_refresh_pending=false;end_candidate_ui();if(candidate_window)candidate_window->on_focus_lost();}else{refresh_doctor_scope();if(engine&&engine->snapshot().composition.empty())reload_settings();request_candidate_refresh();}trace(boshiamy::doctor::Event::Focus);return S_OK;}
-  HRESULT STDMETHODCALLTYPE OnLayoutChange(ITfContext* ctx,TfLayoutCode code,ITfContextView*) override{if(!layout_subscription_active||!same_context(ctx,candidate_context))return S_OK;if(code==TF_LC_DESTROY){ServicePin pin(this);if(engine)engine->clear_phonetic_confirmation_key();if(!composition&&engine)engine->dismiss_hint();stop_watching_context();candidate_placement.valid=false;hide_candidate();end_reading_ui();end_candidate_ui();return S_OK;}request_candidate_refresh();return S_OK;}
- static bool root_key(WPARAM w,char& ch){ if(w>=0x41&&w<=0x5a){ch=(char)('a'+(w-0x41));return true;} switch(w){case VK_OEM_COMMA:ch=',';return true;case VK_OEM_PERIOD:ch='.';return true;case VK_OEM_7:ch=static_cast<char>(39);return true;case VK_OEM_4:ch='[';return true;case VK_OEM_6:ch=']';return true;default:return false;} }
- static bool lower_symbol_key(WPARAM w){return w==VK_OEM_COMMA||w==VK_OEM_PERIOD||w==VK_OEM_7||w==VK_OEM_4||w==VK_OEM_6;}
- static bool auxiliary_key(WPARAM w,char& ch){switch(w){case VK_OEM_1:ch=';';return true;case VK_OEM_2:ch='/';return true;case VK_OEM_MINUS:ch='-';return true;default:return false;}}
- static bool has_shortcut_modifier(bool control,bool alt){return control||alt;}
- static bool should_handle_key(WPARAM w,bool shift,bool control,bool alt,bool composing,bool hasCandidates){
-  if(has_shortcut_modifier(control,alt))return false;
-  char root=0,aux=0;bool mapped=root_key(w,root),extra=auxiliary_key(w,aux);
-  return (extra&&composing&&!shift)||(mapped&&!(shift&&(root==','||root=='.')))||(shift&&(root==','||root=='.')&&hasCandidates)||
-   (w==VK_SPACE&&composing)||(w==VK_RETURN&&composing)||(w==VK_BACK&&composing)||(w==VK_ESCAPE&&composing)||
-   ((w==VK_PRIOR||w==VK_NEXT)&&hasCandidates)||(w>=0x30&&w<=0x39&&composing);
- }
- bool handles_key(WPARAM w,bool shift,bool control,bool alt,bool composing,bool hasCandidates,const boshiamy::Outcome* override_state=nullptr,std::optional<bool> english_override=std::nullopt) const {
-  if(alt)return false;
-  if(w==VK_SPACE&&shift&&!control)return true;
-  if(!composing&&w==VK_SPACE&&control&&!shift)return true;
-  if(control)return false;
-  if(english_override.value_or(modes.english()))return modes.fullwidth()&&boshiamy::printable_ascii((int)w,shift,false).has_value();
-  if(shift_lower_symbols&&shift&&lower_symbol_key(w))return true;
-  const auto state=override_state?*override_state:(engine?engine->snapshot():boshiamy::Outcome{});
-  if(!shift&&(w==VK_UP||w==VK_DOWN))return state.query==boshiamy::QueryStage::Homophones&&!state.candidates.empty();
-  if(w==VK_RETURN&&(state.query_preview||state.query==boshiamy::QueryStage::PhoneticInput))return true;
-  if(w==VK_LEFT&&!shift&&state.query_preview)return true;
-  if((w==VK_PRIOR||w==VK_NEXT)&&composing&&state.query==boshiamy::QueryStage::None)return true;
-  return should_handle_key(w,shift,control,alt,composing,hasCandidates);
- }
-void set_shift_uppercase(bool uppercase){shift_uppercase=uppercase;}
- void set_shift_toggle_enabled(bool enabled){reset_shift_gesture();shift_toggle.set_enabled(enabled);}
- HRESULT finish_query_preview(ITfContext* ctx,bool preserve,std::uint64_t operation_id=0){
-  const auto operation=operation_id;
-  const auto engine_started=boshiamy::doctor::monotonic_nanoseconds();
-  boshiamy::Engine trial=*engine;
-  auto out=preserve?trial.commit_query_preview():trial.key(boshiamy::Key::Escape);
-  trace_operation(boshiamy::doctor::Event::EngineAction,ctx,S_OK,S_OK,operation,FALSE,doctor_elapsed_us(engine_started));
-  doctor_composing=!out.composition.empty();
-  auto* edit=new(std::nothrow) EditRequest(this,ctx,out,std::move(trial),operation);if(!edit)return E_OUTOFMEMORY;
-  HRESULT session=E_FAIL;HRESULT hr=request_doctor_edit(ctx,edit,TF_ES_SYNC|TF_ES_READWRITE,&session,operation);edit->Release();
-  if(FAILED(hr)||FAILED(session))return FAILED(hr)?hr:session;
-  publish_candidate(ctx,operation);clear_query_releases();sync_language_bar();return S_OK;
- }
- HRESULT test_key_down_for_state(ITfContext* ctx,WPARAM w,LPARAM flags,bool shift,bool control,bool alt,BOOL* eaten){
-  ServicePin pin(this);
-  LIUKAI_COLD_START_DIAGNOSTIC(callback());
-   const auto started=boshiamy::doctor::monotonic_nanoseconds();
-   doctor_operation_id=0;
-   std::uint64_t operation=0;
-  HRESULT hr=test_key_down_impl(ctx,w,flags,shift,control,alt,eaten,&operation);
-   trace_operation(boshiamy::doctor::Event::TestDown,ctx,hr,S_FALSE,operation,eaten?*eaten:FALSE,doctor_elapsed_us(started));
-   if(SUCCEEDED(hr)&&eaten&&*eaten){doctor_pending_test_operation=operation;doctor_pending_test_context=operation?ctx:nullptr;}
-   return hr;
- }
- HRESULT test_key_down_impl(ITfContext* ctx,WPARAM w,LPARAM flags,bool shift,bool control,bool alt,BOOL* eaten,std::uint64_t* operation_output=nullptr){
-  if(!eaten)return E_POINTER;*eaten=FALSE;
-  if(!engine||!mgr||!ctx||candidate_ui_publishing){observe_callback_decline();return S_OK;}
-  if(boshiamy::tsf_activation::classify_context(boshiamy::tsf_activation::read_context_gates(ctx))==boshiamy::tsf_activation::ContextDisposition::Blocked){
-   LIUKAI_COLD_START_DIAGNOSTIC(callback_disposition(
-    boshiamy::tsf_activation::cold_start::CallbackDisposition::Gate));
-   doctor_observe_blocked_context(ctx);return S_OK;
-  }
-   const auto operation=begin_doctor_operation(ctx);
-  if(operation_output)*operation_output=operation;
-  apply_pending_open();
-   const bool reset_for_focus=key_has_new_focused_document(ctx);
-   if(reset_for_focus||engine->snapshot().composition.empty())reload_settings(false,ctx,operation);
-  if(suppress_phonetic_confirmation_repeat(ctx,w,shift,control,alt)){*eaten=TRUE;return S_OK;}
-  auto state=engine->snapshot();
-  if(reset_for_focus){
-   boshiamy::Engine neutral=*engine;
-   state=neutral.key(boshiamy::Key::Escape);
-  }
-  observe_shift_down(ctx,w,flags,control,alt,!state.composition.empty());
-  doctor_composing=!state.composition.empty();
-  if(state.query_preview&&!control&&!alt&&(w==VK_TAB||(w>='0'&&w<='9')))return finish_query_preview(ctx,w==VK_TAB,operation);
-  const std::optional<bool> predicted_english=reset_for_focus&&pending_open?
-   std::optional<bool>(!*pending_open):std::nullopt;
-  *eaten=handles_key(w,shift,control,alt,!state.composition.empty(),!state.candidates.empty(),&state,predicted_english);
-  if(!*eaten){observe_callback_decline(!control&&!alt);dismiss_learning_hint();}
-  return S_OK;
- }
- HRESULT STDMETHODCALLTYPE OnTestKeyDown(ITfContext* ctx,WPARAM w,LPARAM flags,BOOL* eaten) override {
-  return test_key_down_for_state(ctx,w,flags,(GetKeyState(VK_SHIFT)&0x8000)!=0,(GetKeyState(VK_CONTROL)&0x8000)!=0,(GetKeyState(VK_MENU)&0x8000)!=0,eaten);
- }
- bool key_up_callback_available(ITfContext* ctx) const noexcept {
-  return engine&&mgr&&ctx&&has_focus&&!candidate_ui_publishing;
- }
- HRESULT test_key_up_for_state(ITfContext* ctx,WPARAM w,LPARAM flags,bool control,bool alt,BOOL* eaten){
-  if(!eaten)return E_POINTER;*eaten=FALSE;
-  if(!key_up_callback_available(ctx)){reset_unavailable_key_up_state();return S_OK;}
-  if(query_release_context&&!same_context(ctx,query_release_context))clear_query_releases();
-  if(control||alt)forget_query_release(w);
-  if(owns_query_release(ctx,w)){*eaten=TRUE;return S_OK;}
-   if(owns_phonetic_confirmation_key(ctx,w)){*eaten=TRUE;return S_OK;}
-  bool composing=!engine->snapshot().composition.empty();unsigned key=shift_key(w,flags);
-  if(composing&&!control&&!alt&&(w==VK_SPACE||w==VK_BACK)){*eaten=TRUE;return S_OK;}
-  if(same_context(ctx,shift_context)&&shift_toggle.would_toggle(key,control,alt,composing)){*eaten=TRUE;return S_OK;}
-  // Unclaimed releases still update modifier tracking; they will not reach OnKeyUp.
-  if(shift_context&&!same_context(ctx,shift_context))reset_shift_gesture();
-  else {shift_toggle.key_up(key,control,alt,composing);if(!shift_toggle.pending())reset_shift_gesture();}
-  return S_OK;
- }
- HRESULT STDMETHODCALLTYPE OnTestKeyUp(ITfContext* ctx,WPARAM w,LPARAM flags,BOOL* eaten) override {
-   const bool shift=is_shift(w);
-   if(shift&&!eaten)return E_POINTER;
-   const bool observe_shift=shift&&key_up_callback_available(ctx);
-   const auto started=boshiamy::doctor::monotonic_nanoseconds();
-   const auto operation=observe_shift?begin_doctor_operation(ctx):0;
-  HRESULT hr=test_key_up_for_state(ctx,w,flags,(GetKeyState(VK_CONTROL)&0x8000)!=0,(GetKeyState(VK_MENU)&0x8000)!=0,eaten);
-   if(observe_shift)trace_operation(boshiamy::doctor::Event::ShiftTestUp,ctx,hr,S_FALSE,operation,eaten?*eaten:FALSE,doctor_elapsed_us(started));
-   if(observe_shift&&SUCCEEDED(hr)&&eaten&&*eaten){doctor_pending_release_operation=operation;doctor_pending_release_context=operation?ctx:nullptr;}
-  return hr;
- }
-HRESULT key_down_for_state(ITfContext* ctx,WPARAM w,bool shift,bool control,bool alt,BOOL* eaten,bool caps=false,LPARAM flags=0,bool independent_operation=false){
-  ServicePin pin(this);
-  LIUKAI_COLD_START_DIAGNOSTIC(callback());
-   const auto started=boshiamy::doctor::monotonic_nanoseconds();
-   doctor_operation_id=0;
-    std::uint64_t operation=0;
-    HRESULT hr=key_down_impl(ctx,w,shift,control,alt,eaten,caps,flags,&operation,independent_operation);
-    trace_operation(boshiamy::doctor::Event::KeyDown,ctx,hr,S_FALSE,operation,eaten?*eaten:FALSE,doctor_elapsed_us(started));
-   return hr;
- }
- HRESULT key_down_impl(ITfContext* ctx,WPARAM w,bool shift,bool control,bool alt,BOOL* eaten,bool caps,LPARAM flags,std::uint64_t* operation_output=nullptr,bool independent_operation=false){
-  if(!eaten)return E_POINTER;
-  *eaten=FALSE;
-  if(!engine||!mgr||!ctx||candidate_ui_publishing){observe_callback_decline();return S_OK;}
-  if(boshiamy::tsf_activation::classify_context(boshiamy::tsf_activation::read_context_gates(ctx))==boshiamy::tsf_activation::ContextDisposition::Blocked){
-   LIUKAI_COLD_START_DIAGNOSTIC(callback_disposition(
-    boshiamy::tsf_activation::cold_start::CallbackDisposition::Gate));
-   doctor_observe_blocked_context(ctx);return S_OK;
-  }
-  if(key_has_new_focused_document(ctx)){
-   // The focus event may arrive after this key.  Reset now when TSF already
-   // reports the new document as focused, then process this same key below.
-   retire_composition(true);
-   engine->key(boshiamy::Key::Escape);
-   engine->clear_phonetic_confirmation_key();
-   clear_composing_document();doctor_composing=false;
-   clear_query_releases();reset_shift_gesture();
-   candidate_placement.valid=false;hide_candidate();end_candidate_ui();end_reading_ui();
-  }else if(composition&&!composition_matches_context(ctx)){
-   // WPF can replace an edit context while the focused document is unchanged.
-   // Keep the roots and rebuild their TSF range for this key's context.
-   retire_composition(true);
-  }
-  const auto operation=independent_operation?begin_doctor_operation(ctx):continue_doctor_operation(ctx,doctor_pending_test_operation,doctor_pending_test_context);
-  if(operation_output)*operation_output=operation;
-  apply_pending_open();
-  if(engine->snapshot().composition.empty())reload_settings(false,ctx,operation);
-  auto current=engine->snapshot();
-  doctor_composing=!current.composition.empty();
-  if(suppress_phonetic_confirmation_repeat(ctx,w,shift,control,alt)){*eaten=TRUE;return S_OK;}
-  if(current.query_preview&&!control&&!alt&&(w==VK_TAB||(w>='0'&&w<='9')))return finish_query_preview(ctx,w==VK_TAB,operation);
-  dismiss_learning_hint();
-  observe_shift_down(ctx,w,flags,control,alt,!current.composition.empty());
-  bool composing=!current.composition.empty(),hasCandidates=!current.candidates.empty();
-  if(!handles_key(w,shift,control,alt,composing,hasCandidates,&current)){observe_callback_decline(!control&&!alt);return S_OK;}
-  if(w==VK_LEFT&&current.query_preview){remember_query_release(ctx,w);*eaten=TRUE;return S_OK;}
-  if(!composing&&w==VK_SPACE&&control&&!shift&&!alt){modes.toggle_english();sync_language_bar();*eaten=TRUE;return S_OK;}
-  if(w==VK_SPACE&&shift&&!control&&!alt){modes.toggle_fullwidth();sync_language_bar();*eaten=TRUE;return S_OK;}
-  char root=0,aux=0;bool mapped=root_key(w,root),extra=auxiliary_key(w,aux);
-  const auto analysis_capture=begin_analysis_edit(ctx);
-  const bool capture_no_match=analysis_capture.permit.valid();
-  const auto engine_started=boshiamy::doctor::monotonic_nanoseconds();
-  boshiamy::Engine trial=*engine;boshiamy::Outcome out;
-  if(modes.english()){out=trial.snapshot();out.commit=boshiamy::fullwidth_utf8((int)w,shift,caps);}
-  else if(shift&&w>='A'&&w<='Z'){
-   out=trial.key(boshiamy::Key::Escape,false,capture_no_match);
-   // Shift requests literal English in Chinese mode. CapsLock still controls
-   // case; the explicit uppercase preference inverts that base consistently.
-   const char literal=*boshiamy::printable_ascii(static_cast<int>(w),shift_uppercase,caps);
-   if(composing&&!engine->is_phonetic_input()){out.commit=current.composition;for(char& letter:out.commit)if(letter>='a'&&letter<='z')letter=static_cast<char>(letter-'a'+'A');out.commit.push_back(literal);}
-   else if(modes.fullwidth())out.commit=boshiamy::fullwidth_utf8(static_cast<int>(w),shift_uppercase,caps);
-   else out.commit.assign(1,literal);
-  }
-  else if(w==VK_SPACE)out=trial.key(boshiamy::Key::Space,false,capture_no_match);
-  else if(w==VK_RETURN)out=trial.key(boshiamy::Key::Enter,false,capture_no_match);
-  else if(w==VK_BACK)out=trial.key(boshiamy::Key::Backspace,false,capture_no_match);
-  else if(w==VK_ESCAPE)out=trial.key(boshiamy::Key::Escape,false,capture_no_match);
-  else if(w==VK_PRIOR)out=trial.key(boshiamy::Key::PageUp,false,capture_no_match);
-  else if(w==VK_NEXT)out=trial.key(boshiamy::Key::PageDown,false,capture_no_match);
-  else if(w==VK_UP)out=trial.key(boshiamy::Key::Up,false,capture_no_match);
-  else if(w==VK_DOWN)out=trial.key(boshiamy::Key::Down,false,capture_no_match);
-  else if(w>=0x30&&w<=0x39)out=trial.key((char)w,shift,false,capture_no_match);
-  else if(mapped)out=trial.key(root,shift,shift_lower_symbols,capture_no_match);
-  else if(extra)out=trial.key(aux,false,false,capture_no_match);
-  else {observe_callback_decline();return S_OK;}
-  trace_operation(boshiamy::doctor::Event::EngineAction,ctx,S_OK,S_OK,operation,FALSE,doctor_elapsed_us(engine_started));
-  auto* edit=new(std::nothrow) EditRequest(this,ctx,out,std::move(trial),operation,analysis_capture);
-  if(!edit)return E_OUTOFMEMORY;
-  HRESULT session=E_FAIL;
-  HRESULT hr=request_doctor_edit(ctx,edit,TF_ES_SYNC|TF_ES_READWRITE,&session,operation);
-  edit->Release();
-  if(FAILED(hr)||FAILED(session))return S_OK;
-  if(!mgr){*eaten=TRUE;return S_OK;}
-  publish_candidate(ctx,operation);sync_language_bar();
-  forget_query_release(w);if((w==VK_RETURN&&out.query_preview)||((w==VK_PRIOR||w==VK_NEXT||w==VK_UP||w==VK_DOWN)&&!out.composition.empty()))remember_query_release(ctx,w);
-  *eaten=TRUE;
-  return S_OK;
+
+} // namespace boshiamy::text_service
+
+// 測試直接引入這個檔案，並以全域名稱使用下列項目。
+using boshiamy::text_service::AnalysisServiceTestHooks;
+using boshiamy::text_service::dll_directory;
+using boshiamy::text_service::DoctorScopeReader;
+using boshiamy::text_service::launch_tool_process;
+using boshiamy::text_service::launch_tool_process_arguments;
+using boshiamy::text_service::ModuleObjectLifetime;
+using boshiamy::text_service::Service;
+using boshiamy::text_service::settings_file_stamp;
+using boshiamy::text_service::to_wide;
+
+extern "C" __declspec(dllexport) HRESULT WINAPI DllGetClassObject(REFCLSID id, REFIID iid, void** out) {
+    if (!out) return E_POINTER;
+    *out = nullptr;
+    if (!IsEqualCLSID(id, CLSID_BoshiamyTsf)) return CLASS_E_CLASSNOTAVAILABLE;
+    using namespace boshiamy::text_service;
+    const ComPtr<Factory> factory(new (std::nothrow) Factory);
+    return factory ? factory->QueryInterface(iid, out) : E_OUTOFMEMORY;
 }
-HRESULT STDMETHODCALLTYPE OnKeyDown(ITfContext* ctx,WPARAM w,LPARAM flags,BOOL* eaten) override {
-  const bool shift=(GetKeyState(VK_SHIFT)&0x8000)!=0;
-  const bool control=(GetKeyState(VK_CONTROL)&0x8000)!=0;
-  const bool alt=(GetKeyState(VK_MENU)&0x8000)!=0;
-  return key_down_for_state(ctx,w,shift,control,alt,eaten,(GetKeyState(VK_CAPITAL)&1)!=0,flags);
+extern "C" __declspec(dllexport) HRESULT WINAPI DllCanUnloadNow() {
+    return boshiamy::text_service::objects == 0 && boshiamy::text_service::locks == 0 ? S_OK : S_FALSE;
 }
- HRESULT key_up_for_state(ITfContext* ctx,WPARAM w,LPARAM flags,bool control,bool alt,BOOL* eaten,std::uint64_t operation=0){
-  ServicePin pin(this);
-  if(!eaten)return E_POINTER;*eaten=FALSE;
-  if(!key_up_callback_available(ctx)){
-   reset_unavailable_key_up_state();return S_OK;
-  }
-  if(composition&&!composition_matches_context(ctx))retire_composition(true);
-  if(query_release_context&&!same_context(ctx,query_release_context))clear_query_releases();
-  if(control||alt)forget_query_release(w);
-  if(owns_query_release(ctx,w)){forget_query_release(w);*eaten=TRUE;return S_OK;}
-   if(owns_phonetic_confirmation_key(ctx,w)){
-    engine->clear_phonetic_confirmation_key();*eaten=TRUE;return S_OK;
-   }
-  const auto state=engine->snapshot();
-  const bool same=same_context(ctx,shift_context),composing=!state.composition.empty();
-  if(composing&&!control&&!alt&&(w==VK_SPACE||w==VK_BACK)){*eaten=TRUE;return S_OK;}
-  bool toggle=shift_toggle.key_up(shift_key(w,flags),control,alt,composing);
-  if(!shift_toggle.pending())reset_shift_gesture();
-  if(!same||!toggle)return S_OK;
-  if(composing){
-   const auto engine_started=boshiamy::doctor::monotonic_nanoseconds();
-   // Only live Chinese roots use Enter's raw input. Never replay a retired
-   // range, query marker, preview or selected character into the document.
-   const bool commit_roots=composition&&!modes.english()&&state.mode!=boshiamy::Mode::Japanese&&
-    state.query==boshiamy::QueryStage::None&&state.composition!="'"&&!state.query_preview;
-   boshiamy::Engine trial=*engine;
-   auto out=trial.key(commit_roots?boshiamy::Key::Enter:boshiamy::Key::Escape);
-   trace_operation(boshiamy::doctor::Event::EngineAction,ctx,S_OK,S_OK,operation,FALSE,doctor_elapsed_us(engine_started));
-   auto* edit=new(std::nothrow)EditRequest(this,ctx,out,std::move(trial),operation);if(!edit)return E_OUTOFMEMORY;
-   HRESULT session=E_FAIL;HRESULT h=request_doctor_edit(ctx,edit,TF_ES_SYNC|TF_ES_READWRITE,&session,operation);edit->Release();
-   if(FAILED(h)||FAILED(session))return S_OK;
-   publish_candidate(ctx,operation);
-  }
-  pending_open.reset();modes.toggle_english();sync_language_bar();*eaten=TRUE;return S_OK;
- }
- HRESULT STDMETHODCALLTYPE OnKeyUp(ITfContext* ctx,WPARAM w,LPARAM flags,BOOL* eaten) override {
-   const bool shift=is_shift(w);
-   if(shift&&!eaten)return E_POINTER;
-   const bool observe_shift=shift&&key_up_callback_available(ctx);
-   const auto started=boshiamy::doctor::monotonic_nanoseconds();
-   const auto operation=observe_shift?continue_doctor_operation(ctx,doctor_pending_release_operation,doctor_pending_release_context):0;
-  HRESULT hr=key_up_for_state(ctx,w,flags,(GetKeyState(VK_CONTROL)&0x8000)!=0,(GetKeyState(VK_MENU)&0x8000)!=0,eaten,operation);
-   if(observe_shift)trace_operation(boshiamy::doctor::Event::ShiftUp,ctx,hr,S_FALSE,operation,eaten?*eaten:FALSE,doctor_elapsed_us(started));
-  return hr;
- }
- HRESULT STDMETHODCALLTYPE OnPreservedKey(ITfContext* context,REFGUID command,BOOL* eaten) override {
-  if(!eaten)return E_POINTER;*eaten=FALSE;if(!context||!has_focus)return S_OK;
-  if(IsEqualGUID(command,boshiamy::preserved_keys::kLanguageToggleCommand))return key_down_for_state(context,VK_SPACE,false,true,false,eaten,false,0,true);
-  if(IsEqualGUID(command,boshiamy::preserved_keys::kShapeToggleCommand))return key_down_for_state(context,VK_SPACE,true,false,false,eaten,false,0,true);
-  return S_OK;
- }
-};
-CompositionSink::CompositionSink(Service* s):owner(s){owner->AddRef();}
-CompositionSink::~CompositionSink(){owner->Release();}
-HRESULT STDMETHODCALLTYPE CompositionSink::OnCompositionTerminated(TfEditCookie,ITfComposition* c){if(owner)owner->clear_composition(c);return S_OK;}
-EditRequest::EditRequest(Service* s,ITfContext* c,const boshiamy::Outcome& o,boshiamy::Engine&& accepted,std::uint64_t operation,const AnalysisEditCapture& capture):owner(s),context(c),outcome(o),accepted_engine(std::move(accepted)),doctor_operation_id(operation),analysis_capture_(capture){owner->AddRef();context->AddRef();}
-EditRequest::~EditRequest(){context->Release();owner->Release();}
-HRESULT STDMETHODCALLTYPE EditRequest::QueryInterface(REFIID id,void** out){if(!out)return E_POINTER;*out=nullptr;if(IsEqualIID(id,IID_IUnknown)||IsEqualIID(id,IID_ITfEditSession))*out=this;else return E_NOINTERFACE;AddRef();return S_OK;}
-HRESULT EditRequest::DoEditSession(TfEditCookie ec){const auto started=boshiamy::doctor::monotonic_nanoseconds();
-#ifdef LIUKAI_TSF_EDIT_STAGE_DIAGNOSTICS
- EditStageDiagnostic diagnostic;BOOL in_write_session=FALSE;
- diagnostic.write_session_hresult=context->InWriteSession(owner->client,&in_write_session);
- diagnostic.in_write_session=in_write_session!=FALSE;
- HRESULT h=owner->apply_edit(context,ec,outcome,&diagnostic);
- diagnostic.result_hresult=h;
- if(FAILED(h)){
-  diagnostic.process_id=GetCurrentProcessId();diagnostic.thread_id=GetCurrentThreadId();
-  diagnostic.operation_id=doctor_operation_id;
-  if(diagnostic.first_failed_stage==TsfEditStage::none)diagnostic.failure_hresult=h;
-   write_edit_stage_diagnostic(diagnostic);
-  if(owner->analysis_test_hooks.edit_stage_failure)owner->analysis_test_hooks.edit_stage_failure(diagnostic);
- }
-#else
- HRESULT h=owner->apply_edit(context,ec,outcome);
-#endif
- owner->doctor_composing=!outcome.composition.empty();owner->trace_operation(boshiamy::doctor::Event::EditApplied,context,h,S_OK,doctor_operation_id,SUCCEEDED(h),Service::doctor_elapsed_us(started));if(SUCCEEDED(h)){LIUKAI_COLD_START_DIAGNOSTIC(edit_applied());*owner->engine=std::move(accepted_engine);owner->adopt_composing_document(context,outcome);if(!analysis_offer_attempted.exchange(true))owner->offer_analysis_after_adoption(context,analysis_capture_,outcome);if(owner->mgr){if(!outcome.composition.empty()||!outcome.hint.empty())owner->watch_context(context);owner->update_candidate(context,ec,outcome,true,true,doctor_operation_id);}}return h;}
-LayoutRefresh::LayoutRefresh(Service* s,ITfContext* c,std::size_t g):owner(s),context(c),generation(g){owner->AddRef();context->AddRef();}
-LayoutRefresh::~LayoutRefresh(){context->Release();owner->Release();}
-HRESULT LayoutRefresh::DoEditSession(TfEditCookie ec){return owner->refresh_candidate(context,ec,generation);}
-class Factory final: public IClassFactory {std::atomic<ULONG> refs{1};public:Factory(){++objects;}~Factory(){--objects;}
- HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id,void** out)override{if(!out)return E_POINTER;*out=nullptr;if(IsEqualIID(id,IID_IUnknown)||IsEqualIID(id,IID_IClassFactory))*out=this;else return E_NOINTERFACE;AddRef();return S_OK;}
- ULONG STDMETHODCALLTYPE AddRef()override{return ++refs;}ULONG STDMETHODCALLTYPE Release()override{ULONG n=--refs;if(!n)delete this;return n;}
- HRESULT STDMETHODCALLTYPE CreateInstance(IUnknown* outer,REFIID id,void** out)override{if(!out)return E_POINTER;*out=nullptr;if(outer)return CLASS_E_NOAGGREGATION;try{auto*s=new(std::nothrow)Service(launch_tool_process,boshiamy::settings_file_path());if(!s)return E_OUTOFMEMORY;HRESULT hr=s->QueryInterface(id,out);s->Release();return hr;}catch(const std::bad_alloc&){return E_OUTOFMEMORY;}catch(...){return E_FAIL;}}
- HRESULT STDMETHODCALLTYPE LockServer(BOOL lock)override{if(lock){++locks;return S_OK;}long n=locks.load();while(n>0){if(locks.compare_exchange_weak(n,n-1))return S_OK;}return E_UNEXPECTED;}};
-extern "C" __declspec(dllexport) HRESULT WINAPI DllGetClassObject(REFCLSID id,REFIID iid,void** out){if(!out)return E_POINTER;*out=nullptr;if(!IsEqualCLSID(id,CLSID_BoshiamyTsf))return CLASS_E_CLASSNOTAVAILABLE;auto*f=new(std::nothrow)Factory;if(!f)return E_OUTOFMEMORY;HRESULT h=f->QueryInterface(iid,out);f->Release();return h;}
-extern "C" __declspec(dllexport) HRESULT WINAPI DllCanUnloadNow(){return objects.load()==0&&locks.load()==0?S_OK:S_FALSE;}
-extern "C" __declspec(dllexport) const CLSID* WINAPI BoshiamyTsf_GetClsid(){return &CLSID_BoshiamyTsf;}
-extern "C" __declspec(dllexport) const GUID* WINAPI BoshiamyTsf_GetProfileGuid(){return &GUID_BoshiamyProfile;}
-#undef LIUKAI_COLD_START_DIAGNOSTIC
+extern "C" __declspec(dllexport) const CLSID* WINAPI BoshiamyTsf_GetClsid() { return &CLSID_BoshiamyTsf; }
+extern "C" __declspec(dllexport) const GUID* WINAPI BoshiamyTsf_GetProfileGuid() { return &GUID_BoshiamyProfile; }
