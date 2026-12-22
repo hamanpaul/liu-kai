@@ -30,8 +30,14 @@ internal class AndroidAnalysisController(
         data class NotSaved(val reason: Failure) : Reply
     }
 
-    enum class Failure {
-        BUSY, INVALID_CONSENT, NOT_READY, GENERATION_LIMIT, NOT_ENABLED, INVALID_COMMAND,
+    /** 沒有儲存的原因與輸入分析頁顯示的說明。 */
+    enum class Failure(val message: String = "讀寫失敗，操作未儲存。請重試操作。") {
+        BUSY("操作未儲存。處理完成後請重試。"),
+        INVALID_CONSENT("同意設定未儲存。請重新檢閱同意書。"),
+        NOT_READY("操作未儲存。請先重試讀取。"),
+        GENERATION_LIMIT("已達設定更新上限，無法儲存此操作。"),
+        NOT_ENABLED("操作未儲存。輸入分析目前已停止。"),
+        INVALID_COMMAND("操作未儲存。請確認兩欄均有文字、沒有控制字元，且各不超過 64 個 Unicode 字元。"),
         UNSAFE_PATH, INCOMPLETE, INVALID_CONTENT, IO, ANALYSIS,
     }
 

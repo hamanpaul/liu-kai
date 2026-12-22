@@ -36,13 +36,12 @@ class ImeController(val engine: LiuEngine) {
         zhuyinCompletionKeys.clear()
     }
 
-    fun keyDown(keyCode: Int, repeatCount: Int, unicodeChar: Int, ctrl: Boolean, alt: Boolean, meta: Boolean): ImeOutcome {
+    fun keyDown(
+        keyCode: Int, repeatCount: Int, unicodeChar: Int, ctrl: Boolean, alt: Boolean, meta: Boolean,
+    ): ImeOutcome {
         shift.onKeyDown(keyCode, repeatCount)
         if (ShiftTapDetector.isShift(keyCode) || !imeActive) return PASS
-        if (repeatCount > 0 && keyCode in zhuyinCompletionKeys) {
-            consumedKeys += keyCode
-            return ImeOutcome(true, emptyList())
-        }
+        if (repeatCount > 0 && keyCode in zhuyinCompletionKeys) return consume(keyCode, emptyList())
         val action = HardwareKeys.translate(keyCode, unicodeChar, ctrl, alt, meta)
         if (action !is KeyAction.Engine) return PASS
         val beforeStage = engine.zhuyinStage
@@ -51,20 +50,18 @@ class ImeController(val engine: LiuEngine) {
             zhuyinCompletionKeys += keyCode
         }
         val ops = tracker.sync(result, engine)
-        if (result.consumed) {
-            consumedKeys += keyCode
-            return ImeOutcome(true, ops)
-        }
-        val text = textOf(action.event)
-        if (text == null) {
-            // 控制鍵（Enter、Backspace 等）App 需要按鍵語意：經 InputConnection 轉送按鍵事件
-            forwardedKeys += keyCode
-            return ImeOutcome(true, ops + IcOp.ForwardKey)
-        }
+        if (result.consumed) return consume(keyCode, ops)
+        // 控制鍵（Enter、Backspace 等）App 需要按鍵語意：經 InputConnection 轉送按鍵事件
+        val text = textOf(action.event) ?: return consume(keyCode, ops + IcOp.ForwardKey, forwardedKeys)
         // 放行的可見字元直接上屏：轉送的按鍵事件會排在 App 輸入佇列中尚未處理完的按鍵之後，
         // 之後的組字／上屏卻直接執行而先到，造成亂序；上屏與它們同走 InputConnection 的文字通道。
-        consumedKeys += keyCode
-        return ImeOutcome(true, ops + IcOp.Commit(text))
+        return consume(keyCode, ops + IcOp.Commit(text))
+    }
+
+    /** 攔下這次 keyDown 並記在 [keys]，讓 keyUp 比照處理。 */
+    private fun consume(keyCode: Int, ops: List<IcOp>, keys: MutableSet<Int> = consumedKeys): ImeOutcome {
+        keys += keyCode
+        return ImeOutcome(true, ops)
     }
 
     /** 可見字元鍵的文字；其他鍵為 null。 */

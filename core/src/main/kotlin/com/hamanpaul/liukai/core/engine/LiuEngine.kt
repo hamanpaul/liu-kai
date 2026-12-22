@@ -99,7 +99,8 @@ class LiuEngine(
 
     /** 可選的語言模式：有繁中字表時為繁中加上其他有字表的模式；沒有字表時為空。 */
     val languages: List<Language>
-        get() = if (table == null) emptyList() else Language.entries.filter { it == Language.TRADITIONAL || it in others }
+        get() = if (table == null) emptyList()
+        else Language.entries.filter { it == Language.TRADITIONAL || it in others }
     /** 同音鍵前置查詢中：打的字碼用來找要查同音的字，選字後列出該字的同音字。 */
     private var homophonePrefix = false
     /** 直接打注音的階段（這時沒有字碼組字）；ENTRY 由前置查詢推導，只出現在 [zhuyinStage]。 */
@@ -164,7 +165,8 @@ class LiuEngine(
     }
 
     /** 目前語言模式的字表（繁中以外的模式一定有字表，見 [selectLanguage]）。 */
-    private fun currentTable(): CompiledTable? = if (language == Language.TRADITIONAL) table else others.getValue(language)
+    private fun currentTable(): CompiledTable? =
+        if (language == Language.TRADITIONAL) table else others.getValue(language)
 
     fun reset() {
         composing = ""
@@ -287,7 +289,7 @@ class LiuEngine(
     private fun onSpace(table: CompiledTable): EngineResult {
         if (zhuyin == ZhuyinStage.COMPOSING) return lookupZhuyin(table)
         if (candidates.isNotEmpty()) return commitAt(pageStart, table)
-        if (composing.isNotEmpty()) observe(ObservationKind.NO_MATCH, ObservationReason.NO_MATCH_AT_CONFIRMATION)
+        if (composing.isNotEmpty()) observe(ObservationReason.NO_MATCH_AT_CONFIRMATION)
         // 空碼：清除組字，直接出空白
         return finish(" ")
     }
@@ -345,7 +347,7 @@ class LiuEngine(
 
     /** 組字失敗：清除組字、不出字，按鍵也不交給 App；畫面依 failed 提示。 */
     private fun fail(reason: ObservationReason): EngineResult {
-        observe(ObservationKind.REJECTED, reason)
+        observe(reason)
         reset()
         failed = true
         return EngineResult.CONSUMED
@@ -360,12 +362,12 @@ class LiuEngine(
         }
 
     /** 僅由既有拒絕／無匹配分支呼叫；關閉時不讀原碼、不做驗證或配置 DTO。 */
-    private fun observe(kind: ObservationKind, reason: ObservationReason) {
+    private fun observe(reason: ObservationReason) {
         val observer = analysisObserver ?: return
         try {
             val raw = composing.ifEmpty { zhuyinKeys }
             val problem = analysisTextProblem(raw)
-            observer(ObservationKey(kind, reason, codeKind, language, raw.takeIf { problem == null }, problem))
+            observer(ObservationKey(reason.kind!!, reason, codeKind, language, raw.takeIf { problem == null }, problem))
         } catch (_: Throwable) {
             analysisObserver = null
         }
@@ -385,7 +387,9 @@ class LiuEngine(
     private fun withReading(texts: List<String>) = texts.map { Candidate(it, lookup { readings.of(it) }.firstOrNull()) }
 
     private fun onZhuyinKey(key: Char, table: CompiledTable): EngineResult {
-        if (!ZhuyinKeyboard.isSymbol(key) && !ZhuyinKeyboard.isTone(key)) return fail(ObservationReason.INVALID_ZHUYIN_KEY)
+        if (!ZhuyinKeyboard.isSymbol(key) && !ZhuyinKeyboard.isTone(key)) {
+            return fail(ObservationReason.INVALID_ZHUYIN_KEY)
+        }
         val next = ZhuyinKeyboard.appendCanonical(zhuyinKeys, key)
         // 重複按同一個符號不改變讀音，不重查；重複按聲調則視為再確認一次
         if (next == zhuyinKeys && key !in CONFIRMING_ZHUYIN_TONES) return EngineResult.CONSUMED
@@ -399,7 +403,7 @@ class LiuEngine(
         val reading = ZhuyinKeyboard.reading(zhuyinKeys) ?: return EngineResult.CONSUMED
         val matches = lookup { readings.homophonesByReading(reading, table) }
         if (matches.isEmpty()) {
-            observe(ObservationKind.NO_MATCH, ObservationReason.ZHUYIN_NO_MATCH)
+            observe(ObservationReason.ZHUYIN_NO_MATCH)
             return EngineResult.CONSUMED
         }
         zhuyin = ZhuyinStage.CANDIDATES

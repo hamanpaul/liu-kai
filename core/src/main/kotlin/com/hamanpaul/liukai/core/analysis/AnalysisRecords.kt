@@ -8,7 +8,11 @@ internal const val ANALYSIS_MAX_WORKING_KEYS = ANALYSIS_MAX_KEYS + 16
 internal const val ANALYSIS_MAX_BYTES = 1024 * 1024
 private const val ANALYSIS_TTL_MS = 30L * 24L * 60L * 60L * 1000L
 
-enum class PairCategory { UNKNOWN, TYPO, CANDIDATE_SELECTION, MISSED_INPUT }
+// 存檔與匯出只用列舉名稱；label 是輸入分析頁顯示的文字。
+
+enum class PairCategory(val label: String) {
+    UNKNOWN("未分類"), TYPO("錯字"), CANDIDATE_SELECTION("選錯候選"), MISSED_INPUT("漏打"),
+}
 
 /** 兩種紀錄共有的精確 key、次數與首末時間。 */
 sealed interface AnalysisRecord<K> {
@@ -28,17 +32,24 @@ data class ConfirmedPair(
     override val lastSeenUtcMs: Long,
 ) : AnalysisRecord<PairKey>
 
-enum class ObservationKind { REJECTED, NO_MATCH }
+enum class ObservationKind(val label: String) { REJECTED("引擎拒絕"), NO_MATCH("查無匹配") }
 
-enum class ObservationReason {
-    UNKNOWN, SHIFT_UPPERCASE, UNEXPECTED_CANDIDATE_KEY, INVALID_CODE_KEY,
-    MAX_CODE_LENGTH, INVALID_CANDIDATE_DIGIT, INVALID_ZHUYIN_KEY,
-    NO_MATCH_AT_CONFIRMATION, ZHUYIN_NO_MATCH,
+/** 觀察的原因；[kind] 是會產生這個原因的觀察種類，null 為不限。 */
+enum class ObservationReason(val label: String, val kind: ObservationKind? = ObservationKind.REJECTED) {
+    UNKNOWN("未辨識原因", null),
+    SHIFT_UPPERCASE("Shift 大寫字元"),
+    UNEXPECTED_CANDIDATE_KEY("不適用的候選鍵"),
+    INVALID_CODE_KEY("無效字根鍵"),
+    MAX_CODE_LENGTH("超出最長碼"),
+    INVALID_CANDIDATE_DIGIT("無效候選數字"),
+    INVALID_ZHUYIN_KEY("無效注音鍵"),
+    NO_MATCH_AT_CONFIRMATION("確認時無匹配", ObservationKind.NO_MATCH),
+    ZHUYIN_NO_MATCH("注音查無匹配", ObservationKind.NO_MATCH),
 }
 
-enum class CodeKind { LIU, WILDCARD, HOMOPHONE, ZHUYIN }
+enum class CodeKind(val label: String) { LIU("嘸蝦米"), WILDCARD("萬用字元"), HOMOPHONE("同音"), ZHUYIN("注音") }
 
-enum class CodeUnavailableReason { EMPTY, TOO_LONG, INVALID_TEXT }
+enum class CodeUnavailableReason(val label: String) { EMPTY("空碼"), TOO_LONG("過長"), INVALID_TEXT("字元不可用") }
 
 data class ObservationKey(
     val kind: ObservationKind,
@@ -88,31 +99,31 @@ class AnalysisRecords(initial: AnalysisSnapshot = AnalysisSnapshot()) {
         observations.load(initial.observations)
     }
 
-    fun confirmPair(key: PairKey, eventUtcMs: Long) {
-        val old = pairs.find(key)
-        val lastSeen = accept(old, eventUtcMs)
-        pairs.records[key] = old?.copy(count = old.count.plusSaturated(1L), lastSeenUtcMs = lastSeen)
-            ?: ConfirmedPair(key, PairCategory.UNKNOWN, 1L, lastSeen, lastSeen)
-    }
+    fun confirmPair(key: PairKey, eventUtcMs: Long) =
+        record(pairs, key, eventUtcMs) { old, count, firstSeen, lastSeen ->
+            ConfirmedPair(key, old?.category ?: PairCategory.UNKNOWN, count, firstSeen, lastSeen)
+        }
 
-    fun observe(key: ObservationKey, eventUtcMs: Long) {
-        val old = observations.find(key)
-        val lastSeen = accept(old, eventUtcMs)
-        observations.records[key] = old?.copy(count = old.count.plusSaturated(1L), lastSeenUtcMs = lastSeen)
-            ?: EngineObservation(key, 1L, lastSeen, lastSeen)
-    }
+    fun observe(key: ObservationKey, eventUtcMs: Long) =
+        record(observations, key, eventUtcMs) { _, count, firstSeen, lastSeen ->
+            EngineObservation(key, count, firstSeen, lastSeen)
+        }
 
-    /** 檢查事件時間與新 key 的容量並記下時鐘倒退；回傳這筆紀錄新的最後時間（不倒退）。 */
-    private fun accept(old: AnalysisRecord<*>?, eventUtcMs: Long): Long {
+    /** 把一次事件併入 [section]：新 key 受容量限制；時鐘倒退時只記下來，最後時間不跟著倒退。 */
+    private fun <K, R : AnalysisRecord<K>> record(
+        section: Section<K, R>, key: K, eventUtcMs: Long, updated: (R?, Long, Long, Long) -> R,
+    ) {
+        val old = section.find(key)
         require(eventUtcMs >= 0L) { "event time must be nonnegative" }
-        if (old == null) {
+        section.records[key] = if (old == null) {
             check(pairs.records.size + observations.records.size < ANALYSIS_MAX_WORKING_KEYS) { KEY_LIMIT_ERROR }
-            return eventUtcMs
+            updated(null, 1L, eventUtcMs, eventUtcMs)
+        } else {
+            if (eventUtcMs < old.lastSeenUtcMs) {
+                control = control.copy(clockRollback = control.clockRollback.plusSaturated(1L))
+            }
+            updated(old, old.count.plusSaturated(1L), old.firstSeenUtcMs, maxOf(old.lastSeenUtcMs, eventUtcMs))
         }
-        if (eventUtcMs < old.lastSeenUtcMs) {
-            control = control.copy(clockRollback = control.clockRollback.plusSaturated(1L))
-        }
-        return maxOf(old.lastSeenUtcMs, eventUtcMs)
     }
 
     fun editCategory(key: PairKey, category: PairCategory): Boolean {
@@ -124,31 +135,23 @@ class AnalysisRecords(initial: AnalysisSnapshot = AnalysisSnapshot()) {
     /** 每批與人工命令保存前呼叫；只準備 RAM 快照，不代表任何 I/O 已保存。 */
     fun boundedSnapshot(nowUtcMs: Long): AnalysisSnapshot {
         require(nowUtcMs >= 0L) { "maintenance time must be nonnegative" }
-        val pairRows = pairs.rows()
-        val observationRows = observations.rows()
-        val rows = pairRows + observationRows
+        val rows = pairs.rows() + observations.rows()
         var remainingKeys = rows.size
         var bodyBytes = rows.sumOf { it.bytes.toLong() }
-        for (row in rows.sortedWith(compareBy({ it.record.lastSeenUtcMs }, { it.text }))) {
+        for (row in rows.sortedWith(compareBy({ it.lastSeenUtcMs }, { it.text }))) {
             // 兩個時間都不是負數；時鐘倒退時差值為負，視為剛發生
-            if (nowUtcMs - row.record.lastSeenUtcMs < ANALYSIS_TTL_MS && remainingKeys <= ANALYSIS_MAX_KEYS &&
+            if (nowUtcMs - row.lastSeenUtcMs < ANALYSIS_TTL_MS && remainingKeys <= ANALYSIS_MAX_KEYS &&
                 bodyBytes + utf8Size(AnalysisCodec.header(control)) <= ANALYSIS_MAX_BYTES
             ) {
                 break
             }
-            row.prune()
+            row.remove()
             remainingKeys--
             bodyBytes -= row.bytes
             control = control.copy(pruned = control.pruned.plusSaturated(1L))
         }
-        return AnalysisSnapshot(ranked(pairRows), ranked(observationRows), control)
+        return AnalysisSnapshot(pairs.ranked(), observations.ranked(), control)
     }
-
-    private fun <R : AnalysisRecord<*>> ranked(rows: List<Row<R>>): List<R> = Collections.unmodifiableList(
-        rows.filter { it.kept }
-            .sortedWith(compareBy({ -it.record.count }, { -it.record.lastSeenUtcMs }, { it.text }))
-            .map { it.record },
-    )
 
     fun noteDropped(count: Long = 1L) {
         require(count >= 0L) { "dropped count must be nonnegative" }
@@ -190,21 +193,19 @@ class AnalysisRecords(initial: AnalysisSnapshot = AnalysisSnapshot()) {
             return records.remove(key) != null
         }
 
-        fun rows(): List<Row<R>> = records.values.map { Row(it, row(it)) { records.remove(it.key) } }
+        fun rows(): List<Row> = records.values.map { Row(it.lastSeenUtcMs, row(it)) { records.remove(it.key) } }
 
         fun snapshot(): List<R> = Collections.unmodifiableList(records.values.toList())
+
+        /** 次數多的在前，其次是最近發生的，再依存檔內容。 */
+        fun ranked(): List<R> = Collections.unmodifiableList(
+            records.values.sortedWith(compareBy({ -it.count }, { -it.lastSeenUtcMs }, row)),
+        )
     }
 
-    /** 整理時的一筆紀錄與它的存檔內容；[remove] 從原區段移除。 */
-    private class Row<out R : AnalysisRecord<*>>(val record: R, val text: String, private val remove: () -> Unit) {
+    /** 整理時的一筆紀錄：最後時間與存檔內容；[remove] 從原區段移除。 */
+    private class Row(val lastSeenUtcMs: Long, val text: String, val remove: () -> Unit) {
         val bytes = utf8Size(text)
-        var kept = true
-            private set
-
-        fun prune() {
-            kept = false
-            remove()
-        }
     }
 }
 
@@ -235,11 +236,7 @@ private fun validateObservationKey(key: ObservationKey) {
         "observation requires exactly one code or unavailable reason"
     }
     key.codeSnapshot?.let(::validateText)
-    val noMatchReason = key.reason == ObservationReason.NO_MATCH_AT_CONFIRMATION ||
-        key.reason == ObservationReason.ZHUYIN_NO_MATCH
-    require(key.reason == ObservationReason.UNKNOWN || noMatchReason == (key.kind == ObservationKind.NO_MATCH)) {
-        "observation kind and reason are incompatible"
-    }
+    require((key.reason.kind ?: key.kind) == key.kind) { "observation kind and reason are incompatible" }
 }
 
 private fun validateText(text: String) {

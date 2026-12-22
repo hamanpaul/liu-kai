@@ -1,5 +1,6 @@
 package com.hamanpaul.liukai.core.table
 
+import com.hamanpaul.liukai.core.engine.Language
 import com.hamanpaul.liukai.core.kana.Kana
 
 /** 匯入時的一個來源檔（名稱只用於報告與格式判斷）。 */
@@ -40,25 +41,25 @@ object TableImporter {
     private val CIN_DIRECTIVE = Regex("(?m)^%(chardef|gen_inp|cname)\\b")
 
     fun import(files: List<NamedBytes>): ImportResult {
-        val byFormat = files.map { it.name to it.bytes.toString(Charsets.UTF_8) }.groupBy { (_, text) -> detect(text) }
-        byFormat[TableFormat.UNKNOWN]?.let { unknown ->
-            throw TableImportException("無法辨識的字表格式：${unknown.joinToString { (name) -> name }}")
-        }
-        fun count(format: TableFormat) = byFormat[format].orEmpty().size
-        fun linesOf(format: TableFormat) = byFormat.getValue(format).single().second.lineSequence()
+        val texts = files.map { it.bytes.decodeToString() }
+        val formats = texts.map(::detect)
+        val unknown = files.filterIndexed { i, _ -> formats[i] == TableFormat.UNKNOWN }
+        if (unknown.isNotEmpty()) throw TableImportException("無法辨識的字表格式：${unknown.joinToString { it.name }}")
+        fun count(format: TableFormat) = formats.count { it == format }
+        fun linesOf(format: TableFormat) = texts[formats.indexOf(format)].lineSequence()
 
-        val raw = when (byFormat.mapValues { it.value.size }) {
-            mapOf(TableFormat.IBUS to 1, TableFormat.CIN to 1) -> try {
+        val raw = when (formats.sorted()) {
+            listOf(TableFormat.IBUS, TableFormat.CIN) -> try {
                 val ibus = IbusTableParser.parse(linesOf(TableFormat.IBUS))
                 SectionSplitter.split(ibus, CinParser.parse(linesOf(TableFormat.CIN)))
             } catch (e: SectionMismatchException) {
                 throw TableImportException("IBus 與 CIN 區段對不上：${e.message}")
             }
-            mapOf(TableFormat.CIN to 1) -> CinParser.parse(linesOf(TableFormat.CIN)).mapIndexed { i, s ->
+            listOf(TableFormat.CIN) -> CinParser.parse(linesOf(TableFormat.CIN)).mapIndexed { i, s ->
                 TableSection(SectionSplitter.guessKind(i, s.cname, s.ename, s.entries), s.cname, s.entries)
             }
-            mapOf(TableFormat.NEUTRAL_TSV to 1) -> parseNeutral(linesOf(TableFormat.NEUTRAL_TSV))
-            mapOf(TableFormat.IBUS to 1) ->
+            listOf(TableFormat.NEUTRAL_TSV) -> parseNeutral(linesOf(TableFormat.NEUTRAL_TSV))
+            listOf(TableFormat.IBUS) ->
                 throw TableImportException("只有 IBus 表無法切分區段，請同時選擇 lime_liu7.txt（CIN／LIME 格式）")
             else -> throw TableImportException(
                 "不支援的檔案組合（IBus ${count(TableFormat.IBUS)}、CIN ${count(TableFormat.CIN)}、" +
@@ -77,13 +78,11 @@ object TableImporter {
         val main = sections[tradIdx].let { it.copy(entries = TableNormalizer.normalize(it.entries + kana)) }
         val mainStats = TableNormalizer.stats(main, raw[tradIdx].entries.size + kana.size)
         // 語言模式（无／台／日）各用自己的區段，照原樣保留（每種各取第一段）
-        val (modes, modeStats) = LANGUAGE_KINDS
-            .mapNotNull { kind -> sections.zip(stats).firstOrNull { it.first.kind == kind } }.unzip()
+        val (modes, modeStats) = Language.entries.drop(1)
+            .mapNotNull { mode -> sections.zip(stats).firstOrNull { it.first.kind == mode.kind } }.unzip()
         val sources = files.map { SourceFile(it.name, sha256Hex(it.bytes)) }
         return ImportResult(TableBundle(listOf(main) + modes, sources, listOf(mainStats) + modeStats), stats)
     }
-
-    private val LANGUAGE_KINDS = listOf(SectionKind.SIMPLIFIED, SectionKind.TW_SIMPLIFIED, SectionKind.JAPANESE)
 
     fun writeNeutral(sections: List<TableSection>): String = buildString {
         append("$NEUTRAL_HEADER\n")
