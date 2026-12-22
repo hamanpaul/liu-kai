@@ -16,7 +16,7 @@ namespace boshiamy::analysis {
 inline constexpr std::size_t kAnalysisQueueCapacity = 64;
 inline constexpr std::size_t kAnalysisBatchCapacity = 16;
 inline constexpr std::uint64_t kAnalysisBatchIntervalMs = 250;
-inline constexpr std::uint64_t kAnalysisHeartbeatTimeoutMs = 5'000;
+inline constexpr std::uint64_t kAnalysisHeartbeatTimeoutMs = doctor::kCollectorHeartbeatTimeoutMs;
 // 通過驗證的文字最多 64 個碼位，每個碼位最多 4 個位元組。
 inline constexpr std::size_t kAnalysisCodeByteCapacity = kAnalysisMaxTextCodePoints * 4;
 inline constexpr std::size_t kAnalysisMaximumSidCodeUnits = 184;
@@ -26,8 +26,8 @@ inline constexpr std::size_t kAnalysisStorageBytes = 24'576;
 inline constexpr std::uint32_t kAnalysisTransportProtocol = 2;
 inline constexpr std::uint32_t kInvalidAnalysisPublisherSlot = 0xffffffffu;
 
-enum class AnalysisWriteResult : std::uint32_t { Written, Disabled, Full, Invalid };
-enum class AnalysisReadResult : std::uint32_t { Read, Empty, Invalid };
+using AnalysisWriteResult = doctor::WriteResult;
+using AnalysisReadResult = doctor::ReadResult;
 
 struct AnalysisIdentityFacts {
     DWORD process_id = 0;
@@ -43,12 +43,9 @@ struct AnalysisIdentityFacts {
 struct AnalysisIdentityPolicy {
     /** 只收同一位使用者、同一工作階段、一般完整性的程序；系統帳號一律排除。 */
     static bool qualified(const AnalysisIdentityFacts& candidate, const AnalysisIdentityFacts& host) noexcept {
-        const auto& sid = candidate.user_sid;
         return candidate.token_result_hr == S_OK && candidate.process_id && candidate.process_creation &&
-            candidate.session_id && candidate.session_id == host.session_id &&
-            candidate.integrity_rid == SECURITY_MANDATORY_MEDIUM_RID && !candidate.elevated &&
-            !candidate.app_container && same_sid(sid, host.user_sid) && sid != L"S-1-5-18" && sid != L"S-1-5-19" &&
-            sid != L"S-1-5-20";
+            doctor::detail::ordinary_same_user(candidate, host.user_sid, host.session_id) &&
+            !doctor::detail::service_account(candidate.user_sid);
     }
 
     static bool same_sid(const std::wstring& left, const std::wstring& right) noexcept {
@@ -78,12 +75,7 @@ inline constexpr LONG64 kStorageReady = 0x524f43594c414e41LL;
 inline constexpr LONG64 kStorageInitializing = 0x494e495453414e41LL;
 inline constexpr std::uint64_t kPublisherGenerationMaximum = (1ULL << 60) - 1;
 
-inline std::uint64_t read_i64(volatile LONG64* value) noexcept { return __atomic_load_n(value, __ATOMIC_ACQUIRE); }
-inline std::uint32_t read_i32(volatile LONG* value) noexcept { return __atomic_load_n(value, __ATOMIC_ACQUIRE); }
-/** 循序一致的寫入：先前寫好的內容一定先被其他程序看到。 */
-inline void write_i64(volatile LONG64* target, std::uint64_t value) noexcept {
-    __atomic_store_n(target, value, __ATOMIC_SEQ_CST);
-}
+using doctor::detail::read_i64;
 
 // 發佈者欄位：低 4 位元是狀態，其餘是每次更新都遞增的世代；世代用盡就永久停用該欄位。
 inline AnalysisPublisherState publisher_state(std::uint64_t word) noexcept {
@@ -112,8 +104,7 @@ inline AnalysisPublisherState publisher_state(const doctor::ScopeObservation& sc
 
 inline bool compare_exchange_publisher(
     volatile LONG64* slot, std::uint64_t expected, std::uint64_t desired, std::uint64_t* published) noexcept {
-    const auto observed = InterlockedCompareExchange64(slot, desired, expected);
-    if (static_cast<std::uint64_t>(observed) != expected) return false;
+    if (!doctor::detail::QueueAccess::replace(*slot, expected, desired)) return false;
     *published = desired;
     return true;
 }
@@ -193,27 +184,20 @@ inline AnalysisIdentityFacts process_identity(DWORD process_id) {
     AnalysisIdentityFacts result;
     result.process_id = process_id;
     const win32::Handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, process_id));
-    FILETIME created{}, exited{}, kernel{}, user{};
-    HANDLE raw_token = nullptr;
-    const bool opened = process && GetProcessTimes(process.get(), &created, &exited, &kernel, &user) &&
-        OpenProcessToken(process.get(), TOKEN_QUERY, &raw_token);
-    result.process_creation = static_cast<std::uint64_t>(created.dwHighDateTime) << 32 | created.dwLowDateTime;
-    if (!opened) {
+    win32::Handle token;
+    if (process && doctor::detail::creation_stamp(process.get(), &result.process_creation))
+        token = doctor::detail::process_token(process.get());
+    if (!token) {
         result.token_result_hr = win32::last_hresult();
         return result;
     }
-    const win32::Handle token(raw_token);
-    const auto identity = doctor::detail::token_identity(raw_token);
-    result.user_sid = analysis_token_sid(raw_token);
-    TOKEN_ELEVATION elevation{};
-    DWORD size = 0;
-    const bool read = !result.user_sid.empty() &&
-        GetTokenInformation(raw_token, TokenSessionId, &result.session_id, sizeof(DWORD), &size) &&
-        GetTokenInformation(raw_token, TokenElevation, &elevation, sizeof(elevation), &size);
-    result.token_result_hr = read ? identity.result_hr : win32::last_hresult();
-    result.integrity_rid = identity.integrity_rid;
-    result.app_container = identity.app_container != 0;
-    result.elevated = elevation.TokenIsElevated != 0;
+    auto context = doctor::detail::token_context(token.get());
+    result.session_id = context.session_id;
+    result.integrity_rid = context.integrity_rid;
+    result.elevated = context.elevated;
+    result.app_container = context.app_container;
+    result.token_result_hr = context.result;
+    result.user_sid = std::move(context.user_sid);
     return result;
 }
 
@@ -246,12 +230,12 @@ inline AnalysisIdentityFacts analysis_own_identity() {
     return process_identity(GetCurrentProcessId());
 }
 
-struct AnalysisMappingSecurity : AnalysisSecurity {
+struct AnalysisMappingSecurity : win32::Security {
+    using Security::Security;
+
     static AnalysisMappingSecurity create(const std::wstring& user_sid) {
-        AnalysisMappingSecurity security;
-        if (user_sid.empty()) security.result = E_ACCESSDENIED;
-        else security.build(L"D:P(A;;0x6;;;" + user_sid + L")S:(ML;;NW;;;ME)");
-        return security;
+        return user_sid.empty() ? AnalysisMappingSecurity(E_ACCESSDENIED)
+                                : AnalysisMappingSecurity(L"D:P(A;;0x6;;;" + user_sid + L")S:(ML;;NW;;;ME)");
     }
 };
 
@@ -260,7 +244,7 @@ inline bool analysis_mapping_security_valid(HANDLE mapping, const std::wstring& 
 }
 
 /** 建在共享記憶體上的多生產者有界佇列；所有欄位都可能被另一個程序同時改寫。 */
-class AnalysisQueue {
+class AnalysisQueue : doctor::detail::QueueAccess {
 public:
     struct Slot {
         volatile LONG64 sequence = 0;
@@ -314,11 +298,11 @@ public:
     bool valid() const noexcept {
         if (!storage_) return false;
         auto& control = storage_->control;
-        return read_i64(&control.magic) == static_cast<std::uint64_t>(kStorageReady) &&
-            read_i32(&control.protocol) == kAnalysisTransportProtocol &&
-            read_i32(&control.capacity) == kAnalysisQueueCapacity &&
-            read_i64(&control.storage_size) == storage_bytes() &&
-            read_i32(&control.publisher_capacity) == kAnalysisPublisherCapacity;
+        return load(control.magic) == static_cast<std::uint64_t>(kStorageReady) &&
+            load(control.protocol) == kAnalysisTransportProtocol &&
+            load(control.capacity) == kAnalysisQueueCapacity &&
+            load(control.storage_size) == storage_bytes() &&
+            load(control.publisher_capacity) == kAnalysisPublisherCapacity;
     }
 
     bool initialize_if_empty() noexcept { return initialize_created(0, 0, std::wstring()); }
@@ -330,7 +314,7 @@ public:
             user_sid.size() > kAnalysisMaximumSidCodeUnits)
             return false;
         auto& control = storage_->control;
-        if (InterlockedCompareExchange64(&control.magic, kStorageInitializing, 0) != 0) return valid();
+        if (!replace(control.magic, 0, kStorageInitializing)) return valid();
         for (auto& publisher : storage_->publishers) publisher.word = 0;
         for (std::size_t index = 0; index < kAnalysisQueueCapacity; ++index) {
             storage_->slots[index] = Slot{};
@@ -340,7 +324,7 @@ public:
         fresh.magic = kStorageInitializing;
         control = fresh;
         write_identity(process_id, process_creation, user_sid);
-        write_i64(&control.magic, kStorageReady);
+        store(control.magic, kStorageReady);
         return true;
     }
 
@@ -358,22 +342,22 @@ public:
     bool identity_valid(DWORD process_id, std::uint64_t process_creation, const std::wstring& user_sid) const {
         if (!valid()) return false;
         auto& control = storage_->control;
-        const auto before = read_i32(&control.identity_generation);
-        const auto sid_units = read_i32(&control.sid_code_units);
+        const auto before = load(control.identity_generation);
+        const auto sid_units = load(control.sid_code_units);
         if (before & 1 || sid_units > kAnalysisMaximumSidCodeUnits) return false;
-        const bool matches = read_i32(&control.process_id) == process_id &&
-            read_i64(&control.process_creation) == process_creation &&
+        const bool matches = load(control.process_id) == process_id &&
+            load(control.process_creation) == process_creation &&
             AnalysisIdentityPolicy::same_sid(std::wstring(control.user_sid, sid_units), user_sid);
-        return matches && read_i32(&control.identity_generation) == before;
+        return matches && load(control.identity_generation) == before;
     }
 
     bool publish_permit(std::int64_t generation, bool enabled, std::uint64_t heartbeat_ms) noexcept {
         if (!valid() || generation <= 0) return false;
         auto& control = storage_->control;
-        write_i64(&control.enabled, 0);
-        write_i64(&control.generation, generation);
-        write_i64(&control.heartbeat_ms, heartbeat_ms);
-        write_i64(&control.enabled, enabled);
+        store(control.enabled, 0);
+        store(control.generation, generation);
+        store(control.heartbeat_ms, heartbeat_ms);
+        store(control.enabled, enabled);
         return true;
     }
 
@@ -418,7 +402,7 @@ public:
 
     AnalysisCaptureContext capture(const AnalysisPublisherToken& publisher, std::uint64_t now_ms) const noexcept {
         if (!storage_) return {};
-        const auto generation = static_cast<std::int64_t>(read_i64(&storage_->control.generation));
+        const auto generation = static_cast<std::int64_t>(load(storage_->control.generation));
         if (!capture_current(generation, publisher, now_ms)) return {};
         return {generation, publisher, true};
     }
@@ -437,38 +421,33 @@ public:
         encoded.publisher_index = context.publisher.slot_index;
 
         auto& control = storage_->control;
-        for (int attempt = 0; attempt < 16; ++attempt) {
-            const auto position = read_i64(&control.write_index);
-            if (position - read_i64(&control.read_index) >= kAnalysisQueueCapacity) break;
-            Slot& slot = storage_->slots[position % kAnalysisQueueCapacity];
-            const auto difference = static_cast<std::int64_t>(read_i64(&slot.sequence) - position);
-            if (difference < 0) break;
-            if (difference > 0 || !advance(&control.write_index, position)) continue;
-            slot.observation = encoded;
-            // 佔到位置後許可可能已被收回；位置仍要交出去，但標成不採用。
-            const bool still_current = capture_current(context.generation, context.publisher, now_ms);
-            slot.accepted = still_current;
-            write_i64(&slot.sequence, position + 1);
-            if (still_current) return AnalysisWriteResult::Written;
-            InterlockedIncrement64(&control.dropped);
-            return AnalysisWriteResult::Disabled;
+        // 讀取位置超過寫入位置代表區段已毀損，不再寫入。
+        std::uint64_t position = load(control.write_index);
+        const bool damaged = position < load(control.read_index);
+        Slot* slot = damaged ? nullptr : claim_write(control, storage_->slots, &position);
+        if (!slot) {
+            increment(control.dropped);
+            return AnalysisWriteResult::Full;
         }
-        InterlockedIncrement64(&control.dropped);
-        return AnalysisWriteResult::Full;
+        slot->observation = encoded;
+        // 佔到位置後許可可能已被收回；位置仍要交出去，但標成不採用。
+        const bool still_current = capture_current(context.generation, context.publisher, now_ms);
+        slot->accepted = still_current;
+        store(slot->sequence, position + 1);
+        if (still_current) return AnalysisWriteResult::Written;
+        increment(control.dropped);
+        return AnalysisWriteResult::Disabled;
     }
 
     AnalysisReadResult read(AnalysisQueuedObservation* output, std::uint64_t now_ms) noexcept {
         if (!valid()) return AnalysisReadResult::Invalid;
         auto& control = storage_->control;
-        for (std::size_t attempt = 0; attempt < kAnalysisQueueCapacity; ++attempt) {
-            const auto write_position = read_i64(&control.write_index);
-            const auto position = read_i64(&control.read_index);
-            Slot& slot = storage_->slots[position % kAnalysisQueueCapacity];
-            if (position >= write_position || read_i64(&slot.sequence) != position + 1) break;
-            if (!advance(&control.read_index, position)) continue;
-            const AnalysisQueuedObservation queued = slot.observation;
-            const bool accepted = read_i32(&slot.accepted) != 0;
-            write_i64(&slot.sequence, position + kAnalysisQueueCapacity);
+        std::uint64_t position = 0;
+        std::size_t attempts = kAnalysisQueueCapacity;
+        while (Slot* slot = claim_read(control, storage_->slots, &position, &attempts)) {
+            const AnalysisQueuedObservation queued = slot->observation;
+            const bool accepted = load(slot->accepted) != 0;
+            store(slot->sequence, position + kAnalysisQueueCapacity);
             if (!accepted) continue;
             const bool malformed = queued.publisher_index >= kAnalysisPublisherCapacity || queued.reserved != 0;
             if (!malformed &&
@@ -476,7 +455,7 @@ public:
                 *output = queued;
                 return AnalysisReadResult::Read;
             }
-            InterlockedIncrement64(&control.dropped);
+            increment(control.dropped);
             if (malformed) return AnalysisReadResult::Invalid;
         }
         return AnalysisReadResult::Empty;
@@ -490,14 +469,9 @@ public:
         return true;
     }
 
-    std::uint64_t dropped() const noexcept { return valid() ? read_i64(&storage_->control.dropped) : 0; }
+    std::uint64_t dropped() const noexcept { return valid() ? load(storage_->control.dropped) : 0; }
 
-    std::uint64_t queued() const noexcept {
-        if (!valid()) return 0;
-        const auto write = read_i64(&storage_->control.write_index);
-        const auto read = read_i64(&storage_->control.read_index);
-        return write >= read ? write - read : 0;
-    }
+    std::uint64_t queued() const noexcept { return valid() ? queued_count(storage_->control) : 0; }
 
 #if defined(BOSHIAMY_ANALYSIS_TRANSPORT_TESTING)
     using PreClaimCasTestHook = void (*)(void*, std::size_t, std::uint64_t, std::uint64_t) noexcept;
@@ -512,11 +486,6 @@ protected:
     Storage* storage_ = nullptr;
 
 private:
-    static bool advance(volatile LONG64* index, std::uint64_t position) noexcept {
-        std::uint64_t ignored = 0;
-        return compare_exchange_publisher(index, position, position + 1, &ignored);
-    }
-
     bool advance_publisher(AnalysisPublisherToken* token, AnalysisPublisherState desired) noexcept {
         if (!valid() || !token->valid()) return false;
         const auto next = next_publisher_word(token->word, desired);
@@ -540,14 +509,12 @@ private:
         if (publisher.slot_index >= kAnalysisPublisherCapacity || !valid() || generation <= 0) return false;
         auto& control = storage_->control;
         auto* slot = &storage_->publishers[publisher.slot_index].word;
-        if (!read_i64(&control.enabled) || read_i64(slot) != publisher.word ||
+        if (!load(control.enabled) || read_i64(slot) != publisher.word ||
             publisher_state(publisher.word) != AnalysisPublisherState::OrdinaryFocused)
             return false;
-        const auto heartbeat = read_i64(&control.heartbeat_ms);
         // 收集端改許可時會先關閉再寫入，所以讀完世代後要再確認一次開關與發佈者。
-        return heartbeat && now_ms >= heartbeat && now_ms - heartbeat <= kAnalysisHeartbeatTimeoutMs &&
-            read_i64(&control.generation) == static_cast<std::uint64_t>(generation) &&
-            read_i64(slot) == publisher.word && read_i64(&control.enabled);
+        return collector_alive(control, now_ms) && load(control.generation) == static_cast<std::uint64_t>(generation) &&
+            read_i64(slot) == publisher.word && load(control.enabled);
     }
 
 #if defined(BOSHIAMY_ANALYSIS_TRANSPORT_TESTING)
@@ -565,22 +532,19 @@ public:
     HRESULT create(const AnalysisIdentityFacts& owner) {
         auto security = AnalysisMappingSecurity::create(owner.user_sid);
         if (FAILED(security.result)) return security.result;
-        const auto name = analysis_mapping_name(owner.process_id, owner.process_creation);
-        SetLastError(ERROR_SUCCESS);
-        win32::Handle mapping(CreateFileMappingW(
-            INVALID_HANDLE_VALUE, &security.attributes, PAGE_READWRITE, 0, storage_bytes(), name.c_str()));
-        const DWORD error = GetLastError();
-        if (error == ERROR_ALREADY_EXISTS || (!mapping && error == ERROR_ACCESS_DENIED)) {
-            mapping.reset();
-            return open(owner);
-        }
-        return error == ERROR_SUCCESS ? map(std::move(mapping), owner, true) : HRESULT_FROM_WIN32(error);
+        win32::Handle mapping;
+        bool existing = false;
+        const HRESULT created = doctor::detail::create_mapping(
+            analysis_mapping_name(owner.process_id, owner.process_creation), &security.attributes, storage_bytes(),
+            &mapping, &existing);
+        return FAILED(created) ? created : map(std::move(mapping), owner, !existing);
     }
 
     HRESULT open(const AnalysisIdentityFacts& owner) {
-        win32::Handle mapping(OpenFileMappingW(FILE_MAP_READ | FILE_MAP_WRITE | READ_CONTROL, FALSE,
-            analysis_mapping_name(owner.process_id, owner.process_creation).c_str()));
-        return mapping ? map(std::move(mapping), owner, false) : win32::last_hresult();
+        win32::Handle mapping;
+        const HRESULT opened = doctor::detail::open_mapping(
+            analysis_mapping_name(owner.process_id, owner.process_creation), &mapping);
+        return FAILED(opened) ? opened : map(std::move(mapping), owner, false);
     }
 
     /** 改用呼叫端擁有的儲存區；nullptr 代表中斷。 */
@@ -591,16 +555,11 @@ public:
     }
 
 private:
-    struct Unmapper {
-        void operator()(void* view) const noexcept { UnmapViewOfFile(view); }
-    };
-    using View = std::unique_ptr<void, Unmapper>;
-
     /** created 為真時負責初始化；接上既有區段時只核對，不寫入任何內容。 */
     HRESULT map(win32::Handle mapping, const AnalysisIdentityFacts& owner, bool created) {
         const HRESULT bad_format = HRESULT_FROM_WIN32(ERROR_BAD_FORMAT);
         if (!mapping_size_exact(mapping.get(), storage_bytes())) return bad_format;
-        View view(MapViewOfFile(mapping.get(), FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, storage_bytes()));
+        auto view = doctor::detail::map_view(mapping.get(), storage_bytes());
         if (!view) return win32::last_hresult();
         if (!mapped_view_committed(view.get(), storage_bytes())) return bad_format;
         if (!analysis_mapping_security_valid(mapping.get(), owner.user_sid)) return E_ACCESSDENIED;
@@ -615,7 +574,7 @@ private:
     }
 
     win32::Handle mapping_;
-    View view_;
+    win32::View view_;
 };
 
 /** TSF 端：第一次啟用時接上佇列並占用一個發佈者欄位；失敗後要等 deactivate 才會重試。 */

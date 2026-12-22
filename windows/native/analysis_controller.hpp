@@ -369,23 +369,16 @@ private:
     static AnalysisStoreActionResult save(const std::filesystem::path& destination, const std::string& bytes) {
         if (!destination.is_absolute() || destination.native().find(L'\0') != std::wstring::npos)
             return {AnalysisStoreFailure::InvalidContent, E_INVALIDARG};
-        std::wstring stage;
-        win32::Handle file;
-        for (int attempt = 0; !file; ++attempt) {
-            if (attempt == 16) return analysis_io_result(ERROR_ALREADY_EXISTS);
-            stage = destination.native() + L".liukai-analysis-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
-                std::to_wstring(GetTickCount64() + attempt) + L".tmp";
-            file = win32::open_file(stage, GENERIC_WRITE, 0, CREATE_NEW);
-            if (!file && GetLastError() != ERROR_FILE_EXISTS) return analysis_io_result(GetLastError());
+        namespace files = doctor::doctor_store_detail;
+        for (int attempt = 0; attempt < 16; ++attempt) {
+            const std::filesystem::path stage = destination.native() + L".liukai-analysis-" +
+                std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetTickCount64() + attempt) + L".tmp";
+            const auto written = files::write_file_exact(stage, bytes, false);
+            if (written.ok())
+                return analysis_result(files::commit_stage(stage, destination, MOVEFILE_REPLACE_EXISTING));
+            if (written.platform_result_code != HRESULT_FROM_WIN32(ERROR_FILE_EXISTS)) return analysis_result(written);
         }
-        DWORD error = win32::write_all(file.get(), bytes);
-        if (!error && !FlushFileBuffers(file.get())) error = GetLastError();
-        file.reset();
-        constexpr DWORD flags = MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH;
-        if (!error && !MoveFileExW(stage.c_str(), destination.c_str(), flags)) error = GetLastError();
-        if (!error) return {};
-        DeleteFileW(stage.c_str());
-        return analysis_io_result(error);
+        return {AnalysisStoreFailure::IoError, HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS)};
     }
 
     std::unique_ptr<AnalysisStore> store_;

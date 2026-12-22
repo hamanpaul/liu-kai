@@ -27,15 +27,10 @@ using CollectorOwnership = DoctorRuntimeOwnership;
 
 /** 先寫到同一資料夾的暫存檔再換上，讀取端不會看到寫到一半的內容。 */
 inline bool atomic_write(const Path& path, const std::string& bytes) {
-    const std::wstring temporary = path.native() + L".tmp." + std::to_wstring(GetCurrentProcessId());
-    auto file = win32::open_file(temporary, GENERIC_WRITE, 0, CREATE_ALWAYS);
-    if (!file) return false;
-    const bool written = win32::write_all(file.get(), bytes) == ERROR_SUCCESS && FlushFileBuffers(file.get());
-    if (CloseHandle(file.release()) && written &&
-        MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
-        return true;
-    DeleteFileW(temporary.c_str());
-    return false;
+    namespace files = doctor_store_detail;
+    const Path temporary = path.native() + L".tmp." + std::to_wstring(GetCurrentProcessId());
+    return files::write_file_exact(temporary, bytes, true) &&
+        files::commit_stage(temporary, path, MOVEFILE_REPLACE_EXISTING);
 }
 
 inline bool read_file(const Path& path, std::string* bytes) {
@@ -155,23 +150,18 @@ private:
     };
 
     void refresh_attachments() {
-        const auto processes = win32::own(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0));
-        if (!processes) return;
         std::set<ProcessKey> current;
-        PROCESSENTRY32W entry{};
-        entry.dwSize = sizeof(entry);
-        for (BOOL found = Process32FirstW(processes.get(), &entry); found;
-             found = Process32NextW(processes.get(), &entry)) {
-            ProcessKey process{entry.th32ProcessID, 0};
-            if (!detail::process_creation_stamp(process.first, &process.second)) continue;
+        const bool listed = doctor_runtime_detail::for_each_process([&](DWORD process_id, std::uint64_t creation) {
+            const ProcessKey process{process_id, creation};
             current.insert(process);
             if (std::any_of(attachments_.begin(), attachments_.end(),
                             [&](const Attachment& attachment) { return attachment.process == process; }))
-                continue;
-            auto view = std::make_unique<ProcessCollectorView>(process.first, process.second);
+                return;
+            auto view = std::make_unique<ProcessCollectorView>(process_id, creation);
             if (!view->open()) mapping_access_denied_ += view->last_hr() == HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED);
             else if (view->initialize(epoch_, true)) attachments_.push_back({process, std::move(view)});
-        }
+        });
+        if (!listed) return;
 
         const auto ended = std::remove_if(attachments_.begin(), attachments_.end(), [&](const Attachment& attachment) {
             if (current.count(attachment.process)) return false;

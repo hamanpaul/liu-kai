@@ -13,7 +13,8 @@ inline constexpr std::size_t kAnalysisHostMaximumDestinationCodeUnits = 1024;
 using AnalysisHostCommand = AnalysisControllerCommand;
 using AnalysisHostRequest = AnalysisControllerRequest;
 
-enum class AnalysisHostClientFailure : std::uint32_t {
+/** 用戶端連線的結果；分析與 Doctor 兩個端點共用。 */
+enum class HostClientFailure : std::uint32_t {
     None = 0,
     EndpointUnavailable = 1,
     AccessDenied = 2,
@@ -24,6 +25,14 @@ enum class AnalysisHostClientFailure : std::uint32_t {
     ProtocolRejected = 7,
     InvalidRequest = 8,
     ProcessStartFailed = 9,
+};
+using AnalysisHostClientFailure = HostClientFailure;
+
+template <typename Reply> struct HostClientResult {
+    HostClientFailure failure = HostClientFailure::None;
+    std::int32_t platform_result_code = 0;
+    Reply reply{};
+    DWORD server_pid = 0;
 };
 
 enum class AnalysisHostProtocolFailure : std::uint32_t {
@@ -41,12 +50,7 @@ struct AnalysisHostReply : AnalysisControllerReply {
     AnalysisHostProtocolFailure protocol_failure = AnalysisHostProtocolFailure::None;
 };
 
-struct AnalysisHostClientResult {
-    AnalysisHostClientFailure failure = AnalysisHostClientFailure::None;
-    std::int32_t platform_result_code = 0;
-    AnalysisHostReply reply{};
-    DWORD server_pid = 0;
-};
+using AnalysisHostClientResult = HostClientResult<AnalysisHostReply>;
 
 struct AnalysisHostEndpoint {
     static std::wstring pipe_name(const std::wstring& user_sid, const std::wstring& scope = {}) {
@@ -90,7 +94,7 @@ using AnalysisHostWireReply = std::array<unsigned char, 108>;
 
 static_assert(sizeof(AnalysisHostWireRequest) == 2898, "Analysis host wire layout changed");
 
-struct AnalysisHostPipeSecurity : AnalysisSecurity {
+struct AnalysisHostPipeSecurity : win32::Security {
     bool create(const std::wstring& user_sid) {
         return !descriptor && !user_sid.empty() &&
             build(L"O:" + user_sid + L"D:P(A;;0x12019f;;;" + user_sid + L")S:(ML;;NW;;;ME)");
@@ -118,6 +122,13 @@ inline bool snapshot_empty(const AnalysisControllerSnapshot& snapshot) {
 inline bool zero_padded(const void* field, std::uint64_t used, std::size_t capacity) {
     const auto* bytes = static_cast<const char*>(field);
     return used <= capacity && std::count(bytes + used, bytes + capacity, 0) == std::ptrdiff_t(capacity - used);
+}
+
+/** 固定長度的欄位剛好放著 units 個字元：中間沒有 NUL，後面全部是零。 */
+template <std::size_t Capacity> bool text_field_valid(const wchar_t (&field)[Capacity], std::uint32_t units) {
+    const auto* end = std::end(field);
+    const auto* stop = std::find(field, end, L'\0');
+    return static_cast<std::uint32_t>(stop - field) == units && std::count(stop, end, L'\0') == end - stop;
 }
 
 /** 命令用不到的欄位必須保持預設值，否則不編碼。 */
@@ -180,25 +191,16 @@ inline AnalysisHostProtocolFailure decode_request_wire(
     if (!zero_padded(wire.wrong, wire.wrong_bytes, sizeof(wire.wrong)) ||
         !zero_padded(wire.correct, wire.correct_bytes, sizeof(wire.correct)) ||
         !zero_padded(wire.code, wire.code_bytes, sizeof(wire.code)) ||
-        !zero_padded(wire.destination, wire.destination_code_units * std::uint64_t{sizeof(wchar_t)},
-            sizeof(wire.destination)))
+        !text_field_valid(wire.destination, wire.destination_code_units))
         return AnalysisHostProtocolFailure::Content;
-    const std::wstring destination(wire.destination, wire.destination_code_units);
-    if (destination.find(L'\0') != destination.npos) return AnalysisHostProtocolFailure::Content;
 
     AnalysisHostRequest decoded{command, wire.generation, {}, static_cast<PairCategory>(wire.category), {},
-        wire.snapshot, destination};
+        wire.snapshot, std::wstring(wire.destination, wire.destination_code_units)};
     decoded.pair.wrong.assign(wire.wrong, wire.wrong_bytes);
     decoded.pair.correct.assign(wire.correct, wire.correct_bytes);
     if (command == AnalysisHostCommand::DeleteObservation) {
-        AnalysisQueuedObservation encoded;
-        encoded.kind = wire.observation_kind;
-        encoded.reason = wire.observation_reason;
-        encoded.code_kind = wire.code_kind;
-        encoded.language = wire.language;
-        encoded.code_available = wire.code_available;
-        encoded.code_length = wire.code_bytes;
-        encoded.unavailable = wire.unavailable;
+        AnalysisQueuedObservation encoded{0, 0, wire.observation_kind, wire.observation_reason, wire.code_kind,
+            wire.language, wire.code_available, wire.code_bytes, wire.unavailable};
         std::memcpy(encoded.code_bytes, wire.code, sizeof(wire.code));
         if (!decode_analysis_observation(encoded, &decoded.observation)) return AnalysisHostProtocolFailure::Content;
     }
@@ -212,7 +214,33 @@ inline AnalysisHostProtocolFailure decode_request_wire(
     return AnalysisHostProtocolFailure::None;
 }
 
-/** 回覆開頭的欄位順序；每個欄位在管線上的寬度就是它的型別寬度。 */
+// 固定長度的回覆由 std::tie 列出欄位：依序緊密排列，每個欄位在管線上的寬度就是它的型別寬度。
+template <typename Fields> inline constexpr std::size_t kFieldsSize = 0;
+template <typename... Fields>
+inline constexpr std::size_t kFieldsSize<std::tuple<Fields&...>> = (sizeof(Fields) + ...);
+
+template <typename... Fields>
+void put_fields(const std::tuple<Fields&...>& fields, std::vector<unsigned char>* bytes) {
+    const auto put = [&](const auto& field) {
+        const auto* raw = reinterpret_cast<const unsigned char*>(&field);
+        bytes->insert(bytes->end(), raw, raw + sizeof(field));
+    };
+    std::apply([&](const auto&... each) { (put(each), ...); }, fields);
+}
+
+/** 呼叫端已確認 bytes 夠長；布林值不是 0 或 1 時回傳 false。 */
+template <typename... Fields> bool take_fields(const unsigned char* bytes, const std::tuple<Fields&...>& fields) {
+    const auto take = [&](auto& field) {
+        // 必須在寫進 bool 之前檢查。
+        if (std::is_same_v<decltype(field), bool&> && *bytes > 1) return false;
+        std::memcpy(&field, bytes, sizeof(field));
+        bytes += sizeof(field);
+        return true;
+    };
+    return std::apply([&](auto&... each) { return (take(each) && ...); }, fields);
+}
+
+/** 分析回覆開頭的欄位順序。 */
 template <typename Header, typename Reply, typename Size>
 auto reply_fields(Header& header, Reply& reply, Size& preview_bytes) {
     auto& status = reply.status;
@@ -221,6 +249,10 @@ auto reply_fields(Header& header, Reply& reply, Size& preview_bytes) {
         status.attachment_count, status.queued, status.dropped, reply.snapshot.generation, reply.snapshot.handle,
         reply.clear_result, reply.preview_pair_count, reply.preview_observation_count, preview_bytes);
 }
+
+static_assert(kFieldsSize<decltype(reply_fields(std::declval<AnalysisHostWireHeader&>(),
+                  std::declval<AnalysisHostReply&>(), std::declval<std::uint32_t&>()))> ==
+        sizeof(AnalysisHostWireReply), "Analysis host wire layout changed");
 
 /** 兩端共用的回覆檢查；預覽內容必須是完整的分析檔。 */
 inline bool reply_valid(const AnalysisHostReply& reply) {
@@ -247,11 +279,7 @@ inline bool encode_reply_wire(const AnalysisHostReply& reply, std::vector<unsign
     const auto preview_bytes = static_cast<std::uint32_t>(preview.size());
     const auto header = wire_header(sizeof(AnalysisHostWireReply) + preview.size());
     bytes->clear();
-    const auto put = [&](const auto& field) {
-        const auto* raw = reinterpret_cast<const unsigned char*>(&field);
-        bytes->insert(bytes->end(), raw, raw + sizeof(field));
-    };
-    std::apply([&](const auto&... fields) { (put(fields), ...); }, reply_fields(header, reply, preview_bytes));
+    put_fields(reply_fields(header, reply, preview_bytes), bytes);
     bytes->insert(bytes->end(), preview.begin(), preview.end());
     return true;
 }
@@ -262,26 +290,14 @@ inline bool decode_reply_wire(const unsigned char* bytes, std::size_t size, Anal
     AnalysisHostWireHeader header;
     AnalysisHostReply decoded;
     std::uint32_t preview_bytes = 0;
-    const auto* next = bytes;
-    const auto take = [&](auto& field) {
-        // 布林值只能是 0 或 1，必須在寫進 bool 之前檢查。
-        if (std::is_same_v<decltype(field), bool&> && *next > 1) return false;
-        std::memcpy(&field, next, sizeof(field));
-        next += sizeof(field);
-        return true;
-    };
-    const auto take_all = [&](auto&... fields) { return (take(fields) && ...); };
-    if (!std::apply(take_all, reply_fields(header, decoded, preview_bytes))) return false;
-    decoded.preview_tsv.assign(next, bytes + size);
+    if (!take_fields(bytes, reply_fields(header, decoded, preview_bytes))) return false;
+    decoded.preview_tsv.assign(bytes + sizeof(AnalysisHostWireReply), bytes + size);
     if (std::memcmp(&header, &expected_header, sizeof(header)) != 0 || preview_bytes != decoded.preview_tsv.size() ||
         !reply_valid(decoded))
         return false;
     *reply = std::move(decoded);
     return true;
 }
-
-inline AnalysisControllerRequest controller_request(const AnalysisHostRequest& request) { return request; }
-inline AnalysisHostReply host_reply(const AnalysisControllerReply& reply) { return {reply}; }
 
 }  // namespace analysis_host_detail
 

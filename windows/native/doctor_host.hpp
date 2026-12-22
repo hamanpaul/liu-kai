@@ -64,18 +64,7 @@ enum class DoctorHostCommand : std::uint32_t {
     ResumeForUpgrade = 12,
 };
 
-enum class DoctorHostClientFailure : std::uint32_t {
-    None = 0,
-    EndpointUnavailable = 1,
-    AccessDenied = 2,
-    EndpointUntrusted = 3,
-    OwnerConflict = 4,
-    Timeout = 5,
-    Disconnect = 6,
-    ProtocolRejected = 7,
-    InvalidRequest = 8,
-    ProcessStartFailed = 9,
-};
+using DoctorHostClientFailure = analysis::HostClientFailure;
 
 enum class DoctorHostProtocolFailure : std::uint32_t {
     None = 0,
@@ -126,12 +115,7 @@ struct DoctorHostReply {
     DoctorExportPreview preview{};
 };
 
-struct DoctorHostClientResult {
-    DoctorHostClientFailure failure = DoctorHostClientFailure::None;
-    std::int32_t platform_result_code = 0;
-    DoctorHostReply reply{};
-    DWORD server_pid = 0;
-};
+using DoctorHostClientResult = analysis::HostClientResult<DoctorHostReply>;
 
 class DoctorHostEndpoint {
 public:
@@ -148,32 +132,6 @@ struct DoctorHostWireHeader {
     std::uint32_t total_bytes;
 };
 
-struct DoctorHostWireState {
-    std::uint8_t enabled;
-    std::uint8_t collecting;
-    std::uint8_t pending_clear;
-    std::uint8_t reserved;
-    std::int64_t epoch;
-    DoctorStoreFailure failure;
-    std::int32_t platform_result_code;
-    std::uint64_t raw_bytes;
-    std::uint64_t temp_bytes;
-    std::uint64_t sequence_gap;
-    std::uint64_t ignored_lines;
-    std::uint8_t producer_limit_reached;
-    std::uint8_t has_retained_range;
-    std::int64_t oldest_retained_ms;
-    std::int64_t newest_retained_ms;
-};
-
-struct DoctorHostWirePreview {
-    std::int64_t epoch;
-    std::uint64_t record_count;
-    std::uint64_t sequence_gap;
-    std::int64_t missing_before_ms;
-    std::int64_t missing_after_ms;
-};
-
 struct DoctorHostWireRequest {
     DoctorHostWireHeader header;
     std::uint32_t command;
@@ -185,15 +143,12 @@ struct DoctorHostWireRequest {
     wchar_t destination[kDoctorHostMaximumPathCodeUnits];
 };
 
+/** 欄位依 reply_fields 的順序緊密排列，這裡只列出開頭。 */
 struct DoctorHostWireReply {
     DoctorHostWireHeader header;
     DoctorHostProtocolFailure protocol_failure;
     std::uint32_t store_failure;
-    std::int32_t platform_result_code;
-    DoctorHostWireState status;
-    DoctorHostMark mark;
-    DoctorHostSnapshot snapshot;
-    DoctorHostWirePreview preview;
+    unsigned char rest[170];
 };
 #pragma pack(pop)
 
@@ -205,6 +160,10 @@ namespace doctor_host_detail {
 
 using namespace analysis;
 namespace analysis_wire = analysis_host_detail;
+using detail::normal_same_user;
+using detail::service_account;
+using detail::token_context;
+using detail::TokenContext;
 
 inline constexpr DWORD kPipeIoTimeoutMs = 4'000;
 inline constexpr DWORD kIoPollMs = 25;
@@ -271,43 +230,6 @@ inline std::wstring process_image(HANDLE process) {
     return image;
 }
 
-struct TokenContext {
-    std::wstring user_sid;
-    DWORD session_id = 0;
-    bool elevated = true;
-    std::uint32_t integrity_rid = 0;
-    bool app_container = true;
-    HRESULT result = E_UNEXPECTED;
-};
-
-/** 一次讀出判斷程序身分所需的權杖內容；任何一項讀不到就是失敗。 */
-inline TokenContext token_context(HANDLE token) {
-    TokenContext context;
-    TOKEN_ELEVATION elevation{};
-    const auto identity = detail::token_identity(token);
-    context.result = identity.result_hr;
-    if (SUCCEEDED(context.result)) context.result = detail::token_session_id(token, &context.session_id);
-    if (SUCCEEDED(context.result)) context.result = detail::token_value(token, TokenElevation, &elevation);
-    if (SUCCEEDED(context.result) && !detail::token_user_sid(token, &context.user_sid)) context.result = E_ACCESSDENIED;
-    if (FAILED(context.result)) return context;
-    context.elevated = elevation.TokenIsElevated;
-    context.integrity_rid = identity.integrity_rid;
-    context.app_container = identity.app_container;
-    return context;
-}
-
-/** 互動工作階段裡沒有提升權限的同一位使用者。 */
-inline bool normal_same_user(const TokenContext &context, const std::wstring &expected_sid, DWORD expected_session) {
-    return SUCCEEDED(context.result) && !context.user_sid.empty() && context.user_sid == expected_sid &&
-        context.session_id && context.session_id == expected_session && !context.elevated &&
-        !context.app_container && context.integrity_rid == SECURITY_MANDATORY_MEDIUM_RID;
-}
-
-/** SYSTEM、LocalService 或 NetworkService。 */
-inline bool service_account(const std::wstring &user_sid) {
-    return user_sid == L"S-1-5-18" || user_sid == L"S-1-5-19" || user_sid == L"S-1-5-20";
-}
-
 /** 管線另一端的程序：執行檔、使用者與工作階段都必須和自己這一端相同。 */
 struct ProcessIdentity {
     win32::Handle process;
@@ -325,11 +247,10 @@ struct ProcessIdentity {
     }
 };
 
-struct PipeSecurity : UserSecurity {
+struct PipeSecurity : win32::Security {
     bool create(const std::wstring &user_sid) {
-        UserSecurity::operator=(UserSecurity(
-            L"O:" + user_sid + L"D:P(A;;0x12019f;;;" + user_sid + L")(A;;0x12019f;;;SY)S:(ML;;NW;;;ME)"));
-        return SUCCEEDED(result);
+        return build(
+            L"O:" + user_sid + L"D:P(A;;0x12019f;;;" + user_sid + L")(A;;0x12019f;;;SY)S:(ML;;NW;;;ME)");
     }
 };
 
@@ -346,9 +267,8 @@ bool all_zero(const T &value) {
     return !std::memcmp(&value, &empty, sizeof(value));
 }
 
-template <typename Wire>
-DoctorHostWireHeader wire_header(const Wire &wire) {
-    return {kDoctorHostProtocolMagic, kDoctorHostProtocolVersion, 0, sizeof(wire)};
+inline DoctorHostWireHeader wire_header(std::size_t total_bytes) {
+    return {kDoctorHostProtocolMagic, kDoctorHostProtocolVersion, 0, static_cast<std::uint32_t>(total_bytes)};
 }
 
 inline DoctorHostProtocolFailure request_failure(const DoctorHostWireRequest &wire) {
@@ -360,11 +280,9 @@ inline DoctorHostProtocolFailure request_failure(const DoctorHostWireRequest &wi
     if (command < DoctorHostCommand::Status || command > DoctorHostCommand::ResumeForUpgrade)
         return DoctorHostProtocolFailure::Command;
 
-    // 只有 Save 帶路徑；路徑中間不可有 NUL，後面必須全部是零。
-    const auto *end = std::end(wire.destination);
-    const auto *stop = std::find(wire.destination, end, L'\0');
-    if (stop - wire.destination != wire.destination_code_units || std::count(stop, end, L'\0') != end - stop ||
-        (command == DoctorHostCommand::Save) != (stop != wire.destination))
+    // 只有 Save 帶路徑。
+    if (!analysis_wire::text_field_valid(wire.destination, wire.destination_code_units) ||
+        (command == DoctorHostCommand::Save) != (wire.destination_code_units != 0))
         return DoctorHostProtocolFailure::Destination;
 
     const bool uses_mark = command == DoctorHostCommand::Mark || command == DoctorHostCommand::Prepare;
@@ -378,7 +296,7 @@ inline DoctorHostProtocolFailure request_failure(const DoctorHostWireRequest &wi
 inline bool encode_wire_request(const DoctorHostRequest &request, DoctorHostWireRequest *wire) {
     *wire = {};
     if (request.destination.size() > kDoctorHostMaximumPathCodeUnits) return false;
-    wire->header = wire_header(*wire);
+    wire->header = wire_header(sizeof(*wire));
     wire->command = static_cast<std::uint32_t>(request.command);
     wire->mark = request.mark;
     wire->snapshot = request.snapshot;
@@ -399,48 +317,46 @@ inline DoctorHostProtocolFailure decode_request_wire(
     return failure;
 }
 
-inline DoctorHostWireReply encode_reply_wire(const DoctorHostReply &reply) {
-    DoctorHostWireReply wire{};
-    const auto &state = reply.status;
-    const auto &preview = reply.preview;
-    wire.header = wire_header(wire);
-    wire.protocol_failure = reply.protocol_failure;
-    wire.store_failure = static_cast<std::uint32_t>(reply.failure);
-    wire.platform_result_code = reply.platform_result_code;
-    wire.status = {state.enabled, state.collecting, state.pending_clear, 0, state.epoch, state.failure,
-                   state.platform_result_code, state.raw_bytes, state.temp_bytes, state.sequence_gap,
-                   state.ignored_lines, state.producer_limit_reached, state.has_retained_range,
-                   state.oldest_retained_ms, state.newest_retained_ms};
-    wire.mark = reply.mark;
-    wire.snapshot = reply.snapshot;
-    wire.preview = {preview.epoch, preview.record_count, preview.sequence_gap, preview.missing_before_ms,
-                    preview.missing_after_ms};
-    return wire;
+/** 回覆的欄位順序；reserved 是固定為 0 的保留位元組。 */
+template <typename Header, typename Reply, typename Reserved>
+auto reply_fields(Header &header, Reply &reply, Reserved &reserved) {
+    auto &state = reply.status;
+    auto &preview = reply.preview;
+    return std::tie(header, reply.protocol_failure, reply.failure, reply.platform_result_code, state.enabled,
+                    state.collecting, state.pending_clear, reserved, state.epoch, state.failure,
+                    state.platform_result_code, state.raw_bytes, state.temp_bytes, state.sequence_gap,
+                    state.ignored_lines, state.producer_limit_reached, state.has_retained_range,
+                    state.oldest_retained_ms, state.newest_retained_ms, reply.mark, reply.snapshot, preview.epoch,
+                    preview.record_count, preview.sequence_gap, preview.missing_before_ms, preview.missing_after_ms);
+}
+static_assert(analysis_wire::kFieldsSize<decltype(reply_fields(std::declval<DoctorHostWireHeader &>(),
+                  std::declval<DoctorHostReply &>(), std::declval<std::uint8_t &>()))> == sizeof(DoctorHostWireReply),
+              "Doctor host messages must keep their layout");
+
+inline std::vector<unsigned char> encode_reply_wire(const DoctorHostReply &reply) {
+    const auto header = wire_header(sizeof(DoctorHostWireReply));
+    const std::uint8_t reserved = 0;
+    std::vector<unsigned char> bytes;
+    analysis_wire::put_fields(reply_fields(header, reply, reserved), &bytes);
+    return bytes;
 }
 
 inline bool decode_reply_wire(const unsigned char *bytes, std::size_t size, DoctorHostReply *reply) {
-    DoctorHostWireReply wire;
-    if (size != sizeof(wire)) return false;
-    std::memcpy(&wire, bytes, sizeof(wire));
-    const auto header = wire_header(wire);
-    const auto store_failure = static_cast<DoctorStoreFailure>(wire.store_failure);
-    const auto &state = wire.status;
-    const auto &preview = wire.preview;
-    if (std::memcmp(&wire.header, &header, sizeof(header)) || store_failure > DoctorStoreFailure::RecordTooLarge ||
-        wire.protocol_failure > DoctorHostProtocolFailure::Reply || state.enabled > 1 || state.collecting > 1 ||
-        state.pending_clear > 1 || state.reserved || state.producer_limit_reached > 1 ||
-        state.has_retained_range > 1 || state.failure > DoctorStoreFailure::RecordTooLarge ||
+    const auto expected_header = wire_header(sizeof(DoctorHostWireReply));
+    DoctorHostWireHeader header;
+    DoctorHostReply decoded;
+    std::uint8_t reserved = 0;
+    if (size != sizeof(DoctorHostWireReply) ||
+        !analysis_wire::take_fields(bytes, reply_fields(header, decoded, reserved)))
+        return false;
+    const auto &state = decoded.status;
+    if (std::memcmp(&header, &expected_header, sizeof(header)) || reserved ||
+        decoded.protocol_failure > DoctorHostProtocolFailure::Reply ||
+        decoded.failure > DoctorStoreFailure::RecordTooLarge || state.failure > DoctorStoreFailure::RecordTooLarge ||
         state.oldest_retained_ms < 0 || state.newest_retained_ms < state.oldest_retained_ms ||
         (!state.has_retained_range && state.newest_retained_ms))
         return false;
-    *reply = {wire.protocol_failure, store_failure, wire.platform_result_code,
-              {state.enabled != 0, state.collecting != 0, state.pending_clear != 0, state.epoch, state.failure,
-               state.platform_result_code, state.raw_bytes, state.temp_bytes, state.sequence_gap, state.ignored_lines,
-               state.producer_limit_reached != 0, state.has_retained_range != 0, state.oldest_retained_ms,
-               state.newest_retained_ms},
-              wire.mark, wire.snapshot,
-              {preview.epoch, static_cast<std::size_t>(preview.record_count), preview.sequence_gap,
-               preview.missing_before_ms, preview.missing_after_ms}};
+    *reply = std::move(decoded);
     return true;
 }
 
@@ -458,17 +374,26 @@ inline std::wstring test_writer_scope(const HostOptions &options) {
     return text;
 }
 
-/** 不認得的動作對應到 Status；呼叫端把它當成無效要求。 */
-inline DoctorHostCommand maintenance_command(DoctorHostMaintenanceAction action) {
-    switch (action) {
-    case DoctorHostMaintenanceAction::StopForUpgrade:
-        return DoctorHostCommand::StopForUpgrade;
-    case DoctorHostMaintenanceAction::StopForRemoval:
-        return DoctorHostCommand::StopForRemoval;
-    case DoctorHostMaintenanceAction::ResumeAfterUpgrade:
-        return DoctorHostCommand::ResumeForUpgrade;
-    }
-    return DoctorHostCommand::Status;
+/** 安裝程式的維護動作：設定程式的啟動參數與送給主機的命令。 */
+struct MaintenanceRoute {
+    DoctorHostMaintenanceAction action;
+    DoctorHostCommand command;
+    const wchar_t *argument;
+};
+inline constexpr MaintenanceRoute kMaintenanceRoutes[] = {
+    {DoctorHostMaintenanceAction::StopForUpgrade, DoctorHostCommand::StopForUpgrade,
+     kDoctorMaintenanceStopUpgradeArgument},
+    {DoctorHostMaintenanceAction::StopForRemoval, DoctorHostCommand::StopForRemoval,
+     kDoctorMaintenanceStopRemovalArgument},
+    {DoctorHostMaintenanceAction::ResumeAfterUpgrade, DoctorHostCommand::ResumeForUpgrade,
+     kDoctorMaintenanceResumeArgument},
+};
+
+/** 不認得的動作沒有參數，命令是 Status；呼叫端把它當成無效要求。 */
+inline MaintenanceRoute maintenance_route(DoctorHostMaintenanceAction action) {
+    for (const auto &route : kMaintenanceRoutes)
+        if (route.action == action) return route;
+    return {action, DoctorHostCommand::Status, nullptr};
 }
 
 inline bool maintenance_process_token_valid() {
@@ -693,16 +618,10 @@ private:
         const auto analysis_state = holder_->analysis_status();
         const bool attach_analysis = analysis_state.enabled && analysis_state.collecting;
         if (!attach_doctor && !attach_analysis) return;
-        const auto snapshot = win32::own(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0));
-        PROCESSENTRY32W entry{};
-        entry.dwSize = sizeof(entry);
-        for (BOOL found = snapshot && Process32FirstW(snapshot.get(), &entry); found;
-             found = Process32NextW(snapshot.get(), &entry)) {
-            std::uint64_t creation = 0;
-            if (!detail::process_creation_stamp(entry.th32ProcessID, &creation) || !creation) continue;
-            if (attach_doctor) holder_->attach(entry.th32ProcessID, creation);
-            if (attach_analysis) holder_->analysis_attach(entry.th32ProcessID, creation);
-        }
+        doctor_runtime_detail::for_each_process([&](DWORD process_id, std::uint64_t creation) {
+            if (attach_doctor) holder_->attach(process_id, creation);
+            if (attach_analysis) holder_->analysis_attach(process_id, creation);
+        });
     }
 
     /** 等到一個通過身分檢查的用戶端；失敗時管線已回到可連線狀態。 */
@@ -773,10 +692,7 @@ private:
     static void report_analysis(const DoctorStoreActionResult &result, AnalysisHostReply *reply) {
         if (result.ok()) return;
         reply->outcome = AnalysisOutcome::Failure;
-        reply->failure = result.failure == DoctorStoreFailure::PermissionDenied ? AnalysisFailure::PermissionDenied
-            : result.failure == DoctorStoreFailure::InvalidSchema               ? AnalysisFailure::InvalidContent
-                                                                                : AnalysisFailure::IoError;
-        reply->platform_result_code = result.platform_result_code;
+        static_cast<AnalysisStoreActionResult &>(*reply) = analysis_result(result);
     }
 
     void process_analysis_request(const AnalysisHostRequest &request, ProcessIdentity *client,
@@ -787,8 +703,8 @@ private:
             reply->status = holder_->analysis_status();
             return;
         }
-        const auto executed = holder_->analysis_execute(analysis_wire::controller_request(request));
-        *reply = analysis_wire::host_reply(executed);
+        const auto executed = holder_->analysis_execute(request);
+        *reply = {executed};
         const auto command = request.command;
         const bool disables = command == AnalysisCommand::Disable || command == AnalysisCommand::ClearAndDisable;
         const bool enables = command == AnalysisCommand::Enable;
@@ -837,8 +753,8 @@ private:
             last_activity_ms_ = GetTickCount64();
         }
         reply.status = holder_->status();
-        const auto wire = encode_reply_wire(reply);
-        if (write_pipe(pipe, &wire, sizeof(wire), kPipeIoTimeoutMs, maintaining) == ERROR_SUCCESS) {
+        bytes = encode_reply_wire(reply);
+        if (write_pipe(pipe, bytes.data(), bytes.size(), kPipeIoTimeoutMs, maintaining) == ERROR_SUCCESS) {
             // Write completion only queues the reply; wait boundedly for
             // client close so DisconnectNamedPipe cannot discard it.
             read_pipe(pipe, 1, kPipeIoTimeoutMs, &bytes, maintaining);
@@ -1066,30 +982,36 @@ inline bool start_once_process(const HostOptions &options) {
 
 /** Doctor 與分析端點共用連線流程，只有這些地方不同。 */
 struct ClientEndpoint {
-    std::wstring name;
-    std::wstring user_sid;
-    bool (*security_valid)(HANDLE, const std::wstring &);
-    bool require_normal_medium;
+    std::wstring (*pipe_name)(const std::wstring &user_sid, const std::wstring &scope);
+    bool (*security_valid)(HANDLE pipe, const std::wstring &user_sid);
     /** 不自動啟動主機時，端點不存在就立即回報，而不是等到期限。 */
     bool fail_when_absent;
     std::size_t reply_bytes;
 };
+inline constexpr ClientEndpoint kDoctorEndpoint{
+    DoctorHostEndpoint::pipe_name, pipe_security_valid, false, sizeof(DoctorHostWireReply)};
+inline constexpr ClientEndpoint kAnalysisEndpoint{
+    AnalysisHostEndpoint::pipe_name, analysis_host_object_security_valid, true,
+    sizeof(AnalysisHostWireReply) + kAnalysisMaxBytes};
 
 /** 連線、確認主機身分、送出要求並讀回原始回覆；失敗時原因已填入 result。 */
 template <typename Result, typename Wire>
 bool exchange(const HostOptions &options, const ClientEndpoint &endpoint, const Wire &request, std::uint64_t deadline,
-              bool auto_start, ProcessIdentity *server, std::vector<unsigned char> *reply, Result *result) {
-    using Failure = decltype(result->failure);
+              bool auto_start, bool require_normal_medium, ProcessIdentity *server, std::vector<unsigned char> *reply,
+              Result *result) {
+    using Failure = HostClientFailure;
     const auto fail = [result](Failure failure, HRESULT code = S_OK) {
         result->failure = failure;
         result->platform_result_code = code;
         return false;
     };
+    std::wstring user_sid;
     const auto executable = canonical_path(options.settings_exe_path);
-    if (executable.empty()) return fail(Failure::InvalidRequest);
+    if (executable.empty() || !detail::own_user_sid(&user_sid)) return fail(Failure::InvalidRequest);
+    const auto pipe_name = endpoint.pipe_name(user_sid, options.endpoint_scope);
     win32::Handle pipe;
     bool started = false;
-    while (!(pipe = win32::open_file(endpoint.name, GENERIC_READ | GENERIC_WRITE | READ_CONTROL, 0, OPEN_EXISTING,
+    while (!(pipe = win32::open_file(pipe_name, GENERIC_READ | GENERIC_WRITE | READ_CONTROL, 0, OPEN_EXISTING,
                                      FILE_FLAG_OVERLAPPED))) {
         const DWORD error = GetLastError();
         if (error == ERROR_ACCESS_DENIED) return fail(Failure::AccessDenied, E_ACCESSDENIED);
@@ -1099,13 +1021,12 @@ bool exchange(const HostOptions &options, const ClientEndpoint &endpoint, const 
         if (absent && auto_start && !std::exchange(started, true) && !start_once_process(options))
             return fail(Failure::ProcessStartFailed, detail::hresult_from_last_error());
         if (GetTickCount64() >= deadline) return fail(Failure::EndpointUnavailable);
-        WaitNamedPipeW(endpoint.name.c_str(), std::min<DWORD>(remaining_ms(deadline), 50));
+        WaitNamedPipeW(pipe_name.c_str(), std::min<DWORD>(remaining_ms(deadline), 50));
     }
 
     DWORD server_pid = 0;
-    if (!endpoint.security_valid(pipe.get(), endpoint.user_sid) ||
-        !GetNamedPipeServerProcessId(pipe.get(), &server_pid) ||
-        !server->open(server_pid, executable, endpoint.require_normal_medium))
+    if (!endpoint.security_valid(pipe.get(), user_sid) || !GetNamedPipeServerProcessId(pipe.get(), &server_pid) ||
+        !server->open(server_pid, executable, require_normal_medium))
         return fail(Failure::EndpointUntrusted, E_ACCESSDENIED);
     result->server_pid = server_pid;
     DWORD mode = PIPE_READMODE_MESSAGE;
@@ -1122,24 +1043,18 @@ bool exchange(const HostOptions &options, const ClientEndpoint &endpoint, const 
 inline AnalysisHostClientResult analysis_request(
     const HostOptions &options, const AnalysisHostRequest &request, DWORD timeout_ms,
     bool auto_start_if_absent) {
-    using Failure = AnalysisHostClientFailure;
     AnalysisHostClientResult result;
-    result.failure = Failure::InvalidRequest;
-    AnalysisHostWireRequest wire{};
-    std::wstring user_sid;
-    if (!analysis_wire::encode_request_wire(request, &wire) || !detail::own_user_sid(&user_sid)) return result;
-    const ClientEndpoint endpoint{
-        AnalysisHostEndpoint::pipe_name(user_sid, options.endpoint_scope), user_sid,
-        analysis_host_object_security_valid, true, true,
-        sizeof(AnalysisHostWireReply) + kAnalysisMaxBytes};
+    result.failure = HostClientFailure::InvalidRequest;
+    AnalysisHostWireRequest wire;
     ProcessIdentity server;
     std::vector<unsigned char> bytes;
-    if (!exchange(options, endpoint, wire, GetTickCount64() + timeout_ms, auto_start_if_absent, &server, &bytes,
-                  &result))
+    if (!analysis_wire::encode_request_wire(request, &wire) ||
+        !exchange(options, kAnalysisEndpoint, wire, GetTickCount64() + timeout_ms, auto_start_if_absent, true, &server,
+                  &bytes, &result))
         return result;
     const bool accepted = analysis_wire::decode_reply_wire(bytes.data(), bytes.size(), &result.reply) &&
         result.reply.protocol_failure == AnalysisHostProtocolFailure::None;
-    result.failure = accepted ? Failure::None : Failure::ProtocolRejected;
+    result.failure = accepted ? HostClientFailure::None : HostClientFailure::ProtocolRejected;
     if (accepted) result.platform_result_code = result.reply.platform_result_code;
     return result;
 }
@@ -1157,15 +1072,14 @@ inline DoctorHostClientResult request(
     DoctorHostClientResult result;
     result.failure = DoctorHostClientFailure::InvalidRequest;
     DoctorHostWireRequest wire;
-    std::wstring user_sid;
-    if (!encode_wire_request(request, &wire) || !detail::own_user_sid(&user_sid)) return result;
-    const auto deadline = GetTickCount64() + timeout_ms;
-    const bool maintenance = maintenance_host_command(request.command);
-    const ClientEndpoint endpoint{DoctorHostEndpoint::pipe_name(user_sid, options.endpoint_scope), user_sid,
-                                  pipe_security_valid, maintenance, false, sizeof(DoctorHostWireReply)};
     ProcessIdentity server;
     std::vector<unsigned char> bytes;
-    if (!exchange(options, endpoint, wire, deadline, auto_start_if_absent, &server, &bytes, &result)) return result;
+    const auto deadline = GetTickCount64() + timeout_ms;
+    const bool maintenance = maintenance_host_command(request.command);
+    if (!encode_wire_request(request, &wire) ||
+        !exchange(options, kDoctorEndpoint, wire, deadline, auto_start_if_absent, maintenance, &server, &bytes,
+                  &result))
+        return result;
     const auto &reply = result.reply;
     if (!decode_reply_wire(bytes.data(), bytes.size(), &result.reply)) {
         result.failure = DoctorHostClientFailure::Disconnect;
@@ -1210,7 +1124,7 @@ inline int run_maintenance(const HostOptions &options, DoctorHostMaintenanceActi
     bool succeeded = false;
     try {
         DoctorHostRequest message;
-        message.command = maintenance_command(action);
+        message.command = maintenance_route(action).command;
         if (maintenance_process_token_valid() && maintenance_host_command(message.command)) {
             const auto result = request(options, message, timeout_ms, true);
             succeeded = result.failure == DoctorHostClientFailure::None &&
@@ -1281,7 +1195,7 @@ inline int run_maintenance_from_environment(DoctorHostMaintenanceAction action) 
 inline DoctorHostClientResult maintenance_request(
     const Options &options, DoctorHostMaintenanceAction action, DWORD timeout_ms) {
     DoctorHostRequest message;
-    message.command = maintenance_command(action);
+    message.command = maintenance_route(action).command;
     return request(options, message, timeout_ms, true);
 }
 

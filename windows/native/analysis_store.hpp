@@ -55,30 +55,26 @@ struct AnalysisStoreStatus : AnalysisStoreActionResult {
     std::int64_t generation = 1;
 };
 
-struct AnalysisClock {
-    virtual ~AnalysisClock() = default;
-    virtual std::int64_t wall_utc_ms() const = 0;
-};
-
 enum class AnalysisIoOperation : std::uint32_t { WritePending = 1, ReplaceSnapshot = 2, DeletePending = 3 };
 
-struct AnalysisIoFault {
-    AnalysisStoreFailure failure = AnalysisStoreFailure::IoError;
-    std::int32_t platform_result_code = 0;
-};
+using AnalysisClock = doctor::WallClock;
+using AnalysisIoFault = doctor::IoFault<AnalysisStoreFailure>;
+using AnalysisIoFaults = doctor::IoFaults<AnalysisIoOperation, AnalysisStoreFailure>;
 
-struct AnalysisIoFaults {
-    virtual ~AnalysisIoFaults() = default;
-    virtual std::optional<AnalysisIoFault> before(AnalysisIoOperation operation) = 0;
-};
-
-inline AnalysisStoreActionResult analysis_io_result(DWORD error) noexcept {
-    const bool full = error == ERROR_DISK_FULL || error == ERROR_HANDLE_DISK_FULL;
-    const bool denied =
-        error == ERROR_ACCESS_DENIED || error == ERROR_SHARING_VIOLATION || error == ERROR_LOCK_VIOLATION;
-    return {full ? AnalysisStoreFailure::DiskFull
-                 : denied ? AnalysisStoreFailure::PermissionDenied : AnalysisStoreFailure::IoError,
-        HRESULT_FROM_WIN32(error)};
+/** Doctor 的檔案與登錄操作結果換成分析儲存區的分類；平台代碼原樣保留。 */
+inline AnalysisStoreActionResult analysis_result(const doctor::DoctorStoreActionResult& result) noexcept {
+    switch (result.failure) {
+    case doctor::DoctorStoreFailure::None:
+        return {};
+    case doctor::DoctorStoreFailure::DiskFull:
+        return {AnalysisStoreFailure::DiskFull, result.platform_result_code};
+    case doctor::DoctorStoreFailure::PermissionDenied:
+        return {AnalysisStoreFailure::PermissionDenied, result.platform_result_code};
+    case doctor::DoctorStoreFailure::InvalidSchema:
+        return {AnalysisStoreFailure::InvalidContent, result.platform_result_code};
+    default:
+        return {AnalysisStoreFailure::IoError, result.platform_result_code};
+    }
 }
 
 /**
@@ -172,14 +168,12 @@ private:
     [[noreturn]] static void fail(AnalysisStoreFailure failure, HRESULT code) {
         throw AnalysisStoreActionResult{failure, code};
     }
-    [[noreturn]] static void fail_win32(DWORD error = GetLastError()) { throw analysis_io_result(error); }
+    [[noreturn]] static void fail_win32(DWORD error = GetLastError()) {
+        throw analysis_result(doctor::doctor_store_detail::win32_failure(error));
+    }
 
     static void check(const doctor::DoctorStoreActionResult& result) {
-        if (result.ok()) return;
-        fail(result.failure == doctor::DoctorStoreFailure::DiskFull ? AnalysisStoreFailure::DiskFull
-                : result.failure == doctor::DoctorStoreFailure::PermissionDenied
-                ? AnalysisStoreFailure::PermissionDenied : AnalysisStoreFailure::IoError,
-            result.platform_result_code);
+        if (!result.ok()) throw analysis_result(result);
     }
 
     /** 套用一項變更後存檔；會回傳 bool 的變更以 false 表示找不到對象。 */
@@ -319,14 +313,18 @@ private:
         return true;
     }
 
+    static std::wstring own_sid() {
+        std::wstring sid;
+        if (!doctor::detail::own_user_sid(&sid)) fail(AnalysisStoreFailure::UnsafeAcl, E_ACCESSDENIED);
+        return sid;
+    }
+
     void create_root() const {
         std::error_code error;
         if (root_.has_parent_path()) std::filesystem::create_directories(root_.parent_path(), error);
         if (error) fail(AnalysisStoreFailure::IoError, HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND));
-        const auto sid = analysis_token_sid(GetCurrentProcessToken());
-        if (sid.empty()) fail(AnalysisStoreFailure::UnsafeAcl, E_ACCESSDENIED);
-        AnalysisSecurity security;
-        if (!security.build(L"D:P(A;OICI;FA;;;" + sid + L")")) fail(AnalysisStoreFailure::UnsafeAcl, security.result);
+        win32::Security security(L"D:P(A;OICI;FA;;;" + own_sid() + L")");
+        if (FAILED(security.result)) fail(AnalysisStoreFailure::UnsafeAcl, security.result);
         if (!CreateDirectoryW(root_.c_str(), &security.attributes) && GetLastError() != ERROR_ALREADY_EXISTS)
             fail_win32();
         check_security(root_, true);
@@ -377,7 +375,7 @@ private:
             OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION, nullptr, nullptr, nullptr, nullptr, &raw);
         const win32::Local<void> descriptor(raw);
         if (error != ERROR_SUCCESS) fail(AnalysisStoreFailure::UnsafeAcl, HRESULT_FROM_WIN32(error));
-        const auto* ace = analysis_owner_ace(raw, analysis_token_sid(GetCurrentProcessToken()), require_protected);
+        const auto* ace = analysis_owner_ace(win32::SecurityParts(raw), own_sid(), require_protected);
         if (!ace || (ace->Mask & FILE_ALL_ACCESS) != FILE_ALL_ACCESS)
             fail(AnalysisStoreFailure::UnsafeAcl, E_ACCESSDENIED);
     }

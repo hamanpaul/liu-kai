@@ -55,18 +55,20 @@ inline constexpr std::uint32_t kEnglishFlag = 1U << 2;
 inline constexpr std::uint32_t kComposingFlag = 1U << 3;
 inline constexpr std::uint32_t kHandledFlag = 1U << 4;
 inline constexpr std::uint32_t kKnownFlags = (1U << 5) - 1;
-/** 有 DACL 時回傳它，並在 is_protected 取出是否禁止繼承。 */
-inline PACL descriptor_dacl(PSECURITY_DESCRIPTOR descriptor, bool *is_protected) noexcept {
-    PACL dacl = nullptr;
-    BOOL present = FALSE;
-    BOOL defaulted = FALSE;
-    SECURITY_DESCRIPTOR_CONTROL control = 0;
-    DWORD revision = 0;
-    if (!GetSecurityDescriptorDacl(descriptor, &present, &dacl, &defaulted) || !present ||
-        !GetSecurityDescriptorControl(descriptor, &control, &revision))
-        return nullptr;
-    *is_protected = control & SE_DACL_PROTECTED;
-    return dacl;
+
+/** 逐一交出讀得到建立時間的執行中程序；列不出程序時回傳 false。 */
+template <typename Visit>
+bool for_each_process(const Visit &visit) {
+    const auto snapshot = win32::own(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0));
+    if (!snapshot) return false;
+    PROCESSENTRY32W entry{};
+    entry.dwSize = sizeof(entry);
+    for (BOOL found = Process32FirstW(snapshot.get(), &entry); found; found = Process32NextW(snapshot.get(), &entry)) {
+        std::uint64_t creation = 0;
+        if (detail::process_creation_stamp(entry.th32ProcessID, &creation) && creation)
+            visit(entry.th32ProcessID, creation);
+    }
+    return true;
 }
 
 /**
@@ -74,46 +76,24 @@ inline PACL descriptor_dacl(PSECURITY_DESCRIPTOR descriptor, bool *is_protected)
  * require_medium_label 時必須明確標示為中等。
  */
 inline bool last_dacl_matches(HANDLE object, PSECURITY_DESCRIPTOR expected, bool require_medium_label = false) {
-    auto actual = detail::object_security(
+    auto descriptor = win32::object_security(
         object, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION);
-    if (actual.empty() || !expected) return false;
-
-    PSID expected_owner = nullptr;
-    PSID actual_owner = nullptr;
-    BOOL defaulted = FALSE;
+    if (descriptor.empty()) return false;
+    const win32::SecurityParts actual(descriptor.data());
+    const win32::SecurityParts wanted(expected);
     std::vector<unsigned char> own_sid;
-    if (FAILED(detail::token_sid_copy(detail::process_token().get(), &own_sid)) ||
-        !GetSecurityDescriptorOwner(actual.data(), &actual_owner, &defaulted) || !actual_owner ||
-        !GetSecurityDescriptorOwner(expected, &expected_owner, &defaulted) ||
-        (expected_owner && !EqualSid(actual_owner, expected_owner)) || !EqualSid(actual_owner, own_sid.data()))
+    if (FAILED(detail::token_sid_copy(detail::process_token().get(), &own_sid)) || !actual.owner ||
+        (wanted.owner && !EqualSid(actual.owner, wanted.owner)) || !EqualSid(actual.owner, own_sid.data()))
+        return false;
+    if (!wanted.dacl || !actual.dacl || wanted.is_protected != actual.is_protected ||
+        wanted.dacl->AclSize != actual.dacl->AclSize ||
+        std::memcmp(wanted.dacl, actual.dacl, wanted.dacl->AclSize))
         return false;
 
-    bool expected_protected = false;
-    bool actual_protected = false;
-    const PACL expected_dacl = descriptor_dacl(expected, &expected_protected);
-    const PACL actual_dacl = descriptor_dacl(actual.data(), &actual_protected);
-    if (!expected_dacl || !actual_dacl || expected_protected != actual_protected ||
-        expected_dacl->AclSize != actual_dacl->AclSize ||
-        std::memcmp(expected_dacl, actual_dacl, expected_dacl->AclSize))
-        return false;
-
-    PACL labels = nullptr;
-    BOOL labels_present = FALSE;
-    if (!GetSecurityDescriptorSacl(actual.data(), &labels_present, &labels, &defaulted)) return false;
     // Windows treats an unlabeled object as medium integrity. Explicit low
     // labels must be rejected even when the owner and protected DACL match.
-    if (!labels_present || !labels || !labels->AceCount) return !require_medium_label;
-    void *raw = nullptr;
-    if (labels->AceCount != 1 || !GetAce(labels, 0, &raw)) return false;
-    auto *label = static_cast<SYSTEM_MANDATORY_LABEL_ACE *>(raw);
-    const PSID sid = &label->SidStart;
-    const SID_IDENTIFIER_AUTHORITY authority = SECURITY_MANDATORY_LABEL_AUTHORITY;
-    if (label->Header.AceType != SYSTEM_MANDATORY_LABEL_ACE_TYPE || label->Header.AceSize < sizeof(*label) ||
-        !IsValidSid(sid) || *GetSidSubAuthorityCount(sid) != 1 ||
-        std::memcmp(GetSidIdentifierAuthority(sid), &authority, sizeof(authority)) ||
-        !(label->Mask & SYSTEM_MANDATORY_LABEL_NO_WRITE_UP))
-        return false;
-    const DWORD level = *GetSidSubAuthority(sid, 0);
+    if (!actual.labels || !actual.labels->AceCount) return !require_medium_label;
+    const DWORD level = win32::no_write_up_level(actual.labels);
     return require_medium_label ? level == SECURITY_MANDATORY_MEDIUM_RID : level >= SECURITY_MANDATORY_MEDIUM_RID;
 }
 
@@ -237,12 +217,6 @@ public:
         return {denied ? DoctorStoreFailure::PermissionDenied : DoctorStoreFailure::IoError, result};
     }
 
-    /** 帶值的儲存庫結果只取失敗的部分。 */
-    template <typename Result>
-    static DoctorStoreActionResult failure_of(const Result &result) noexcept {
-        return {result.failure, result.platform_result_code};
-    }
-
     DoctorStoreState status() {
         const std::lock_guard lock(command_mutex_);
         return status_locked();
@@ -299,11 +273,10 @@ public:
         std::int64_t selected_time_ms, std::int64_t before_ms, std::int64_t after_ms) {
         const std::lock_guard lock(command_mutex_);
         const auto drained = drain_locked();
-        if (!drained.ok()) return {{}, drained.failure, drained.platform_result_code};
-        const auto mark = store_->mark_issue(selected_time_ms, {before_ms, after_ms});
-        if (mark.ok()) return observed_locked(store_->prepare_export(mark.value));
-        observed_locked(mark);
-        return {{}, mark.failure, mark.platform_result_code};
+        if (!drained.ok()) return drained;
+        const auto mark = observed_locked(store_->mark_issue(selected_time_ms, {before_ms, after_ms}));
+        if (!mark.ok()) return mark.action();
+        return observed_locked(store_->prepare_export(mark.value));
     }
 
     DoctorStoreResult<DoctorIssueMark> mark(
@@ -315,7 +288,7 @@ public:
     DoctorStoreResult<DoctorExportSnapshot> prepare(const DoctorIssueMark &mark) {
         const std::lock_guard lock(command_mutex_);
         const auto drained = drain_locked();
-        if (!drained.ok()) return {{}, drained.failure, drained.platform_result_code};
+        if (!drained.ok()) return drained;
         return observed_locked(store_->prepare_export(mark));
     }
 
@@ -447,15 +420,6 @@ private:
     static constexpr std::int64_t kPerformanceIntervalNs = 250'000'000;
     static constexpr std::int64_t kHealthIntervalNs = 10'000'000'000;
 
-    class DoctorAnalysisClock final : public analysis::AnalysisClock {
-    public:
-        explicit DoctorAnalysisClock(const DoctorClock &clock) : clock_(clock) {}
-        std::int64_t wall_utc_ms() const override { return clock_.wall_utc_ms(); }
-
-    private:
-        const DoctorClock &clock_;
-    };
-
     /** 下一筆效能樣本的起點；沒有 cpu_100ns 時該筆的 CPU 欄位記為缺少。 */
     struct PerfBaseline {
         std::optional<std::uint64_t> cpu_100ns;
@@ -480,8 +444,8 @@ private:
         : ownership_(std::move(ownership)), store_(std::move(store)), maximum_attachments_(maximum_attachments),
           last_health_ns_(clock.monotonic_ns()),
           health_producer_id_(detail::random_producer_id(clock.monotonic_ns(), GetCurrentProcessId())),
-          clock_(clock), analysis_clock_(clock), read_facts_(read_facts) {
-        if (!analysis_root.empty()) analysis_ = analysis::AnalysisController::open(analysis_root, analysis_clock_);
+          clock_(clock), read_facts_(read_facts) {
+        if (!analysis_root.empty()) analysis_ = analysis::AnalysisController::open(analysis_root, clock_);
         if (store_->status().collecting) cold_load_epoch_start_ns_ = clock_.monotonic_ns();
         DWORD session = 0;
         if (ProcessIdToSessionId(GetCurrentProcessId(), &session) && session) health_session_id_ = session;
@@ -518,6 +482,10 @@ private:
             result.oldest_retained_ms = result.newest_retained_ms = 0;
         }
         return result;
+    }
+
+    static DoctorStoreActionResult failure_of(const DoctorStoreState &state) noexcept {
+        return {state.failure, state.platform_result_code};
     }
 
     analysis::AnalysisControllerStatus analysis_status_locked() const {
@@ -560,7 +528,7 @@ private:
 
         invalidate_performance_baselines_locked();
         if (!state.enabled || state.pending_clear || attachments_.empty()) return {};
-        const auto persisted = failure_of(store_->read_performance_samples(state.epoch));
+        const auto persisted = store_->read_performance_samples(state.epoch).action();
         return fail_closed_locked(persisted.ok() ? failure_of(state) : persisted);
     }
 
@@ -571,7 +539,7 @@ private:
         const auto stale = [&state](const Attachment &attachment) { return !attachment.perf.current(state.epoch); };
         if (std::none_of(attachments, attachments + count, stale)) return {};
         const auto persisted = store_->read_performance_samples(state.epoch);
-        if (!persisted.ok()) return fail_closed_locked(failure_of(persisted));
+        if (!persisted.ok()) return fail_closed_locked(persisted.action());
         const auto now = clock_.monotonic_ns();
         for (; attachments != end; ++attachments) {
             if (!stale(*attachments)) continue;
@@ -728,54 +696,39 @@ private:
         return {};
     }
 
-    /** 這些事件與按鍵內容無關，因此不受欄位範圍限制，也沒有回呼來源與操作編號。 */
-    static bool lifecycle_event(Event event) noexcept {
-        return event <= Event::ActivateEnd || event == Event::Focus || event == Event::Deactivate;
-    }
+    /** 紀錄檔裡每種事件的回呼來源與階段；組字中的階段可能不同。 */
+    struct EventRule {
+        DoctorCallbackSource source;
+        DoctorEventPhase phase;
+        DoctorEventPhase composing;
+    };
 
-    static DoctorCallbackSource callback_source(const EventRecord &record) noexcept {
-        const auto event = static_cast<Event>(record.event_code);
-        if (lifecycle_event(event)) return DoctorCallbackSource::None;
-        const auto recorded = static_cast<DoctorCallbackSource>(record.callback_source);
-        if (recorded >= DoctorCallbackSource::Dispatch && recorded <= DoctorCallbackSource::KeyAction) return recorded;
+    static EventRule event_rule(Event event) noexcept {
+        using Source = DoctorCallbackSource;
+        using Phase = DoctorEventPhase;
         switch (event) {
         case Event::KeySinkAdvice:
-        case Event::ExtendedInterfaceQuery:
-        case Event::CandidatePublish:
-            return DoctorCallbackSource::Dispatch;
-        case Event::EditRequest:
-        case Event::EditApplied:
-        case Event::CandidateUpdate:
-            return DoctorCallbackSource::SlotForward;
-        case Event::SettingsReload:
-        case Event::DictionaryLoad:
-            return DoctorCallbackSource::None;
-        default:
-            return DoctorCallbackSource::KeyAction;
-        }
-    }
-
-    static DoctorEventPhase phase(const EventRecord &record) noexcept {
-        const bool composing = record.flags & doctor_runtime_detail::kComposingFlag;
-        switch (static_cast<Event>(record.event_code)) {
-        case Event::DictionaryLoad:
-            return DoctorEventPhase::Health;
+            return {Source::Dispatch, Phase::Lifecycle, Phase::Lifecycle};
         case Event::TestDown:
         case Event::KeyDown:
-        case Event::EditRequest:
         case Event::EngineAction:
-            return DoctorEventPhase::Composition;
+            return {Source::KeyAction, Phase::Composition, Phase::Composition};
+        case Event::EditRequest:
+            return {Source::SlotForward, Phase::Composition, Phase::Composition};
         case Event::EditApplied:
-            return composing ? DoctorEventPhase::Composition : DoctorEventPhase::Commit;
+            return {Source::SlotForward, Phase::Commit, Phase::Composition};
         case Event::ShiftTestUp:
         case Event::ShiftUp:
-            return composing ? DoctorEventPhase::Composition : DoctorEventPhase::Candidate;
-        case Event::ExtendedInterfaceQuery:
+            return {Source::KeyAction, Phase::Candidate, Phase::Composition};
         case Event::CandidateUpdate:
+            return {Source::SlotForward, Phase::Candidate, Phase::Candidate};
+        case Event::ExtendedInterfaceQuery:
         case Event::CandidatePublish:
-            return DoctorEventPhase::Candidate;
+            return {Source::Dispatch, Phase::Candidate, Phase::Candidate};
+        case Event::DictionaryLoad:
+            return {Source::None, Phase::Health, Phase::Health};
         default:
-            return DoctorEventPhase::Lifecycle;
+            return {Source::None, Phase::Lifecycle, Phase::Lifecycle};
         }
     }
 
@@ -805,7 +758,8 @@ private:
             code > Event::DictionaryLoad || queued.scope > static_cast<std::uint32_t>(ScopeClass::Sensitive))
             return false;
         const bool cold_load = code == Event::DictionaryLoad;
-        const bool lifecycle = lifecycle_event(code);
+        // 這些事件與按鍵內容無關，因此不受欄位範圍限制，也沒有回呼來源與操作編號。
+        const bool lifecycle = code <= Event::ActivateEnd || code == Event::Focus || code == Event::Deactivate;
         if (cold_load) {
             if (queued.scope || queued.operation_id || queued.callback_source || queued.flags ||
                 (queued.result_code != S_OK && queued.result_code != E_FAIL))
@@ -838,12 +792,16 @@ private:
 
         event->timezone_offset_minutes = timezone_offset_minutes();
         event->event_code = static_cast<DoctorEventCode>(queued.event_code);
-        event->callback_source = callback_source(queued);
+        const auto rule = event_rule(code);
+        const auto recorded = static_cast<DoctorCallbackSource>(queued.callback_source);
+        const bool trusted_source = !lifecycle && recorded >= DoctorCallbackSource::Dispatch &&
+            recorded <= DoctorCallbackSource::KeyAction;
+        event->callback_source = trusted_source ? recorded : rule.source;
         event->scope = static_cast<DoctorInputScope>(queued.scope);
         if (queued.flags & doctor_runtime_detail::kEngineFlag)
             event->mode = queued.flags & doctor_runtime_detail::kEnglishFlag ? DoctorEventMode::English
                                                                              : DoctorEventMode::Liu;
-        event->phase = phase(queued);
+        event->phase = queued.flags & doctor_runtime_detail::kComposingFlag ? rule.composing : rule.phase;
         event->focus = queued.flags & doctor_runtime_detail::kFocusFlag;
         event->handled = queued.flags & doctor_runtime_detail::kHandledFlag;
         event->result_code = fixed_result(queued.result_code);
@@ -863,7 +821,6 @@ private:
     std::int64_t health_session_id_ = 1;
     std::int64_t health_sequence_ = 0;
     const DoctorClock &clock_;
-    DoctorAnalysisClock analysis_clock_;
     ReadFacts read_facts_;
     std::mutex command_mutex_;
     DoctorStoreActionResult runtime_failure_;
