@@ -1317,8 +1317,6 @@ private:
         const auto recovered = resolve_pending_event_prune();
         if (!recovered || raw_bytes() <= limits_.max_raw_bytes) return recovered;
         if (!performance_failure_) return performance_failure_;
-        const auto segments = events_.segments.size() + performance_.segments.size();
-        if (segments < 2) return {segments ? DoctorStoreFailure::RecordTooLarge : DoctorStoreFailure::TotalLimit};
         // 只有事件時依分段序號淘汰，時鐘回撥也不會先丟掉較新的分段；
         // 混有效能取樣時才比時間。順序在開始時就固定，途中重新掃描到的分段留到下次。
         const bool by_time = !performance_.segments.empty();
@@ -1326,10 +1324,13 @@ private:
         for (const auto* journal : {&events_, &performance_})
             for (const auto& [ordinal, segment] : journal->segments)
                 ordered.emplace(by_time ? segment.walls.oldest : 0, journal->kind, ordinal);
+        if (ordered.empty()) return {DoctorStoreFailure::TotalLimit};
         DoctorStoreActionResult outcome;
         for (const auto& [wall_ms, kind, ordinal] : ordered) {
             if (!outcome || raw_bytes() <= limits_.max_raw_bytes) break;
             auto& journal = kind == FileKind::Record ? events_ : performance_;
+            if (ordered.size() == 1 && journal.segments[ordinal].bytes > limits_.max_raw_bytes)
+                return {DoctorStoreFailure::RecordTooLarge};
             // 清除中的事件分段直接刪檔：不寫待淘汰紀錄，位元組數等重新掃描再算。
             const bool clearing = control_.pending_clear && kind == FileKind::Record;
             outcome = remove_segment(journal, ordinal, clearing ? SegmentInfo{} : journal.segments[ordinal]);
