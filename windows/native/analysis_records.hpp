@@ -205,9 +205,9 @@ inline std::string observation_row(const EngineObservation& value) { return tsv_
 
 /** 文字不能收錄時的原因；TSF 端每次無結果都會呼叫，不配置記憶體。 */
 inline std::optional<CodeUnavailableReason> analysis_text_problem(std::string_view text) {
-    // 控制字元會先被拒絕，因此只列出其餘的 Unicode 空白。
+    // 控制字元會先被拒絕，因此只列出其餘的 Unicode 空白；字碼多半是 ASCII，先判斷就不必逐一比對。
     constexpr std::u32string_view spaces =
-        U" \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+        U"\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
         U"\u2028\u2029\u202f\u205f\u3000";
     if (text.empty()) return CodeUnavailableReason::EMPTY;
     std::size_t code_points = 0;
@@ -217,7 +217,7 @@ inline std::optional<CodeUnavailableReason> analysis_text_problem(std::string_vi
         if (!decode_utf8_scalar(text, at, scalar) || scalar <= 0x1f || (scalar >= 0x7f && scalar <= 0x9f))
             return CodeUnavailableReason::INVALID_TEXT;
         if (++code_points > kAnalysisMaxTextCodePoints) return CodeUnavailableReason::TOO_LONG;
-        blank = blank && spaces.find(scalar) != spaces.npos;
+        blank = blank && (scalar == ' ' || (scalar > '~' && spaces.find(scalar) != spaces.npos));
     }
     if (blank) return CodeUnavailableReason::INVALID_TEXT;
     return std::nullopt;

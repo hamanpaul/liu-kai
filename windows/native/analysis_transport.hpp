@@ -418,9 +418,9 @@ public:
 
     AnalysisCaptureContext capture(const AnalysisPublisherToken& publisher, std::uint64_t now_ms) const noexcept {
         if (!storage_) return {};
-        const AnalysisCaptureContext context{
-            static_cast<std::int64_t>(read_i64(&storage_->control.generation)), publisher, true};
-        return capture_current(context, now_ms) ? context : AnalysisCaptureContext{};
+        const auto generation = static_cast<std::int64_t>(read_i64(&storage_->control.generation));
+        if (!capture_current(generation, publisher, now_ms)) return {};
+        return {generation, publisher, true};
     }
 
     AnalysisWriteResult offer(const AnalysisCaptureContext& context, const ObservationKey& key) noexcept {
@@ -431,7 +431,7 @@ public:
         const AnalysisCaptureContext& context, const ObservationKey& key, std::uint64_t now_ms) noexcept {
         AnalysisQueuedObservation encoded;
         if (!valid() || !context.valid() || !encode_key(key, &encoded)) return AnalysisWriteResult::Invalid;
-        if (!capture_current(context, now_ms)) return AnalysisWriteResult::Disabled;
+        if (!capture_current(context.generation, context.publisher, now_ms)) return AnalysisWriteResult::Disabled;
         encoded.generation = context.generation;
         encoded.publisher_word = context.publisher.word;
         encoded.publisher_index = context.publisher.slot_index;
@@ -446,7 +446,7 @@ public:
             if (difference > 0 || !advance(&control.write_index, position)) continue;
             slot.observation = encoded;
             // 佔到位置後許可可能已被收回；位置仍要交出去，但標成不採用。
-            const bool still_current = capture_current(context, now_ms);
+            const bool still_current = capture_current(context.generation, context.publisher, now_ms);
             slot.accepted = still_current;
             write_i64(&slot.sequence, position + 1);
             if (still_current) return AnalysisWriteResult::Written;
@@ -472,7 +472,7 @@ public:
             if (!accepted) continue;
             const bool malformed = queued.publisher_index >= kAnalysisPublisherCapacity || queued.reserved != 0;
             if (!malformed &&
-                capture_current({queued.generation, {queued.publisher_index, queued.publisher_word}, true}, now_ms)) {
+                capture_current(queued.generation, {queued.publisher_index, queued.publisher_word}, now_ms)) {
                 *output = queued;
                 return AnalysisReadResult::Read;
             }
@@ -535,18 +535,19 @@ private:
     }
 
     /** 許可仍有效：收集端開著且心跳新鮮，發佈者仍是同一個取得焦點的一般欄位。 */
-    bool capture_current(const AnalysisCaptureContext& context, std::uint64_t now_ms) const noexcept {
-        if (!context.valid() || !valid() || context.generation <= 0) return false;
+    bool capture_current(
+        std::int64_t generation, const AnalysisPublisherToken& publisher, std::uint64_t now_ms) const noexcept {
+        if (publisher.slot_index >= kAnalysisPublisherCapacity || !valid() || generation <= 0) return false;
         auto& control = storage_->control;
-        auto* publisher = &storage_->publishers[context.publisher.slot_index].word;
-        if (!read_i64(&control.enabled) || read_i64(publisher) != context.publisher.word ||
-            publisher_state(context.publisher.word) != AnalysisPublisherState::OrdinaryFocused)
+        auto* slot = &storage_->publishers[publisher.slot_index].word;
+        if (!read_i64(&control.enabled) || read_i64(slot) != publisher.word ||
+            publisher_state(publisher.word) != AnalysisPublisherState::OrdinaryFocused)
             return false;
         const auto heartbeat = read_i64(&control.heartbeat_ms);
         // 收集端改許可時會先關閉再寫入，所以讀完世代後要再確認一次開關與發佈者。
         return heartbeat && now_ms >= heartbeat && now_ms - heartbeat <= kAnalysisHeartbeatTimeoutMs &&
-            read_i64(&control.generation) == static_cast<std::uint64_t>(context.generation) &&
-            read_i64(publisher) == context.publisher.word && read_i64(&control.enabled);
+            read_i64(&control.generation) == static_cast<std::uint64_t>(generation) &&
+            read_i64(slot) == publisher.word && read_i64(&control.enabled);
     }
 
 #if defined(BOSHIAMY_ANALYSIS_TRANSPORT_TESTING)

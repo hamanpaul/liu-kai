@@ -168,7 +168,8 @@ public:
         std::size_t processed = 0;
         std::size_t idle = 0;
         while (processed < kAnalysisBatchCapacity && idle < attachments_.size()) {
-            auto& queue = *attachments_[next_attachment_++ % attachments_.size()].queue;
+            auto& queue = *attachments_[next_attachment_].queue;
+            next_attachment_ = (next_attachment_ + 1) % attachments_.size();
             if (!queue.alive()) {
                 queue.discard_all();
                 ++idle;
@@ -361,6 +362,7 @@ private:
     void reap_finished() {
         const auto finished = [](const Attachment& value) { return !value.queue->alive() && !value.queue->queued(); };
         attachments_.erase(std::remove_if(attachments_.begin(), attachments_.end(), finished), attachments_.end());
+        next_attachment_ %= std::max<std::size_t>(attachments_.size(), 1);
     }
 
     /** 使用者選的位置可能是雲端同步的 reparse point，因此不用儲存區那套嚴格的取代函式。 */
