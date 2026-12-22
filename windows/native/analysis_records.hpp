@@ -42,11 +42,14 @@ enum class CodeKind { LIU, WILDCARD, HOMOPHONE, ZHUYIN };
 enum class Language { TRADITIONAL, SIMPLIFIED, TW_SIMPLIFIED, JAPANESE };
 enum class CodeUnavailableReason { EMPTY, TOO_LONG, INVALID_TEXT };
 
+// fields 的順序就是磁碟欄位的順序；比較、編碼與解碼都由它推導。
 struct PairKey {
     std::string wrong;
     std::string correct;
 
-    auto fields() const { return std::tie(wrong, correct); }
+    template <typename Self> static auto fields(Self& self) {
+        return std::tie(self.wrong, self.correct);
+    }
 };
 
 struct ConfirmedPair {
@@ -56,7 +59,9 @@ struct ConfirmedPair {
     std::int64_t first_seen_utc_ms = 0;
     std::int64_t last_seen_utc_ms = 0;
 
-    auto fields() const { return std::tie(key, category, count, first_seen_utc_ms, last_seen_utc_ms); }
+    template <typename Self> static auto fields(Self& self) {
+        return std::tie(self.key, self.category, self.count, self.first_seen_utc_ms, self.last_seen_utc_ms);
+    }
 };
 
 struct ObservationKey {
@@ -67,7 +72,9 @@ struct ObservationKey {
     std::optional<std::string> code_snapshot;
     std::optional<CodeUnavailableReason> unavailable_reason;
 
-    auto fields() const { return std::tie(kind, reason, code_kind, language, code_snapshot, unavailable_reason); }
+    template <typename Self> static auto fields(Self& self) {
+        return std::tie(self.kind, self.reason, self.code_kind, self.language, self.code_snapshot, self.unavailable_reason);
+    }
 };
 
 struct EngineObservation {
@@ -76,7 +83,9 @@ struct EngineObservation {
     std::int64_t first_seen_utc_ms = 0;
     std::int64_t last_seen_utc_ms = 0;
 
-    auto fields() const { return std::tie(key, count, first_seen_utc_ms, last_seen_utc_ms); }
+    template <typename Self> static auto fields(Self& self) {
+        return std::tie(self.key, self.count, self.first_seen_utc_ms, self.last_seen_utc_ms);
+    }
 };
 
 struct AnalysisControl {
@@ -87,7 +96,9 @@ struct AnalysisControl {
     std::int64_t pruned = 0;
     std::int64_t clock_rollback = 0;
 
-    auto fields() const { return std::tie(enabled, consent_version, generation, dropped, pruned, clock_rollback); }
+    template <typename Self> static auto fields(Self& self) {
+        return std::tie(self.enabled, self.consent_version, self.generation, self.dropped, self.pruned, self.clock_rollback);
+    }
 };
 
 struct AnalysisSnapshot {
@@ -95,17 +106,19 @@ struct AnalysisSnapshot {
     std::vector<EngineObservation> observations;
     AnalysisControl control;
 
-    auto fields() const { return std::tie(pairs, observations, control); }
+    template <typename Self> static auto fields(Self& self) {
+        return std::tie(self.pairs, self.observations, self.control);
+    }
 };
 
 enum class ClearResult { CLEARED, CLEARED_AT_GENERATION_LIMIT };
 
 template <typename Record>
-auto operator==(const Record& left, const Record& right) -> decltype(left.fields() == right.fields()) {
-    return left.fields() == right.fields();
+auto operator==(const Record& left, const Record& right) -> decltype(Record::fields(left) == Record::fields(right)) {
+    return Record::fields(left) == Record::fields(right);
 }
 template <typename Record>
-auto operator!=(const Record& left, const Record& right) -> decltype(left.fields() == right.fields()) {
+auto operator!=(const Record& left, const Record& right) -> decltype(Record::fields(left) != Record::fields(right)) {
     return !(left == right);
 }
 
@@ -155,36 +168,32 @@ inline bool utf16_less(std::string_view left, std::string_view right) {
     return rank(*left_at) < rank(*right_at);
 }
 
-/** 一列以 Tab 分隔、換行結尾的紀錄。 */
-template <typename... Fields> std::string tsv_row(const Fields&... fields) {
-    std::string row;
-    const auto append = [&row](const auto& field) {
-        if constexpr (std::is_arithmetic_v<std::decay_t<decltype(field)>>) row += std::to_string(field);
-        else row += field;
-        row += '\t';
-    };
-    (append(fields), ...);
-    row.back() = '\n';
-    return row;
+/** 依 fields 的順序附加每個欄位，欄位前面加 Tab。 */
+template <typename Field> void append_field(std::string& row, const Field& field) {
+    if constexpr (std::is_enum_v<Field>) {
+        (row += '\t') += enum_name(field);
+    } else if constexpr (std::is_arithmetic_v<Field>) {
+        (row += '\t') += std::to_string(field);
+    } else if constexpr (std::is_same_v<Field, std::string>) {
+        (row += '\t') += field;
+    } else if constexpr (std::is_constructible_v<Field, std::nullopt_t>) {
+        if (field) append_field(row, *field);
+        else row += '\t';
+    } else {
+        std::apply([&](const auto&... nested) { (append_field(row, nested), ...); }, Field::fields(field));
+    }
+}
+
+template <typename Record> std::string tsv_row(std::string row, const Record& record) {
+    append_field(row, record);
+    return row += '\n';
 }
 
 inline std::string analysis_header(const AnalysisControl& control) {
-    return "LIUKAI_ANALYSIS\t1\n" + tsv_row("CONTROL", control.enabled, control.consent_version, control.generation,
-        control.dropped, control.pruned, control.clock_rollback);
+    return tsv_row("LIUKAI_ANALYSIS\t1\nCONTROL", control);
 }
-
-inline std::string pair_row(const ConfirmedPair& value) {
-    return tsv_row("PAIR", value.key.wrong, value.key.correct, enum_name(value.category), value.count,
-        value.first_seen_utc_ms, value.last_seen_utc_ms);
-}
-
-inline std::string observation_row(const EngineObservation& value) {
-    const auto& key = value.key;
-    return tsv_row("OBS", enum_name(key.kind), enum_name(key.reason), enum_name(key.code_kind),
-        enum_name(key.language), key.code_snapshot.value_or(""),
-        key.unavailable_reason ? enum_name(*key.unavailable_reason) : "", value.count, value.first_seen_utc_ms,
-        value.last_seen_utc_ms);
-}
+inline std::string pair_row(const ConfirmedPair& value) { return tsv_row("PAIR", value); }
+inline std::string observation_row(const EngineObservation& value) { return tsv_row("OBS", value); }
 
 }  // namespace detail
 
@@ -265,10 +274,12 @@ inline void add_saturated(std::int64_t& value, std::int64_t delta) {
 /** 一份通過驗證的快照，以及對它的計數、編輯與清理。 */
 class AnalysisRecords {
 public:
-    explicit AnalysisRecords(const AnalysisSnapshot& initial = AnalysisSnapshot{}) : data_(initial) {
-        detail::require(key_count() <= kAnalysisMaxWorkingKeys, "analysis working key limit exceeded");
+    explicit AnalysisRecords(
+        const AnalysisSnapshot& initial = AnalysisSnapshot{}, std::size_t maximum_keys = kAnalysisMaxWorkingKeys)
+        : data_(initial) {
+        detail::require(key_count() <= maximum_keys, "analysis key limit exceeded");
         detail::validate_control(data_.control);
-        for (const auto& pair : data_.pairs) detail::require(detail::valid_enum(pair.category), "invalid analysis enum");
+        for (const auto& pair : data_.pairs) detail::enum_name(pair.category);
         detail::validate_rows(data_.pairs, detail::validate_pair_key);
         detail::validate_rows(data_.observations, detail::validate_observation_key);
     }
@@ -342,10 +353,9 @@ public:
             detail::add_saturated(result.control.pruned, 1);
         }
 
-        std::sort(kept, entries.end(), [](const Entry& left, const Entry& right) {
-            if (left.count != right.count) return left.count > right.count;
-            if (left.last_seen != right.last_seen) return left.last_seen > right.last_seen;
-            return detail::utf16_less(left.text, right.text);
+        // 前一次排序已讓同時間的紀錄依文字排列，穩定排序會保留這個次序。
+        std::stable_sort(kept, entries.end(), [](const Entry& left, const Entry& right) {
+            return std::tie(left.count, left.last_seen) > std::tie(right.count, right.last_seen);
         });
         for (; kept != entries.end(); ++kept) {
             if (kept->pair) result.pairs.push_back(*kept->pair);

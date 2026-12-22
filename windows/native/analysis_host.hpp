@@ -88,35 +88,12 @@ struct AnalysisHostWireRequest {
     char code[kAnalysisHostMaximumTextBytes]{};
     wchar_t destination[kAnalysisHostMaximumDestinationCodeUnits]{};
 };
-
-struct AnalysisHostWireStatus {
-    std::uint8_t enabled = 0;
-    std::uint8_t collecting = 0;
-    std::int64_t generation = 0;
-    std::uint32_t failure = 0;
-    std::int32_t platform_result_code = 0;
-    std::uint64_t attachment_count = 0;
-    std::uint64_t queued = 0;
-    std::uint64_t dropped = 0;
-};
-
-struct AnalysisHostWireReply {
-    AnalysisHostWireHeader header{};
-    AnalysisHostProtocolFailure protocol_failure = AnalysisHostProtocolFailure::None;
-    AnalysisControlOutcome outcome = AnalysisControlOutcome::Failure;
-    std::uint32_t failure = 0;
-    std::int32_t platform_result_code = 0;
-    AnalysisHostWireStatus status{};
-    AnalysisHostWireSnapshot snapshot{};
-    std::uint32_t clear_result = 0;
-    std::uint64_t preview_pair_count = 0;
-    std::uint64_t preview_observation_count = 0;
-    std::uint32_t preview_bytes = 0;
-};
 #pragma pack(pop)
 
-static_assert(sizeof(AnalysisHostWireRequest) == 2898 && sizeof(AnalysisHostWireReply) == 108,
-    "Analysis host wire layout changed");
+/** 回覆的固定長度開頭，欄位依 reply_fields 的順序緊密排列；後面接著預覽內容。 */
+using AnalysisHostWireReply = std::array<unsigned char, 108>;
+
+static_assert(sizeof(AnalysisHostWireRequest) == 2898, "Analysis host wire layout changed");
 
 struct AnalysisHostPipeSecurity : AnalysisSecurity {
     bool create(const std::wstring& user_sid) {
@@ -237,20 +214,30 @@ inline AnalysisHostProtocolFailure decode_request_wire(
     return AnalysisHostProtocolFailure::None;
 }
 
+/** 回覆開頭的欄位順序；每個欄位在管線上的寬度就是它的型別寬度。 */
+template <typename Header, typename Reply, typename Size>
+auto reply_fields(Header& header, Reply& reply, Size& preview_bytes) {
+    auto& status = reply.status;
+    return std::tie(header, reply.protocol_failure, reply.outcome, reply.failure, reply.platform_result_code,
+        status.enabled, status.collecting, status.generation, status.failure, status.platform_result_code,
+        status.attachment_count, status.queued, status.dropped, reply.snapshot.generation, reply.snapshot.handle,
+        reply.clear_result, reply.preview_pair_count, reply.preview_observation_count, preview_bytes);
+}
+
 /** 兩端共用的回覆檢查；預覽內容必須是完整的分析檔。 */
-inline bool reply_valid(const AnalysisHostWireReply& wire, std::string_view preview) {
-    constexpr auto maximum_failure = static_cast<std::uint32_t>(AnalysisStoreFailure::IoError);
-    if (wire.protocol_failure > AnalysisHostProtocolFailure::Reply || wire.outcome < AnalysisControlOutcome::Ack ||
-        wire.outcome > AnalysisControlOutcome::Failure || wire.failure > maximum_failure ||
-        wire.clear_result > 1 || wire.status.enabled > 1 ||
-        wire.status.collecting > wire.status.enabled || wire.status.generation <= 0 ||
-        wire.status.failure > maximum_failure ||
-        wire.status.attachment_count > AnalysisController::kMaximumAttachments ||
-        !(snapshot_empty(wire.snapshot.generation, wire.snapshot.handle) ||
-            snapshot_valid(wire.snapshot.generation, wire.snapshot.handle)))
+inline bool reply_valid(const AnalysisHostReply& reply) {
+    const auto& [generation, handle] = reply.snapshot;
+    if (reply.protocol_failure > AnalysisHostProtocolFailure::Reply || reply.outcome < AnalysisControlOutcome::Ack ||
+        reply.outcome > AnalysisControlOutcome::Failure || reply.failure > AnalysisStoreFailure::IoError ||
+        reply.status.failure > AnalysisStoreFailure::IoError ||
+        (reply.clear_result != ClearResult::CLEARED &&
+            reply.clear_result != ClearResult::CLEARED_AT_GENERATION_LIMIT) ||
+        (reply.status.collecting && !reply.status.enabled) || reply.status.generation <= 0 ||
+        reply.status.attachment_count > AnalysisController::kMaximumAttachments ||
+        !(snapshot_empty(generation, handle) || snapshot_valid(generation, handle)))
         return false;
     try {
-        if (!preview.empty()) AnalysisCodec::decode(preview);
+        if (!reply.preview_tsv.empty()) AnalysisCodec::decode(reply.preview_tsv);
         return true;
     } catch (...) {
         return false;
@@ -258,47 +245,40 @@ inline bool reply_valid(const AnalysisHostWireReply& wire, std::string_view prev
 }
 
 inline bool encode_reply_wire(const AnalysisHostReply& reply, std::vector<unsigned char>* bytes) {
-    const auto& status = reply.status;
+    if (!reply_valid(reply)) return false;
     const auto& preview = reply.preview_tsv;
-    const AnalysisHostWireReply wire{wire_header(sizeof(wire) + preview.size()), reply.protocol_failure, reply.outcome,
-        static_cast<std::uint32_t>(reply.failure), reply.platform_result_code,
-        {status.enabled, status.collecting, status.generation, static_cast<std::uint32_t>(status.failure),
-            status.platform_result_code, status.attachment_count, status.queued, status.dropped},
-        {reply.snapshot.generation, reply.snapshot.handle}, static_cast<std::uint32_t>(reply.clear_result),
-        reply.preview_pair_count, reply.preview_observation_count, static_cast<std::uint32_t>(preview.size())};
-    if (!reply_valid(wire, preview)) return false;
-    const auto* header = reinterpret_cast<const unsigned char*>(&wire);
-    bytes->assign(header, header + sizeof(wire));
+    const auto preview_bytes = static_cast<std::uint32_t>(preview.size());
+    const auto header = wire_header(sizeof(AnalysisHostWireReply) + preview.size());
+    bytes->clear();
+    const auto put = [&](const auto& field) {
+        const auto* raw = reinterpret_cast<const unsigned char*>(&field);
+        bytes->insert(bytes->end(), raw, raw + sizeof(field));
+    };
+    std::apply([&](const auto&... fields) { (put(fields), ...); }, reply_fields(header, reply, preview_bytes));
     bytes->insert(bytes->end(), preview.begin(), preview.end());
     return true;
 }
 
 inline bool decode_reply_wire(const unsigned char* bytes, std::size_t size, AnalysisHostReply* reply) {
-    AnalysisHostWireReply wire;
-    if (size < sizeof(wire)) return false;
-    std::memcpy(&wire, bytes, sizeof(wire));
-    const std::string_view preview(reinterpret_cast<const char*>(bytes) + sizeof(wire), size - sizeof(wire));
-    if (wire.header.magic != kAnalysisHostProtocolMagic || wire.header.version != kAnalysisHostProtocolVersion ||
-        wire.header.total_bytes != size || wire.preview_bytes != preview.size() || !reply_valid(wire, preview))
-        return false;
+    if (size < sizeof(AnalysisHostWireReply)) return false;
+    const auto expected_header = wire_header(size);
+    AnalysisHostWireHeader header;
     AnalysisHostReply decoded;
-    decoded.protocol_failure = wire.protocol_failure;
-    decoded.outcome = wire.outcome;
-    decoded.failure = static_cast<AnalysisStoreFailure>(wire.failure);
-    decoded.platform_result_code = wire.platform_result_code;
-    decoded.status.enabled = wire.status.enabled;
-    decoded.status.collecting = wire.status.collecting;
-    decoded.status.generation = wire.status.generation;
-    decoded.status.failure = static_cast<AnalysisStoreFailure>(wire.status.failure);
-    decoded.status.platform_result_code = wire.status.platform_result_code;
-    decoded.status.attachment_count = wire.status.attachment_count;
-    decoded.status.queued = wire.status.queued;
-    decoded.status.dropped = wire.status.dropped;
-    decoded.snapshot = {wire.snapshot.generation, wire.snapshot.handle};
-    decoded.clear_result = static_cast<ClearResult>(wire.clear_result);
-    decoded.preview_tsv = preview;
-    decoded.preview_pair_count = wire.preview_pair_count;
-    decoded.preview_observation_count = wire.preview_observation_count;
+    std::uint32_t preview_bytes = 0;
+    const auto* next = bytes;
+    const auto take = [&](auto& field) {
+        // 布林值只能是 0 或 1，必須在寫進 bool 之前檢查。
+        if (std::is_same_v<decltype(field), bool&> && *next > 1) return false;
+        std::memcpy(&field, next, sizeof(field));
+        next += sizeof(field);
+        return true;
+    };
+    if (!std::apply([&](auto&... fields) { return (take(fields) && ...); }, reply_fields(header, decoded, preview_bytes)))
+        return false;
+    decoded.preview_tsv.assign(next, bytes + size);
+    if (std::memcmp(&header, &expected_header, sizeof(header)) != 0 || preview_bytes != decoded.preview_tsv.size() ||
+        !reply_valid(decoded))
+        return false;
     *reply = std::move(decoded);
     return true;
 }

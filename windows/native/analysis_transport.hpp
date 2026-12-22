@@ -22,6 +22,7 @@ inline constexpr std::size_t kAnalysisCodeByteCapacity = kAnalysisMaxTextCodePoi
 inline constexpr std::size_t kAnalysisMaximumSidCodeUnits = 184;
 inline constexpr std::size_t kAnalysisPublisherCapacity = 16;
 inline constexpr std::size_t kAnalysisStorageAlignment = 4096;
+inline constexpr std::size_t kAnalysisStorageBytes = 24'576;
 inline constexpr std::uint32_t kAnalysisTransportProtocol = 2;
 inline constexpr std::uint32_t kInvalidAnalysisPublisherSlot = 0xffffffffu;
 
@@ -70,6 +71,7 @@ inline bool analysis_publisher_owner_state(AnalysisPublisherState state) noexcep
     return state >= AnalysisPublisherState::UnknownInactive && state <= AnalysisPublisherState::OrdinaryFocused;
 }
 
+// inline：同一命名空間的佇列類別直接使用這些名稱，測試仍可用完整名稱取用。
 inline namespace analysis_transport_detail {
 
 inline constexpr LONG64 kStorageReady = 0x524f43594c414e41LL;
@@ -199,15 +201,15 @@ inline AnalysisIdentityFacts process_identity(DWORD process_id) {
         return result;
     }
     const win32::Handle token(raw_token);
+    const auto identity = doctor::detail::token_identity(raw_token);
     result.process_creation = static_cast<std::uint64_t>(created.dwHighDateTime) << 32 | created.dwLowDateTime;
     result.user_sid = analysis_token_sid(raw_token);
-    const auto identity = doctor::detail::token_identity(raw_token);
     TOKEN_ELEVATION elevation{};
     DWORD size = 0;
-    result.token_result_hr = !result.user_sid.empty() && identity.result_hr == S_OK &&
-            GetTokenInformation(raw_token, TokenSessionId, &result.session_id, sizeof(DWORD), &size) &&
-            GetTokenInformation(raw_token, TokenElevation, &elevation, sizeof(elevation), &size)
-        ? S_OK : win32::last_hresult();
+    const bool read = !result.user_sid.empty() &&
+        GetTokenInformation(raw_token, TokenSessionId, &result.session_id, sizeof(DWORD), &size) &&
+        GetTokenInformation(raw_token, TokenElevation, &elevation, sizeof(elevation), &size);
+    result.token_result_hr = read ? identity.result_hr : win32::last_hresult();
     result.integrity_rid = identity.integrity_rid;
     result.app_container = identity.app_container != 0;
     result.elevated = elevation.TokenIsElevated != 0;
@@ -271,9 +273,9 @@ public:
 
     struct Control {
         volatile LONG64 magic = 0;
-        volatile LONG protocol = 0;
-        volatile LONG capacity = 0;
-        volatile LONG64 storage_size = 0;
+        volatile LONG protocol = kAnalysisTransportProtocol;
+        volatile LONG capacity = kAnalysisQueueCapacity;
+        volatile LONG64 storage_size = kAnalysisStorageBytes;
         volatile LONG64 enabled = 0;
         volatile LONG64 generation = 0;
         volatile LONG64 heartbeat_ms = 0;
@@ -282,10 +284,10 @@ public:
         volatile LONG64 dropped = 0;
         volatile LONG process_id = 0;
         volatile LONG64 process_creation = 0;
-        volatile LONG identity_generation = 0;
+        volatile LONG identity_generation = 2;
         volatile LONG sid_code_units = 0;
         wchar_t user_sid[kAnalysisMaximumSidCodeUnits]{};
-        volatile LONG publisher_capacity = 0;
+        volatile LONG publisher_capacity = kAnalysisPublisherCapacity;
         volatile LONG reserved = 0;
     };
 
@@ -297,7 +299,7 @@ public:
 
     static_assert(ATOMIC_LLONG_LOCK_FREE == 2 && sizeof(wchar_t) == 2,
         "Analysis transport requires lock-free 64-bit atomics and Windows wchar_t.");
-    static_assert(sizeof(Control) == 472 && sizeof(Slot) == 328 && sizeof(Storage) == 24576 &&
+    static_assert(sizeof(Control) == 472 && sizeof(Slot) == 328 && sizeof(Storage) == kAnalysisStorageBytes &&
             offsetof(Control, storage_size) == 16 && offsetof(Storage, publishers) == 472 &&
             offsetof(Storage, slots) == 600,
         "Analysis transport ABI changed.");
@@ -330,20 +332,13 @@ public:
         if (InterlockedCompareExchange64(&control.magic, kStorageInitializing, 0) != 0) return valid();
         for (auto& publisher : storage_->publishers) publisher.word = 0;
         for (std::size_t index = 0; index < kAnalysisQueueCapacity; ++index) {
-            auto& slot = storage_->slots[index];
-            slot.sequence = index;
-            slot.accepted = 0;
-            slot.observation = AnalysisQueuedObservation{};
+            storage_->slots[index] = Slot{};
+            storage_->slots[index].sequence = index;
         }
-        control.enabled = control.generation = control.heartbeat_ms = 0;
-        control.write_index = control.read_index = control.dropped = 0;
-        control.reserved = 0;
-        control.protocol = kAnalysisTransportProtocol;
-        control.capacity = kAnalysisQueueCapacity;
-        control.storage_size = storage_bytes();
-        control.publisher_capacity = kAnalysisPublisherCapacity;
+        Control fresh;
+        fresh.magic = kStorageInitializing;
+        control = fresh;
         write_identity(process_id, process_creation, user_sid);
-        control.identity_generation = 2;
         write_i64(&control.magic, kStorageReady);
         return true;
     }
@@ -645,7 +640,9 @@ public:
         return claim(queue_.valid() ? S_OK : HRESULT_FROM_WIN32(ERROR_BAD_FORMAT));
     }
 
-    AnalysisCaptureContext capture() const noexcept { return queue_.capture(publisher_, GetTickCount64()); }
+    AnalysisCaptureContext capture() const noexcept {
+        return qualified() ? queue_.capture(publisher_, GetTickCount64()) : AnalysisCaptureContext{};
+    }
 
     AnalysisWriteResult offer(const AnalysisCaptureContext& context, const ObservationKey& observation) noexcept {
         return qualified() ? queue_.offer(context, observation) : AnalysisWriteResult::Disabled;

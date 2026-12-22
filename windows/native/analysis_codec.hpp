@@ -11,9 +11,7 @@ namespace boshiamy::analysis {
 class AnalysisCodec {
 public:
     static std::string encode(const AnalysisSnapshot& snapshot) {
-        detail::require(snapshot.pairs.size() + snapshot.observations.size() <= kAnalysisMaxKeys,
-            "analysis key limit exceeded");
-        const AnalysisRecords validated(snapshot);
+        const AnalysisRecords validated(snapshot, kAnalysisMaxKeys);
         std::string result = detail::analysis_header(snapshot.control);
         append_sorted(result, snapshot.pairs, detail::pair_row);
         append_sorted(result, snapshot.observations, detail::observation_row);
@@ -21,40 +19,21 @@ public:
         return result;
     }
 
+    /** 每個位元組都屬於標記、列舉、數字或驗證過的文字，因此不必另外檢查編碼與控制字元。 */
     static AnalysisSnapshot decode(std::string_view bytes) {
-        detail::require(!bytes.empty() && bytes.size() <= kAnalysisMaxBytes, "invalid analysis byte count");
-        detail::require(valid_utf8(bytes), "invalid analysis UTF-8");
-        detail::require(bytes.back() == '\n' && bytes.find('\r') == bytes.npos, "invalid analysis line ending");
-        bytes.remove_suffix(1);
-        const auto rows = split(bytes, '\n');
-        detail::require(rows.size() >= 2 && rows.size() <= kAnalysisMaxKeys + 2, "invalid analysis row count");
-        detail::require(rows[0] == "LIUKAI_ANALYSIS\t1", "invalid analysis header");
-        const auto control = split(rows[1], '\t');
-        detail::require(control.size() == 7 && control[0] == "CONTROL" && number(control[1]) <= 1 &&
-                number(control[2]) <= 1,
-            "invalid analysis control row");
-
+        detail::require(bytes.size() <= kAnalysisMaxBytes, "analysis byte limit exceeded");
+        detail::require(take_line(bytes) == "LIUKAI_ANALYSIS\t1", "invalid analysis header");
         AnalysisSnapshot snapshot;
-        snapshot.control = {control[1] == "1", control[2] == "1", number(control[3]), number(control[4]),
-            number(control[5]), number(control[6])};
-        for (std::size_t index = 2; index < rows.size(); ++index) {
-            const auto fields = split(rows[index], '\t');
-            if (fields[0] == "PAIR" && fields.size() == 7) {
-                snapshot.pairs.push_back({{std::string(fields[1]), std::string(fields[2])},
-                    detail::parse_enum<PairCategory>(fields[3]), number(fields[4]), number(fields[5]),
-                    number(fields[6])});
-            } else {
-                detail::require(fields[0] == "OBS" && fields.size() == 10, "invalid analysis row");
-                ObservationKey key{detail::parse_enum<ObservationKind>(fields[1]),
-                    detail::parse_enum<ObservationReason>(fields[2]), detail::parse_enum<CodeKind>(fields[3]),
-                    detail::parse_enum<Language>(fields[4]), std::nullopt, std::nullopt};
-                if (!fields[5].empty()) key.code_snapshot = fields[5];
-                if (!fields[6].empty()) key.unavailable_reason = detail::parse_enum<CodeUnavailableReason>(fields[6]);
-                snapshot.observations.push_back(
-                    {std::move(key), number(fields[7]), number(fields[8]), number(fields[9])});
-            }
+        detail::require(read_row(take_line(bytes), "CONTROL", snapshot.control), "invalid analysis control row");
+        while (!bytes.empty()) {
+            const auto row = take_line(bytes);
+            ConfirmedPair pair;
+            EngineObservation observation;
+            if (read_row(row, "PAIR", pair)) snapshot.pairs.push_back(pair);
+            else if (read_row(row, "OBS", observation)) snapshot.observations.push_back(observation);
+            else throw std::invalid_argument("invalid analysis row");
         }
-        return AnalysisRecords(snapshot).snapshot();
+        return AnalysisRecords(snapshot, kAnalysisMaxKeys).snapshot();
     }
 
 private:
@@ -66,22 +45,51 @@ private:
         for (const auto& line : lines) result += line;
     }
 
-    static std::vector<std::string_view> split(std::string_view text, char separator) {
-        std::vector<std::string_view> fields;
-        for (;;) {
-            const auto at = text.find(separator);
-            fields.push_back(text.substr(0, at));
-            if (at == text.npos) return fields;
-            text.remove_prefix(at + 1);
-        }
+    static std::string_view take_line(std::string_view& text) {
+        const auto end = text.find('\n');
+        detail::require(end != text.npos, "invalid analysis row");
+        const auto line = text.substr(0, end);
+        text.remove_prefix(end + 1);
+        return line;
     }
 
-    /** 只接受 to_string 會產生的寫法：沒有正負號、前導零或多餘字元。 */
-    static std::int64_t number(std::string_view text) {
-        std::int64_t value = -1;
-        std::from_chars(text.data(), text.data() + text.size(), value);
-        detail::require(value >= 0 && std::to_string(value) == text, "invalid analysis number");
-        return value;
+    /** 欄位以 Tab 開頭；缺少 Tab 就是欄位不足。 */
+    static std::string_view take_field(std::string_view& row) {
+        detail::require(!row.empty() && row[0] == '\t', "invalid analysis row");
+        row.remove_prefix(1);
+        const auto field = row.substr(0, row.find('\t'));
+        row.remove_prefix(field.size());
+        return field;
+    }
+
+    template <typename Record> static bool read_row(std::string_view row, std::string_view tag, Record& record) {
+        if (row.substr(0, row.find('\t')) != tag) return false;
+        row.remove_prefix(tag.size());
+        read_field(row, record);
+        detail::require(row.empty(), "invalid analysis row");
+        return true;
+    }
+
+    template <typename Field> static void read_field(std::string_view& rest, Field& field) {
+        if constexpr (std::is_enum_v<Field>) {
+            field = detail::parse_enum<Field>(take_field(rest));
+        } else if constexpr (std::is_arithmetic_v<Field>) {
+            // 只接受 to_string 會產生的寫法：沒有正負號、前導零或多餘字元。
+            const auto text = take_field(rest);
+            std::int64_t value = -1;
+            std::from_chars(text.data(), text.data() + text.size(), value);
+            detail::require(value >= 0 && value <= std::numeric_limits<Field>::max() && std::to_string(value) == text,
+                "invalid analysis number");
+            field = static_cast<Field>(value);
+        } else if constexpr (std::is_same_v<Field, std::string>) {
+            field = take_field(rest);
+        } else if constexpr (std::is_constructible_v<Field, std::nullopt_t>) {
+            auto next = rest;
+            if (take_field(next).empty()) rest = next;
+            else read_field(rest, field.emplace());
+        } else {
+            std::apply([&](auto&... nested) { (read_field(rest, nested), ...); }, Field::fields(field));
+        }
     }
 };
 

@@ -249,14 +249,16 @@ private:
         snapshot_ = *stored;
         runtime_generation_ = snapshot_.control.generation;
         AnalysisSnapshot maintained;
+        std::string maintained_bytes;
         try {
             maintained = AnalysisRecords(snapshot_).bounded_snapshot(clock_.wall_utc_ms());
+            maintained_bytes = AnalysisCodec::encode(maintained);
         } catch (const std::exception&) {
             fail(AnalysisStoreFailure::InvalidContent, E_INVALIDARG);
         }
         runtime_enabled_ = snapshot_.control.enabled;
         baseline_trusted_ = true;
-        if (AnalysisCodec::encode(maintained) != *baseline_bytes_) persist(maintained);
+        if (maintained_bytes != *baseline_bytes_) persist(maintained);
     }
 
     AnalysisStoreActionResult persist(const AnalysisSnapshot& next) {
@@ -365,12 +367,13 @@ private:
     }
 
     std::string read_snapshot() const {
-        const auto file = win32::open_file(paths_[Snapshot], GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+        auto file = win32::open_file(paths_[Snapshot], GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
             OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_ATTRIBUTE_NORMAL);
         LARGE_INTEGER size{};
         if (!file || !GetFileSizeEx(file.get(), &size)) fail_win32();
         if (static_cast<std::uint64_t>(size.QuadPart) > kAnalysisMaxBytes)
             fail(AnalysisStoreFailure::InvalidContent, E_INVALIDARG);
+        file.reset();
         std::string bytes;
         check(doctor::doctor_store_detail::read_file_bounded(paths_[Snapshot], kAnalysisMaxBytes, &bytes));
         return bytes;
