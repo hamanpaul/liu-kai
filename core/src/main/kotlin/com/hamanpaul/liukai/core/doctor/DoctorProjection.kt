@@ -2,22 +2,12 @@ package com.hamanpaul.liukai.core.doctor
 
 import com.hamanpaul.liukai.core.ime.EditorPolicy
 
-data class DoctorEditorState(
-    val inputType: Int,
-    val imeOptions: Int,
-)
+data class DoctorEditorState(val inputType: Int, val imeOptions: Int)
 
-enum class DoctorInputScope {
-    UNKNOWN,
-    ORDINARY,
-    SENSITIVE,
-}
+/** 序號就是磁碟格式的數值，不可調換順序。 */
+enum class DoctorInputScope { UNKNOWN, ORDINARY, SENSITIVE }
 
-enum class DoctorTouchSource(val code: Long) {
-    DISPATCH(1),
-    SLOT_FORWARD(2),
-    KEY_ACTION(3),
-}
+enum class DoctorTouchSource { DISPATCH, SLOT_FORWARD, KEY_ACTION }
 
 data class DoctorTouchEvent(
     val gestureToken: Long,
@@ -31,33 +21,28 @@ data class DoctorTouchEvent(
         "gestureToken" to gestureToken,
         "pointerCount" to pointerCount.toLong(),
         "pressed" to if (pressed) 1L else 0L,
-        "callbackSource" to source.code,
+        "callbackSource" to source.ordinal + 1L,
     )
 }
 
 object DoctorEventProjector {
-    private const val TYPE_MASK_CLASS = 0x0f
-    private const val TYPE_MASK_VARIATION = 0xff0
     private const val TYPE_CLASS_TEXT = 0x1
     private const val TYPE_CLASS_NUMBER = 0x2
     private const val IME_FLAG_NO_PERSONALIZED_LEARNING = 0x1000000
-    private val TEXT_VARIATIONS = setOf(
-        0x00, 0x10, 0x20, 0x30, 0x40, 0x50, 0x60, 0x70, 0xa0, 0xb0, 0xc0, 0xd0,
-    )
+    private val TEXT_VARIATIONS = (0x00..0x70) + (0xa0..0xd0)
 
     fun classify(editor: DoctorEditorState?): DoctorInputScope {
         if (editor == null) return DoctorInputScope.UNKNOWN
-        if (editor.imeOptions and IME_FLAG_NO_PERSONALIZED_LEARNING != 0) {
-            return DoctorInputScope.SENSITIVE
+        val variation = editor.inputType and 0xff0
+        val ordinary = when (editor.inputType and 0x0f) {
+            TYPE_CLASS_TEXT -> variation in TEXT_VARIATIONS
+            TYPE_CLASS_NUMBER -> variation == 0
+            else -> false
         }
-        if (EditorPolicy.isPassword(editor.inputType)) return DoctorInputScope.SENSITIVE
-        val inputClass = editor.inputType and TYPE_MASK_CLASS
-        val variation = editor.inputType and TYPE_MASK_VARIATION
         return when {
-            inputClass == TYPE_CLASS_TEXT && variation in TEXT_VARIATIONS ->
-                DoctorInputScope.ORDINARY
-            inputClass == TYPE_CLASS_NUMBER && variation == 0 ->
-                DoctorInputScope.ORDINARY
+            editor.imeOptions and IME_FLAG_NO_PERSONALIZED_LEARNING != 0 ||
+                EditorPolicy.isPassword(editor.inputType) -> DoctorInputScope.SENSITIVE
+            ordinary -> DoctorInputScope.ORDINARY
             else -> DoctorInputScope.UNKNOWN
         }
     }
@@ -68,8 +53,7 @@ object DoctorEventProjector {
         pointerCount: Int,
         pressed: Boolean,
         source: DoctorTouchSource,
-    ): DoctorTouchEvent? {
-        if (classify(editor) != DoctorInputScope.ORDINARY) return null
-        return DoctorTouchEvent(gestureToken, pointerCount, pressed, source)
-    }
+    ): DoctorTouchEvent? =
+        DoctorTouchEvent(gestureToken, pointerCount, pressed, source)
+            .takeIf { classify(editor) == DoctorInputScope.ORDINARY }
 }
