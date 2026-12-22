@@ -795,7 +795,8 @@ private:
     }
 
     /** 驗證共享記憶體來的紀錄；任何不認得或不該收集的內容都整筆捨棄。event->epoch 由呼叫端填好。 */
-    bool convert_record_locked(const Attachment &attachment, const EventRecord &queued, DoctorEventRecord *event) const {
+    bool convert_record_locked(
+        const Attachment &attachment, const EventRecord &queued, DoctorEventRecord *event) const {
         const auto code = static_cast<Event>(queued.event_code);
         if (queued.schema_version != kSchemaVersion || queued.reserved ||
             (queued.flags & ~doctor_runtime_detail::kKnownFlags) || code < Event::Created ||

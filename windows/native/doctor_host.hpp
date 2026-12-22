@@ -233,7 +233,7 @@ public:
         constexpr std::int64_t kUnixEpochTicks = 116444736000000000;
         FILETIME now{};
         GetSystemTimeAsFileTime(&now);
-        return (static_cast<std::int64_t>(detail::ticks(now)) - kUnixEpochTicks) / 10000;
+        return std::max<std::int64_t>(static_cast<std::int64_t>(detail::ticks(now)) - kUnixEpochTicks, 0) / 10000;
     }
 
     std::int64_t monotonic_ns() const override {
@@ -1124,7 +1124,7 @@ inline analysis::AnalysisHostClientResult analysis_request_internal(
     using Failure = analysis::AnalysisHostClientFailure;
     analysis::AnalysisHostClientResult result;
     result.failure = Failure::InvalidRequest;
-    analysis::AnalysisHostWireRequest wire;
+    analysis::AnalysisHostWireRequest wire{};
     std::wstring user_sid;
     if (!analysis_wire::encode_request_wire(request, &wire) || !detail::own_user_sid(&user_sid)) return result;
     const ClientEndpoint endpoint{
