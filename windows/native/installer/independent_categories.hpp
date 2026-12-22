@@ -66,12 +66,6 @@ struct ChildReply {
     HRESULT status;
     DWORD value;
 };
-struct Apartment {
-    HRESULT status = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    ~Apartment() {
-        if (SUCCEEDED(status)) CoUninitialize();
-    }
-};
 /** 子行程端：把回覆寫到標準輸出；空的回覆代表查詢失敗。結束碼是協定的一部分。 */
 template <class Query> int answer_parent(Query query) {
     const Apartment apartment;
@@ -82,21 +76,16 @@ template <class Query> int answer_parent(Query query) {
 template <class Value> std::string wire_bytes(const Value* values, size_t count) {
     return {reinterpret_cast<const char*>(values), count * sizeof(Value)};
 }
-inline int profile_child_main() {
-    return answer_parent([] {
-        bool present = false;
-        const HRESULT status = read_profile_present_local(&present);
-        const ChildReply reply{status, present};
+template <class Value> int answer_profile_query(HRESULT (*query)(Value*)) {
+    return answer_parent([query] {
+        Value value{};
+        const HRESULT status = query(&value);
+        const ChildReply reply{status, value};
         return wire_bytes(&reply, 1);
     });
 }
-inline int caps_child_main() {
-    return answer_parent([] {
-        ChildReply reply{};
-        reply.status = read_profile_caps_local(&reply.value);
-        return wire_bytes(&reply, 1);
-    });
-}
+inline int profile_child_main() { return answer_profile_query(read_profile_present_local); }
+inline int caps_child_main() { return answer_profile_query(read_profile_caps_local); }
 inline int child_main() {
     return answer_parent([] {
         std::vector<GUID> rows;
@@ -194,33 +183,31 @@ inline HRESULT read_profile_present_fresh(bool* present) {
     return S_OK;
 }
 
-template <class Query, class Delay>
-HRESULT retry_presence(Query query, Delay delay, bool expected, unsigned attempts, bool* present) {
-    if (!present || !attempts) return E_INVALIDARG;
-    *present = false;
+/** 重複查詢，直到結果不再是 pending 或次數用完；out 是最後一次成功讀到的值。 */
+template <class Value, class Query, class Delay, class Pending>
+HRESULT poll(Query query, Delay delay, unsigned attempts, Value* out, Pending pending) {
+    if (!out || !attempts) return E_INVALIDARG;
+    *out = {};
     for (;;) {
-        bool observed = false;
+        Value observed{};
         const HRESULT status = query(&observed);
-        if (status != S_OK) return status;
-        *present = observed;
-        if (observed == expected) return S_OK;
-        // A mismatched observation is not evidence that the mutation settled.
-        if (!--attempts) return HRESULT_FROM_WIN32(ERROR_RETRY);
+        if (status == S_OK) *out = observed;
+        if (!pending(status) || !--attempts) return status;
         delay();
     }
 }
 template <class Query, class Delay>
+HRESULT retry_presence(Query query, Delay delay, bool expected, unsigned attempts, bool* present) {
+    const auto mismatched = [&](HRESULT status) { return status == S_OK && *present != expected; };
+    const HRESULT status = poll(query, delay, attempts, present, mismatched);
+    // A mismatched observation is not evidence that the mutation settled.
+    return mismatched(status) ? HRESULT_FROM_WIN32(ERROR_RETRY) : status;
+}
+template <class Query, class Delay>
 HRESULT retry_profile_caps(Query query, Delay delay, DWORD required, unsigned attempts, DWORD* caps) {
-    if (!caps || !attempts) return E_INVALIDARG;
-    *caps = 0;
-    for (;;) {
-        DWORD observed = 0;
-        const HRESULT status = query(&observed);
-        if (status == S_OK) *caps = observed;
-        const bool pending = status == S_FALSE || (status == S_OK && (observed & required) != required);
-        if (!pending || !--attempts) return status;
-        delay();
-    }
+    return poll(query, delay, attempts, caps, [&](HRESULT status) {
+        return status == S_FALSE || (status == S_OK && (*caps & required) != required);
+    });
 }
 inline HRESULT read_profile_caps_fresh(DWORD* caps, bool retry_missing = false, DWORD required = 0) {
     const auto query = [](DWORD* observed) {

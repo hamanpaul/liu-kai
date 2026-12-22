@@ -9,6 +9,7 @@
 #include <cwctype>
 #include <functional>
 #include <memory>
+#include <optional>
 
 namespace boshiamy::installer {
 using namespace setup;
@@ -123,23 +124,16 @@ struct RegistryTree {
 };
 
 class WindowsInstallerBackend final : public Backend {
+    /** 機碼的內容與它的序列化；存在的機碼一定有版本欄位，所以 bytes 為空就是不存在。 */
     struct Capture {
-        bool present = false;
         RegistryTree tree;
         std::vector<BYTE> bytes;
     };
     /** 一個 COM 登錄檢視，以及用來偵測外部變更的上次讀回與上次寫入。 */
     struct ComView {
         RegistryKey classes;
-        bool present = false, applied_valid = false;
-        std::vector<BYTE> snapshot, applied;
-        void observe(const Capture& capture) {
-            present = capture.present;
-            snapshot = capture.bytes;
-        }
-        void demand_unchanged(const Capture& capture) const {
-            demand_that(capture.present == present && capture.bytes == snapshot, kConflict);
-        }
+        std::vector<BYTE> snapshot;
+        std::optional<std::vector<BYTE>> applied;
     };
     ComView user64_, user32_, machine64_;
     std::wstring machine_sid_, machine_install_root_;
@@ -209,13 +203,12 @@ class WindowsInstallerBackend final : public Backend {
         WireCodec codec(result.bytes, false);
         codec.expect(RegistryTree::kFormatVersion);
         result.tree.transfer(codec);
-        result.present = true;
         return result;
     }
     /** 逐欄填入：狀態報告在讀取失敗時，仍會列出失敗前已讀到的欄位。 */
     void describe(Resource resource, const Capture& capture, ResourceState* state) const {
         *state = {};
-        if (!capture.present) return;
+        if (capture.bytes.empty()) return;
         const bool machine = resource == Resource::machine_com_x64;
         state->present = true;
         state->owner = capture.tree.text(L"LiuKaiOwner");
@@ -237,7 +230,7 @@ class WindowsInstallerBackend final : public Backend {
         RegistryTree expected = before.tree;
         RegistryKey key, server;
         demand_win32(create_key(view(resource).classes.get(), clsid_path(resource), &key));
-        if (!before.present) {
+        if (before.bytes.empty()) {
             write_text(key.get(), expected, L"LiuKaiOwner", owner_);
             write_text(key.get(), expected, L"", kDisplayDescription);
         }
@@ -258,15 +251,14 @@ class WindowsInstallerBackend final : public Backend {
         demand_that(verified.present && verified.owner == owner_ && detail::same_path(verified.path, desired.path) &&
             verified.threading_model == L"Apartment", kInvalidData);
         demand_that(after.tree == expected, kConflict);
-        view(resource).observe(after);
+        view(resource).snapshot = after.bytes;
     }
     void delete_registration(Resource resource) {
         const HKEY classes = view(resource).classes.get();
         const std::wstring path = clsid_path(resource);
         demand_win32(delete_owned_tree_ ? delete_owned_tree_(classes, path) : RegDeleteTreeW(classes, path.c_str()));
-        const Capture after = capture(resource);
-        demand_that(!after.present, kInvalidData);
-        view(resource).observe(after);
+        demand_that(capture(resource).bytes.empty(), kInvalidData);
+        view(resource).snapshot.clear();
     }
     HRESULT apply_com(Resource resource, const ResourceState& desired) {
         ComView& target = view(resource);
@@ -277,11 +269,11 @@ class WindowsInstallerBackend final : public Backend {
                 demand_that(!desired.present || (path_below_root(desired.path, machine_install_root_) &&
                     desired.owner == owner_), E_INVALIDARG);
             }
-            target.applied_valid = false;
+            target.applied.reset();
             const Capture before = capture(resource);
             ResourceState current;
             describe(resource, before, &current);
-            target.demand_unchanged(before);
+            demand_that(before.bytes == target.snapshot, kConflict);
             if (desired.present) {
                 demand_that(desired.owner == owner_ && desired.threading_model == L"Apartment" && !desired.path.empty(),
                     E_INVALIDARG);
@@ -296,10 +288,9 @@ class WindowsInstallerBackend final : public Backend {
                 delete_registration(resource);
             }
             target.applied = target.snapshot;
-            target.applied_valid = true;
         });
         // 寫到一半失敗時記下實際狀態，後續的回復才能從這裡開始比對。
-        if (attempted && status != S_OK) outcome([&] { target.observe(capture(resource)); });
+        if (attempted && status != S_OK) outcome([&] { target.snapshot = capture(resource).bytes; });
         return status;
     }
 
@@ -458,7 +449,7 @@ public:
         return outcome([&] {
             const Capture current = capture(resource);
             describe(resource, current, state);
-            view(resource).observe(current);
+            view(resource).snapshot = current.bytes;
         });
     }
     HRESULT apply(Resource resource, const ResourceState& desired) override {
@@ -469,11 +460,10 @@ public:
                            const ResourceState& observed) const override {
         if (is_shared(resource)) return shared_.verify_applied(resource, desired, observed);
         if (!desired.present) return !observed.present && observed.private_data.empty() ? S_OK : kConflict;
-        const ComView& written = view(resource);
-        return written.applied_valid && observed.present &&
+        return observed.present &&
             observed.created_by_lifecycle == desired.created_by_lifecycle && observed.owner == desired.owner &&
             detail::same_path(observed.path, desired.path) && observed.threading_model == desired.threading_model &&
-            observed.private_data == written.applied ? S_OK : kConflict;
+            view(resource).applied == observed.private_data ? S_OK : kConflict;
     }
     HRESULT restore(Resource resource, const ResourceState& snapshot) override {
         if (FAILED(ready())) return ready();
@@ -484,8 +474,8 @@ public:
                 demand_that(machine_writable_ && target.classes.get(), E_ACCESSDENIED);
                 if (snapshot.present) demand_exact_machine_snapshot(snapshot);
             }
-            target.applied_valid = false;
-            target.demand_unchanged(capture(resource));
+            target.applied.reset();
+            demand_that(capture(resource).bytes == target.snapshot, kConflict);
             const std::wstring path = clsid_path(resource);
             RegistryTree tree;
             if (snapshot.present) tree = RegistryTree::decode(snapshot.private_data);
@@ -493,8 +483,8 @@ public:
             if (!missing(cleared)) demand_win32(cleared);
             if (snapshot.present) tree.restore(target.classes.get(), path);
             const Capture restored = capture(resource);
-            demand_that(restored.present == snapshot.present && restored.bytes == snapshot.private_data, kInvalidData);
-            target.observe(restored);
+            demand_that(restored.bytes == snapshot.private_data, kInvalidData);
+            target.snapshot = restored.bytes;
         });
     }
     bool failure_may_have_mutated(Resource resource, HRESULT status) const override {

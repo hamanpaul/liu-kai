@@ -157,6 +157,12 @@ inline HRESULT read_string(HKEY key, const wchar_t* name, std::wstring* text) {
     if (status != ERROR_SUCCESS) return HRESULT_FROM_WIN32(status);
     return bytes.size() <= 65536 && decode_string(type, bytes, text) ? S_OK : kInvalidData;
 }
+inline DWORD read_dword(HKEY key, const wchar_t* name) {
+    DWORD type = 0, value = 0, bytes = sizeof(value);
+    demand_win32(RegQueryValueExW(key, name, nullptr, &type, reinterpret_cast<BYTE*>(&value), &bytes));
+    demand_that(type == REG_DWORD && bytes == sizeof(value), kInvalidData);
+    return value;
+}
 inline LSTATUS write_string(HKEY key, const wchar_t* name, const std::wstring& text) {
     const auto bytes = string_bytes(text);
     return RegSetValueExW(key, name, 0, REG_SZ, bytes.data(), static_cast<DWORD>(bytes.size()));
@@ -196,6 +202,13 @@ public:
     }
 };
 
+/** 目前執行緒的 COM；初始化成功才需要收回。 */
+struct Apartment {
+    HRESULT status = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    ~Apartment() {
+        if (SUCCEEDED(status)) CoUninitialize();
+    }
+};
 template <class T> HRESULT create_instance(REFCLSID service, ComPtr<T>* object) {
     return CoCreateInstance(service, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(object->put()));
 }

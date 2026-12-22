@@ -1,10 +1,12 @@
 #pragma once
 #include "failure-collector.hpp"
+#include "../tsf/windows_profile_display_update.hpp"
 #include <map>
 #include <sstream>
 
 namespace liukai::wix_legacy_recovery {
 namespace files = boshiamy::installer::files::detail;
+namespace setup = boshiamy::setup;
 using namespace wix_diagnostics;
 
 /** 驗證雜湊後持續以唯讀共用開啟，防止檔案在執行期間被換掉。 */
@@ -53,17 +55,14 @@ inline bool verify_helpers(const fs::path& root, const std::string& version, con
 /** 使用者的語言設定檔與安裝標記同時存在才是舊版殘留；只有其中一個表示狀態不明。 */
 inline HRESULT orphan_present(HKEY hive, bool& found) {
     bool present[2]{};
-    const wchar_t* const paths[] = {
-        L"Software\\Microsoft\\CTF\\TIP\\{5D7C4291-2B34-4CE8-8A11-39627105C42E}\\LanguageProfile\\0x00000404\\"
-        L"{7254A21F-6EB1-4217-A42C-C27301175D90}",
-        L"Software\\LiuKai\\Installer\\{5D7C4291-2B34-4CE8-8A11-39627105C42E}\\Profile"};
+    const std::wstring paths[] = {
+        boshiamy::profile_display::windows_detail::profile_key_path(),
+        L"Software\\LiuKai\\Installer\\" + setup::guid_text(boshiamy::kServiceClsid) + L"\\Profile"};
     for (size_t i = 0; i < 2; ++i) {
-        HKEY raw = nullptr;
-        const LSTATUS status = RegOpenKeyExW(hive, paths[i], 0, KEY_READ | KEY_WOW64_64KEY, &raw);
-        const win32::Key key(raw);
+        setup::RegistryKey key;
+        const LSTATUS status = setup::open_key(hive, paths[i], KEY_READ | KEY_WOW64_64KEY, &key);
         present[i] = status == ERROR_SUCCESS;
-        if (!present[i] && status != ERROR_FILE_NOT_FOUND && status != ERROR_PATH_NOT_FOUND)
-            return HRESULT_FROM_WIN32(status);
+        if (!present[i] && !setup::missing(status)) return HRESULT_FROM_WIN32(status);
     }
     found = present[0];
     return present[0] == present[1] ? S_OK : HRESULT_FROM_WIN32(ERROR_INVALID_STATE);

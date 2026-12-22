@@ -28,12 +28,6 @@ inline HRESULT read_profile_icon_path(HKEY hive, const std::wstring& key_path, s
     return read == S_OK && path->empty() ? kInvalidData : read;
 }
 
-inline DWORD read_dword(HKEY key, const wchar_t* name) {
-    DWORD type = 0, value = 0, bytes = sizeof(value);
-    demand_win32(RegQueryValueExW(key, name, nullptr, &type, reinterpret_cast<BYTE*>(&value), &bytes));
-    demand_that(type == REG_DWORD && bytes == sizeof(value), kInvalidData);
-    return value;
-}
 inline void read_profile_metadata(ProfileMetadata* metadata) {
     RegistryKey key;
     demand_win32(open_key(HKEY_LOCAL_MACHINE, profile_key_path(), KEY_QUERY_VALUE, &key));

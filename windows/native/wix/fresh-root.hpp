@@ -14,7 +14,7 @@ inline std::filesystem::path normalized_root(const std::wstring& value) {
 inline HRESULT require_absent_root(const std::filesystem::path& root) {
     if (!root.is_absolute() || root != root.lexically_normal() || root.filename().empty()) return E_INVALIDARG;
     const HRESULT found = liukai::retired_files::existing(root);
-    if (found != S_OK) return liukai::retired_files::missing(found) ? S_OK : found;
+    if (found != S_OK) return liukai::retired_files::not_found(found) ? S_OK : found;
     const bool removable = !(GetFileAttributesW(root.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT);
     return removable && RemoveDirectoryW(root.c_str()) ? S_OK : HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS);
 }

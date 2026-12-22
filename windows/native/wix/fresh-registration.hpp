@@ -139,7 +139,7 @@ inline bool captured(const Document& document, const char* action, const std::st
 inline HRESULT verify_commit(const Identity& identity, const Document& document, const ResourceStates& state) {
     std::string image;
     snapshot::detail::encode(identity, state, &image);
-    return hash_text(image) == document.events.back().commit_fingerprint ? S_OK : kMismatch;
+    return storage::sha256_bytes(image) == document.events.back().commit_fingerprint ? S_OK : kMismatch;
 }
 
 /** 使用者可自行開關設定檔，比對前先清掉尾端 LSU1 標記後的兩個 0/1 旗標。 */

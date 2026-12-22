@@ -22,7 +22,9 @@ namespace doctor = boshiamy::doctor::installer;
 namespace retired_files = liukai::retired_files;
 namespace legacy = liukai::wix_legacy_recovery;
 namespace modern = msi_modern_categories;
+namespace setup = boshiamy::setup;
 using liukai::retired_files::existing;
+using liukai::retired_files::not_found;
 using msi_registration::Identity;
 
 static const std::wstring kRuntimeVersion = widen_ascii(kWixRuntimeVersion);
@@ -186,14 +188,14 @@ static std::wstring verified_helper(const Action& action, const fs::path& root) 
     return helper.wstring();
 }
 /** COM 的進出只在首次登記（沒有前綴）記錄，用來辨認卡在哪一個 TSF 階段。 */
-struct Apartment {
+struct TracedApartment {
     const Action& action;
-    explicit Apartment(const Action& owner) : action(owner) {
+    explicit TracedApartment(const Action& owner) : action(owner) {
         trace(L"before-com-initialize");
         const HRESULT status = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
         action.require(SUCCEEDED(status), L"com", status);
     }
-    ~Apartment() {
+    ~TracedApartment() {
         trace(L"tsf-objects-released");
         CoUninitialize();
         trace(L"com-uninitialized");
@@ -205,7 +207,7 @@ struct Apartment {
 /** 驗證過的協助程式、COM 與登記後端；釋放順序與宣告相反。 */
 struct Session {
     independent_categories::ScopedHelperExecutable helper;
-    Apartment apartment;
+    TracedApartment apartment;
     msi_registration::RegistrationBackend registration;
     Session(const Action& action, const fs::path& root)
         : helper(verified_helper(action, root)), apartment(action), registration(root.wstring()) {
@@ -241,10 +243,10 @@ static HRESULT reverse_modern_categories(const Context& context, const std::wstr
     const auto identity = modern_ledger(context);
     const fs::path directory(identity.install_root);
     HRESULT hr = existing(directory);
-    if (was_add && hr != S_OK) return allow_missing && retired_files::missing(hr) ? S_OK : hr;
+    if (was_add && hr != S_OK) return allow_missing && not_found(hr) ? S_OK : hr;
     if (!absolute_no_reparse(directory, true)) return E_ACCESSDENIED;
     hr = existing(directory / forward_name);
-    if (hr != S_OK) return allow_missing && retired_files::missing(hr) ? S_OK : hr;
+    if (hr != S_OK) return allow_missing && not_found(hr) ? S_OK : hr;
     package_categories::WindowsStore categories;
     durable_journal::Store forward(directory / forward_name, identity), reverse(directory / reverse_name, identity);
     modern::DurableObserver observer(reverse, identity);
@@ -326,19 +328,9 @@ extern "C" __declspec(dllexport) UINT __stdcall ResumeDoctorAfterUpgrade(MSIHAND
     return run_doctor_lifecycle(install, doctor::DoctorLifecycleAction::ResumeAfterUpgrade, L"doctor-resume-upgrade");
 }
 
-static HRESULT open_installed_metadata(HKEY* key) {
-    // HRESULT_FROM_WIN32 是會重複求值的巨集，呼叫要先存成變數。
-    const LSTATUS opened = RegOpenKeyExW(HKEY_LOCAL_MACHINE,
-                                         L"Software\\LiuKai\\MSI\\{7E8341DC-CE5A-4A3A-A6BC-2C5E70FEFC39}", 0,
-                                         KEY_READ | KEY_WOW64_64KEY, key);
-    return HRESULT_FROM_WIN32(opened);
-}
-static bool metadata_matches(HKEY key, const wchar_t* name, const std::wstring& expected) {
-    std::vector<BYTE> value;
-    DWORD type = 0;
-    const size_t size = (expected.size() + 1) * sizeof(wchar_t);
-    return win32::read_value(key, name, &value, &type) == ERROR_SUCCESS && type == REG_SZ && value.size() == size &&
-        std::memcmp(value.data(), expected.c_str(), size) == 0;
+static HRESULT open_installed_metadata(setup::RegistryKey* key) {
+    return setup::from_win32(setup::open_key(HKEY_LOCAL_MACHINE,
+        L"Software\\LiuKai\\MSI\\{7E8341DC-CE5A-4A3A-A6BC-2C5E70FEFC39}", KEY_READ | KEY_WOW64_64KEY, key));
 }
 extern "C" __declspec(dllexport) UINT __stdcall PrepareRemoval(MSIHANDLE install) {
     const Action action{install, L"remove-"};
@@ -346,15 +338,16 @@ extern "C" __declspec(dllexport) UINT __stdcall PrepareRemoval(MSIHANDLE install
         std::wstring root, sid, token;
         action.require(property(install, L"INSTALLROOT", root) && property(install, L"LIUKAIINSTALLTOKEN", token) &&
                            elevated_process_user(sid) && root.find(L'|') == root.npos, L"context", E_ACCESSDENIED);
-        HKEY raw = nullptr;
-        action.check(open_installed_metadata(&raw), L"metadata");
-        const win32::Key key(raw);
+        setup::RegistryKey key;
+        action.check(open_installed_metadata(&key), L"metadata");
         const std::pair<const wchar_t*, std::wstring> expected[] = {
             {L"Owner", L"LiuKai-TSF-v1"}, {L"Sid", sid}, {L"Token", token}, {L"Version", kRuntimeVersion},
             {L"ManifestSha256", widen_ascii(kWixManifestSha256)}};
-        for (const auto& [name, value] : expected)
-            action.require(metadata_matches(raw, name, value), L"identity",
+        for (const auto& [name, value] : expected) {
+            std::wstring recorded;
+            action.require(setup::read_string(key.get(), name, &recorded) == S_OK && recorded == value, L"identity",
                            HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH));
+        }
         std::string undo, restore;
         action.require(make_token(&undo) && make_token(&restore) && undo != restore, L"token", E_FAIL);
         const UINT reboot = MsiSetMode(install, MSIRUNMODE_REBOOTATEND, TRUE);
@@ -369,11 +362,10 @@ extern "C" __declspec(dllexport) UINT __stdcall PrepareRemoval(MSIHANDLE install
 }
 
 extern "C" __declspec(dllexport) UINT __stdcall PrepareFreshRegistration(MSIHANDLE install) {
-    HKEY raw = nullptr;
-    HRESULT hr = open_installed_metadata(&raw);
-    const win32::Key existing_product(raw);
+    setup::RegistryKey existing_product;
+    HRESULT hr = open_installed_metadata(&existing_product);
     if (hr == S_OK) hr = HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS);
-    if (!retired_files::missing(hr)) return failed(install, L"existing-msi-metadata", hr);
+    if (!not_found(hr)) return failed(install, L"existing-msi-metadata", hr);
     std::wstring root, version, sid;
     std::string token, undo;
     if (!property(install, L"INSTALLROOT", root) || !property(install, L"LIUKAIRUNTIMEVERSION", version) ||
@@ -462,7 +454,7 @@ static UINT remove_owned_registration(MSIHANDLE install, bool allow_missing) {
         const auto installed = context.ledger(3), compensation = context.ledger(4);
         const fs::path ledger(installed.storage_root);
         const HRESULT found = existing(ledger);
-        if (allow_missing && retired_files::missing(found)) return;
+        if (allow_missing && not_found(found)) return;
         action.check(found, L"ledger");
         action.require(absolute_no_reparse(ledger, true), L"ledger-path", E_ACCESSDENIED);
         const auto exists = [&](const wchar_t* name, const wchar_t* stage) {
@@ -503,7 +495,7 @@ extern "C" __declspec(dllexport) UINT __stdcall UndoRemoval(MSIHANDLE install) {
         action.check(lock.acquire(), L"lock");
         const auto installed = context.ledger(3), removed = context.ledger(4), restoration = context.ledger(5);
         const HRESULT found = existing(removed.storage_root);
-        action.require(found == S_OK || retired_files::missing(found), L"ledger", found);
+        action.require(found == S_OK || not_found(found), L"ledger", found);
         action.require(found != S_OK || absolute_no_reparse(removed.storage_root, true), L"ledger-path",
                        E_ACCESSDENIED);
         Session session(action, context.root);

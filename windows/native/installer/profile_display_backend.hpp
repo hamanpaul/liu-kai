@@ -41,8 +41,8 @@ class DisplayBackend final : public Backend {
     Backend& inner_;
     DisplayAccess& access_;
     std::wstring stable_module_;
-    ResourceState last_, applied_;
-    bool valid_ = false, applied_valid_ = false, may_mutate_ = false;
+    std::optional<ResourceState> last_, applied_;
+    bool may_mutate_ = false;
     std::optional<DisplaySnapshot> health_target_;
 
     HRESULT capture_profile(ResourceState* out) {
@@ -61,16 +61,17 @@ class DisplayBackend final : public Backend {
         });
     }
     HRESULT change_metadata(const ResourceState& target, bool restoring) {
-        applied_valid_ = may_mutate_ = false;
+        applied_.reset();
+        may_mutate_ = false;
         return outcome([&] {
             ResourceState target_base, current, current_base, after;
             DisplaySnapshot wanted, before, planned;
             unpack(target, &target_base, &wanted);
             demand_that(target.present, E_NOTIMPL);
             const HRESULT captured = capture_profile(&current);
-            const bool had_expected = std::exchange(valid_, valid_ && captured == S_OK);
+            if (captured != S_OK) last_.reset();
             demand(captured);
-            demand_that(!had_expected || current == last_, kConflict);
+            demand_that(!last_ || current == *last_, kConflict);
             unpack(current, &current_base, &before);
             // This slice never re-registers, removes, or adopts ownership of a shared profile.
             demand_that(current_base == target_base &&
@@ -82,15 +83,14 @@ class DisplayBackend final : public Backend {
             may_mutate_ = !(before == wanted);
             const HRESULT written = may_mutate_ ? access_.exchange(before, wanted) : S_OK;
             const HRESULT observed = capture_profile(&after);
-            valid_ = observed == S_OK;
-            if (valid_) last_ = after;
+            last_.reset();
+            if (observed == S_OK) last_ = after;
             demand(written);
             demand(observed);
             demand_that(after == target, kInvalidData);
             if (restoring) return;
             demand(access_.verify_target(wanted));
             applied_ = target;
-            applied_valid_ = true;
         });
     }
 public:
@@ -101,9 +101,9 @@ public:
     HRESULT read(Resource resource, ResourceState* out) override {
         if (resource != Resource::profile) return inner_.read(resource, out);
         const HRESULT status = capture_profile(out);
-        valid_ = status == S_OK;
-        if (valid_) last_ = *out;
-        else applied_valid_ = false;
+        last_.reset();
+        if (status == S_OK) last_ = *out;
+        else applied_.reset();
         return status;
     }
     HRESULT apply(Resource resource, const ResourceState& state) override {
@@ -139,8 +139,7 @@ public:
     HRESULT verify_applied(Resource resource, const ResourceState& wanted,
                            const ResourceState& observed) const override {
         if (resource != Resource::profile) return inner_.verify_applied(resource, wanted, observed);
-        return valid_ && applied_valid_ && wanted == applied_ && observed == applied_ && observed == last_
-            ? S_OK : kConflict;
+        return applied_ == wanted && applied_ == observed && last_ == observed ? S_OK : kConflict;
     }
     HRESULT project_apply_state(Resource resource, const ResourceState& state, ResourceState* out) const override {
         if (resource != Resource::profile) return inner_.project_apply_state(resource, state, out);
