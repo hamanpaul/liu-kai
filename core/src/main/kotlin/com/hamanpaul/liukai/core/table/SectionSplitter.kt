@@ -78,6 +78,7 @@ object TableNormalizer {
 
     /** section 須為已正規化的區段；rawRows 為正規化前的原始列數。 */
     fun stats(section: TableSection, rawRows: Int): SectionStats = with(section) {
-        SectionStats(kind, name, rawRows, entries.size, entries.distinctBy { it.code }.size, entries.distinctBy { it.text }.size)
+        val codes = entries.distinctBy { it.code }.size
+        SectionStats(kind, name, rawRows, entries.size, codes, entries.distinctBy { it.text }.size)
     }
 }

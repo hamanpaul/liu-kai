@@ -118,7 +118,8 @@ class LiuEngine(
      */
     val nextKeys: Set<Char>?
         get() {
-            if (!isComposing || codeKind == CodeKind.ZHUYIN || homophoneOf != null || config.wildcard in composing) return null
+            if (!isComposing || codeKind == CodeKind.ZHUYIN || homophoneOf != null) return null
+            if (config.wildcard in composing) return null
             val table = currentTable()!!
             val next = lookup { table.nextChars(composing) }.toMutableSet()
             if (lookup { table.isCode(composing) }) {
@@ -215,7 +216,8 @@ class LiuEngine(
         ImeEvent.Escape -> finish(null)
         ImeEvent.PageDown -> page(+1)
         ImeEvent.PageUp -> page(-1)
-        is ImeEvent.Select -> if (event.index in candidates.indices) commitAt(event.index, table) else EngineResult.CONSUMED
+        is ImeEvent.Select ->
+            if (event.index in candidates.indices) commitAt(event.index, table) else EngineResult.CONSUMED
         ImeEvent.HomophoneKey -> onHomophoneKey(table)
     }
 

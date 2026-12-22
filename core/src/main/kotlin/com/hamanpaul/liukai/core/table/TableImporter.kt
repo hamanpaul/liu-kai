@@ -49,7 +49,8 @@ object TableImporter {
 
         val raw = when (byFormat.mapValues { it.value.size }) {
             mapOf(TableFormat.IBUS to 1, TableFormat.CIN to 1) -> try {
-                SectionSplitter.split(IbusTableParser.parse(linesOf(TableFormat.IBUS)), CinParser.parse(linesOf(TableFormat.CIN)))
+                val ibus = IbusTableParser.parse(linesOf(TableFormat.IBUS))
+                SectionSplitter.split(ibus, CinParser.parse(linesOf(TableFormat.CIN)))
             } catch (e: SectionMismatchException) {
                 throw TableImportException("IBus 與 CIN 區段對不上：${e.message}")
             }

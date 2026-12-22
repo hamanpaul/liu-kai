@@ -80,7 +80,9 @@ class AnalysisRecords(initial: AnalysisSnapshot = AnalysisSnapshot()) {
     private val observations = Section(AnalysisCodec::observationRow, ::validateObservationKey)
 
     init {
-        require(initial.pairs.size.toLong() + initial.observations.size <= ANALYSIS_MAX_WORKING_KEYS) { KEY_LIMIT_ERROR }
+        require(initial.pairs.size.toLong() + initial.observations.size <= ANALYSIS_MAX_WORKING_KEYS) {
+            KEY_LIMIT_ERROR
+        }
         validateControl(control)
         pairs.load(initial.pairs)
         observations.load(initial.observations)
@@ -233,7 +235,8 @@ private fun validateObservationKey(key: ObservationKey) {
         "observation requires exactly one code or unavailable reason"
     }
     key.codeSnapshot?.let(::validateText)
-    val noMatchReason = key.reason == ObservationReason.NO_MATCH_AT_CONFIRMATION || key.reason == ObservationReason.ZHUYIN_NO_MATCH
+    val noMatchReason = key.reason == ObservationReason.NO_MATCH_AT_CONFIRMATION ||
+        key.reason == ObservationReason.ZHUYIN_NO_MATCH
     require(key.reason == ObservationReason.UNKNOWN || noMatchReason == (key.kind == ObservationKind.NO_MATCH)) {
         "observation kind and reason are incompatible"
     }

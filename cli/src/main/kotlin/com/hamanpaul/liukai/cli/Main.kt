@@ -68,7 +68,9 @@ private fun requiredFile(command: String, args: List<String>, name: String): Fil
 
 /** 匯入選項以外的參數（選項都帶一個值）所指的字表檔。 */
 private fun importFiles(args: List<String>): ImportResult {
-    val files = args.filterIndexed { i, arg -> !arg.startsWith("--") && args.getOrNull(i - 1)?.startsWith("--") != true }
+    val files = args.filterIndexed { i, arg ->
+        !arg.startsWith("--") && args.getOrNull(i - 1)?.startsWith("--") != true
+    }
     require(files.isNotEmpty()) { "需要至少一個字表檔" }
     return TableImporter.import(files.map { NamedBytes(File(it).name, File(it).readBytes()) })
 }
@@ -117,7 +119,8 @@ private fun genReadings(args: List<String>, out: PrintStream) {
     }
     target.absoluteFile.parentFile.mkdirs()
     target.writeText(
-        "# 由 liu-kai-cli gen-readings 自 Unicode Unihan kMandarin／kGradeLevel 產生（Unicode License v3，見 THIRD_PARTY_NOTICES.md）\n" +
+        "# 由 liu-kai-cli gen-readings 自 Unicode Unihan kMandarin／kGradeLevel 產生" +
+            "（Unicode License v3，見 THIRD_PARTY_NOTICES.md）\n" +
             "# 欄位：字<TAB>注音讀音（第一個為主要讀音，台灣讀音優先）[<TAB>kGradeLevel]\n" +
             lines.joinToString("") { "$it\n" },
     )

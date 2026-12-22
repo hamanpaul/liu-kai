@@ -7,7 +7,9 @@ object AnalysisCodec {
     private const val HEADER = "LIUKAI_ANALYSIS\t1"
 
     fun encode(snapshot: AnalysisSnapshot): ByteArray {
-        require(snapshot.pairs.size.toLong() + snapshot.observations.size <= ANALYSIS_MAX_KEYS) { "analysis key limit exceeded" }
+        require(snapshot.pairs.size.toLong() + snapshot.observations.size <= ANALYSIS_MAX_KEYS) {
+            "analysis key limit exceeded"
+        }
         val captured = AnalysisRecords(snapshot).snapshot()
         // Validated unique keys precede metadata, and TAB sorts before every allowed text unit.
         // Sort each section's serialized rows so field layout and canonical order share one definition.
@@ -18,10 +20,12 @@ object AnalysisCodec {
     }
 
     /** 沒有值的欄位寫成空字串；列舉寫名稱。 */
-    private fun row(vararg fields: Any?): String = fields.joinToString("\t", postfix = "\n") { it?.toString().orEmpty() }
+    private fun row(vararg fields: Any?): String =
+        fields.joinToString("\t", postfix = "\n") { it?.toString().orEmpty() }
 
     internal fun header(control: AnalysisControl): String = with(control) {
-        HEADER + "\n" + row("CONTROL", if (enabled) 1 else 0, consentVersion, generation, dropped, pruned, clockRollback)
+        HEADER + "\n" +
+            row("CONTROL", if (enabled) 1 else 0, consentVersion, generation, dropped, pruned, clockRollback)
     }
 
     internal fun pairRow(pair: ConfirmedPair): String = with(pair) {
@@ -30,7 +34,10 @@ object AnalysisCodec {
 
     internal fun observationRow(observation: EngineObservation): String = with(observation) {
         with(key) {
-            row("OBS", kind, reason, codeKind, language, codeSnapshot, unavailableReason, count, firstSeenUtcMs, lastSeenUtcMs)
+            row(
+                "OBS", kind, reason, codeKind, language, codeSnapshot, unavailableReason,
+                count, firstSeenUtcMs, lastSeenUtcMs,
+            )
         }
     }
 
@@ -50,7 +57,8 @@ object AnalysisCodec {
             val enabled = number()
             val consentVersion = number()
             require(enabled <= 1L && consentVersion <= 1L) { "invalid analysis consent metadata" }
-            AnalysisControl(enabled == 1L, consentVersion.toInt(), number(), number(), number(), number()).also { end() }
+            AnalysisControl(enabled == 1L, consentVersion.toInt(), number(), number(), number(), number())
+                .also { end() }
         }
         val pairs = ArrayList<ConfirmedPair>()
         val observations = ArrayList<EngineObservation>()
