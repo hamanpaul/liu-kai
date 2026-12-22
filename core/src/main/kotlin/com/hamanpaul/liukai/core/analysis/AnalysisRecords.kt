@@ -10,15 +10,23 @@ private const val ANALYSIS_TTL_MS = 30L * 24L * 60L * 60L * 1000L
 
 enum class PairCategory { UNKNOWN, TYPO, CANDIDATE_SELECTION, MISSED_INPUT }
 
+/** 兩種紀錄共有的精確 key、次數與首末時間。 */
+sealed interface AnalysisRecord<K> {
+    val key: K
+    val count: Long
+    val firstSeenUtcMs: Long
+    val lastSeenUtcMs: Long
+}
+
 data class PairKey(val wrong: String, val correct: String)
 
 data class ConfirmedPair(
-    val key: PairKey,
+    override val key: PairKey,
     val category: PairCategory,
-    val count: Long,
-    val firstSeenUtcMs: Long,
-    val lastSeenUtcMs: Long,
-)
+    override val count: Long,
+    override val firstSeenUtcMs: Long,
+    override val lastSeenUtcMs: Long,
+) : AnalysisRecord<PairKey>
 
 enum class ObservationKind { REJECTED, NO_MATCH }
 
@@ -42,11 +50,11 @@ data class ObservationKey(
 )
 
 data class EngineObservation(
-    val key: ObservationKey,
-    val count: Long,
-    val firstSeenUtcMs: Long,
-    val lastSeenUtcMs: Long,
-)
+    override val key: ObservationKey,
+    override val count: Long,
+    override val firstSeenUtcMs: Long,
+    override val lastSeenUtcMs: Long,
+) : AnalysisRecord<ObservationKey>
 
 data class AnalysisControl(
     val enabled: Boolean = false,
@@ -67,190 +75,175 @@ enum class ClearResult { CLEARED, CLEARED_AT_GENERATION_LIMIT }
 
 /** 依精確 key 彙整事件；每次快照各自封存集合，不共用可變狀態。 */
 class AnalysisRecords(initial: AnalysisSnapshot = AnalysisSnapshot()) {
-    private val pairs = LinkedHashMap<PairKey, ConfirmedPair>()
-    private val observations = LinkedHashMap<ObservationKey, EngineObservation>()
     private var control = initial.control
+    private val pairs = Section(AnalysisCodec::pairRow, ::validatePairKey)
+    private val observations = Section(AnalysisCodec::observationRow, ::validateObservationKey)
 
     init {
-        require(initial.pairs.size.toLong() + initial.observations.size.toLong() <= ANALYSIS_MAX_WORKING_KEYS) {
-            "analysis working key limit exceeded"
+        require(initial.pairs.size.toLong() + initial.observations.size <= ANALYSIS_MAX_WORKING_KEYS) {
+            KEY_LIMIT_ERROR
         }
         validateControl(control)
-        val capturedPairs = initial.pairs.toList()
-        val capturedObservations = initial.observations.toList()
-        val pairKeys = HashSet<PairKey>()
-        val observationKeys = HashSet<ObservationKey>()
-        capturedPairs.forEach {
-            validatePairKey(it.key)
-            validateRecord(it.count, it.firstSeenUtcMs, it.lastSeenUtcMs)
-            require(pairKeys.add(it.key)) { "duplicate pair key" }
-        }
-        capturedObservations.forEach {
-            validateObservationKey(it.key)
-            validateRecord(it.count, it.firstSeenUtcMs, it.lastSeenUtcMs)
-            require(observationKeys.add(it.key)) { "duplicate observation key" }
-        }
-        capturedPairs.forEach { pairs[it.key] = it }
-        capturedObservations.forEach { observations[it.key] = it }
+        pairs.load(initial.pairs)
+        observations.load(initial.observations)
     }
 
     fun confirmPair(key: PairKey, eventUtcMs: Long) {
-        validatePairKey(key)
-        require(eventUtcMs >= 0L) { "event time must be nonnegative" }
-        val previous = pairs[key]
-        pairs[key] = if (previous == null) {
-            checkNewKeyCapacity()
-            ConfirmedPair(key, PairCategory.UNKNOWN, 1L, eventUtcMs, eventUtcMs)
-        } else {
-            if (eventUtcMs < previous.lastSeenUtcMs) control = control.copy(clockRollback = increment(control.clockRollback))
-            previous.copy(count = increment(previous.count), lastSeenUtcMs = maxOf(previous.lastSeenUtcMs, eventUtcMs))
-        }
-    }
-
-    fun editCategory(key: PairKey, category: PairCategory): Boolean {
-        validatePairKey(key)
-        val previous = pairs[key] ?: return false
-        pairs[key] = previous.copy(category = category)
-        return true
+        val old = pairs.find(key)
+        val lastSeen = accept(old, eventUtcMs)
+        pairs.records[key] = old?.copy(count = old.count.plusSaturated(1L), lastSeenUtcMs = lastSeen)
+            ?: ConfirmedPair(key, PairCategory.UNKNOWN, 1L, lastSeen, lastSeen)
     }
 
     fun observe(key: ObservationKey, eventUtcMs: Long) {
-        validateObservationKey(key)
+        val old = observations.find(key)
+        val lastSeen = accept(old, eventUtcMs)
+        observations.records[key] = old?.copy(count = old.count.plusSaturated(1L), lastSeenUtcMs = lastSeen)
+            ?: EngineObservation(key, 1L, lastSeen, lastSeen)
+    }
+
+    /** 檢查事件時間與新 key 的容量並記下時鐘倒退；回傳這筆紀錄新的最後時間（不倒退）。 */
+    private fun accept(old: AnalysisRecord<*>?, eventUtcMs: Long): Long {
         require(eventUtcMs >= 0L) { "event time must be nonnegative" }
-        val previous = observations[key]
-        observations[key] = if (previous == null) {
-            checkNewKeyCapacity()
-            EngineObservation(key, 1L, eventUtcMs, eventUtcMs)
-        } else {
-            if (eventUtcMs < previous.lastSeenUtcMs) control = control.copy(clockRollback = increment(control.clockRollback))
-            previous.copy(count = increment(previous.count), lastSeenUtcMs = maxOf(previous.lastSeenUtcMs, eventUtcMs))
+        if (old == null) {
+            check(pairs.records.size + observations.records.size < ANALYSIS_MAX_WORKING_KEYS) { KEY_LIMIT_ERROR }
+            return eventUtcMs
         }
+        if (eventUtcMs < old.lastSeenUtcMs) {
+            control = control.copy(clockRollback = control.clockRollback.plusSaturated(1L))
+        }
+        return maxOf(old.lastSeenUtcMs, eventUtcMs)
+    }
+
+    fun editCategory(key: PairKey, category: PairCategory): Boolean {
+        val old = pairs.find(key) ?: return false
+        pairs.records[key] = old.copy(category = category)
+        return true
     }
 
     /** 每批與人工命令保存前呼叫；只準備 RAM 快照，不代表任何 I/O 已保存。 */
     fun boundedSnapshot(nowUtcMs: Long): AnalysisSnapshot {
         require(nowUtcMs >= 0L) { "maintenance time must be nonnegative" }
-        val pairRows = pairs.values.map { SizedRow.PairRow(it) }
-        val observationRows = observations.values.map { SizedRow.ObservationRow(it) }
-        val rows = ArrayList<SizedRow>(pairRows.size + observationRows.size).apply {
-            addAll(pairRows)
-            addAll(observationRows)
-        }
+        val pairRows = pairs.rows()
+        val observationRows = observations.rows()
+        val rows = pairRows + observationRows
         var remainingKeys = rows.size
         var bodyBytes = rows.sumOf { it.bytes.toLong() }
-        var headerBytes = AnalysisCodec.header(control).toByteArray(Charsets.UTF_8).size
-        val victims = rows.sortedWith(compareBy<SizedRow>({ it.lastSeenUtcMs }, { it.text }))
-        for (row in victims) {
-            val age = if (nowUtcMs >= row.lastSeenUtcMs) nowUtcMs - row.lastSeenUtcMs else 0L
-            if (age < ANALYSIS_TTL_MS && remainingKeys <= ANALYSIS_MAX_KEYS && bodyBytes + headerBytes <= ANALYSIS_MAX_BYTES) break
-            when (row) {
-                is SizedRow.PairRow -> pairs.remove(row.pair.key)
-                is SizedRow.ObservationRow -> observations.remove(row.observation.key)
+        for (row in rows.sortedWith(compareBy({ it.record.lastSeenUtcMs }, { it.text }))) {
+            // 兩個時間都不是負數；時鐘倒退時差值為負，視為剛發生
+            if (nowUtcMs - row.record.lastSeenUtcMs < ANALYSIS_TTL_MS && remainingKeys <= ANALYSIS_MAX_KEYS &&
+                bodyBytes + utf8Size(AnalysisCodec.header(control)) <= ANALYSIS_MAX_BYTES
+            ) {
+                break
             }
+            row.prune()
             remainingKeys--
             bodyBytes -= row.bytes
-            control = control.copy(pruned = increment(control.pruned))
-            headerBytes = AnalysisCodec.header(control).toByteArray(Charsets.UTF_8).size
+            control = control.copy(pruned = control.pruned.plusSaturated(1L))
         }
-        val rankOrder = compareByDescending<SizedRow> { it.count }.thenByDescending { it.lastSeenUtcMs }.thenBy { it.text }
-        return AnalysisSnapshot(
-            Collections.unmodifiableList(pairRows.filter { pairs.containsKey(it.pair.key) }.sortedWith(rankOrder).map { it.pair }),
-            Collections.unmodifiableList(observationRows.filter { observations.containsKey(it.observation.key) }.sortedWith(rankOrder).map { it.observation }),
-            control,
-        )
+        return AnalysisSnapshot(ranked(pairRows), ranked(observationRows), control)
     }
+
+    private fun <R : AnalysisRecord<*>> ranked(rows: List<Row<R>>): List<R> = Collections.unmodifiableList(
+        rows.filter { it.kept }
+            .sortedWith(compareBy({ -it.record.count }, { -it.record.lastSeenUtcMs }, { it.text }))
+            .map { it.record },
+    )
 
     fun noteDropped(count: Long = 1L) {
         require(count >= 0L) { "dropped count must be nonnegative" }
-        if (count == 0L) return
-        control = control.copy(dropped = addSaturated(control.dropped, count))
+        control = control.copy(dropped = control.dropped.plusSaturated(count))
     }
 
-    fun deletePair(key: PairKey): Boolean {
-        validatePairKey(key)
-        return pairs.remove(key) != null
-    }
+    fun deletePair(key: PairKey): Boolean = pairs.delete(key)
 
-    fun deleteObservation(key: ObservationKey): Boolean {
-        validateObservationKey(key)
-        return observations.remove(key) != null
-    }
+    fun deleteObservation(key: ObservationKey): Boolean = observations.delete(key)
 
     fun clearAndDisable(): ClearResult {
         val atGenerationLimit = control.generation == Long.MAX_VALUE
-        val generation = if (atGenerationLimit) Long.MAX_VALUE else control.generation + 1L
-        pairs.clear()
-        observations.clear()
-        control = AnalysisControl(generation = generation)
+        pairs.records.clear()
+        observations.records.clear()
+        control = AnalysisControl(generation = control.generation.plusSaturated(1L))
         return if (atGenerationLimit) ClearResult.CLEARED_AT_GENERATION_LIMIT else ClearResult.CLEARED
     }
 
-    fun snapshot(): AnalysisSnapshot = AnalysisSnapshot(
-        pairs = Collections.unmodifiableList(pairs.values.toList()),
-        observations = Collections.unmodifiableList(observations.values.toList()),
-        control = control,
-    )
+    fun snapshot(): AnalysisSnapshot = AnalysisSnapshot(pairs.snapshot(), observations.snapshot(), control)
 
-    private fun increment(value: Long): Long = addSaturated(value, 1L)
+    /** 一種紀錄：存檔列的格式、key 的檢查，與依加入順序保存的內容。 */
+    private class Section<K, R : AnalysisRecord<K>>(val row: (R) -> String, val validateKey: (K) -> Unit) {
+        val records = LinkedHashMap<K, R>()
 
-    private fun addSaturated(value: Long, delta: Long): Long = if (delta > Long.MAX_VALUE - value) Long.MAX_VALUE else value + delta
-
-    private fun checkNewKeyCapacity() {
-        check(pairs.size.toLong() + observations.size.toLong() < ANALYSIS_MAX_WORKING_KEYS) {
-            "analysis working key limit exceeded"
+        fun load(initial: List<R>) = initial.forEach {
+            require(find(it.key) == null) { "duplicate key" }
+            require(it.count > 0L) { "record count must be positive" }
+            require(it.firstSeenUtcMs in 0L..it.lastSeenUtcMs) { "record times must be nonnegative and ordered" }
+            records[it.key] = it
         }
+
+        fun find(key: K): R? {
+            validateKey(key)
+            return records[key]
+        }
+
+        fun delete(key: K): Boolean {
+            validateKey(key)
+            return records.remove(key) != null
+        }
+
+        fun rows(): List<Row<R>> = records.values.map { Row(it, row(it)) { records.remove(it.key) } }
+
+        fun snapshot(): List<R> = Collections.unmodifiableList(records.values.toList())
     }
 
-    private sealed class SizedRow(val text: String, val count: Long, val lastSeenUtcMs: Long) {
-        val bytes: Int = text.toByteArray(Charsets.UTF_8).size
+    /** 整理時的一筆紀錄與它的存檔內容；[remove] 從原區段移除。 */
+    private class Row<out R : AnalysisRecord<*>>(val record: R, val text: String, private val remove: () -> Unit) {
+        val bytes = utf8Size(text)
+        var kept = true
+            private set
 
-        class PairRow(val pair: ConfirmedPair) : SizedRow(AnalysisCodec.pairRow(pair), pair.count, pair.lastSeenUtcMs)
-
-        class ObservationRow(val observation: EngineObservation) :
-            SizedRow(AnalysisCodec.observationRow(observation), observation.count, observation.lastSeenUtcMs)
-    }
-
-    private fun validateControl(control: AnalysisControl) {
-        require(control.consentVersion in 0..1 && (!control.enabled || control.consentVersion == 1)) {
-            "invalid analysis consent metadata"
-        }
-        require(control.generation > 0L) { "analysis generation must be positive" }
-        require(control.dropped >= 0L && control.pruned >= 0L && control.clockRollback >= 0L) {
-            "analysis counters must be nonnegative"
+        fun prune() {
+            kept = false
+            remove()
         }
     }
+}
 
-    private fun validatePairKey(key: PairKey) {
-        validateText(key.wrong)
-        validateText(key.correct)
-        require(key.wrong != key.correct) { "pair texts must differ" }
+private const val KEY_LIMIT_ERROR = "analysis working key limit exceeded"
+
+private fun utf8Size(text: String) = text.toByteArray().size
+
+private fun Long.plusSaturated(delta: Long): Long = if (delta > Long.MAX_VALUE - this) Long.MAX_VALUE else this + delta
+
+private fun validateControl(control: AnalysisControl) {
+    require(control.consentVersion in 0..1 && (!control.enabled || control.consentVersion == 1)) {
+        "invalid analysis consent metadata"
     }
-
-    private fun validateObservationKey(key: ObservationKey) {
-        require((key.codeSnapshot != null) != (key.unavailableReason != null)) {
-            "observation requires exactly one code or unavailable reason"
-        }
-        key.codeSnapshot?.let(::validateText)
-        val compatible = when (key.reason) {
-            ObservationReason.UNKNOWN -> true
-            ObservationReason.NO_MATCH_AT_CONFIRMATION, ObservationReason.ZHUYIN_NO_MATCH -> key.kind == ObservationKind.NO_MATCH
-            ObservationReason.SHIFT_UPPERCASE, ObservationReason.UNEXPECTED_CANDIDATE_KEY,
-            ObservationReason.INVALID_CODE_KEY, ObservationReason.MAX_CODE_LENGTH,
-            ObservationReason.INVALID_CANDIDATE_DIGIT, ObservationReason.INVALID_ZHUYIN_KEY -> key.kind == ObservationKind.REJECTED
-        }
-        require(compatible) { "observation kind and reason are incompatible" }
+    require(control.generation > 0L) { "analysis generation must be positive" }
+    require(control.dropped >= 0L && control.pruned >= 0L && control.clockRollback >= 0L) {
+        "analysis counters must be nonnegative"
     }
+}
 
-    private fun validateRecord(count: Long, firstSeenUtcMs: Long, lastSeenUtcMs: Long) {
-        require(count > 0L) { "record count must be positive" }
-        require(firstSeenUtcMs >= 0L && lastSeenUtcMs >= firstSeenUtcMs) {
-            "record times must be nonnegative and ordered"
-        }
+private fun validatePairKey(key: PairKey) {
+    validateText(key.wrong)
+    validateText(key.correct)
+    require(key.wrong != key.correct) { "pair texts must differ" }
+}
+
+private fun validateObservationKey(key: ObservationKey) {
+    require((key.codeSnapshot != null) != (key.unavailableReason != null)) {
+        "observation requires exactly one code or unavailable reason"
     }
+    key.codeSnapshot?.let(::validateText)
+    val noMatchReason = key.reason == ObservationReason.NO_MATCH_AT_CONFIRMATION ||
+        key.reason == ObservationReason.ZHUYIN_NO_MATCH
+    require(key.reason == ObservationReason.UNKNOWN || noMatchReason == (key.kind == ObservationKind.NO_MATCH)) {
+        "observation kind and reason are incompatible"
+    }
+}
 
-    private fun validateText(text: String) {
-        require(analysisTextProblem(text) == null) {
-            "analysis text must be safe nonblank Unicode within 64 code points"
-        }
+private fun validateText(text: String) {
+    require(analysisTextProblem(text) == null) {
+        "analysis text must be safe nonblank Unicode within 64 code points"
     }
 }

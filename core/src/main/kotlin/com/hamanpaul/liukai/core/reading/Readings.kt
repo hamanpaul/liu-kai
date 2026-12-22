@@ -26,34 +26,29 @@ class Readings internal constructor(data: Lazy<CompiledTable>) {
         data.eachRowOf(readingKey) { row ->
             val text = data.code(row)
             val primary = row == 0 || data.compareCode(row - 1, text.length, text) != 0
-            if (primary) Homophone.of(text, data.freq(row), table)?.let(found::add)
+            if (primary) homophoneOf(text, data.freq(row), table)?.let(found::add)
         }
-        found.sort()
+        found.sortWith(MOST_COMMON_FIRST)
         return found.map { it.text }
     }
 
-    private class Homophone(val text: String, val grade: Long, val code: String, val freq: Long) : Comparable<Homophone> {
-        override fun compareTo(other: Homophone): Int {
-            if (grade != other.grade) return grade.compareTo(other.grade)
-            if (code.length != other.code.length) return code.length - other.code.length
-            return if (freq != other.freq) other.freq.compareTo(freq) else code.compareTo(other.code)
+    /** 字表沒有這個字時為 null。 */
+    private fun homophoneOf(text: String, grade: Long, table: CompiledTable): Homophone? {
+        val codes = ArrayList<String>()
+        var freq = 0L
+        table.eachRowOf(text) {
+            codes += table.code(it)
+            freq = maxOf(freq, table.freq(it))
         }
-
-        companion object {
-            /** 字表沒有這個字時為 null。 */
-            fun of(text: String, grade: Long, table: CompiledTable): Homophone? {
-                var code: String? = null
-                var freq = 0L
-                table.eachRowOf(text) {
-                    if (code == null) code = table.code(it)
-                    freq = maxOf(freq, table.freq(it))
-                }
-                return code?.let { Homophone(text, grade, it, freq) }
-            }
-        }
+        return codes.firstOrNull()?.let { Homophone(text, grade, it, freq) }
     }
 
+    private class Homophone(val text: String, val grade: Long, val code: String, val freq: Long)
+
     companion object {
+        private val MOST_COMMON_FIRST = Comparator.comparingLong<Homophone> { it.grade }
+            .thenComparingInt { it.code.length }.thenComparingLong { -it.freq }.thenComparing { it -> it.code }
+
         val EMPTY = Readings(lazy { CompiledTable.build(emptyList()) })
 
         fun parse(lines: Sequence<String>): Readings {

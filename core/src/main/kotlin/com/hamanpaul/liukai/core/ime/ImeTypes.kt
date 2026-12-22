@@ -1,6 +1,7 @@
 package com.hamanpaul.liukai.core.ime
 
 import com.hamanpaul.liukai.core.engine.EngineEvent
+import com.hamanpaul.liukai.core.engine.ImeEvent
 
 /** 實體鍵的處理方式：交給引擎，或放行給 App。 */
 sealed interface KeyAction {
@@ -14,18 +15,18 @@ sealed interface EnterAction {
     data object NewLine : EnterAction
 }
 
-/** 軟鍵盤送出的按鍵。 */
-sealed interface SoftKey {
-    data class Text(val char: Char) : SoftKey
-    data object Backspace : SoftKey
-    data object Space : SoftKey
-    data object Enter : SoftKey
-    data object ToggleEnglish : SoftKey
-    data object EnterSymbols : SoftKey
+/** 軟鍵盤送出的按鍵與它對應的引擎事件。 */
+sealed class SoftKey(val event: EngineEvent) {
+    data class Text(val char: Char) : SoftKey(ImeEvent.Key(char))
+    data object Backspace : SoftKey(ImeEvent.Backspace)
+    data object Space : SoftKey(ImeEvent.Space)
+    data object Enter : SoftKey(ImeEvent.Enter)
+    data object ToggleEnglish : SoftKey(EngineEvent.ToggleEnglish)
+    data object EnterSymbols : SoftKey(EngineEvent.EnterSymbols)
     /** 中文模式的「同音」鍵。 */
-    data object Homophone : SoftKey
+    data object Homophone : SoftKey(ImeEvent.HomophoneKey)
     /** 同音前置查詢的第二步「注音」鍵。 */
-    data object Zhuyin : SoftKey
+    data object Zhuyin : SoftKey(ImeEvent.HomophoneKey)
 }
 
 /** 要對 App 的 InputConnection 執行的操作，依序執行。 */

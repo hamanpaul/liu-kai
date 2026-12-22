@@ -40,77 +40,62 @@ object TableImporter {
     private val CIN_DIRECTIVE = Regex("(?m)^%(chardef|gen_inp|cname)\\b")
 
     fun import(files: List<NamedBytes>): ImportResult {
-        val decoded = files.map { it to it.bytes.toString(Charsets.UTF_8) }
-        val byFormat = decoded.groupBy { (_, text) -> detect(text) }
+        val byFormat = files.map { it.name to it.bytes.toString(Charsets.UTF_8) }.groupBy { (_, text) -> detect(text) }
         byFormat[TableFormat.UNKNOWN]?.let { unknown ->
-            throw TableImportException("無法辨識的字表格式：${unknown.joinToString { it.first.name }}")
+            throw TableImportException("無法辨識的字表格式：${unknown.joinToString { (name) -> name }}")
         }
-        val ibus = byFormat[TableFormat.IBUS].orEmpty()
-        val cin = byFormat[TableFormat.CIN].orEmpty()
-        val tsv = byFormat[TableFormat.NEUTRAL_TSV].orEmpty()
+        fun count(format: TableFormat) = byFormat[format].orEmpty().size
+        fun linesOf(format: TableFormat) = byFormat.getValue(format).single().second.lineSequence()
 
-        val rawSections: List<TableSection> = when (Triple(ibus.size, cin.size, tsv.size)) {
-            Triple(1, 1, 0) -> try {
-                SectionSplitter.split(
-                    IbusTableParser.parse(ibus.single().second.lineSequence()),
-                    CinParser.parse(cin.single().second.lineSequence()),
-                )
+        val raw = when (byFormat.mapValues { it.value.size }) {
+            mapOf(TableFormat.IBUS to 1, TableFormat.CIN to 1) -> try {
+                val ibus = IbusTableParser.parse(linesOf(TableFormat.IBUS))
+                SectionSplitter.split(ibus, CinParser.parse(linesOf(TableFormat.CIN)))
             } catch (e: SectionMismatchException) {
                 throw TableImportException("IBus 與 CIN 區段對不上：${e.message}")
             }
-            Triple(0, 1, 0) -> CinParser.parse(cin.single().second.lineSequence()).mapIndexed { i, s ->
+            mapOf(TableFormat.CIN to 1) -> CinParser.parse(linesOf(TableFormat.CIN)).mapIndexed { i, s ->
                 TableSection(SectionSplitter.guessKind(i, s.cname, s.ename, s.entries), s.cname, s.entries)
             }
-            Triple(0, 0, 1) -> parseNeutral(tsv.single().second)
-            Triple(1, 0, 0) -> throw TableImportException("只有 IBus 表無法切分區段，請同時選擇 lime_liu7.txt（CIN／LIME 格式）")
+            mapOf(TableFormat.NEUTRAL_TSV to 1) -> parseNeutral(linesOf(TableFormat.NEUTRAL_TSV))
+            mapOf(TableFormat.IBUS to 1) ->
+                throw TableImportException("只有 IBus 表無法切分區段，請同時選擇 lime_liu7.txt（CIN／LIME 格式）")
             else -> throw TableImportException(
-                "不支援的檔案組合（IBus ${ibus.size}、CIN ${cin.size}、TSV ${tsv.size}）：" +
-                    "請選 IBus＋CIN、單一 CIN，或單一中性 TSV",
+                "不支援的檔案組合（IBus ${count(TableFormat.IBUS)}、CIN ${count(TableFormat.CIN)}、" +
+                    "TSV ${count(TableFormat.NEUTRAL_TSV)}）：請選 IBus＋CIN、單一 CIN，或單一中性 TSV",
             )
         }
 
-        val normalized = rawSections.map { it.copy(entries = TableNormalizer.normalize(it.entries)) }
-        val allStats = normalized.mapIndexed { i, s -> TableNormalizer.stats(s, rawSections[i].entries.size) }
-        val tradIdx = normalized.indexOfFirst { it.kind == SectionKind.TRADITIONAL }
+        val sections = raw.map { it.copy(entries = TableNormalizer.normalize(it.entries)) }
+        val stats = sections.zip(raw) { section, before -> TableNormalizer.stats(section, before.entries.size) }
+        val tradIdx = sections.indexOfFirst { it.kind == SectionKind.TRADITIONAL }
         if (tradIdx < 0) throw TableImportException("找不到繁中區段")
         // 嘸蝦米在一般模式以「羅馬拼音＋,」輸入平假名、「＋.」輸入片假名：把日文區段的假名字碼併入繁中查詢；
         // 日文區段的其他內容（日文漢字）不併入。
-        val kana = normalized.firstOrNull { it.kind == SectionKind.JAPANESE }?.entries.orEmpty().filter(::isKanaCode)
-        val main = normalized[tradIdx].let { it.copy(entries = TableNormalizer.normalize(it.entries + kana)) }
+        val kana = sections.firstOrNull { it.kind == SectionKind.JAPANESE }?.entries.orEmpty()
+            .filter { it.code.last() in ",." && it.text.all(Kana::isKana) }
+        val main = sections[tradIdx].let { it.copy(entries = TableNormalizer.normalize(it.entries + kana)) }
+        val mainStats = TableNormalizer.stats(main, raw[tradIdx].entries.size + kana.size)
         // 語言模式（无／台／日）各用自己的區段，照原樣保留（每種各取第一段）
-        val modes = LANGUAGE_KINDS.mapNotNull { kind -> normalized.indexOfFirst { it.kind == kind }.takeIf { it >= 0 } }
-        val bundle = TableBundle(
-            sections = listOf(main) + modes.map { normalized[it] },
-            sources = files.map { SourceFile(it.name, sha256Hex(it.bytes)) },
-            stats = listOf(TableNormalizer.stats(main, rawSections[tradIdx].entries.size + kana.size)) + modes.map { allStats[it] },
-        )
-        return ImportResult(bundle, allStats)
+        val (modes, modeStats) = LANGUAGE_KINDS
+            .mapNotNull { kind -> sections.zip(stats).firstOrNull { it.first.kind == kind } }.unzip()
+        val sources = files.map { SourceFile(it.name, sha256Hex(it.bytes)) }
+        return ImportResult(TableBundle(listOf(main) + modes, sources, listOf(mainStats) + modeStats), stats)
     }
 
-    private fun isKanaCode(e: TableEntry): Boolean = e.code.last() in KANA_CODE_SUFFIXES && e.text.all(Kana::isKana)
-
-    private const val KANA_CODE_SUFFIXES = ",."
     private val LANGUAGE_KINDS = listOf(SectionKind.SIMPLIFIED, SectionKind.TW_SIMPLIFIED, SectionKind.JAPANESE)
 
     fun writeNeutral(sections: List<TableSection>): String = buildString {
-        append(NEUTRAL_HEADER).append('\n')
-        for (s in sections) {
-            for (e in s.entries) {
-                append(s.kind.name).append('\t').append(e.code).append('\t').append(e.text).append('\t').append(e.freq).append('\n')
-            }
-        }
+        append("$NEUTRAL_HEADER\n")
+        for (s in sections) for (e in s.entries) append("${s.kind}\t${e.code}\t${e.text}\t${e.freq}\n")
     }
 
-    private fun parseNeutral(text: String): List<TableSection> {
-        val grouped = LinkedHashMap<SectionKind, MutableList<TableEntry>>()
-        text.lineSequence().drop(1).filter { it.isNotBlank() }.forEach { line ->
+    private fun parseNeutral(lines: Sequence<String>): List<TableSection> =
+        lines.drop(1).filter { it.isNotBlank() }.map { line ->
             val cols = line.split('\t')
             if (cols.size < 3) throw TableImportException("中性 TSV 欄位不足：$line")
-            val kind = runCatching { SectionKind.valueOf(cols[0]) }.getOrElse {
-                throw TableImportException("未知的區段類型：${cols[0]}")
-            }
-            grouped.getOrPut(kind) { ArrayList() } += TableEntry(cols[1], cols[2], cols.getOrNull(3)?.toLongOrNull() ?: 0)
-        }
-        return grouped.map { (kind, entries) -> TableSection(kind, null, entries) }
-    }
+            val kind = SectionKind.entries.firstOrNull { it.name == cols[0] }
+                ?: throw TableImportException("未知的區段類型：${cols[0]}")
+            kind to TableEntry(cols[1], cols[2], cols.getOrNull(3)?.toLongOrNull() ?: 0)
+        }.groupBy({ it.first }, { it.second }).map { (kind, entries) -> TableSection(kind, null, entries) }
 }

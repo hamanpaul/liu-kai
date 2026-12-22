@@ -29,8 +29,8 @@ class CompositionTracker {
 
     /** 游標被移出組字區（例如點擊文字其他位置）時回傳 true，並視為組字區已結束。 */
     fun selectionMoved(newSelStart: Int, newSelEnd: Int, candidatesStart: Int, candidatesEnd: Int): Boolean {
-        if (!shown || candidatesStart < 0) return false
-        if (newSelStart == candidatesEnd && newSelEnd == candidatesEnd) return false
+        val atEnd = newSelStart == candidatesEnd && newSelEnd == candidatesEnd
+        if (!shown || candidatesStart < 0 || atEnd) return false
         shown = false
         return true
     }

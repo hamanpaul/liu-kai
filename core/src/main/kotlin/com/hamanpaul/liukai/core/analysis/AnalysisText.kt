@@ -7,19 +7,10 @@ internal fun analysisTextProblem(text: String): CodeUnavailableReason? {
     var codePoints = 0
     var nonblank = false
     while (offset < text.length) {
-        val first = text[offset]
-        val codePoint = if (Character.isHighSurrogate(first)) {
-            if (offset + 1 >= text.length || !Character.isLowSurrogate(text[offset + 1])) {
-                return CodeUnavailableReason.INVALID_TEXT
-            }
-            Character.toCodePoint(first, text[offset + 1])
-        } else {
-            if (Character.isLowSurrogate(first)) return CodeUnavailableReason.INVALID_TEXT
-            first.code
-        }
-        if (Character.isISOControl(codePoint)) return CodeUnavailableReason.INVALID_TEXT
-        codePoints++
-        if (codePoints > 64) return CodeUnavailableReason.TOO_LONG
+        val codePoint = text.codePointAt(offset)
+        // 不成對的代理字元會照原樣讀出
+        if (Character.isISOControl(codePoint) || codePoint in 0xD800..0xDFFF) return CodeUnavailableReason.INVALID_TEXT
+        if (++codePoints > 64) return CodeUnavailableReason.TOO_LONG
         if (!Character.isWhitespace(codePoint) && !Character.isSpaceChar(codePoint)) nonblank = true
         offset += Character.charCount(codePoint)
     }

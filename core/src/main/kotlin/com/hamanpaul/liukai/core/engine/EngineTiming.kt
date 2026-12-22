@@ -15,22 +15,20 @@ class EngineTiming(
         failed: () -> Boolean,
         action: () -> T,
     ): T {
-        val start = try { clock() } catch (_: Throwable) { null }
+        val start = runCatching(clock).getOrDefault(-1L)
         var completed = false
         try {
-            val value = action()
-            completed = true
-            return value
+            return action().also { completed = true }
         } finally {
             // Diagnostic failures must never skip work or replace the action's exception.
-            if (start != null && start >= 0L) {
-                val end = try { clock() } catch (_: Throwable) { null }
-                if (end != null && end >= start) {
-                    // Non-negative ordered Long timestamps make subtraction/addition safe.
-                    try {
+            if (start >= 0L) {
+                runCatching {
+                    val end = clock()
+                    // Non-negative ordered Long timestamps make the subtraction safe.
+                    if (end >= start) {
                         val result = if (completed && !failed()) EngineTimingResult.OK else EngineTimingResult.FAILED
                         sink(phase, start, end - start, result)
-                    } catch (_: Throwable) { }
+                    }
                 }
             }
         }
