@@ -20,32 +20,31 @@ class DebugImportReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val pending = goAsync()
         Thread {
-            val message = runCatching {
-                val files = when (val source = intent.getStringExtra("source")!!) {
-                    "demo" -> listOf("synthetic-ibus.txt", "synthetic-lime.txt").map { name ->
-                        NamedBytes(name, context.assets.open(name).readAllAndClose())
-                    }
-                    "files" -> {
-                        val dir = File(context.filesDir, "import")
-                        val list = dir.listFiles().orEmpty().sortedBy { it.name }
-                        require(list.isNotEmpty()) { "${dir.path} 沒有檔案" }
-                        list.map { NamedBytes(it.name, it.readBytes()) }.also { dir.deleteRecursively() }
-                    }
-                    else -> error("未知的 source：$source")
-                }
-                val result = TableStore.import(context, files)
-                "OK " + result.bundle.stats.joinToString("; ") {
+            val result = runCatching {
+                val source = intent.getStringExtra("source")!!
+                val bundle = TableStore.import(context, files(context, source)).bundle
+                "OK " + bundle.stats.joinToString("; ") {
                     "${it.kind} raw=${it.rawRows} pairs=${it.uniquePairs} codes=${it.uniqueCodes} texts=${it.uniqueTexts}"
                 }
-            }.getOrElse { "FAIL ${it.message}" }
-            Log.i(TAG, message)
+            }
+            val message = result.getOrElse { "FAIL ${it.message}" }
+            Log.i("LiuKaiDebugImport", message)
             pending.resultData = message
-            pending.resultCode = if (message.startsWith("OK")) 1 else 0
+            pending.resultCode = if (result.isSuccess) 1 else 0
             pending.finish()
         }.start()
     }
 
-    companion object {
-        private const val TAG = "LiuKaiDebugImport"
+    private fun files(context: Context, source: String): List<NamedBytes> = when (source) {
+        "demo" -> listOf("synthetic-ibus.txt", "synthetic-lime.txt").map { name ->
+            NamedBytes(name, context.assets.open(name).readAllAndClose())
+        }
+        "files" -> {
+            val dir = File(context.filesDir, "import")
+            val list = dir.listFiles().orEmpty().sortedBy { it.name }
+            require(list.isNotEmpty()) { "${dir.path} 沒有檔案" }
+            list.map { NamedBytes(it.name, it.readBytes()) }.also { dir.deleteRecursively() }
+        }
+        else -> error("未知的 source：$source")
     }
 }
