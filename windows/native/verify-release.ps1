@@ -1,39 +1,39 @@
 param([Parameter(Mandatory=$true)][string]$ReleaseRoot,
       [Parameter(Mandatory=$true)][string]$SetupName)
-$ErrorActionPreference='Stop'
-$root=(Resolve-Path -LiteralPath $ReleaseRoot).Path
-if($SetupName -notmatch '^WuGai-[A-Za-z0-9._-]+-x64-Setup\.exe$'){throw 'Invalid setup name.'}
-$bundle=Join-Path $root 'bundle'; $setup=Join-Path $root $SetupName; $payload=Join-Path $root 'payload.zip'
-$manifest=Get-Content -LiteralPath (Join-Path $bundle 'release-manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-if($manifest.format -cne 'liukai-release-v1' -or $manifest.architecture -cne 'x64'){throw 'Invalid release manifest.'}
-$paths=@{}
-foreach($row in $manifest.files){
-    if($row.path -notmatch '^[A-Za-z0-9._/-]+$' -or $row.path.Contains('..') -or $paths.ContainsKey($row.path)){throw 'Unsafe or duplicate manifest path.'}
-    $paths[$row.path]=$true; $file=Join-Path $bundle $row.path.Replace('/','\')
-    if((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -cne $row.sha256 -or (Get-Item -LiteralPath $file).Length -ne $row.bytes){throw "Bundle mismatch: $($row.path)"}
+$ErrorActionPreference = 'Stop'
+. "$PSScriptRoot\build-common.ps1"
+$root = Resolve-Existing $ReleaseRoot
+Assert-Build ($SetupName -match '^WuGai-[A-Za-z0-9._-]+-x64-Setup\.exe$') 'Invalid setup name.'
+$bundle = "$root\bundle"
+$setup = "$root\$SetupName"
+$manifest = Read-Json "$bundle\release-manifest.json"
+Assert-Build ($manifest.format -ceq 'liukai-release-v1' -and $manifest.architecture -ceq 'x64') `
+    'Invalid release manifest.'
+Assert-FileRows $bundle $manifest.files 'Unsafe or duplicate manifest path.' 'Bundle mismatch: '
+function Assert-Stream([IO.Stream]$Stream, [string]$File, [string]$Message) {
+    try { $actual = (Get-FileHash -InputStream $Stream -Algorithm SHA256).Hash } finally { $Stream.Dispose() }
+    Assert-Build ($actual -ceq (Get-FileHash -LiteralPath $File -Algorithm SHA256).Hash) $Message
 }
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-$zip=[IO.Compression.ZipFile]::OpenRead($payload)
+$zip = [IO.Compression.ZipFile]::OpenRead("$root\payload.zip")
 try {
-    if($zip.Entries.Count -ne ($manifest.files.Count+1)){throw 'Unexpected ZIP entry count.'}
-    foreach($entry in $zip.Entries){
-        $relative=$entry.FullName.Replace('\','/')
-        if($relative -cne 'release-manifest.json' -and -not $paths.ContainsKey($relative)){throw 'Unexpected ZIP entry.'}
-        $file=Join-Path $bundle $relative.Replace('/','\')
-        $stream=$entry.Open();$hash=[Security.Cryptography.SHA256]::Create()
-        try {$actual=[BitConverter]::ToString($hash.ComputeHash($stream)).Replace('-','')} finally {$hash.Dispose();$stream.Dispose()}
-        if($actual -cne (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash){throw "ZIP mismatch: $relative"}
+    Assert-Build ($zip.Entries.Count -eq $manifest.files.Count + 1) 'Unexpected ZIP entry count.'
+    foreach ($entry in $zip.Entries) {
+        $relative = $entry.FullName.Replace('\','/')
+        Assert-Build ($relative -ceq 'release-manifest.json' -or $relative -in $manifest.files.path) `
+            'Unexpected ZIP entry.'
+        Assert-Stream $entry.Open() "$bundle\$relative" "ZIP mismatch: $relative"
     }
-} finally {$zip.Dispose()}
-$assembly=[Reflection.Assembly]::ReflectionOnlyLoadFrom($setup)
-foreach($resource in @('payload.zip','diagnostics.ps1')) {
-    $stream=$assembly.GetManifestResourceStream($resource); if(-not $stream){throw "Missing resource: $resource"}
-    $hash=[Security.Cryptography.SHA256]::Create()
-    try {$actual=[BitConverter]::ToString($hash.ComputeHash($stream)).Replace('-','')} finally {$hash.Dispose();$stream.Dispose()}
-    $expected=if($resource -eq 'payload.zip'){$payload}else{Join-Path $bundle 'collect-install-diagnostics.ps1'}
-    if($actual -cne (Get-FileHash -LiteralPath $expected -Algorithm SHA256).Hash){throw "Embedded resource mismatch: $resource"}
+} finally { $zip.Dispose() }
+$assembly = [Reflection.Assembly]::ReflectionOnlyLoadFrom($setup)
+$resources = @{'payload.zip'="$root\payload.zip"; 'diagnostics.ps1'="$bundle\collect-install-diagnostics.ps1"}
+foreach ($resource in $resources.Keys) {
+    $stream = $assembly.GetManifestResourceStream($resource)
+    Assert-Build ($null -ne $stream) "Missing resource: $resource"
+    Assert-Stream $stream $resources[$resource] "Embedded resource mismatch: $resource"
 }
-$setupHash=(Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant()
-$expectedLine="$setupHash  $SetupName"
-if((Get-Content -LiteralPath (Join-Path $root 'SHA256SUMS.txt') -Raw).Trim() -cne $expectedLine){throw 'Setup checksum file mismatch.'}
-[pscustomobject]@{version=$manifest.version;setup=$setup;sha256=$setupHash;payload_files=$manifest.files.Count;verified=$true}|ConvertTo-Json
+$setupHash = Get-Sha256 $setup
+Assert-Build ((Get-Content -LiteralPath "$root\SHA256SUMS.txt" -Raw).Trim() -ceq "$setupHash  $SetupName") `
+    'Setup checksum file mismatch.'
+[pscustomobject]@{version=$manifest.version; setup=$setup; sha256=$setupHash;
+    payload_files=$manifest.files.Count; verified=$true} | ConvertTo-Json
