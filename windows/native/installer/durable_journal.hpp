@@ -368,8 +368,9 @@ inline HRESULT write_image(const fs::path& path, const std::string& image, const
         const HRESULT injected = HRESULT_FROM_WIN32(ERROR_WRITE_FAULT);
         const bool partial = inject(faults, FaultPoint::after_partial_write);
         const std::string_view content = std::string_view(image).substr(0, partial ? image.size() / 2 : image.npos);
-        const HRESULT written = HRESULT_FROM_WIN32(win32::write_all(file.get(), content));
-        if (FAILED(written)) return written;
+        // HRESULT_FROM_WIN32 是會重複求值的巨集，寫入必須先完成並存下結果。
+        const DWORD error = win32::write_all(file.get(), content);
+        if (error) return HRESULT_FROM_WIN32(error);
         if (partial || inject(faults, FaultPoint::before_flush)) return injected;
         if (!FlushFileBuffers(file.get())) return win32::last_hresult();
         file.reset();

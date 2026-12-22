@@ -38,9 +38,13 @@ inline std::string hex(std::string_view bytes) {
 
 class Sha256 {
 public:
-    Sha256() : ok_(BCryptCreateHash(BCRYPT_SHA256_ALG_HANDLE, &hash_, nullptr, 0, nullptr, 0, 0) >= 0) {}
+    // 不用 BCRYPT_SHA256_ALG_HANDLE：有些建置腳本沒有把 _WIN32_WINNT 設到 Windows 10。
+    Sha256()
+        : ok_(BCryptOpenAlgorithmProvider(&provider_, BCRYPT_SHA256_ALGORITHM, nullptr, 0) >= 0 &&
+              BCryptCreateHash(provider_, &hash_, nullptr, 0, nullptr, 0, 0) >= 0) {}
     ~Sha256() {
         if (hash_) BCryptDestroyHash(hash_);
+        if (provider_) BCryptCloseAlgorithmProvider(provider_, 0);
     }
     Sha256(const Sha256&) = delete;
     Sha256& operator=(const Sha256&) = delete;
@@ -60,6 +64,7 @@ public:
     }
 
 private:
+    BCRYPT_ALG_HANDLE provider_ = nullptr;
     BCRYPT_HASH_HANDLE hash_ = nullptr;
     bool ok_;
 };
