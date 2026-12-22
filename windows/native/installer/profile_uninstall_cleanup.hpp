@@ -65,7 +65,8 @@ public:
             demand_win32(RegQueryInfoKeyW(key.get(), nullptr, nullptr, nullptr, &children, nullptr, nullptr,
                 &values, nullptr, nullptr, nullptr, nullptr));
             demand_that(children == 0 && values == 1, kInvalidData);
-            demand_win32(RegQueryValueExW(key.get(), L"Enable", nullptr, &kind, reinterpret_cast<BYTE*>(&enabled), &size));
+            demand_win32(RegQueryValueExW(key.get(), L"Enable", nullptr, &kind, reinterpret_cast<BYTE*>(&enabled),
+                &size));
             demand_that(kind == REG_DWORD && size == sizeof(DWORD) && enabled <= 1, kInvalidData);
             *state = {true, enabled};
         });

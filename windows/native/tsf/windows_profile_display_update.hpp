@@ -138,7 +138,8 @@ public:
             snapshot.substitute_hkl = reinterpret_cast<uintptr_t>(profile.hklSubstitute);
             snapshot.hkl = reinterpret_cast<uintptr_t>(profile.hkl);
 
-            demand(profiles_->IsEnabledLanguageProfile(kServiceClsid, kProfileLanguage, kProfileGuid, &snapshot.enabled));
+            demand(profiles_->IsEnabledLanguageProfile(kServiceClsid, kProfileLanguage, kProfileGuid,
+                &snapshot.enabled));
             // 沒有使用中或預設設定檔時是 S_FALSE，這也是要保存的狀態。
             const auto optional = [](HRESULT status) {
                 if (status != S_FALSE) demand(status);

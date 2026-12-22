@@ -34,7 +34,8 @@ inline HRESULT make_target(const DisplaySnapshot& before, const std::wstring& st
             profile_display::known_description(before.profile.registry.description), E_INVALIDARG);
         auto planned = before;
         planned.profile.api_description = planned.profile.registry.description = kDisplayDescription;
-        planned.descriptions.registry64 = planned.descriptions.registry32 = detail::terminated_reg_sz(kDisplayDescription);
+        planned.descriptions.registry64 = planned.descriptions.registry32 =
+            detail::terminated_reg_sz(kDisplayDescription);
         planned.display_binding.registry64 = planned.display_binding.registry32 =
             detail::terminated_reg_sz(display_binding(stable_module));
         *target = std::move(planned);

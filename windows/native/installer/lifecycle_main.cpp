@@ -59,6 +59,10 @@ template <class Value> std::optional<Value> when(bool known, const Value& value)
     return known ? std::optional<Value>(value) : std::nullopt;
 }
 
+int refuse(const char* message) {
+    std::cerr << message << '\n';
+    return 1;
+}
 int display_command(const InstallerCommand& command) {
     const auto report = profile_display_repair_windows::execute(command);
     members('{', "kind", "profile-display-repair",
@@ -101,7 +105,8 @@ int deployment_access_command(const InstallerCommand& command) {
 
 // 以下三張表依列舉值的順序排列。
 constexpr const char* kResourceNames[] = {
-    "com_x64", "com_x86", "profile", "keyboard_category", "system_tray_category", "ui_element_category", "com-machine-x64",
+    "com_x64", "com_x86", "profile", "keyboard_category", "system_tray_category", "ui_element_category",
+    "com-machine-x64",
 };
 constexpr const char* kTracePhaseNames[] = {
     "read", "apply", "apply_compensation", "restore", "restore_compensation", "health",
@@ -204,7 +209,8 @@ HRESULT status_report(Backend& backend, TsfSharedApi& api, HRESULT operation, HR
     });
     bool enabled = false, is_default = false;
     HRESULT user_result = tray.profile_status;
-    if (user_result == S_OK) user_result = tray.profile_present ? api.profile_user_state(&enabled, &is_default) : S_FALSE;
+    if (user_result == S_OK)
+        user_result = tray.profile_present ? api.profile_user_state(&enabled, &is_default) : S_FALSE;
     // S_FALSE is expected only for skipped reads of a known absent profile.
     // An incomplete read of an existing/unknown profile must not become a
     // successful status exit or falsely report disabled/default=false.
@@ -289,17 +295,12 @@ int inspect_migration(const InstallerCommand& command, Backend& backend) {
     std::cout << "}\n";
     return result.status == S_OK ? 0 : 1;
 }
-int migration_command(const InstallerCommand& command, WindowsInstallerBackend& backend, const SharedStoreTrace& trace) {
+int migration_command(const InstallerCommand& command, WindowsInstallerBackend& backend,
+                      const SharedStoreTrace& trace) {
     boshiamy::profile_display::WindowsProfileDisplayBackend profiles;
-    if (profiles.ready() != S_OK) {
-        std::cerr << "Profile reader unavailable\n";
-        return 1;
-    }
+    if (profiles.ready() != S_OK) return refuse("Profile reader unavailable");
     profile_display_windows::WindowsDisplayAccess access(profiles);
-    if (access.open(KEY_QUERY_VALUE) != S_OK) {
-        std::cerr << "Profile query unavailable\n";
-        return 1;
-    }
+    if (access.open(KEY_QUERY_VALUE) != S_OK) return refuse("Profile query unavailable");
     profile_display_backend::DisplayBackend captured(backend, access,
         profile_display_backend::Mode::existing_profile_metadata);
     if (command.action == InstallerAction::inspect_dev_host_migration) return inspect_migration(command, captured);
@@ -315,7 +316,8 @@ int migration_command(const InstallerCommand& command, WindowsInstallerBackend& 
         "operation", operation,
         "cleanup", cleanup,
         "readback", observed);
-    if (rollback) members(',', "verification", rolled.verification.status, "disposition", disposition_name(rolled.verification));
+    if (rollback)
+        members(',', "verification", rolled.verification.status, "disposition", disposition_name(rolled.verification));
     members(',', "current_x64_path", state[0].path);
     if (command.diagnostic_trace) diagnostic_trace_json(trace);
     std::cout << "}\n";
@@ -326,10 +328,7 @@ int lifecycle_command(const InstallerCommand& command) {
     const auto action = command.action;
     const std::wstring& owner = command.request.owner;
     WindowsTsfSharedApi api;
-    if (FAILED(api.ready())) {
-        std::cerr << "TSF managers unavailable\n";
-        return 1;
-    }
+    if (FAILED(api.ready())) return refuse("TSF managers unavailable");
     SharedStoreTrace trace;
     SharedStoreTrace* requested_trace = command.diagnostic_trace ? &trace : nullptr;
     RegistryOwnerMarkerStore markers(HKEY_CURRENT_USER, kMarkerRoot, kInstallerTsfClsid, owner);
@@ -340,10 +339,8 @@ int lifecycle_command(const InstallerCommand& command) {
     if (machine_policy) managed_root = command.deployment.install_root;
     if (action == InstallerAction::deploy_package) managed_root = managed_root.lexically_normal();
     dev_host_migration_history::Lock entry_lock;
-    if (!read_only(action) && entry_lock.acquire() != S_OK) {
-        std::cerr << "Another lifecycle operation owns the shared registration lock\n";
-        return 1;
-    }
+    if (!read_only(action) && entry_lock.acquire() != S_OK)
+        return refuse("Another lifecycle operation owns the shared registration lock");
     std::unique_ptr<WindowsInstallerBackend> backend;
     const HRESULT opened = WindowsInstallerBackend::open_scope(kInstallerTsfClsid, owner, shared, &backend,
         machine_policy, managed_root.wstring(), read_only(action) ? KEY_READ : KEY_READ | KEY_WRITE);
@@ -355,10 +352,8 @@ int lifecycle_command(const InstallerCommand& command) {
         // Legacy migration/recovery commands have no machine-scope ledger. They
         // must not change one half of a tracked paired registration.
         ResourceState machine;
-        if (backend->read(Resource::machine_com_x64, &machine) != S_OK || machine.present) {
-            std::cerr << "Tracked machine COM requires the scoped lifecycle command\n";
-            return 1;
-        }
+        if (backend->read(Resource::machine_com_x64, &machine) != S_OK || machine.present)
+            return refuse("Tracked machine COM requires the scoped lifecycle command");
     }
     if (action == InstallerAction::migrate_dev_host || action == InstallerAction::rollback_dev_host_migration ||
         action == InstallerAction::inspect_dev_host_migration) return migration_command(command, *backend, trace);
@@ -369,8 +364,10 @@ int lifecycle_command(const InstallerCommand& command) {
         removing || action == InstallerAction::plan_uninstall_package ? &removal : nullptr;
     package_categories::WindowsStore categories;
     LifecycleResult transaction = execute_installer_command(*backend, command, reported_removal, &categories);
-    const auto report = [&](Backend& observed_backend, TsfSharedApi& observed_api, package_categories::Store& observed_categories) {
-        const HRESULT observed = status_report(observed_backend, observed_api, transaction.operation, transaction.cleanup,
+    const auto report = [&](Backend& observed_backend, TsfSharedApi& observed_api,
+                            package_categories::Store& observed_categories) {
+        const HRESULT observed =
+            status_report(observed_backend, observed_api, transaction.operation, transaction.cleanup,
             requested_trace, machine_policy, reported_removal, &observed_categories);
         return lifecycle_exit_code(transaction.operation, transaction.cleanup, observed);
     };
@@ -405,10 +402,7 @@ int wmain(int argc, wchar_t** argv) {
         const auto command = parse_installer_command(args);
         if (command.action == InstallerAction::check_deployment_access) return deployment_access_command(command);
         Apartment apartment;
-        if (FAILED(apartment.status)) {
-            std::cerr << "COM initialization failed\n";
-            return 1;
-        }
+        if (FAILED(apartment.status)) return refuse("COM initialization failed");
         if (command.action == InstallerAction::plan_display || command.action == InstallerAction::repair_display)
             return display_command(command);
         return lifecycle_command(command);

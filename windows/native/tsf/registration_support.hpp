@@ -36,6 +36,9 @@ inline constexpr HRESULT kForeignOwner = __HRESULT_FROM_WIN32(ERROR_ALREADY_EXIS
 inline constexpr HRESULT kUncertain = __HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
 inline constexpr HRESULT kUnsupported = __HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
 
+/** HRESULT_FROM_WIN32 是會重複求值的巨集，直接包住 API 呼叫會執行兩次。 */
+inline HRESULT from_win32(LSTATUS status) { return HRESULT_FROM_WIN32(status); }
+
 /** 步驟沒有得到 S_OK 就中止；只在 outcome() 裡丟出，不會離開對外介面。 */
 struct Refusal {
     HRESULT status;
@@ -50,7 +53,7 @@ inline void demand_that(bool holds, HRESULT otherwise) {
 inline void demand_success(HRESULT status) {
     if (FAILED(status)) throw Refusal{status};
 }
-inline void demand_win32(LSTATUS status) { demand(HRESULT_FROM_WIN32(status)); }
+inline void demand_win32(LSTATUS status) { demand(from_win32(status)); }
 
 /** 執行 body；中止時換回原本的 HRESULT，S_FALSE 之類的成功碼也照原樣傳回。 */
 template <class Body> HRESULT outcome(Body&& body) {

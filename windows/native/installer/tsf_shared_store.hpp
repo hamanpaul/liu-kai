@@ -22,7 +22,9 @@ public:
         *capabilities = 0;
         return E_NOTIMPL;
     }
-    virtual HRESULT profile_capabilities_with_required(DWORD, DWORD* capabilities) { return profile_capabilities(capabilities); }
+    virtual HRESULT profile_capabilities_with_required(DWORD, DWORD* capabilities) {
+        return profile_capabilities(capabilities);
+    }
     // Optional metadata support. Legacy fake/host APIs retain their old path
     // policy when no independently read icon metadata is available.
     virtual HRESULT profile_icon_path(std::wstring* path) {
@@ -87,7 +89,9 @@ public:
         profile_relocation_uncertain_ = result.uncertain;
         return result.operation;
     }
-    HRESULT profile_capabilities(DWORD* capabilities) override { return profile_capabilities_with_required(0, capabilities); }
+    HRESULT profile_capabilities(DWORD* capabilities) override {
+        return profile_capabilities_with_required(0, capabilities);
+    }
     HRESULT profile_capabilities_with_required(DWORD required, DWORD* capabilities) override {
         *capabilities = 0;
         bool present = false;
@@ -117,7 +121,8 @@ public:
         return outcome([&] {
             demand(ready_);
             BOOL enabled_value = FALSE;
-            demand(user_profiles_->IsEnabledLanguageProfile(kServiceClsid, kProfileLanguage, kProfileGuid, &enabled_value));
+            demand(user_profiles_->IsEnabledLanguageProfile(kServiceClsid, kProfileLanguage, kProfileGuid,
+                &enabled_value));
             *enabled = enabled_value != FALSE;
             CLSID service{};
             GUID profile{};
@@ -130,9 +135,11 @@ public:
     }
     HRESULT restore_profile_user_state(bool enabled, bool is_default) override {
         if (FAILED(ready_)) return ready_;
-        const HRESULT status = user_profiles_->EnableLanguageProfile(kServiceClsid, kProfileLanguage, kProfileGuid, enabled);
+        const HRESULT status =
+            user_profiles_->EnableLanguageProfile(kServiceClsid, kProfileLanguage, kProfileGuid, enabled);
         if (FAILED(status)) return status;
-        return is_default ? user_profiles_->SetDefaultLanguageProfile(kProfileLanguage, kServiceClsid, kProfileGuid) : S_OK;
+        if (!is_default) return S_OK;
+        return user_profiles_->SetDefaultLanguageProfile(kProfileLanguage, kServiceClsid, kProfileGuid);
     }
     HRESULT category_present(Resource resource, bool* present) override {
         *present = false;
@@ -281,7 +288,9 @@ class RegistryOwnerMarkerStore final : public OwnerMarkerStore {
     std::wstring root_, owner_;
 
     std::wstring key_path(Resource resource) const {
-        static constexpr const wchar_t* kLeaves[] = {L"Profile", L"KeyboardCategory", L"SystemTrayCategory", L"UiElementCategory"};
+        static constexpr const wchar_t* kLeaves[] = {
+            L"Profile", L"KeyboardCategory", L"SystemTrayCategory", L"UiElementCategory",
+        };
         return root_ + kLeaves[shared_index(resource)];
     }
 public:
@@ -297,7 +306,8 @@ public:
             std::vector<BYTE> bytes;
             DWORD type = 0;
             demand_win32(win32::read_value(key.get(), L"Record", &bytes, &type));
-            const size_t used = type == REG_BINARY && bytes.size() <= 256 * 1024 ? decode_owner_marker(bytes, marker) : 0;
+            const size_t used = type == REG_BINARY && bytes.size() <= 256 * 1024
+                ? decode_owner_marker(bytes, marker) : 0;
             demand_that(used && used == bytes.size(), kInvalidData);
         });
     }
@@ -308,7 +318,8 @@ public:
             demand_win32(create_key(hive_, key_path(resource), &key));
             std::vector<BYTE> bytes;
             encode_owner_marker(marker, &bytes);
-            demand_win32(RegSetValueExW(key.get(), L"Record", 0, REG_BINARY, bytes.data(), static_cast<DWORD>(bytes.size())));
+            demand_win32(RegSetValueExW(key.get(), L"Record", 0, REG_BINARY, bytes.data(),
+                static_cast<DWORD>(bytes.size())));
             OwnerMarker verify;
             demand(read(resource, &verify));
             demand_that(verify.present && verify.encoded == bytes, kInvalidData);
@@ -366,9 +377,11 @@ class WindowsTsfSharedStore final : public SharedResourceStore {
         record({at.phase, stage, at.resource, status, present.has_value(), present.value_or(false)});
         return status;
     }
-    HRESULT trace_user(const Context& at, Stage stage, HRESULT status, std::optional<ProfileUserState> user) const noexcept {
+    HRESULT trace_user(const Context& at, Stage stage, HRESULT status,
+                       std::optional<ProfileUserState> user) const noexcept {
         const auto [enabled, is_default] = user.value_or(ProfileUserState{});
-        record({at.phase, stage, at.resource, status, false, false, false, 0, 0, user.has_value(), enabled, is_default});
+        record({at.phase, stage, at.resource, status, false, false, false, 0, 0, user.has_value(), enabled,
+            is_default});
         return status;
     }
 
@@ -386,7 +399,8 @@ class WindowsTsfSharedStore final : public SharedResourceStore {
             const Slot& slot = slot_of(resource);
             bool present = false;
             const HRESULT status = read_presence(resource, &present);
-            demand(trace(at, at.profile() ? Stage::ProfileReadback : Stage::CategoryReadback, status, known(status, present)));
+            demand(trace(at, at.profile() ? Stage::ProfileReadback : Stage::CategoryReadback, status,
+                known(status, present)));
             // A failed registration API is allowed to have side effects. Without
             // durable ownership proof, neither presence nor absence can be adopted
             // as a completed mutation or used to remove another actor's relation.
@@ -410,7 +424,8 @@ class WindowsTsfSharedStore final : public SharedResourceStore {
             if (icon_status == S_OK) {
                 if (icon.empty()) demand(trace(at, Stage::ProfileIconReadback, kInvalidData));
                 const bool ours = slot.pending_created && icon == slot.pending_path;
-                demand_that(ours || (marker.present ? !owned || icon == marker.path : !slot.pending_created), kConflict);
+                demand_that(ours || (marker.present ? !owned || icon == marker.path : !slot.pending_created),
+                    kConflict);
                 state->path = icon;
             } else {
                 demand_that(icon_status == E_NOTIMPL, icon_status);
@@ -490,7 +505,8 @@ class WindowsTsfSharedStore final : public SharedResourceStore {
         const DWORD required = required_capability(at.resource);
         DWORD capabilities = 0;
         HRESULT status = api_.profile_capabilities_with_required(required, &capabilities);
-        record({at.phase, Stage::ProfileCapabilities, at.resource, status, false, false, status == S_OK, capabilities, required});
+        record({at.phase, Stage::ProfileCapabilities, at.resource, status, false, false, status == S_OK, capabilities,
+            required});
         if (status == S_FALSE) status = E_FAIL;
         if (status == S_OK && !(capabilities & required)) status = kUnsupported;
         // Compensate only the relation this transition added. An
@@ -520,7 +536,8 @@ class WindowsTsfSharedStore final : public SharedResourceStore {
         if (markers_.read(at.resource, &partial) == S_OK && partial.present && partial.owner == owner_)
             markers_.remove(at.resource);
     }
-    HRESULT transition(const Context& at, const ResourceState& current, const ResourceState& target, ResourceState* verified) {
+    HRESULT transition(const Context& at, const ResourceState& current, const ResourceState& target,
+                       ResourceState* verified) {
         return outcome([&] {
             Slot& slot = slot_of(at.resource);
             const bool target_owned = target.present && target.created_by_lifecycle;
@@ -528,8 +545,8 @@ class WindowsTsfSharedStore final : public SharedResourceStore {
             if (current.present && !current.created_by_lifecycle) {
                 ResourceState icon_only_target = target;
                 icon_only_target.path = current.path;
-                const bool borrowed_icon_only = relocation_policy_ == ProfileRelocationPolicy::package_borrowed_metadata &&
-                    at.profile() && current.owner == owner_ && icon_only_target == current;
+                const bool borrowed_icon_only =
+                    relocation_policy_ == ProfileRelocationPolicy::package_borrowed_metadata && at.profile() && current.owner == owner_ && icon_only_target == current;
                 demand_that(target == current || borrowed_icon_only, kConflict);
             }
             OwnerMarker marker;
@@ -589,7 +606,8 @@ class WindowsTsfSharedStore final : public SharedResourceStore {
             const auto& stored = verified->private_data;
             if (stored.size() != expected.size() + (has_user ? kUserStateBytes : 0) ||
                 !std::equal(expected.begin(), expected.end(), stored.begin()))
-                demand(trace(at, at.profile() ? Stage::FinalMarkerVerification : Stage::FinalVerification, kInvalidData));
+                demand(trace(at, at.profile() ? Stage::FinalMarkerVerification : Stage::FinalVerification,
+                    kInvalidData));
             trace(at, Stage::FinalVerification, S_OK, verified->present);
         });
     }
@@ -655,7 +673,9 @@ public:
         }
         return status;
     }
-    HRESULT apply(Resource resource, const ResourceState& desired) override { return change({Phase::Apply, resource}, desired); }
+    HRESULT apply(Resource resource, const ResourceState& desired) override {
+        return change({Phase::Apply, resource}, desired);
+    }
     HRESULT restore(Resource resource, const ResourceState& snapshot) override {
         return change({Phase::Restore, resource}, snapshot);
     }
@@ -672,10 +692,12 @@ public:
         out->private_data = {'L', 'K', 'S', 'A', 'P', 'P', 'L', 'Y', 1, 0, 0, 0};
         return S_OK;
     }
-    HRESULT verify_applied(Resource resource, const ResourceState& desired, const ResourceState& observed) const override {
+    HRESULT verify_applied(Resource resource, const ResourceState& desired,
+                           const ResourceState& observed) const override {
         const Slot& slot = slots_[shared_index(resource)];
         if (!slot.valid || !slot.applied_valid) return E_UNEXPECTED;
-        return desired == slot.applied_target && observed == slot.applied_state && observed == slot.last ? S_OK : kConflict;
+        return desired == slot.applied_target && observed == slot.applied_state && observed == slot.last
+            ? S_OK : kConflict;
     }
     bool failure_may_have_mutated(Resource resource, HRESULT status) const override {
         return status != kConflict && status != kForeignOwner && status != E_INVALIDARG &&

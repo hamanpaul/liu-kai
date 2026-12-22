@@ -73,7 +73,8 @@ class DisplayBackend final : public Backend {
             demand_that(!had_expected || current == last_, kConflict);
             unpack(current, &current_base, &before);
             // This slice never re-registers, removes, or adopts ownership of a shared profile.
-            demand_that(current_base == target_base && same_except_descriptions(before.profile, wanted.profile), kConflict);
+            demand_that(current_base == target_base &&
+                same_except_descriptions(before.profile, wanted.profile), kConflict);
             demand(profile_display_plan::make_target(restoring ? wanted : before, stable_module_, &planned));
             // A cold inverse accepts only attributable before/our-target partial phases.
             demand_that(restoring ? attributable(before, wanted, planned) : planned == wanted, kConflict);
@@ -135,7 +136,8 @@ public:
             health_target_ = std::move(planned);
         });
     }
-    HRESULT verify_applied(Resource resource, const ResourceState& wanted, const ResourceState& observed) const override {
+    HRESULT verify_applied(Resource resource, const ResourceState& wanted,
+                           const ResourceState& observed) const override {
         if (resource != Resource::profile) return inner_.verify_applied(resource, wanted, observed);
         return valid_ && applied_valid_ && wanted == applied_ && observed == applied_ && observed == last_
             ? S_OK : kConflict;

@@ -109,7 +109,7 @@ public:
     }
     HRESULT remove() {
         const HRESULT status = matches();
-        return status != S_OK ? status : HRESULT_FROM_WIN32(RegDeleteTreeW(root_, path_.c_str()));
+        return status != S_OK ? status : from_win32(RegDeleteTreeW(root_, path_.c_str()));
     }
     UpgradeResult upgrade_to(const std::wstring& new_dll) const {
         RegistryValueOperations operations;

@@ -30,11 +30,15 @@ inline bool operator==(const DisplaySnapshot& a, const DisplaySnapshot& b) {
     return a.profile == b.profile && same_bindings(a, b);
 }
 /** 兩個名稱都只來自 before 或 target，其他執行期欄位與 before 相同。 */
-inline bool renamed_between(const DisplaySnapshot& value, const DisplaySnapshot& before, const DisplaySnapshot& target) {
-    const auto known = [](const auto& name, const auto& old, const auto& wanted) { return name == old || name == wanted; };
+inline bool renamed_between(const DisplaySnapshot& value, const DisplaySnapshot& before,
+                            const DisplaySnapshot& target) {
+    const auto known = [](const auto& name, const auto& old, const auto& wanted) {
+        return name == old || name == wanted;
+    };
     return same_except_descriptions(value.profile, before.profile) &&
         known(value.profile.api_description, before.profile.api_description, target.profile.api_description) &&
-        known(value.profile.registry.description, before.profile.registry.description, target.profile.registry.description);
+        known(value.profile.registry.description, before.profile.registry.description,
+            target.profile.registry.description);
 }
 /** 每個值都能歸因於修復前或我們的目標；含任何外來值就不成立。 */
 inline bool attributable(const DisplaySnapshot& value, const DisplaySnapshot& before, const DisplaySnapshot& target) {

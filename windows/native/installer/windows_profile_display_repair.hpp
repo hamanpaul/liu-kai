@@ -48,7 +48,8 @@ inline HRESULT inspect_prior_repairs(const fs::path& root) {
                 durable_journal::detail::same_path(identity.storage_root, directory.wstring()));
             durable_journal::Store journal(journal_path, identity, directory);
             durable_journal::Document document;
-            trust(journal.read(identity, &document) == S_OK && document.committed && document.all_operations_succeeded &&
+            trust(journal.read(identity, &document) == S_OK && document.committed &&
+                document.all_operations_succeeded &&
                 document.events.size() >= 3);
             using Kind = durable_journal::Event::Kind;
             const auto& capture = document.events.front();
@@ -63,7 +64,8 @@ inline HRESULT inspect_prior_repairs(const fs::path& root) {
             trust(snapshot.read(identity, &original, &fingerprint) == S_OK &&
                 capture.intent.desired_fingerprint == fingerprint);
             for (size_t i = 2; i + 1 < document.events.size(); i += 2) {
-                const auto& [resource, action] = std::tie(document.events[i].intent.resource, document.events[i].intent.action);
+                const auto& [resource, action] =
+                    std::tie(document.events[i].intent.resource, document.events[i].intent.action);
                 trust(document.events[i].kind == Kind::intent && resource == "profile" &&
                     (action == "apply" || action == "restore"));
             }

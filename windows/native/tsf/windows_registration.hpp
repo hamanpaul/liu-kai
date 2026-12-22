@@ -80,7 +80,8 @@ public:
         ready_ = diagnostics_.record("create.profile_manager",
             create_instance(CLSID_TF_InputProcessorProfiles, &profiles_));
         if (SUCCEEDED(ready_))
-            ready_ = diagnostics_.record("create.category_manager", create_instance(CLSID_TF_CategoryMgr, &categories_));
+            ready_ = diagnostics_.record("create.category_manager",
+                create_instance(CLSID_TF_CategoryMgr, &categories_));
     }
     const RegistrationDiagnostics& diagnostics() const { return diagnostics_; }
     HRESULT ready() const { return ready_; }

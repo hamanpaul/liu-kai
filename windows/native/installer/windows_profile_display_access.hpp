@@ -66,7 +66,8 @@ class WindowsDisplayAccess final : public profile_display_backend::DisplayAccess
     static bool writable(const DisplaySnapshot& snapshot) {
         for (const auto& [name, binding] : kNamedBindings) {
             const auto& [value, alias] = snapshot.*binding;
-            const bool valid = value.status == ERROR_SUCCESS ? value.bytes.size() <= kMaximumBytes : value == RawRegistryValue{};
+            const bool valid = value.status == ERROR_SUCCESS
+                ? value.bytes.size() <= kMaximumBytes : value == RawRegistryValue{};
             if (!valid || !(value == alias)) return false;
         }
         return true;
@@ -79,7 +80,7 @@ public:
     HRESULT open(REGSAM access) {
         const std::wstring path = profile_display::windows_detail::profile_key_path();
         const LSTATUS status = open_key(HKEY_LOCAL_MACHINE, path, access | KEY_WOW64_64KEY, &view64_);
-        return HRESULT_FROM_WIN32(status ? status :
+        return from_win32(status ? status :
             open_key(HKEY_LOCAL_MACHINE, path, access | KEY_WOW64_32KEY, &view32_));
     }
     HRESULT capture(DisplaySnapshot* out) override {
@@ -105,7 +106,9 @@ public:
             demand(authorize(expected, target));
             demand(authorize(target, expected));
             DisplaySnapshot phase = expected, current;
-            const auto in_phase = [&] { return renamed_between(current, expected, target) && same_bindings(current, phase); };
+            const auto in_phase = [&] {
+                return renamed_between(current, expected, target) && same_bindings(current, phase);
+            };
             bool attempted = false;
             for (const auto& [name, binding] : kNamedBindings) {
                 current = capture_stable();
@@ -116,7 +119,8 @@ public:
                 if (written == wanted) continue;
                 demand(authorize(expected, target));
                 attempted = true;
-                const HRESULT write = outcome([&, name = name] { conditional_write(view64_.get(), name, written, wanted); });
+                const HRESULT write =
+                    outcome([&, name = name] { conditional_write(view64_.get(), name, written, wanted); });
                 const HRESULT readback = capture(&current);
                 // Preserve even a positive unexpected operation result. A failed
                 // getter does not turn that result into success or permit more writes.

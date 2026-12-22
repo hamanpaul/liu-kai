@@ -13,25 +13,8 @@
 namespace boshiamy::installer {
 using namespace setup;
 
-class SharedResourceStore {
-public:
-    virtual ~SharedResourceStore() = default;
-    virtual HRESULT read(Resource resource, ResourceState* state) = 0;
-    virtual HRESULT apply(Resource resource, const ResourceState& desired) = 0;
-    virtual HRESULT restore(Resource resource, const ResourceState& snapshot) = 0;
-    virtual HRESULT verify_applied(Resource, const ResourceState& desired, const ResourceState& observed) const {
-        return desired == observed ? S_OK : kConflict;
-    }
-    virtual HRESULT project_apply_state(Resource, const ResourceState& state, ResourceState* out) const {
-        if (!out) return E_POINTER;
-        *out = state;
-        return S_OK;
-    }
-    virtual HRESULT verify_install_health() { return S_OK; }
-    virtual HRESULT prepare_apply_targets(TransactionOperation, const InstallRequest&, const ResourceStates&,
-                                          ResourceStates* desired) { return desired ? S_OK : E_POINTER; }
-    virtual bool failure_may_have_mutated(Resource, HRESULT) const { return true; }
-};
+/** 設定檔與三個類別的實作；介面與安裝程式後端相同，只收得到共用資源。 */
+using SharedResourceStore = Backend;
 
 /** CLSID 機碼的完整內容；交易快照保存它，回復時逐值還原。 */
 struct RegistryTree {
@@ -275,7 +258,8 @@ class WindowsInstallerBackend final : public Backend {
         }
         demand_win32(create_key(key.get(), L"InprocServer32", &server));
         auto child = RegistryTree::find(expected.children, L"InprocServer32");
-        if (child == expected.children.end()) child = expected.children.insert(child, RegistryTree{L"InprocServer32", {}, {}});
+        if (child == expected.children.end())
+            child = expected.children.insert(child, RegistryTree{L"InprocServer32", {}, {}});
         write_text(server.get(), *child, L"", desired.path);
         write_text(server.get(), *child, L"ThreadingModel", L"Apartment");
 
@@ -351,8 +335,10 @@ class WindowsInstallerBackend final : public Backend {
         const bool valid = win32::read_exact(file.get(), &dos, sizeof(dos)) == ERROR_SUCCESS &&
             dos.e_magic == IMAGE_DOS_SIGNATURE && dos.e_lfanew >= 0 && dos.e_lfanew <= 16 * 1024 * 1024 &&
             SetFilePointer(file.get(), dos.e_lfanew, nullptr, FILE_BEGIN) != INVALID_SET_FILE_POINTER &&
-            win32::read_exact(file.get(), &nt, offsetof(IMAGE_NT_HEADERS32, OptionalHeader) + sizeof(WORD)) == ERROR_SUCCESS &&
-            nt.Signature == IMAGE_NT_SIGNATURE && nt.FileHeader.Machine == machine && nt.OptionalHeader.Magic == magic &&
+            win32::read_exact(file.get(), &nt,
+                offsetof(IMAGE_NT_HEADERS32, OptionalHeader) + sizeof(WORD)) == ERROR_SUCCESS &&
+            nt.Signature == IMAGE_NT_SIGNATURE && nt.FileHeader.Machine == machine &&
+            nt.OptionalHeader.Magic == magic &&
             (nt.FileHeader.Characteristics & IMAGE_FILE_DLL);
         return valid ? S_OK : HRESULT_FROM_WIN32(ERROR_BAD_EXE_FORMAT);
     }
@@ -363,8 +349,8 @@ class WindowsInstallerBackend final : public Backend {
 
 public:
     /** 接手三個機碼的所有權。 */
-    WindowsInstallerBackend(HKEY classes64, HKEY classes32, REFCLSID clsid, std::wstring owner, SharedResourceStore& shared,
-                            std::function<LONG(HKEY, const std::wstring&)> delete_owned_tree = {},
+    WindowsInstallerBackend(HKEY classes64, HKEY classes32, REFCLSID clsid, std::wstring owner,
+                            SharedResourceStore& shared, std::function<LONG(HKEY, const std::wstring&)> delete_owned_tree = {},
                             HKEY machine_classes64 = nullptr, std::wstring machine_sid = {},
                             std::wstring machine_install_root = {}, bool machine_writable = false,
                             bool machine_root_is_clsid = false)
@@ -381,7 +367,7 @@ public:
     }
     static HRESULT open_classes_root(HKEY hive, const std::wstring& path, Resource resource, REGSAM access, HKEY* out) {
         *out = nullptr;
-        return HRESULT_FROM_WIN32(RegOpenKeyExW(hive, path.c_str(), 0, access | view_flag(resource), out));
+        return from_win32(RegOpenKeyExW(hive, path.c_str(), 0, access | view_flag(resource), out));
     }
     static HRESULT open_current_user(REFCLSID clsid, std::wstring owner, SharedResourceStore& shared,
                                      std::unique_ptr<WindowsInstallerBackend>* out,
@@ -390,7 +376,8 @@ public:
                                      REGSAM access = KEY_READ | KEY_WRITE) {
         out->reset();
         return outcome([&] {
-            auto backend = std::make_unique<WindowsInstallerBackend>(nullptr, nullptr, clsid, owner, shared, delete_owned_tree);
+            auto backend = std::make_unique<WindowsInstallerBackend>(nullptr, nullptr, clsid, owner, shared,
+                delete_owned_tree);
             backend->open_user_views(classes_path, access);
             demand(backend->ready());
             *out = std::move(backend);
@@ -417,8 +404,8 @@ public:
                     demand(win32::last_hresult());
                 demand_that(elevation.TokenIsElevated, E_ACCESSDENIED);
             }
-            auto backend = std::make_unique<WindowsInstallerBackend>(nullptr, nullptr, clsid, owner, shared, nullptr, nullptr,
-                sid, install_root, machine_writable, true);
+            auto backend = std::make_unique<WindowsInstallerBackend>(nullptr, nullptr, clsid, owner, shared, nullptr,
+                nullptr, sid, install_root, machine_writable, true);
             backend->open_user_views(L"Software\\Classes", access);
             // The Classes parent can deny KEY_WRITE even for elevated admins.
             // Open the actual CLSID parent and address only this product's GUID.
@@ -441,8 +428,8 @@ public:
             out->private_data.clear();
             std::wstring sid = machine_sid_, root = machine_install_root_;
             if (!state.private_data.empty()) root = machine_root(RegistryTree::decode(state.private_data), state);
-            demand_that(canonical_root(root) && deployment_access::canonical_sid(sid) && path_below_root(state.path, root),
-                E_INVALIDARG);
+            demand_that(canonical_root(root) && deployment_access::canonical_sid(sid) &&
+                path_below_root(state.path, root), E_INVALIDARG);
             for (wchar_t& unit : root) unit = static_cast<wchar_t>(std::towlower(unit));
             WireCodec codec(out->private_data, false);
             codec.expect(1);
@@ -455,7 +442,8 @@ public:
                                   const ResourceStates& before, ResourceStates* desired) override {
         if (!machine_request_valid(request)) return E_INVALIDARG;
         const HRESULT status = shared_.prepare_apply_targets(operation, request, before, desired);
-        if (status != S_OK || !request.include_machine_com_x64 || operation != TransactionOperation::uninstall) return status;
+        if (status != S_OK || !request.include_machine_com_x64 ||
+            operation != TransactionOperation::uninstall) return status;
         // Removed resources read back as canonical absence. Keep complete
         // old trees in before[] for exact rollback and durable snapshots.
         for (size_t i = 0; i < desired->size(); ++i)
@@ -471,7 +459,8 @@ public:
             demand_that(!(icon & FILE_ATTRIBUTE_DIRECTORY), HRESULT_FROM_WIN32(ERROR_DIRECTORY));
             demand(validate_pe_dll(request.x64_binary_path, IMAGE_FILE_MACHINE_AMD64, IMAGE_NT_OPTIONAL_HDR64_MAGIC));
             if (request.include_x86)
-                demand(validate_pe_dll(request.x86_binary_path, IMAGE_FILE_MACHINE_I386, IMAGE_NT_OPTIONAL_HDR32_MAGIC));
+                demand(validate_pe_dll(request.x86_binary_path, IMAGE_FILE_MACHINE_I386,
+                    IMAGE_NT_OPTIONAL_HDR32_MAGIC));
         });
     }
     HRESULT read(Resource resource, ResourceState* state) override {
@@ -488,7 +477,8 @@ public:
         if (FAILED(ready())) return ready();
         return is_shared(resource) ? shared_.apply(resource, desired) : apply_com(resource, desired);
     }
-    HRESULT verify_applied(Resource resource, const ResourceState& desired, const ResourceState& observed) const override {
+    HRESULT verify_applied(Resource resource, const ResourceState& desired,
+                           const ResourceState& observed) const override {
         if (is_shared(resource)) return shared_.verify_applied(resource, desired, observed);
         if (!desired.present) return !observed.present && observed.private_data.empty() ? S_OK : kConflict;
         const ComView& written = view(resource);

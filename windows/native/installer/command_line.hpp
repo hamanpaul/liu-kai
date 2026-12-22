@@ -52,6 +52,10 @@ inline constexpr ActionSyntax kActionSyntax[] = {
     {L"--uninstall-package-registration", 2, InstallerAction::uninstall_package_registration, false, true},
 };
 
+inline constexpr char kMalformedDisplay[] = "Display repair requires full snapshot and branding SHA-256 tokens";
+inline constexpr char kMalformedRollback[] = "Rollback token or pinned SHA-256 is malformed";
+inline constexpr char kMalformedUpgrade[] = "Expected-old version/hash token is malformed";
+
 /** 不是純 ASCII 可見字元時傳回空字串，之後的格式檢查自然會拒絕。 */
 inline std::string ascii_token(const std::wstring& value) {
     const bool printable = std::all_of(value.begin(), value.end(), [](wchar_t c) { return c >= 0x20 && c <= 0x7e; });
@@ -128,28 +132,26 @@ inline InstallerCommand parse_installer_command(std::vector<std::wstring> args) 
         request.include_x86 = false;
         break;
     case InstallerAction::rollback_dev_host_migration:
-    case InstallerAction::inspect_dev_host_migration: {
-        constexpr char malformed[] = "Rollback token or pinned SHA-256 is malformed";
+    case InstallerAction::inspect_dev_host_migration:
         require(canonical_rollback_path(args[1]) && canonical_rollback_path(args[2]),
             "Rollback managed root and ledger must be absolute paths");
         command.rollback_token = ascii_token(args[3]);
         require(command.rollback_token.size() == 32 &&
-            command.rollback_token.find_first_not_of("0123456789abcdef") == std::string::npos, malformed);
-        command.expected_forward_journal_sha256 = pinned_hash(4, malformed);
-        command.expected_original_snapshot_sha256 = pinned_hash(5, malformed);
+            command.rollback_token.find_first_not_of("0123456789abcdef") == std::string::npos, kMalformedRollback);
+        command.expected_forward_journal_sha256 = pinned_hash(4, kMalformedRollback);
+        command.expected_original_snapshot_sha256 = pinned_hash(5, kMalformedRollback);
         deployment.install_root = args[1];
         command.rollback_ledger_dir = args[2];
         require(command.rollback_ledger_dir.filename() == args[3], "Rollback ledger basename must match token");
         break;
-    }
     case InstallerAction::plan_display:
     case InstallerAction::repair_display:
         require(detail::absolute_path(args[1]) && args[1].find(L'\0') == std::wstring::npos,
             "Installed package root must be absolute");
         deployment.install_root = args[1];
         if (command.action == InstallerAction::plan_display) break;
-        command.expected_display_sha256 = pinned_hash(2, "Display repair requires full snapshot and branding SHA-256 tokens");
-        command.expected_branding_sha256 = pinned_hash(3, "Display repair requires full snapshot and branding SHA-256 tokens");
+        command.expected_display_sha256 = pinned_hash(2, kMalformedDisplay);
+        command.expected_branding_sha256 = pinned_hash(3, kMalformedDisplay);
         break;
     case InstallerAction::uninstall_x64: {
         require(detail::absolute_path(args[1]), "Expected x64 DLL path must be absolute");
@@ -157,7 +159,8 @@ inline InstallerCommand parse_installer_command(std::vector<std::wstring> args) 
         request.x64_binary_path = request.expected_x64_path = args[1];
         if (!request.include_machine_com_x64) break;
         require(canonical_rollback_path(args[1]), "Machine uninstall requires a canonical installed DLL path");
-        const std::filesystem::path dll(args[1]), architecture = dll.parent_path(), version = architecture.parent_path();
+        const std::filesystem::path dll(args[1]), architecture = dll.parent_path();
+        const std::filesystem::path version = architecture.parent_path();
         const auto named_as = [](const std::filesystem::path& path, const wchar_t* name) {
             return _wcsicmp(path.filename().c_str(), name) == 0;
         };
@@ -168,7 +171,6 @@ inline InstallerCommand parse_installer_command(std::vector<std::wstring> args) 
         break;
     }
     case InstallerAction::deploy_package: {
-        constexpr char malformed[] = "Expected-old version/hash token is malformed";
         require(detail::absolute_path(args[1]) && detail::absolute_path(args[2]),
             "Package and install roots must be absolute");
         deployment.package_root = args[1];
@@ -177,15 +179,16 @@ inline InstallerCommand parse_installer_command(std::vector<std::wstring> args) 
         if (absent == 3) break;
         require(!absent, "Expected-old version and hashes must be all '-' or all explicit");
         deployment.expected_old_version = ascii_token(args[3]);
-        require(files::detail::safe_label(deployment.expected_old_version), malformed);
-        deployment.expected_old_cli_sha256 = pinned_hash(4, malformed);
-        deployment.expected_old_branding_sha256 = pinned_hash(5, malformed);
+        require(files::detail::safe_label(deployment.expected_old_version), kMalformedUpgrade);
+        deployment.expected_old_cli_sha256 = pinned_hash(4, kMalformedUpgrade);
+        deployment.expected_old_branding_sha256 = pinned_hash(5, kMalformedUpgrade);
         break;
     }
     case InstallerAction::install:
     case InstallerAction::repair:
     case InstallerAction::uninstall:
-        require(std::all_of(args.begin() + 1, args.begin() + 4, detail::absolute_path), "Package paths must be absolute");
+        require(std::all_of(args.begin() + 1, args.begin() + 4, detail::absolute_path),
+            "Package paths must be absolute");
         require(std::all_of(args.begin() + 4, args.end(),
             [](const std::wstring& path) { return path.empty() || path == L"-" || detail::absolute_path(path); }),
             "Expected old paths must be absolute or '-' for absence");
@@ -249,7 +252,8 @@ public:
                                   const ResourceStates& before, ResourceStates* desired) override {
         return inner_.prepare_apply_targets(operation, request, before, desired);
     }
-    HRESULT verify_applied(Resource resource, const ResourceState& desired, const ResourceState& observed) const override {
+    HRESULT verify_applied(Resource resource, const ResourceState& desired,
+                           const ResourceState& observed) const override {
         return inner_.verify_applied(resource, desired, observed);
     }
     HRESULT project_apply_state(Resource resource, const ResourceState& state, ResourceState* out) const override {

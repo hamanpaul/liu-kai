@@ -47,7 +47,8 @@ inline HRESULT read_profile_caps_local(DWORD* caps) {
     if (status == S_OK) status = find_profile(manager, &present);
     if (status != S_OK || !present) return status != S_OK ? status : S_FALSE;
     TF_INPUTPROCESSORPROFILE found{};
-    status = manager->GetProfile(TF_PROFILETYPE_INPUTPROCESSOR, kProfileLanguage, kServiceClsid, kProfileGuid, nullptr, &found);
+    status = manager->GetProfile(TF_PROFILETYPE_INPUTPROCESSOR, kProfileLanguage, kServiceClsid, kProfileGuid,
+        nullptr, &found);
     if (status != S_OK) return status;
     if (!own_profile(found)) return E_UNEXPECTED;
     *caps = found.dwCaps;
