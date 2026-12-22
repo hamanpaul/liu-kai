@@ -1,14 +1,15 @@
 #ifndef BOSHIAMY_WINDOWS_DOCTOR_EVENT_HPP
 #define BOSHIAMY_WINDOWS_DOCTOR_EVENT_HPP
 
-#include <cctype>
+#include <algorithm>
+#include <charconv>
 #include <cstdint>
-#include <limits>
 #include <optional>
 #include <set>
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 namespace boshiamy::doctor {
@@ -140,617 +141,301 @@ struct DoctorEventDecodeResult {
 
 namespace doctor_event_detail {
 
-inline bool valid_version(std::string_view value) {
-    const auto alphanumeric = [](char ch) {
-        return (ch >= '0' && ch <= '9') || (ch >= 'A' && ch <= 'Z') ||
-            (ch >= 'a' && ch <= 'z');
-    };
-    if (value.empty() || value.size() > 128 || !alphanumeric(value.front())) return false;
-    for (const char ch : value) {
-        if (!(alphanumeric(ch) || ch == '.' || ch == '+' || ch == '_' || ch == '-'))
-            return false;
-    }
-    return true;
+inline bool valid_build(const DoctorBuildMetadata& build) {
+    // 前四個字元不能當版本的開頭。
+    constexpr std::string_view version_characters =
+        ".+_-0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+    const auto& version = build.version;
+    const auto& commit = build.source_commit;
+    return !version.empty() && version.size() <= 128 &&
+        version.find_first_not_of(version_characters) == std::string::npos &&
+        version_characters.find(version.front()) >= 4 &&
+        commit.size() >= 7 && commit.size() <= 40 &&
+        commit.find_first_not_of("0123456789abcdefABCDEF") == std::string::npos;
 }
 
-inline bool valid_source_commit(std::string_view value) {
-    if (value.size() < 7 || value.size() > 40) return false;
-    for (const char ch : value) {
-        if (!((ch >= '0' && ch <= '9') ||
-            (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')))
-            return false;
-    }
-    return true;
-}
-
-inline bool valid_build(const DoctorBuildMetadata &build) {
-    return valid_version(build.version) &&
-        valid_source_commit(build.source_commit);
-}
-
-inline bool valid_event_code(DoctorEventCode value) {
-    switch (value) {
-    case DoctorEventCode::Created:
-    case DoctorEventCode::ActivateBegin:
-    case DoctorEventCode::ActivateEnd:
-    case DoctorEventCode::KeySinkAdvice:
-    case DoctorEventCode::Focus:
-    case DoctorEventCode::TestDown:
-    case DoctorEventCode::KeyDown:
-    case DoctorEventCode::EditRequest:
-    case DoctorEventCode::EditApplied:
-    case DoctorEventCode::Deactivate:
-    case DoctorEventCode::ExtendedInterfaceQuery:
-    case DoctorEventCode::ShiftTestUp:
-    case DoctorEventCode::ShiftUp:
-    case DoctorEventCode::EngineAction:
-    case DoctorEventCode::CandidateUpdate:
-    case DoctorEventCode::CandidatePublish:
-    case DoctorEventCode::SettingsReload:
-    case DoctorEventCode::DictionaryLoad:
-    case DoctorEventCode::Touch:
-    case DoctorEventCode::Health:
-        return true;
-    }
-    return false;
-}
-
-template<class Enum, std::uint32_t Max>
-inline bool valid_enum(Enum value) {
-    return static_cast<std::uint32_t>(value) <= Max;
-}
-
-inline bool restricted_event_code(DoctorEventCode value) {
-    return value == DoctorEventCode::Created ||
-        value == DoctorEventCode::ActivateBegin ||
-        value == DoctorEventCode::ActivateEnd ||
-        value == DoctorEventCode::Focus ||
-        value == DoctorEventCode::Deactivate ||
-        value == DoctorEventCode::Health;
-}
-
-inline DoctorEventFailure validate_record(const DoctorEventRecord &record) {
-    if (record.producer_id <= 0 || record.session_id <= 0)
-        return DoctorEventFailure::InvalidIdentifier;
-    if (record.epoch < 0 || record.operation_id < 0 ||
-        record.sequence < 0 || record.monotonic_ns < 0 ||
-        record.wall_utc_ms < 0 || record.duration_us < 0 ||
-        record.timezone_offset_minutes < -12 * 60 ||
-        record.timezone_offset_minutes > 14 * 60)
-        return DoctorEventFailure::InvalidIdentifier;
-    if ((record.gesture_token && *record.gesture_token < 0) ||
-        (record.pointer_count && *record.pointer_count < 0) ||
-        (record.drop_count && *record.drop_count < 0) ||
-        (record.gap_from_sequence && *record.gap_from_sequence < 0))
+inline DoctorEventFailure validate(const DoctorBuildMetadata& build, const DoctorEventRecord& record) {
+    if (!valid_build(build)) return DoctorEventFailure::InvalidBuildMetadata;
+    if (record.producer_id <= 0 || record.session_id <= 0 ||
+        std::min({record.epoch, record.operation_id, record.sequence, record.monotonic_ns, record.wall_utc_ms,
+                  record.duration_us, record.gesture_token.value_or(0), record.drop_count.value_or(0),
+                  record.gap_from_sequence.value_or(0)}) < 0 ||
+        record.pointer_count.value_or(0) < 0 ||
+        record.timezone_offset_minutes < -12 * 60 || record.timezone_offset_minutes > 14 * 60)
         return DoctorEventFailure::InvalidIdentifier;
 
-    if (!valid_event_code(record.event_code) ||
-        !valid_enum<DoctorCallbackSource, 3>(record.callback_source) ||
-        !valid_enum<DoctorInputScope, 2>(record.scope) ||
-        !valid_enum<DoctorEventMode, 2>(record.mode) ||
-        !valid_enum<DoctorEventPhase, 6>(record.phase) ||
-        !valid_enum<DoctorResultCode, 4>(record.result_code))
+    const auto code = record.event_code;
+    const bool health = code == DoctorEventCode::Health;
+    if (!(code >= DoctorEventCode::Created && code <= DoctorEventCode::DictionaryLoad) &&
+        code != DoctorEventCode::Touch && !health)
+        return DoctorEventFailure::InvalidEnum;
+    if (record.callback_source > DoctorCallbackSource::KeyAction || record.scope > DoctorInputScope::Sensitive ||
+        record.mode > DoctorEventMode::English || record.phase > DoctorEventPhase::Lifecycle ||
+        record.result_code > DoctorResultCode::Failed)
         return DoctorEventFailure::InvalidEnum;
 
-    if (record.event_code == DoctorEventCode::DictionaryLoad) {
-        if (record.scope != DoctorInputScope::Unknown)
-            return DoctorEventFailure::RestrictedInputEvent;
-        if (record.operation_id != 0)
-            return DoctorEventFailure::RestrictedCorrelation;
-        if (record.callback_source != DoctorCallbackSource::None ||
-            record.mode != DoctorEventMode::None ||
-            record.phase != DoctorEventPhase::Health ||
-            record.focus || record.handled)
-            return DoctorEventFailure::RestrictedInputEvent;
-        if (record.gesture_token || record.pointer_count || record.pressed ||
-            record.drop_count || record.gap_from_sequence)
-            return DoctorEventFailure::RestrictedCountField;
-
-        constexpr std::uint32_t kEFail = 0x80004005u;
-        const bool ok = record.result_code == DoctorResultCode::Ok &&
-            !record.platform_result_code;
-        const bool failed =
-            record.result_code == DoctorResultCode::Failed &&
-            record.platform_result_code &&
-            static_cast<std::uint32_t>(*record.platform_result_code) ==
-                kEFail;
-        return ok || failed
-            ? DoctorEventFailure::None
-            : DoctorEventFailure::RestrictedInputEvent;
+    const bool dictionary = code == DoctorEventCode::DictionaryLoad;
+    if (record.scope == DoctorInputScope::Ordinary && !dictionary) {
+        const int touch_fields = record.gesture_token.has_value() + record.pointer_count.has_value() +
+            record.pressed.has_value();
+        return touch_fields == (code == DoctorEventCode::Touch ? 3 : 0)
+            ? DoctorEventFailure::None : DoctorEventFailure::InvalidType;
     }
-
-    if (record.scope == DoctorInputScope::Ordinary) {
-        const bool has_any_touch = record.gesture_token || record.pointer_count || record.pressed;
-        const bool has_all_touch = record.gesture_token && record.pointer_count && record.pressed;
-        if (record.event_code == DoctorEventCode::Touch ? !has_all_touch : has_any_touch)
-            return DoctorEventFailure::InvalidType;
-        return DoctorEventFailure::None;
-    }
-    if (!restricted_event_code(record.event_code))
+    // 不是一般輸入欄位時，只收生命週期、健康狀態與字表載入，且不得帶可關聯按鍵的內容。
+    const bool lifecycle = code == DoctorEventCode::Created || code == DoctorEventCode::ActivateBegin ||
+        code == DoctorEventCode::ActivateEnd || code == DoctorEventCode::Focus || code == DoctorEventCode::Deactivate;
+    if (dictionary ? record.scope != DoctorInputScope::Unknown : !lifecycle && !health)
         return DoctorEventFailure::RestrictedInputEvent;
-    if (record.operation_id != 0 ||
-        record.callback_source != DoctorCallbackSource::None ||
-        record.phase != (record.event_code == DoctorEventCode::Health
-            ? DoctorEventPhase::Health : DoctorEventPhase::Lifecycle))
-        return record.operation_id != 0
-            ? DoctorEventFailure::RestrictedCorrelation
-            : DoctorEventFailure::RestrictedInputEvent;
-    if (record.gesture_token || record.pointer_count || record.pressed ||
-        record.drop_count || record.gap_from_sequence)
+    if (record.operation_id != 0) return DoctorEventFailure::RestrictedCorrelation;
+    if (record.callback_source != DoctorCallbackSource::None ||
+        record.phase != (lifecycle ? DoctorEventPhase::Lifecycle : DoctorEventPhase::Health) ||
+        (dictionary && (record.mode != DoctorEventMode::None || record.focus || record.handled)))
+        return DoctorEventFailure::RestrictedInputEvent;
+    if (record.gesture_token || record.pointer_count || record.pressed || record.drop_count ||
+        record.gap_from_sequence)
         return DoctorEventFailure::RestrictedCountField;
-    return DoctorEventFailure::None;
+    if (!dictionary) return DoctorEventFailure::None;
+    // 字表載入只有兩種結果：成功且沒有平台代碼，或失敗且代碼固定為 E_FAIL。
+    constexpr auto e_fail = static_cast<std::int32_t>(0x80004005u);
+    const bool consistent = record.platform_result_code
+        ? record.result_code == DoctorResultCode::Failed && *record.platform_result_code == e_fail
+        : record.result_code == DoctorResultCode::Ok;
+    return consistent ? DoctorEventFailure::None : DoctorEventFailure::RestrictedInputEvent;
 }
 
-inline std::string integer(std::int64_t value) {
-    return std::to_string(value);
+template <class T> inline constexpr bool kOptional = false;
+template <class T> inline constexpr bool kOptional<std::optional<T>> = true;
+
+/** 事件的磁碟格式：欄位名稱與順序只在這裡定義，編碼與解碼共用。 */
+template <class Build, class Event, class Visit>
+void visit_event(Build& build, Event& event, const Visit& visit) {
+    auto schema = kDoctorSchemaVersion;
+    visit("schemaVersion", schema);
+    visit("version", build.version);
+    visit("sourceCommit", build.source_commit);
+    visit("producerId", event.producer_id);
+    visit("sessionId", event.session_id);
+    visit("epoch", event.epoch);
+    visit("operationId", event.operation_id);
+    visit("sequence", event.sequence);
+    visit("monotonicNs", event.monotonic_ns);
+    visit("wallUtcMs", event.wall_utc_ms);
+    visit("timezoneOffsetMinutes", event.timezone_offset_minutes);
+    visit("eventCode", event.event_code);
+    visit("callbackSource", event.callback_source);
+    visit("scope", event.scope);
+    visit("mode", event.mode);
+    visit("phase", event.phase);
+    visit("focus", event.focus);
+    visit("handled", event.handled);
+    visit("resultCode", event.result_code);
+    visit("durationUs", event.duration_us);
+    visit("gestureToken", event.gesture_token);
+    visit("pointerCount", event.pointer_count);
+    visit("pressed", event.pressed);
+    visit("dropCount", event.drop_count);
+    visit("gapFromSequence", event.gap_from_sequence);
+    visit("platformResultCode", event.platform_result_code);
 }
 
-inline std::string integer(std::int32_t value) {
-    return std::to_string(value);
-}
+/** 依序附加單層 JSON 物件的欄位；沒有值的選填欄位略過，結尾的 } 由呼叫端補上。 */
+struct ObjectWriter {
+    std::string& text;
 
-inline std::string enum_integer(DoctorEventCode value) {
-    return std::to_string(static_cast<std::uint32_t>(value));
-}
+    void key(std::string_view name) const {
+        text += text.empty() ? "{\"" : ",\"";
+        text += name;
+        text += "\":";
+    }
 
-inline std::string enum_integer(DoctorCallbackSource value) {
-    return std::to_string(static_cast<std::uint32_t>(value));
-}
-
-inline std::string enum_integer(DoctorInputScope value) {
-    return std::to_string(static_cast<std::uint32_t>(value));
-}
-
-inline std::string enum_integer(DoctorEventMode value) {
-    return std::to_string(static_cast<std::uint32_t>(value));
-}
-
-inline std::string enum_integer(DoctorEventPhase value) {
-    return std::to_string(static_cast<std::uint32_t>(value));
-}
-
-inline std::string enum_integer(DoctorResultCode value) {
-    return std::to_string(static_cast<std::uint32_t>(value));
-}
-
-enum class JsonType : std::uint8_t {
-    String,
-    Integer,
-    Boolean,
-    Other,
+    template <class T>
+    void operator()(std::string_view name, const T& value) const {
+        if constexpr (kOptional<T>) {
+            if (value) (*this)(name, *value);
+        } else {
+            key(name);
+            if constexpr (std::is_same_v<T, std::string>) text += '"' + value + '"';
+            else if constexpr (std::is_same_v<T, bool>) text += value ? "true" : "false";
+            else if constexpr (std::is_enum_v<T>) text += std::to_string(static_cast<std::uint32_t>(value));
+            else text += std::to_string(value);
+        }
+    }
 };
+
+template <class Fields>
+std::string write_object(const Fields& fields) {
+    std::string text;
+    text.reserve(640);
+    fields(ObjectWriter{text});
+    text += '}';
+    return text;
+}
+
+enum class JsonType : std::uint8_t { String, Integer, Boolean, Other };
 
 struct JsonValue {
     JsonType type = JsonType::Other;
     std::string_view text;
 };
 
-inline bool skip_space(std::string_view text, std::size_t *cursor) {
-    while (*cursor < text.size() &&
-        (text[*cursor] == ' ' || text[*cursor] == '\t' ||
-            text[*cursor] == '\r')) {
-        ++*cursor;
-    }
-    return *cursor < text.size();
-}
+/** 只處理單層物件：字串不得有跳脫或控制字元，值只有字串、數字與布林。 */
+struct JsonCursor {
+    std::string_view text;
 
-inline bool parse_string(
-    std::string_view text,
-    std::size_t *cursor,
-    std::string *output) {
-    if (*cursor >= text.size() || text[*cursor] != '"') return false;
-    ++*cursor;
-    output->clear();
-    const auto begin = *cursor;
-    while (*cursor < text.size() && text[*cursor] != '"') {
-        const auto value = static_cast<unsigned char>(text[*cursor]);
-        if (value < 0x20 || text[*cursor] == '\\') return false;
-        ++*cursor;
+    void skip(std::string_view characters) {
+        text.remove_prefix(std::min(text.find_first_not_of(characters), text.size()));
     }
-    if (*cursor >= text.size() || text[*cursor] != '"') return false;
-    output->append(text.data() + begin, *cursor - begin);
-    ++*cursor;
-    return true;
-}
 
-inline bool parse_number(
-    std::string_view text,
-    std::size_t *cursor,
-    std::string_view *output,
-    bool *is_integer) {
-    const auto begin = *cursor;
-    if (*cursor < text.size() && text[*cursor] == '-') ++*cursor;
-    const auto digit_begin = *cursor;
-    if (*cursor < text.size() && text[*cursor] == '0') {
-        ++*cursor;
-    } else {
-        if (*cursor >= text.size() ||
-            text[*cursor] < '1' || text[*cursor] > '9')
-            return false;
-        while (*cursor < text.size() &&
-            text[*cursor] >= '0' && text[*cursor] <= '9')
-            ++*cursor;
+    bool accept(std::string_view characters) {
+        if (text.empty() || characters.find(text.front()) == std::string_view::npos) return false;
+        text.remove_prefix(1);
+        return true;
     }
-    if (*cursor == digit_begin ||
-        (*cursor < text.size() && text[*cursor] >= '0' && text[*cursor] <= '9'))
-        return false;
-    *is_integer = true;
-    if (*cursor < text.size() && text[*cursor] == '.') {
-        *is_integer = false;
-        const auto fraction_begin = ++*cursor;
-        while (*cursor < text.size() && text[*cursor] >= '0' && text[*cursor] <= '9') ++*cursor;
-        if (*cursor == fraction_begin) return false;
-    }
-    if (*cursor < text.size() && (text[*cursor] == 'e' || text[*cursor] == 'E')) {
-        *is_integer = false;
-        ++*cursor;
-        if (*cursor < text.size() && (text[*cursor] == '+' || text[*cursor] == '-')) ++*cursor;
-        const auto exponent_begin = *cursor;
-        while (*cursor < text.size() && text[*cursor] >= '0' && text[*cursor] <= '9') ++*cursor;
-        if (*cursor == exponent_begin) return false;
-    }
-    *output = text.substr(begin, *cursor - begin);
-    return true;
-}
 
-inline bool parse_object(
-    std::string_view text,
-    std::vector<std::pair<std::string, JsonValue>> *fields,
-    DoctorEventFailure *failure) {
-    std::size_t cursor = 0;
-    if (!skip_space(text, &cursor) || text[cursor] != '{') return false;
-    ++cursor;
-    std::set<std::string> seen;
-    while (true) {
-        if (!skip_space(text, &cursor)) return false;
-        if (text[cursor] == '}') {
-            ++cursor;
-            skip_space(text, &cursor);
-            return cursor == text.size();
+    bool punctuation(std::string_view characters) {
+        skip(" \t\r");
+        return accept(characters);
+    }
+
+    bool digits() {
+        const auto before = text.size();
+        skip("0123456789");
+        return text.size() != before;
+    }
+
+    bool string(std::string_view* value) {
+        if (!punctuation("\"")) return false;
+        *value = text.substr(0, text.find('"'));
+        text.remove_prefix(value->size());
+        return accept("\"") && std::none_of(value->begin(), value->end(), [](unsigned char character) {
+            return character < 0x20 || character == '\\';
+        });
+    }
+
+    bool value(JsonValue* value) {
+        if (text.substr(0, 1) == "\"") {
+            value->type = JsonType::String;
+            return string(&value->text);
         }
-        std::string key;
-        if (!parse_string(text, &cursor, &key) ||
-            !seen.insert(key).second ||
-            !skip_space(text, &cursor) || text[cursor] != ':')
-            return false;
-        ++cursor;
-        if (!skip_space(text, &cursor)) return false;
+        for (const std::string_view word : {"true", "false"}) {
+            if (text.substr(0, word.size()) != word) continue;
+            *value = {JsonType::Boolean, word};
+            text.remove_prefix(word.size());
+            return true;
+        }
+        const auto start = text;
+        accept("-");
+        // 多位數不得以 0 開頭。
+        const bool zero = accept("0");
+        if (zero == digits() || (accept(".") && !digits())) return false;
+        if (accept("eE")) {
+            accept("+-");
+            if (!digits()) return false;
+        }
+        value->text = start.substr(0, start.size() - text.size());
+        const bool integer = value->text.find_first_of(".eE") == std::string_view::npos;
+        value->type = integer ? JsonType::Integer : JsonType::Other;
+        return true;
+    }
+};
 
+using JsonFields = std::vector<std::pair<std::string_view, JsonValue>>;
+
+template <class Failure>
+Failure parse_object(std::string_view text, JsonFields* fields) {
+    JsonCursor cursor{text};
+    std::set<std::string_view> names;
+    if (!cursor.punctuation("{")) return Failure::InvalidJson;
+    do {
+        std::string_view name;
         JsonValue value;
-        if (text[cursor] == '"') {
-            value.type = JsonType::String;
-            std::string ignored;
-            const auto begin = cursor;
-            if (!parse_string(text, &cursor, &ignored)) return false;
-            value.text = text.substr(begin + 1, ignored.size());
-        } else if (text[cursor] == '-' ||
-            (text[cursor] >= '0' && text[cursor] <= '9')) {
-            bool is_integer = false;
-            if (!parse_number(text, &cursor, &value.text, &is_integer)) return false;
-            value.type = is_integer ? JsonType::Integer : JsonType::Other;
-        } else if (text.compare(cursor, 4, "true") == 0) {
-            value.type = JsonType::Boolean;
-            value.text = text.substr(cursor, 4);
-            cursor += 4;
-        } else if (text.compare(cursor, 5, "false") == 0) {
-            value.type = JsonType::Boolean;
-            value.text = text.substr(cursor, 5);
-            cursor += 5;
-        } else {
-            value.type = JsonType::Other;
-            if (text[cursor] == '{' || text[cursor] == '[') {
-                *failure = DoctorEventFailure::InvalidType;
-                return false;
-            }
-            return false;
-        }
-
-        fields->emplace_back(std::move(key), value);
-        if (!skip_space(text, &cursor)) return false;
-        if (text[cursor] == ',') {
-            ++cursor;
-            std::size_t after_comma = cursor;
-            if (skip_space(text, &after_comma) &&
-                text[after_comma] == '}')
-                return false;
-            continue;
-        }
-        if (text[cursor] != '}') return false;
-    }
+        if (!cursor.string(&name) || !names.insert(name).second || !cursor.punctuation(":"))
+            return Failure::InvalidJson;
+        if (cursor.punctuation("{[")) return Failure::InvalidType;
+        if (!cursor.value(&value)) return Failure::InvalidJson;
+        fields->emplace_back(name, value);
+    } while (cursor.punctuation(","));
+    const bool closed = cursor.punctuation("}");
+    cursor.skip(" \t\r");
+    return closed && cursor.text.empty() ? Failure::None : Failure::InvalidJson;
 }
 
-template<class Integer>
-inline bool parse_signed(std::string_view text, Integer *value) {
-    if (text.empty()) return false;
-    bool negative = false;
-    std::size_t cursor = 0;
-    if (text[0] == '-') {
-        negative = true;
-        cursor = 1;
-        if (text.size() == 1) return false;
+/**
+ * 解析 text，把每個值交給 read 存進 fields 列出的成員。
+ * 失敗的優先順序：語法、未知欄位、缺少必填欄位，最後才是輸入中第一個不合法的值。
+ */
+template <class Failure, class Fields, class Read>
+Failure read_object(std::string_view text, const Fields& fields, const Read& read) {
+    JsonFields parsed;
+    auto failure = parse_object<Failure>(text, &parsed);
+    if (failure != Failure::None) return failure;
+    int missing = 0;
+    fields([&](std::string_view, auto& member) { missing += !kOptional<std::decay_t<decltype(member)>>; });
+    for (const auto& field : parsed) {
+        bool known = false;
+        fields([&](std::string_view name, auto& member) {
+            if (name != field.first) return;
+            known = true;
+            missing -= !kOptional<std::decay_t<decltype(member)>>;
+            if (failure == Failure::None) failure = read(name, field.second, member);
+        });
+        if (!known) return Failure::UnknownField;
     }
-    std::uint64_t magnitude = 0;
-    for (; cursor < text.size(); ++cursor) {
-        const auto ch = text[cursor];
-        if (ch < '0' || ch > '9') return false;
-        const auto digit = static_cast<std::uint64_t>(ch - '0');
-        if (magnitude >
-            (std::numeric_limits<std::uint64_t>::max() - digit) / 10)
-            return false;
-        magnitude = magnitude * 10 + digit;
-    }
-    using Unsigned = typename std::make_unsigned<Integer>::type;
-    if (negative) {
-        using WideSigned = std::intmax_t;
-        const auto minimum = static_cast<WideSigned>(
-            std::numeric_limits<Integer>::min());
-        const auto min_limit = static_cast<std::uint64_t>(
-            std::numeric_limits<Integer>::max()) + 1;
-        if (magnitude > min_limit) return false;
-        if (magnitude == min_limit) {
-            *value = std::numeric_limits<Integer>::min();
-        } else {
-            *value = static_cast<Integer>(
-                -static_cast<WideSigned>(magnitude));
-        }
-    } else {
-        if (magnitude > static_cast<std::uint64_t>(
-            std::numeric_limits<Integer>::max()))
-            return false;
-        *value = static_cast<Integer>(
-            static_cast<Unsigned>(magnitude));
-    }
-    return true;
+    return missing ? Failure::InvalidJson : failure;
 }
 
-inline bool parse_uint32(std::string_view text, std::uint32_t *value) {
-    std::int64_t signed_value = 0;
-    if (!parse_signed(text, &signed_value) || signed_value < 0 ||
-        signed_value > static_cast<std::int64_t>(
-            std::numeric_limits<std::uint32_t>::max()))
-        return false;
-    *value = static_cast<std::uint32_t>(signed_value);
-    return true;
+inline bool parse_integer(std::string_view text, std::int64_t* number) {
+    return std::from_chars(text.data(), text.data() + text.size(), *number).ec == std::errc();
 }
 
-inline bool allowed_field(std::string_view field) {
-    static const char *const fields[] = {
-        "schemaVersion",
-        "version",
-        "sourceCommit",
-        "producerId",
-        "sessionId",
-        "epoch",
-        "operationId",
-        "sequence",
-        "monotonicNs",
-        "wallUtcMs",
-        "timezoneOffsetMinutes",
-        "eventCode",
-        "callbackSource",
-        "scope",
-        "mode",
-        "phase",
-        "focus",
-        "handled",
-        "resultCode",
-        "durationUs",
-        "gestureToken",
-        "pointerCount",
-        "pressed",
-        "dropCount",
-        "gapFromSequence",
-        "platformResultCode",
-    };
-    for (const auto allowed : fields)
-        if (field == allowed) return true;
-    return false;
-}
-
-inline bool is_required(std::string_view field) {
-    return field != "gestureToken" &&
-        field != "pointerCount" &&
-        field != "pressed" &&
-        field != "dropCount" &&
-        field != "gapFromSequence" && field != "platformResultCode";
-}
-
-inline bool parse_bool(const JsonValue &value, bool *output) {
-    if (value.type != JsonType::Boolean) return false;
-    *output = value.text == "true";
-    return true;
-}
-
-template<class Integer>
-inline bool parse_integer_field(
-    const JsonValue &value,
-    Integer *output) {
-    return value.type == JsonType::Integer &&
-        parse_signed(value.text, output);
-}
-
-inline DoctorEventDecodeResult decode_line(
-    std::string_view text,
-    std::size_t line_number) {
-    DoctorEventDecodeResult output;
-    output.failure_line = line_number;
-    if (text.empty() || text.back() != '}') {
-        output.failure = DoctorEventFailure::TornLine;
-        return output;
-    }
-
-    std::vector<std::pair<std::string, JsonValue>> fields;
-    DoctorEventFailure parse_failure = DoctorEventFailure::InvalidJson;
-    if (!parse_object(text, &fields, &parse_failure)) {
-        output.failure = parse_failure;
-        if (parse_failure == DoctorEventFailure::InvalidJson &&
-            text.front() != '{')
-            output.failure = DoctorEventFailure::InvalidJson;
-        return output;
-    }
-
-    std::set<std::string> field_names;
-    for (const auto &field : fields) {
-        if (!allowed_field(field.first)) {
-            output.failure = DoctorEventFailure::UnknownField;
-            return output;
-        }
-        field_names.insert(field.first);
-    }
-    static const char *const required_fields[] = {
-        "schemaVersion",
-        "version",
-        "sourceCommit",
-        "producerId",
-        "sessionId",
-        "epoch",
-        "operationId",
-        "sequence",
-        "monotonicNs",
-        "wallUtcMs",
-        "timezoneOffsetMinutes",
-        "eventCode",
-        "callbackSource",
-        "scope",
-        "mode",
-        "phase",
-        "focus",
-        "handled",
-        "resultCode",
-        "durationUs",
-    };
-    for (const auto required : required_fields) {
-        if (field_names.count(required) == 0) {
-            output.failure = DoctorEventFailure::InvalidJson;
-            return output;
-        }
-    }
-
-    DoctorEventEnvelope envelope;
-    bool schema_seen = false;
-    std::uint32_t schema_version = 0;
-    for (const auto &field : fields) {
-        const auto &name = field.first;
-        const auto &value = field.second;
-        if (name == "schemaVersion") {
-            schema_seen = parse_uint32(value.text, &schema_version) &&
-                value.type == JsonType::Integer;
-            if (!schema_seen) {
-                output.failure = DoctorEventFailure::InvalidType;
-                return output;
-            }
-            if (schema_version != kDoctorSchemaVersion) {
-                output.failure = DoctorEventFailure::UnsupportedSchema;
-                return output;
-            }
-        } else if (name == "version" || name == "sourceCommit") {
-            if (value.type != JsonType::String) {
-                output.failure = DoctorEventFailure::InvalidType;
-                return output;
-            }
-            if (name == "version") {
-                envelope.build.version.assign(
-                    value.text.data(), value.text.size());
-            } else {
-                envelope.build.source_commit.assign(
-                    value.text.data(), value.text.size());
-            }
-        } else if (name == "focus") {
-            if (!parse_bool(value, &envelope.event.focus)) {
-                output.failure = DoctorEventFailure::InvalidType;
-                return output;
-            }
-        } else if (name == "handled") {
-            if (!parse_bool(value, &envelope.event.handled)) {
-                output.failure = DoctorEventFailure::InvalidType;
-                return output;
-            }
-        } else if (name == "pressed") {
-            bool pressed = false;
-            if (!parse_bool(value, &pressed)) {
-                output.failure = DoctorEventFailure::InvalidType;
-                return output;
-            }
-            envelope.event.pressed = pressed;
-        } else {
+struct FieldReader {
+    template <class T>
+    DoctorEventFailure operator()(std::string_view name, const JsonValue& value, T& member) const {
+        if constexpr (kOptional<T>) return (*this)(name, value, member.emplace());
+        constexpr bool string = std::is_same_v<T, std::string>;
+        constexpr bool boolean = std::is_same_v<T, bool>;
+        if (value.type != (string ? JsonType::String : boolean ? JsonType::Boolean : JsonType::Integer))
+            return DoctorEventFailure::InvalidType;
+        if constexpr (string) {
+            member = value.text;
+        } else if constexpr (boolean) {
+            member = value.text == "true";
+        } else if constexpr (!kOptional<T>) {
             std::int64_t number = 0;
-            if (!parse_integer_field(value, &number)) {
-                output.failure = DoctorEventFailure::InvalidType;
-                return output;
-            }
-            if (name == "producerId") envelope.event.producer_id = number;
-            else if (name == "sessionId") envelope.event.session_id = number;
-            else if (name == "epoch") envelope.event.epoch = number;
-            else if (name == "operationId") envelope.event.operation_id = number;
-            else if (name == "sequence") envelope.event.sequence = number;
-            else if (name == "monotonicNs") envelope.event.monotonic_ns = number;
-            else if (name == "wallUtcMs") envelope.event.wall_utc_ms = number;
-            else if (name == "durationUs") envelope.event.duration_us = number;
-            else if (name == "gestureToken") envelope.event.gesture_token = number;
-            else if (name == "dropCount") envelope.event.drop_count = number;
-            else if (name == "gapFromSequence")
-                envelope.event.gap_from_sequence = number;
-            else if (name == "platformResultCode") {
-                if (number < std::numeric_limits<std::int32_t>::min() ||
-                    number > std::numeric_limits<std::int32_t>::max()) {
-                    output.failure = DoctorEventFailure::InvalidType;
-                    return output;
-                }
-                envelope.event.platform_result_code = static_cast<std::int32_t>(number);
-            }
-            else if (name == "pointerCount") {
-                if (number < std::numeric_limits<std::int32_t>::min() ||
-                    number > std::numeric_limits<std::int32_t>::max()) {
-                    output.failure = DoctorEventFailure::InvalidType;
-                    return output;
-                }
-                envelope.event.pointer_count =
-                    static_cast<std::int32_t>(number);
-            } else if (name == "timezoneOffsetMinutes") {
-                if (number < std::numeric_limits<std::int32_t>::min() ||
-                    number > std::numeric_limits<std::int32_t>::max()) {
-                    output.failure = DoctorEventFailure::InvalidType;
-                    return output;
-                }
-                envelope.event.timezone_offset_minutes =
-                    static_cast<std::int32_t>(number);
-            } else {
-                if (number < 0 ||
-                    number > std::numeric_limits<std::uint32_t>::max()) {
-                    output.failure = DoctorEventFailure::InvalidEnum;
-                    return output;
-                }
-                const auto wire = static_cast<std::uint32_t>(number);
-                if (name == "eventCode")
-                    envelope.event.event_code =
-                        static_cast<DoctorEventCode>(wire);
-                else if (name == "callbackSource")
-                    envelope.event.callback_source =
-                        static_cast<DoctorCallbackSource>(wire);
-                else if (name == "scope")
-                    envelope.event.scope =
-                        static_cast<DoctorInputScope>(wire);
-                else if (name == "mode")
-                    envelope.event.mode =
-                        static_cast<DoctorEventMode>(wire);
-                else if (name == "phase")
-                    envelope.event.phase =
-                        static_cast<DoctorEventPhase>(wire);
-                else if (name == "resultCode")
-                    envelope.event.result_code =
-                        static_cast<DoctorResultCode>(wire);
-            }
+            if (!parse_integer(value.text, &number)) return DoctorEventFailure::InvalidType;
+            member = static_cast<T>(number);
+            if (static_cast<std::int64_t>(member) != number || (std::is_unsigned_v<T> && number < 0))
+                return std::is_enum_v<T> ? DoctorEventFailure::InvalidEnum : DoctorEventFailure::InvalidType;
+            if (name == "schemaVersion" && number != kDoctorSchemaVersion)
+                return DoctorEventFailure::UnsupportedSchema;
         }
+        return DoctorEventFailure::None;
     }
+};
 
-    if (!valid_build(envelope.build)) {
-        output.failure = DoctorEventFailure::InvalidBuildMetadata;
-        return output;
-    }
-    output.failure = validate_record(envelope.event);
-    if (output.failure == DoctorEventFailure::None) {
-        output.events.push_back(std::move(envelope));
-        output.failure_line = 0;
+/** 取出下一行（不含換行字元）；沒有剩餘內容時回傳 false。 */
+inline bool next_line(std::string_view* text, std::string_view* line) {
+    if (text->empty()) return false;
+    *line = text->substr(0, text->find('\n'));
+    text->remove_prefix(std::min(line->size() + 1, text->size()));
+    return true;
+}
+
+/** 逐行交給 decode，遇到第一個失敗就停止；先前成功的內容留在結果裡。 */
+template <class Result, class Decode>
+Result decode_lines(std::string_view text, const Decode& decode) {
+    using Failure = decltype(Result::failure);
+    Result output;
+    std::size_t line_number = 0;
+    for (std::string_view line; next_line(&text, &line);) {
+        ++line_number;
+        if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+        if (line.empty()) output.failure = Failure::InvalidJson;
+        else if (line.back() != '}') output.failure = Failure::TornLine;
+        else output.failure = decode(line, output);
+        if (output.failure == Failure::None) continue;
+        output.failure_line = line_number;
+        break;
     }
     return output;
 }
@@ -758,117 +443,30 @@ inline DoctorEventDecodeResult decode_line(
 } // namespace doctor_event_detail
 
 struct DoctorEventCodec {
-    static DoctorEventEncodeResult encode_line(
-        const DoctorBuildMetadata &build,
-        const DoctorEventRecord &record) {
+    static DoctorEventEncodeResult encode_line(const DoctorBuildMetadata& build, const DoctorEventRecord& record) {
         DoctorEventEncodeResult output;
-        if (!doctor_event_detail::valid_build(build)) {
-            output.failure = DoctorEventFailure::InvalidBuildMetadata;
-            return output;
-        }
-        output.failure = doctor_event_detail::validate_record(record);
-        if (output.failure != DoctorEventFailure::None) return output;
-
-        using namespace doctor_event_detail;
-        output.line.reserve(640);
-        output.line += "{\"schemaVersion\":1,\"version\":\"";
-        output.line += build.version;
-        output.line += "\",\"sourceCommit\":\"";
-        output.line += build.source_commit;
-        output.line += "\",\"producerId\":";
-        output.line += integer(record.producer_id);
-        output.line += ",\"sessionId\":";
-        output.line += integer(record.session_id);
-        output.line += ",\"epoch\":";
-        output.line += integer(record.epoch);
-        output.line += ",\"operationId\":";
-        output.line += integer(record.operation_id);
-        output.line += ",\"sequence\":";
-        output.line += integer(record.sequence);
-        output.line += ",\"monotonicNs\":";
-        output.line += integer(record.monotonic_ns);
-        output.line += ",\"wallUtcMs\":";
-        output.line += integer(record.wall_utc_ms);
-        output.line += ",\"timezoneOffsetMinutes\":";
-        output.line += integer(record.timezone_offset_minutes);
-        output.line += ",\"eventCode\":";
-        output.line += enum_integer(record.event_code);
-        output.line += ",\"callbackSource\":";
-        output.line += enum_integer(record.callback_source);
-        output.line += ",\"scope\":";
-        output.line += enum_integer(record.scope);
-        output.line += ",\"mode\":";
-        output.line += enum_integer(record.mode);
-        output.line += ",\"phase\":";
-        output.line += enum_integer(record.phase);
-        output.line += ",\"focus\":";
-        output.line += record.focus ? "true" : "false";
-        output.line += ",\"handled\":";
-        output.line += record.handled ? "true" : "false";
-        output.line += ",\"resultCode\":";
-        output.line += enum_integer(record.result_code);
-        output.line += ",\"durationUs\":";
-        output.line += integer(record.duration_us);
-        if (record.gesture_token) {
-            output.line += ",\"gestureToken\":";
-            output.line += integer(*record.gesture_token);
-        }
-        if (record.pointer_count) {
-            output.line += ",\"pointerCount\":";
-            output.line += integer(*record.pointer_count);
-        }
-        if (record.pressed) {
-            output.line += ",\"pressed\":";
-            output.line += *record.pressed ? "true" : "false";
-        }
-        if (record.drop_count) {
-            output.line += ",\"dropCount\":";
-            output.line += integer(*record.drop_count);
-        }
-        if (record.gap_from_sequence) {
-            output.line += ",\"gapFromSequence\":";
-            output.line += integer(*record.gap_from_sequence);
-        }
-        if (record.platform_result_code) {
-            output.line += ",\"platformResultCode\":";
-            output.line += integer(*record.platform_result_code);
-        }
-        output.line += '}';
+        output.failure = doctor_event_detail::validate(build, record);
+        if (output.failure == DoctorEventFailure::None)
+            output.line = doctor_event_detail::write_object(
+                [&](const auto& visit) { doctor_event_detail::visit_event(build, record, visit); });
         return output;
     }
 
     static DoctorEventDecodeResult decode_jsonl(std::string_view text) {
-        DoctorEventDecodeResult output;
-        std::size_t cursor = 0;
-        std::size_t line_number = 1;
-        while (cursor < text.size()) {
-            const auto newline = text.find('\n', cursor);
-            const auto end = newline == std::string_view::npos
-                ? text.size() : newline;
-            auto line = text.substr(cursor, end - cursor);
-            if (!line.empty() && line.back() == '\r')
-                line.remove_suffix(1);
-            if (line.empty()) {
-                output.failure = DoctorEventFailure::InvalidJson;
-                output.failure_line = line_number;
-                return output;
-            }
-            const auto decoded =
-                doctor_event_detail::decode_line(line, line_number);
-            if (decoded.failure != DoctorEventFailure::None) {
-                output.failure = decoded.failure;
-                output.failure_line = line_number;
-                return output;
-            }
-            output.events.insert(
-                output.events.end(),
-                decoded.events.begin(),
-                decoded.events.end());
-            if (newline == std::string_view::npos) break;
-            cursor = newline + 1;
-            ++line_number;
-        }
-        return output;
+        return doctor_event_detail::decode_lines<DoctorEventDecodeResult>(
+            text, [](std::string_view line, DoctorEventDecodeResult& output) {
+                DoctorEventEnvelope envelope;
+                auto failure = doctor_event_detail::read_object<DoctorEventFailure>(
+                    line,
+                    [&](const auto& visit) {
+                        doctor_event_detail::visit_event(envelope.build, envelope.event, visit);
+                    },
+                    doctor_event_detail::FieldReader{});
+                if (failure == DoctorEventFailure::None)
+                    failure = doctor_event_detail::validate(envelope.build, envelope.event);
+                if (failure == DoctorEventFailure::None) output.events.push_back(std::move(envelope));
+                return failure;
+            });
     }
 };
 
