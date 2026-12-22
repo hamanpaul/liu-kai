@@ -4,13 +4,6 @@
 #include <stdexcept>
 using namespace boshiamy;
 
-struct Apartment {
-    HRESULT status = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    ~Apartment() {
-        if (SUCCEEDED(status)) CoUninitialize();
-    }
-};
-
 /** 確認 DLL 真的是本輸入法，才把它的路徑寫進登錄。 */
 static HRESULT validate_service(const std::filesystem::path& dll) {
     const HMODULE module = LoadLibraryExW(dll.c_str(), nullptr, LOAD_WITH_ALTERED_SEARCH_PATH);
@@ -36,7 +29,7 @@ static int run(const std::wstring& action, wchar_t** paths) {
     const auto dll = absolute_dll(paths[0], "DLL path must be absolute");
     std::filesystem::path replacement;
     if (upgrade) replacement = absolute_dll(paths[1], "New DLL path must be absolute");
-    const Apartment apartment;
+    const setup::Apartment apartment;
     if (FAILED(apartment.status)) throw std::runtime_error("COM initialization failed");
     RegistrationLifecycleLock mutation_lock;
     const DWORD locked = action == L"--status" ? S_OK : mutation_lock.acquire();

@@ -9,19 +9,17 @@ using namespace boshiamy::installer;
 int main() {
     wchar_t directory[32768]{};
     const DWORD length = GetEnvironmentVariableW(L"ProgramFiles", directory, 32768);
-    if (!length || length >= 32768 || FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 2;
+    if (!length || length >= 32768) return 2;
+    const Apartment apartment;
+    if (FAILED(apartment.status)) return 2;
     const auto root = (std::filesystem::path(directory) / L"LiuKai").wstring();
-    HRESULT machine = E_FAIL, user = E_FAIL;
-    {
-        const msi_registration::RegistrationBackend registration(root, KEY_READ);
-        machine = registration.status;
-        if (machine == S_OK) {
-            const auto projection = msi_registration::projection(*registration.backend);
-            machine = durable_cli::detail::inspect_machine_history(root, "LiuKai-TSF-v1", projection);
-            user = dev_host_migration_history::inspect(root);
-        }
+    const msi_registration::RegistrationBackend registration(root, KEY_READ);
+    HRESULT machine = registration.status, user = E_FAIL;
+    if (machine == S_OK) {
+        const auto projection = msi_registration::projection(*registration.backend);
+        machine = durable_cli::detail::inspect_machine_history(root, "LiuKai-TSF-v1", projection);
+        user = dev_host_migration_history::inspect(root);
     }
-    CoUninitialize();
     std::cout << "{\"kind\":\"liukai-history-preflight-v1\",\"machine_history\":" << static_cast<uint32_t>(machine)
               << ",\"legacy_history\":" << static_cast<uint32_t>(user) << "}\n";
     return machine == S_OK && user == S_OK ? 0 : 1;

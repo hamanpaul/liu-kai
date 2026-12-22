@@ -17,10 +17,10 @@ using boshiamy::installer::files::detail::sha256_file;
 inline HRESULT existing(const fs::path& path) {
     return GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES ? HRESULT_FROM_WIN32(GetLastError()) : S_OK;
 }
-inline bool missing(HRESULT status) {
+inline bool not_found(HRESULT status) {
     return status == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND) || status == HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND);
 }
-inline bool absent(const fs::path& path) { return missing(existing(path)); }
+inline bool absent(const fs::path& path) { return not_found(existing(path)); }
 inline bool verified(const fs::path& path, const std::string& hash) {
     return absolute_no_reparse(path, true) && sha256_file(path) == hash;
 }

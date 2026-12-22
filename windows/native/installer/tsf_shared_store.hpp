@@ -339,14 +339,14 @@ class WindowsTsfSharedStore final : public SharedResourceStore {
     using Phase = SharedStoreTracePhase;
     using Stage = SharedStoreTraceStage;
     struct Slot {
-        ResourceState last, applied_target, applied_state;
-        bool valid = false, applied_valid = false, pending_created = false, uncertain_creation = false;
-        std::wstring pending_path;
-        /** 新增或移除已有定論，不再有等待確認的寫入。 */
-        void settle() {
-            pending_created = false;
-            pending_path.clear();
-        }
+        std::optional<ResourceState> last;
+        struct Applied {
+            ResourceState target, state;
+        };
+        std::optional<Applied> applied;
+        /** 已寫入但擁有權還沒確認的項目；內容是設定檔的圖示路徑，類別為空字串。 */
+        std::optional<std::wstring> pending;
+        bool uncertain_creation = false;
     };
     /** 診斷事件的共同欄位。 */
     struct Context {
@@ -409,22 +409,21 @@ class WindowsTsfSharedStore final : public SharedResourceStore {
             // observation. It is not evidence that compensation has completed.
             // Keep the operation pending and fail closed until it can be observed
             // or an explicit removal has independently established absence.
-            demand_that(present || !slot.pending_created, HRESULT_FROM_WIN32(ERROR_RETRY));
+            demand_that(present || !slot.pending, HRESULT_FROM_WIN32(ERROR_RETRY));
             OwnerMarker marker;
             demand(trace(at, Stage::MarkerRead, markers_.read(resource, &marker)));
             const bool owned = marker.present && marker.owner == owner_;
             state->present = present;
             state->owner = marker.present ? marker.owner : present ? owner_ : L"";
-            state->created_by_lifecycle = owned || slot.pending_created;
-            state->path = owned ? marker.path : slot.pending_path;
+            state->created_by_lifecycle = owned || slot.pending;
+            state->path = owned ? marker.path : slot.pending.value_or(L"");
             state->private_data = marker.encoded;
             if (!at.profile() || !present) return;
             std::wstring icon;
             const HRESULT icon_status = trace(at, Stage::ProfileIconReadback, api_.profile_icon_path(&icon));
             if (icon_status == S_OK) {
                 if (icon.empty()) demand(trace(at, Stage::ProfileIconReadback, kInvalidData));
-                const bool ours = slot.pending_created && icon == slot.pending_path;
-                demand_that(ours || (marker.present ? !owned || icon == marker.path : !slot.pending_created),
+                demand_that(slot.pending == icon || (marker.present ? !owned || icon == marker.path : !slot.pending),
                     kConflict);
                 state->path = icon;
             } else {
@@ -440,10 +439,7 @@ class WindowsTsfSharedStore final : public SharedResourceStore {
     /** 讀取失敗後，之前的觀察不能再當成寫入的比對基準。 */
     HRESULT reread(Resource resource, ResourceState* state) {
         const HRESULT status = read_uncached(resource, state);
-        if (status != S_OK) {
-            slot_of(resource).valid = false;
-            slot_of(resource).last = {};
-        }
+        if (status != S_OK) slot_of(resource).last.reset();
         return status;
     }
 
@@ -465,9 +461,8 @@ class WindowsTsfSharedStore final : public SharedResourceStore {
         if (FAILED(status)) slot.uncertain_creation = true;
         demand_success(status);
         demand_that(at.profile() || status == S_OK, kConflict);
-        slot.pending_created = true;
+        slot.pending = at.profile() ? target.path : L"";
         if (!at.profile()) return;
-        slot.pending_path = target.path;
         // Only an exact tagged suffix after a valid marker is a snapshot.
         // Empty, new, and orphan-marker states are fresh installs.
         OwnerMarker prior;
@@ -520,7 +515,7 @@ class WindowsTsfSharedStore final : public SharedResourceStore {
             demand_success(removed);
             demand_success(checked);
             demand_that(removed == S_OK && checked == S_OK && !remains, kInvalidData);
-            slot_of(at.resource).settle();
+            slot_of(at.resource).pending.reset();
         }
         demand(status);
     }
@@ -531,7 +526,7 @@ class WindowsTsfSharedStore final : public SharedResourceStore {
     void compensate_unmarked(const Context& at) {
         remove_relation(at, true);
         bool present = true;
-        if (read_presence(at.resource, &present) == S_OK && !present) slot_of(at.resource).settle();
+        if (read_presence(at.resource, &present) == S_OK && !present) slot_of(at.resource).pending.reset();
         OwnerMarker partial;
         if (markers_.read(at.resource, &partial) == S_OK && partial.present && partial.owner == owner_)
             markers_.remove(at.resource);
@@ -564,10 +559,7 @@ class WindowsTsfSharedStore final : public SharedResourceStore {
                 demand_that(icon == current.path, kConflict);
                 // Attribute a successful API write whose marker commit may still
                 // fail. No unrelated path may be adopted by readback or rollback.
-                if (current.created_by_lifecycle) {
-                    slot.pending_created = true;
-                    slot.pending_path = target.path;
-                }
+                if (current.created_by_lifecycle) slot.pending = target.path;
                 demand(api_.relocate_profile_icon(current.path, target.path));
             }
             if (current.present != target.present) {
@@ -578,7 +570,7 @@ class WindowsTsfSharedStore final : public SharedResourceStore {
                     : api_.category_presence_after_write(at.resource, target.present, &observed);
                 demand(trace(at, Stage::FinalReadback, status, known(status, observed)));
                 if (observed != target.present) demand(trace(at, Stage::FinalVerification, kInvalidData, observed));
-                if (!observed) slot.settle();
+                if (!observed) slot.pending.reset();
             }
             if (target.present && !at.profile() && at.resource != Resource::keyboard_category)
                 verify_capability(at, current.present);
@@ -589,7 +581,7 @@ class WindowsTsfSharedStore final : public SharedResourceStore {
             } else if (marker.present) {
                 demand_success(trace(at, Stage::MarkerRemove, markers_.remove(at.resource)));
             }
-            if (target_owned || !target.present) slot.settle();
+            if (target_owned || !target.present) slot.pending.reset();
 
             const HRESULT status = read_uncached(at.resource, verified);
             demand(trace(at, Stage::FinalReadback, status, known(status, verified->present)));
@@ -614,13 +606,13 @@ class WindowsTsfSharedStore final : public SharedResourceStore {
     HRESULT change(const Context& at, const ResourceState& target) {
         const bool applying = at.phase == Phase::Apply;
         Slot& slot = slot_of(at.resource);
-        slot.applied_valid = false;
-        if (applying && !slot.valid) return E_UNEXPECTED;
+        slot.applied.reset();
+        if (applying && !slot.last) return E_UNEXPECTED;
         ResourceState current, verified, after;
         const HRESULT before = reread(at.resource, &current);
         trace(at, Stage::StateRevalidation, before, known(before, current.present));
         if (before != S_OK) return before;
-        if (!slot.valid || current != slot.last) {
+        if (slot.last != current) {
             if (applying) trace(at, Stage::StateRevalidation, kConflict, current.present);
             return kConflict;
         }
@@ -635,9 +627,7 @@ class WindowsTsfSharedStore final : public SharedResourceStore {
         // A later read must match the already validated write. Never
         // adopt a foreign marker or changed user state as a new baseline.
         if (after != verified) return trace(at, Stage::PostApplyVerification, kInvalidData);
-        slot.applied_target = target;
-        slot.applied_state = std::move(verified);
-        slot.applied_valid = true;
+        slot.applied = Slot::Applied{target, std::move(verified)};
         return S_OK;
     }
 public:
@@ -664,11 +654,10 @@ public:
     HRESULT read(Resource resource, ResourceState* state) override {
         Slot& slot = slot_of(resource);
         const HRESULT status = reread(resource, state);
-        slot.valid = status == S_OK;
-        if (slot.valid) {
+        if (status == S_OK) {
             slot.last = *state;
         } else {
-            slot.applied_valid = false;
+            slot.applied.reset();
             *state = {};
         }
         return status;
@@ -695,8 +684,8 @@ public:
     HRESULT verify_applied(Resource resource, const ResourceState& desired,
                            const ResourceState& observed) const override {
         const Slot& slot = slots_[shared_index(resource)];
-        if (!slot.valid || !slot.applied_valid) return E_UNEXPECTED;
-        return desired == slot.applied_target && observed == slot.applied_state && observed == slot.last
+        if (!slot.last || !slot.applied) return E_UNEXPECTED;
+        return desired == slot.applied->target && observed == slot.applied->state && observed == *slot.last
             ? S_OK : kConflict;
     }
     bool failure_may_have_mutated(Resource resource, HRESULT status) const override {

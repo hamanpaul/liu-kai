@@ -6,7 +6,7 @@ namespace boshiamy::installer::msi_modern_categories {
 namespace c = package_categories;
 using c::Categories;
 using namespace msi_journal;
-inline const HRESULT kInvalidState = HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
+inline constexpr HRESULT kInvalidState = storage::uncertain;
 
 /** 呼叫端須提供可耐久保存的 observer 並持有生命週期鎖；失敗或結果不明的修改留給日誌復原處理。 */
 class Observer {
@@ -37,7 +37,7 @@ inline Categories toggled(Categories state, const GUID& id, bool add) {
     return state;
 }
 
-/** 類別集合的指紋；有未知或重複的類別時為空字串，日誌會拒收。 */
+/** 類別集合的指紋；有未知或重複的類別，或雜湊失敗時為空字串，日誌會拒收。 */
 inline std::string category_fingerprint(const Identity& identity, const Categories& state) {
     const auto known = category_set(true);
     char mask = 0;
@@ -46,7 +46,8 @@ inline std::string category_fingerprint(const Identity& identity, const Categori
         if ((mask & bit) || !c::known(id)) return {};
         mask |= bit;
     }
-    return hash_text(durable_journal::detail::header_payload(identity) + "LiuKai-modern-category-set-v1:" + mask);
+    const auto header = durable_journal::detail::header_payload(identity);
+    return storage::sha256_bytes(header + "LiuKai-modern-category-set-v1:" + mask);
 }
 
 class DurableObserver final : public Observer {

@@ -1,24 +1,21 @@
 #pragma once
-#include "../win32.hpp"
+#include "../tsf/registration_support.hpp"
 
 namespace liukai::wix_registration {
 /** 只是登錄路徑的提示，不代表擁有權或可信檔案；不要開啟 DLL、追蹤路徑，也不要把路徑寫進安裝訊息。 */
-inline bool points_to_r60(HKEY machine) noexcept {
-    HKEY raw = nullptr;
-    if (RegOpenKeyExW(machine, L"Software\\Classes\\CLSID\\{5D7C4291-2B34-4CE8-8A11-39627105C42E}\\InprocServer32", 0,
-                      KEY_QUERY_VALUE | KEY_WOW64_64KEY, &raw) != ERROR_SUCCESS) return false;
-    const boshiamy::win32::Key server(raw);
-    wchar_t value[1024];
-    DWORD type = 0, bytes = sizeof(value);
-    if (RegQueryValueExW(raw, nullptr, nullptr, &type, reinterpret_cast<BYTE*>(value), &bytes) != ERROR_SUCCESS ||
-        type != REG_SZ || bytes % sizeof(wchar_t)) return false;
-    const std::wstring_view path(value, bytes / sizeof(wchar_t));
-    constexpr std::wstring_view suffix = L"\\versions\\0.0.0-dev.20261026.r60.machine-com-x64\\x64\\BoshiamyTsf.dll";
-    // 唯一的 NUL 必須是結尾，而且結尾前是「磁碟機:\…」加上這個後綴。
-    if (path.size() <= suffix.size() + 4 || path.find(L'\0') != path.size() - 1) return false;
+inline bool points_to_r60(HKEY machine) {
+    namespace setup = boshiamy::setup;
+    setup::RegistryKey server;
+    std::wstring path;
+    if (setup::open_key(machine, L"Software\\Classes\\CLSID\\{5D7C4291-2B34-4CE8-8A11-39627105C42E}\\InprocServer32",
+                        KEY_QUERY_VALUE | KEY_WOW64_64KEY, &server) != ERROR_SUCCESS ||
+        setup::read_string(server.get(), nullptr, &path) != S_OK) return false;
+    const std::wstring suffix = L"\\versions\\0.0.0-dev.20261026.r60.machine-com-x64\\x64\\BoshiamyTsf.dll";
+    // 必須是「磁碟機:\…」加上這個後綴。
+    if (path.size() < suffix.size() + 4 || path.size() >= 1024) return false;
     const wchar_t drive = path[0] | 0x20;
     return drive >= L'a' && drive <= L'z' && path[1] == L':' && path[2] == L'\\' &&
-        CompareStringOrdinal(&path[path.size() - suffix.size() - 1], -1, suffix.data(), -1, TRUE) == CSTR_EQUAL;
+        setup::exact_path_equal(path.substr(path.size() - suffix.size()), suffix);
 }
 
 inline std::wstring failure_message(const std::wstring& stage, HRESULT result, bool machine_profile, HKEY machine) {
