@@ -131,8 +131,7 @@ inline InstallerCommand parse_installer_command(std::vector<std::wstring> args) 
         require(setup::canonical_path(args[1]) && setup::canonical_path(args[2]),
             "Rollback managed root and ledger must be absolute paths");
         command.rollback_token = ascii_token(args[3]);
-        require(command.rollback_token.size() == 32 &&
-            command.rollback_token.find_first_not_of("0123456789abcdef") == std::string::npos, kMalformedRollback);
+        require(storage::lowercase_hex(command.rollback_token, 32), kMalformedRollback);
         command.expected_forward_journal_sha256 = pinned_hash(4, kMalformedRollback);
         command.expected_original_snapshot_sha256 = pinned_hash(5, kMalformedRollback);
         deployment.install_root = args[1];
@@ -211,136 +210,78 @@ inline bool read_only(InstallerAction action) {
 // never silently adopts an existing registration when no old deployment tokens
 // were supplied.
 inline HRESULT validate_package_absence(Backend& backend, bool include_x86 = true) {
-    for (const Resource resource : {Resource::com_x64, Resource::com_x86}) {
-        if (resource == Resource::com_x86 && !include_x86) break;
-        ResourceState state;
-        const HRESULT status = backend.read(resource, &state);
-        if (status != S_OK) return status;
-        if (state.present) return HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH);
-    }
-    return S_OK;
-}
-
-/** 每次讀 COM 登錄都重新比對命令列給的舊路徑，其餘照轉。 */
-class ExpectedBackend final : public Backend {
-    Backend& inner_;
-    const InstallerCommand& command_;
-public:
-    ExpectedBackend(Backend& inner, const InstallerCommand& command) : inner_(inner), command_(command) {}
-    // '-' allows absence or an idempotent retry at this exact product-owned target.
-    // It never authorizes replacing a different existing DLL path.
-    HRESULT read(Resource resource, ResourceState* state) override {
-        const HRESULT result = inner_.read(resource, state);
-        const bool x86 = resource == Resource::com_x86;
-        if (result != S_OK || !state->present || (!x86 && resource != Resource::com_x64) ||
-            (x86 && command_.action == InstallerAction::uninstall_x64)) return result;
-        const auto& request = command_.request;
-        const auto& expected = x86 ? request.expected_x86_path : request.expected_x64_path;
-        const auto& desired = x86 ? request.x86_binary_path : request.x64_binary_path;
-        const bool ours = state->owner == request.owner && detail::same_path(state->path, desired);
-        return expected.empty() && !ours ? HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH) : result;
-    }
-    HRESULT apply(Resource resource, const ResourceState& state) override { return inner_.apply(resource, state); }
-    HRESULT restore(Resource resource, const ResourceState& state) override { return inner_.restore(resource, state); }
-    HRESULT validate_install(const InstallRequest& request) override { return inner_.validate_install(request); }
-    HRESULT prepare_apply_targets(TransactionOperation operation, const InstallRequest& request,
-                                  const ResourceStates& before, ResourceStates* desired) override {
-        return inner_.prepare_apply_targets(operation, request, before, desired);
-    }
-    HRESULT verify_applied(Resource resource, const ResourceState& desired,
-                           const ResourceState& observed) const override {
-        return inner_.verify_applied(resource, desired, observed);
-    }
-    HRESULT project_apply_state(Resource resource, const ResourceState& state, ResourceState* out) const override {
-        return inner_.project_apply_state(resource, state, out);
-    }
-    HRESULT verify_install_health() override { return inner_.verify_install_health(); }
-    bool failure_may_have_mutated(Resource resource, HRESULT status) const override {
-        return inner_.failure_may_have_mutated(resource, status);
-    }
-};
-
-inline LifecycleResult uninstall_paired_com(Backend& backend, const InstallerCommand& command) {
-    std::unique_ptr<TransactionObserver> observer;
-    HRESULT status = durable_cli::Session::create_uninstall(command.request, command.deployment.install_root, &observer,
-        [&](Resource resource, const ResourceState& state, ResourceState* projected) {
-            return backend.project_apply_state(resource, state, projected);
-        });
-    auto* session = dynamic_cast<durable_cli::Session*>(observer.get());
-    if (status != S_OK || !session) return {status != S_OK ? status : E_UNEXPECTED, S_OK};
-    LifecycleResult result = uninstall(backend, command.request, session);
-    ResourceStates after{};
-    status = detail::read_all(backend, after);
-    if (status != S_OK && result.operation == S_OK) result.operation = status;
-    if (status == S_OK) status = session->complete_uninstall(result, after);
-    if (result.cleanup == S_OK) result.cleanup = status;
-    return result;
+    return attempt([&] {
+        for (const Resource resource : {Resource::com_x64, Resource::com_x86}) {
+            if (resource == Resource::com_x86 && !include_x86) break;
+            ResourceState state;
+            demand(backend.read(resource, &state));
+            demand_that(!state.present, kConflict);
+        }
+    });
 }
 
 inline LifecycleResult execute_installer_command(Backend& backend, const InstallerCommand& command,
-        package_uninstall::Report* removal_report = nullptr, package_categories::Store* categories = nullptr) {
-    dev_host_migration_history::Lock lifecycle_lock;
-    if (!read_only(command.action)) {
-        const HRESULT acquired = lifecycle_lock.acquire();
-        if (acquired != S_OK) return {acquired, S_OK};
-    }
-    switch (command.action) {
-    case InstallerAction::plan_uninstall_package:
-    case InstallerAction::uninstall_package_registration: {
-        package_uninstall::Report ignored;
-        return package_uninstall::run(backend, command.deployment.install_root,
-            command.action == InstallerAction::uninstall_package_registration,
-            removal_report ? removal_report : &ignored, categories);
-    }
-    case InstallerAction::migrate_dev_host:
-        return dev_host_package_migration::execute(backend,
-            {command.deployment, command.request.expected_x64_path, command.expected_old_dll_sha256});
-    // These explicit commands require the fixed-HKLM-key Windows composition,
-    // never the generic install/repair or package publication transaction.
-    case InstallerAction::plan_display:
-    case InstallerAction::repair_display:
-    case InstallerAction::check_deployment_access:
-        return {E_NOTIMPL, S_OK};
-    case InstallerAction::status: {
-        ResourceStates states{};
-        return {detail::read_all(backend, states), S_OK};
-    }
-    case InstallerAction::deploy_package: {
-        files::detail::Package package;
-        if (!files::detail::parse_package(command.deployment.package_root, &package))
-            return {HRESULT_FROM_WIN32(ERROR_INVALID_DATA), S_OK};
-        if (command.deployment.expected_old_version.empty()) {
-            const HRESULT absent = validate_package_absence(backend, package.has_x86);
-            if (absent != S_OK) return {absent, S_OK};
+                                                 package_uninstall::Report* removal_report = nullptr,
+                                                 package_categories::Store* categories = nullptr) {
+    return lifecycle([&]() -> LifecycleResult {
+        const files::DeploymentRequest& deployment = command.deployment;
+        dev_host_migration_history::Lock lifecycle_lock;
+        if (!read_only(command.action)) demand(lifecycle_lock.acquire());
+        switch (command.action) {
+        case InstallerAction::plan_uninstall_package:
+        case InstallerAction::uninstall_package_registration: {
+            package_uninstall::Report ignored;
+            return package_uninstall::run(backend, deployment.install_root,
+                                          command.action == InstallerAction::uninstall_package_registration,
+                                          removal_report ? removal_report : &ignored, categories);
         }
-        return deploy_and_register(backend, command.deployment, nullptr,
-            [&backend](const files::DeploymentRequest& request, const files::DeploymentPaths& paths,
-                       std::unique_ptr<TransactionObserver>* output) {
-                return durable_cli::create_observer(request, paths, output,
-                    [&backend](Resource resource, const ResourceState& state, ResourceState* projected) {
-                        return backend.project_apply_state(resource, state, projected);
-                    });
-            });
-    }
-    case InstallerAction::install:
-    case InstallerAction::repair:
-    case InstallerAction::uninstall:
-    case InstallerAction::uninstall_x64:
-        break;
-    default:
-        return {E_INVALIDARG, S_OK};
-    }
-    ExpectedBackend guarded(backend, command);
-    const bool x64_only = command.action == InstallerAction::uninstall_x64;
-    for (const Resource resource : {Resource::com_x64, Resource::com_x86}) {
-        if (resource == Resource::com_x86 && x64_only) break;
-        ResourceState current;
-        const HRESULT expected = guarded.read(resource, &current);
-        if (expected != S_OK) return {expected, S_OK};
-    }
-    if (x64_only && command.request.include_machine_com_x64) return uninstall_paired_com(guarded, command);
-    return x64_only || command.action == InstallerAction::uninstall ? uninstall(guarded, command.request)
-                                                                    : install_or_repair(guarded, command.request);
+        case InstallerAction::migrate_dev_host:
+            return dev_host_package_migration::execute(
+                backend, {deployment, command.request.expected_x64_path, command.expected_old_dll_sha256});
+        // These explicit commands require the fixed-HKLM-key Windows composition,
+        // never the generic install/repair or package publication transaction.
+        case InstallerAction::plan_display:
+        case InstallerAction::repair_display:
+        case InstallerAction::check_deployment_access:
+            return {E_NOTIMPL};
+        case InstallerAction::status: {
+            ResourceStates states{};
+            return {detail::read_all(backend, states)};
+        }
+        case InstallerAction::deploy_package: {
+            files::detail::Package package;
+            demand_that(files::detail::parse_package(deployment.package_root, &package), kInvalidData);
+            if (deployment.expected_old_version.empty()) demand(validate_package_absence(backend, package.has_x86));
+            return deploy_and_register(
+                backend, deployment, nullptr,
+                [&](const files::DeploymentRequest& request, const files::DeploymentPaths& paths,
+                    std::unique_ptr<TransactionObserver>* output) {
+                    return durable_cli::create_observer(request, paths, output,
+                                                        durable_observer::projection_of(backend));
+                });
+        }
+        case InstallerAction::install:
+        case InstallerAction::repair:
+        case InstallerAction::uninstall:
+        case InstallerAction::uninstall_x64: {
+            const bool x64_only = command.action == InstallerAction::uninstall_x64;
+            InstallRequest request = command.request;
+            request.refuse_unexpected_com = true;
+            for (const Resource resource : {Resource::com_x64, Resource::com_x86}) {
+                if (x64_only && resource == Resource::com_x86) break;
+                ResourceState current;
+                demand(backend.read(resource, &current));
+                detail::demand_expected_com(request, resource, current);
+            }
+            if (x64_only && request.include_machine_com_x64)
+                return durable_cli::uninstall_recorded(backend, request, deployment.install_root);
+            return x64_only || command.action == InstallerAction::uninstall ? uninstall(backend, request) :
+                                                                              install_or_repair(backend, request);
+        }
+        default:
+            return {E_INVALIDARG};
+        }
+    });
 }
 
 } // namespace boshiamy::installer

@@ -3,13 +3,15 @@
 // 可在當機後復原的交易日誌：每筆紀錄以 SHA-256 串接前一筆，更新時整檔換置。
 #include "storage.hpp"
 #include <atomic>
-#include <cstring>
 #include <functional>
 #include <utility>
 
 namespace boshiamy::installer::durable_journal {
 namespace fs = std::filesystem;
-enum class FaultPoint { after_partial_write, before_flush, after_flush_before_replace, before_replace };
+/** 測試注入失敗的位置；最後兩個只有快照使用。 */
+enum class FaultPoint {
+    after_partial_write, before_flush, after_flush_before_replace, before_replace, after_publish, before_readback
+};
 struct FaultInjector { std::function<bool(FaultPoint)> fail; };
 struct Identity {
     // Schema 1／2 是目前使用者的 COM；schema 3 明確包含 HKLM64。
@@ -60,27 +62,25 @@ constexpr std::string_view magic = "LKJRN001";
 constexpr size_t max_journal_size = 16u * 1024u * 1024u;
 constexpr size_t max_record_size = 1024u * 1024u;
 
-/** 欄位順序只由 fields() 定義一次，寫入與讀取共用；整數為 little-endian，與 Windows 的記憶體排列相同。 */
-struct Writer {
+/**
+ * 欄位順序只由 fields() 定義一次，讀寫走同一份；整數為 little-endian，與 Windows 的記憶體排列相同。
+ * 任何一次超界或超過上限之後，ok 一直是 false。
+ */
+struct Codec {
     std::string out;
-    bool ok = true;
-
-    template <typename T> void number(const T& value) { out.append(storage::bytes_of(value)); }
-    void text(std::string_view value) {
-        number(static_cast<uint32_t>(value.size()));
-        out.append(value);
-    }
-    void path(const std::wstring& value) {
-        const std::string bytes = win32::to_utf8(value);
-        ok = ok && bytes.empty() == value.empty();
-        text(bytes);
-    }
-};
-/** 任何一次超界之後，後續讀取全部失敗。 */
-struct Reader {
     std::string_view in;
     size_t at = 0;
+    bool reading = false;
     bool ok = true;
+
+    /** 寫入；接在 prefix 後面。 */
+    explicit Codec(std::string prefix = {}) : out(std::move(prefix)) {}
+    static Codec reader(std::string_view image) {
+        Codec io;
+        io.in = image;
+        io.reading = true;
+        return io;
+    }
 
     std::string_view bytes(size_t size) {
         ok = ok && size <= in.size() - at;
@@ -88,24 +88,37 @@ struct Reader {
         at += found.size();
         return found;
     }
-    std::string_view counted(size_t maximum) {
-        uint32_t size = 0;
-        number(size);
-        ok = ok && size <= maximum;
-        return bytes(size);
+    void raw(void* data, size_t size) {
+        if (!reading) {
+            out.append(static_cast<const char*>(data), size);
+            return;
+        }
+        const auto found = bytes(size);
+        std::memcpy(data, found.data(), found.size());
     }
-    template <typename T> void number(T& value) {
-        const auto raw = bytes(sizeof(value));
-        std::memcpy(&value, raw.data(), raw.size());
-    }
+    template <typename T> void number(T& value) { raw(&value, sizeof(value)); }
     void number(bool& value) {
-        uint8_t raw = 0;
-        number(raw);
-        ok = ok && raw <= 1;
-        value = raw != 0;
+        uint8_t byte = value;
+        number(byte);
+        ok = ok && byte <= 1;
+        value = byte != 0;
     }
-    void text(std::string& value) { value = counted(128); }
-    void path(std::wstring& value) { value = win32::to_wide(counted(32768)); }
+    /** 32 位元的元素個數，後面接內容。 */
+    template <typename List> void list(List& items, size_t maximum) {
+        auto count = static_cast<uint32_t>(items.size());
+        number(count);
+        const size_t size = count * sizeof(items[0]);
+        ok = ok && count <= maximum && (!reading || size <= in.size() - at);
+        items.resize(ok ? count : 0);
+        raw(items.data(), items.size() * sizeof(items[0]));
+    }
+    void text(std::string& value) { list(value, 128); }
+    void path(std::wstring& value) {
+        std::string stored = win32::to_utf8(value);
+        ok = ok && stored.empty() == value.empty();
+        list(stored, 32768);
+        if (reading) value = win32::to_wide(stored);
+    }
     bool done() const { return ok && at == in.size(); }
 };
 
@@ -114,6 +127,10 @@ inline const wchar_t* ledger_namespace(bool machine_com_x64) {
     return machine_com_x64 ? L".liukai-installer-ledger-machine-com-x64" : L".liukai-installer-ledger";
 }
 inline const wchar_t* ledger_namespace(const Identity& id) { return ledger_namespace(machine_com_scope(id)); }
+/** 同一個安裝目錄與範圍的所有 ledger 所在的目錄。 */
+inline fs::path ledger_base(const fs::path& install_root, bool machine_com_x64, const std::string& owner) {
+    return install_root.lexically_normal().parent_path() / ledger_namespace(machine_com_x64) / owner;
+}
 inline fs::path storage_root(const Identity& id) { return id.schema_version == 1 ? id.install_root : id.storage_root; }
 
 inline bool valid_identity(const Identity& id) {
@@ -122,9 +139,8 @@ inline bool valid_identity(const Identity& id) {
         !fs::path(id.install_root).is_absolute())
         return false;
     if (id.schema_version == 1) return id.storage_root.empty();
-    const fs::path parent = fs::path(id.install_root).lexically_normal().parent_path();
     return fs::path(id.storage_root).is_absolute() &&
-        same_path(id.storage_root, parent / ledger_namespace(id) / id.owner / id.token);
+        same_path(id.storage_root, ledger_base(id.install_root, machine_com_scope(id), id.owner) / id.token);
 }
 
 inline bool same_identity(const Identity& a, const Identity& b) {
@@ -133,60 +149,7 @@ inline bool same_identity(const Identity& a, const Identity& b) {
         a.package_version == b.package_version && a.package_manifest_sha256 == b.package_manifest_sha256;
 }
 
-/** 綁定身分的檔案位置，以及每次存取前的檢查。日誌與快照共用。 */
-struct Location {
-    fs::path path;
-    Identity identity;
-    fs::path root;
-    DWORD lock_timeout_ms;
-
-    bool safe() const {
-        const fs::path expected = storage_root(identity);
-        if (expected.empty() || (!root.empty() && !same_path(root, expected)) || !path.is_absolute() ||
-            !same_path(path.parent_path(), expected) || !storage::plain_directory_chain(expected))
-            return false;
-        const fs::path install = fs::path(identity.install_root).lexically_normal();
-        if (identity.schema_version >= 2 &&
-            (same_path(install, expected) || same_path(install.parent_path(), expected) ||
-             !storage::plain_directory_chain(install, storage::MissingDirectory::allow_last)))
-            return false;
-        return path.has_filename() &&
-            (storage::missing(path) || !(GetFileAttributesW(path.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT));
-    }
-};
-
-/** 作業期間擋住 ledger 目錄改名或刪除，並排除同時操作同一檔案的行程。 */
-class PathGuard {
-public:
-    explicit PathGuard(const Location& location)
-        : directory_(win32::open_file(location.root, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                                      OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)) {
-        if (!directory_) {
-            status_ = win32::last_hresult();
-            return;
-        }
-        // 開著目錄只能擋住目錄本身；子項目仍要靠安裝目錄的 ACL 防止不受信任的程式替換。
-        if (!storage::plain_handle(directory_.get(), true)) {
-            status_ = E_ACCESSDENIED;
-            return;
-        }
-        std::wstring name = location.path.lexically_normal().wstring();
-        CharLowerBuffW(name.data(), static_cast<DWORD>(name.size()));
-        const std::string text = win32::to_utf8(name);
-        const std::string hash = storage::sha256_bytes(text);
-        if (text.empty() || hash.empty()) return;
-        status_ = lock_.emplace(L"Local\\LiuKaiJournal-" + storage::widen_ascii(hash), location.lock_timeout_ms,
-                                ERROR_TIMEOUT, S_OK).status();
-    }
-    HRESULT status() const { return status_; }
-
-private:
-    win32::Handle directory_;
-    std::optional<storage::NamedLock> lock_;
-    HRESULT status_ = E_FAIL;
-};
-
-template <typename Codec> void fields(Codec& io, Identity& id) {
+inline void fields(Codec& io, Identity& id) {
     io.number(id.schema_version);
     io.text(id.owner);
     io.text(id.token);
@@ -195,7 +158,7 @@ template <typename Codec> void fields(Codec& io, Identity& id) {
     io.text(id.package_manifest_sha256);
     if (id.schema_version >= 2) io.path(id.storage_root);
 }
-template <typename Codec> void fields(Codec& io, Event& event) {
+inline void fields(Codec& io, Event& event) {
     io.number(event.kind);
     if (event.kind == Event::Kind::intent) {
         io.number(event.intent.sequence);
@@ -214,19 +177,20 @@ template <typename Codec> void fields(Codec& io, Event& event) {
 }
 
 inline std::string header_payload(Identity id) {
-    Writer io;
+    Codec io;
     fields(io, id);
     return io.ok ? io.out : std::string{};
 }
 inline bool read_identity(std::string_view payload, Identity* id) {
-    Reader io{payload};
+    auto io = Codec::reader(payload);
     fields(io, *id);
     return io.done() && valid_identity(*id);
 }
 inline bool parse_header(const std::string& image, size_t* at, Identity* id, Digest* chain) {
-    Reader io{image};
+    auto io = Codec::reader(image);
     const bool known = io.bytes(magic.size()) == magic;
-    const auto payload = io.counted(max_record_size);
+    std::string payload;
+    io.list(payload, max_record_size);
     Digest actual{};
     if (!known || !io.ok || !sha256(io.in.substr(0, io.at), &actual)) return false;
     io.number(*chain);
@@ -234,9 +198,9 @@ inline bool parse_header(const std::string& image, size_t* at, Identity* id, Dig
     return io.ok && actual == *chain && read_identity(payload, id);
 }
 inline std::string make_header(const Identity& id) {
-    const std::string payload = header_payload(id);
-    Writer io{std::string(magic)};
-    io.text(payload);
+    std::string payload = header_payload(id);
+    Codec io{std::string(magic)};
+    io.list(payload, max_record_size);
     Digest chain{};
     if (payload.empty() || !sha256(io.out, &chain)) return {};
     io.number(chain);
@@ -294,31 +258,30 @@ inline bool apply_event(Document* document, const Event& event) {
 }
 
 /** 紀錄的雜湊涵蓋前一筆的雜湊。 */
-inline bool advance(Digest* chain, std::string_view payload) {
+inline bool extend(Digest* chain, std::string_view payload) {
     return storage::Sha256().add(storage::bytes_of(*chain)).add(payload).finish(chain);
 }
 
-/** 尾端損壞時，out 仍保留之前有效的事件。 */
-inline HRESULT parse_result(const std::string& image, const Identity& expected, Document* out, Digest* chain) {
-    *out = {};
-    Reader io{image};
+/** 不符時中止；尾端損壞時，out 仍保留之前有效的事件。 */
+inline void parse(const std::string& image, const Identity& expected, Document* out, Digest* chain) {
+    auto io = Codec::reader(image);
     Identity found;
-    if (image.size() > max_journal_size || !parse_header(image, &io.at, &found, chain)) return storage::invalid_data;
+    demand_that(image.size() <= max_journal_size && parse_header(image, &io.at, &found, chain), kInvalidData);
     out->identity = found;
-    if (!same_identity(found, expected)) return storage::conflict;
+    demand_that(same_identity(found, expected), kConflict);
     while (!io.done()) {
-        const auto payload = io.counted(max_record_size);
+        std::string payload;
         Digest recorded{};
+        io.list(payload, max_record_size);
         io.number(recorded);
-        if (!io.ok || payload.empty() || out->committed) return storage::invalid_data;
-        if (!advance(chain, payload)) return E_FAIL;
-        if (*chain != recorded) return HRESULT_FROM_WIN32(ERROR_CRC);
+        demand_that(io.ok && !payload.empty() && !out->committed, kInvalidData);
+        demand_that(extend(chain, payload), E_FAIL);
+        demand_that(*chain == recorded, HRESULT_FROM_WIN32(ERROR_CRC));
         Event event;
-        Reader record{payload};
+        auto record = Codec::reader(payload);
         fields(record, event);
-        if (!record.done() || !valid_event(found, event) || !apply_event(out, event)) return storage::invalid_data;
+        demand_that(record.done() && valid_event(found, event) && apply_event(out, event), kInvalidData);
     }
-    return S_OK;
 }
 
 /** 失敗時錯誤碼在 GetLastError。 */
@@ -347,75 +310,121 @@ inline bool inject(const FaultInjector* faults, FaultPoint point) {
     }
 }
 
-/**
- * 寫入並 flush 同目錄的暫存檔，再以換檔發布；失敗時刪除暫存檔，原檔維持不變。
- * expected_old 為換掉前必須仍相同的原檔內容；nullptr 代表檔案必須還不存在。
- */
-inline HRESULT write_image(const fs::path& path, const std::string& image, const std::string* expected_old,
-                           const FaultInjector* faults) {
-    fs::path temp;
-    win32::Handle file;
-    for (unsigned attempt = 0; attempt < 64 && !file; ++attempt) {
-        // 正式檔名可能已接近 MAX_PATH，暫存檔名必須保持很短；CREATE_NEW 加上行程與序號仍能獨占。
-        temp = path.parent_path() / (L".lkj-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
-                                     std::to_wstring(temp_counter.fetch_add(1)) + L".tmp");
-        file = storage::create_new(temp);
-        const DWORD error = GetLastError();
-        if (!file && error != ERROR_FILE_EXISTS && error != ERROR_ALREADY_EXISTS) return win32::last_hresult();
+/** 綁定身分的 ledger 檔案；日誌與快照共用每次存取前的位置檢查、獨占與換檔。 */
+class LedgerFile {
+public:
+    LedgerFile(fs::path path, Identity identity, const FaultInjector* faults = nullptr, DWORD lock_timeout_ms = 30000)
+        : LedgerFile(std::move(path), identity, storage_root(identity), faults, lock_timeout_ms) {}
+    LedgerFile(fs::path path, Identity identity, fs::path root, const FaultInjector* faults = nullptr,
+               DWORD lock_timeout_ms = 30000)
+        : path_(std::move(path)), identity_(std::move(identity)), root_(std::move(root)), faults_(faults),
+          lock_timeout_ms_(lock_timeout_ms) {}
+
+protected:
+    const fs::path path_;
+    const Identity identity_;
+    const fs::path root_;
+    const FaultInjector* const faults_;
+    const DWORD lock_timeout_ms_;
+
+    /** 作業期間擋住 ledger 目錄改名或刪除，並排除同時操作同一檔案的行程。位置不安全時傳回 unsafe。 */
+    template <class Body> HRESULT exclusively(const Identity& checked, HRESULT unsafe, Body&& body) const {
+        return attempt([&] {
+            demand_that(safe(), unsafe);
+            demand_that(valid_identity(checked), E_INVALIDARG);
+            const auto directory = win32::open_file(root_, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                                    OPEN_EXISTING,
+                                                    FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT);
+            demand_api(directory != nullptr);
+            // 開著目錄只能擋住目錄本身；子項目仍要靠安裝目錄的 ACL 防止不受信任的程式替換。
+            demand_that(storage::plain_handle(directory.get(), true), E_ACCESSDENIED);
+            std::wstring name = path_.lexically_normal().wstring();
+            CharLowerBuffW(name.data(), static_cast<DWORD>(name.size()));
+            const std::string text = win32::to_utf8(name);
+            const std::string hash = storage::sha256_bytes(text);
+            demand_that(!text.empty() && !hash.empty(), E_FAIL);
+            const storage::NamedLock lock(L"Local\\LiuKaiJournal-" + storage::widen_ascii(hash), lock_timeout_ms_);
+            body();
+        });
     }
-    if (!file) return HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS);
-    const auto publish = [&]() -> HRESULT {
-        const HRESULT injected = HRESULT_FROM_WIN32(ERROR_WRITE_FAULT);
-        const bool partial = inject(faults, FaultPoint::after_partial_write);
-        const std::string_view content = std::string_view(image).substr(0, partial ? image.size() / 2 : image.npos);
-        // HRESULT_FROM_WIN32 是會重複求值的巨集，寫入必須先完成並存下結果。
-        const DWORD error = win32::write_all(file.get(), content);
-        if (error) return HRESULT_FROM_WIN32(error);
-        if (partial || inject(faults, FaultPoint::before_flush)) return injected;
-        if (!FlushFileBuffers(file.get())) return win32::last_hresult();
+    std::string contents() const {
+        std::string image;
+        demand_api(read_file(path_, &image));
+        return image;
+    }
+    /**
+     * 寫入並 flush 同目錄的暫存檔，再以換檔發布；失敗時刪除暫存檔，原檔維持不變。
+     * expected_old 為換掉前必須仍相同的原檔內容；nullptr 代表檔案必須還不存在。
+     */
+    void publish(const std::string& image, const std::string* expected_old = nullptr) const {
+        fs::path temp;
+        win32::Handle file;
+        for (unsigned tries = 0; tries < 64 && !file; ++tries) {
+            // 正式檔名可能已接近 MAX_PATH，暫存檔名必須保持很短；CREATE_NEW 加上行程與序號仍能獨占。
+            temp = path_.parent_path() / (L".lkj-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
+                                          std::to_wstring(temp_counter.fetch_add(1)) + L".tmp");
+            file = storage::create_new(temp);
+            const DWORD error = GetLastError();
+            demand_api(file || error == ERROR_FILE_EXISTS || error == ERROR_ALREADY_EXISTS);
+        }
+        demand_that(file != nullptr, HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS));
+        const HRESULT result = attempt([&] {
+            const auto reach = [&](FaultPoint point) {
+                demand_that(!inject(faults_, point), HRESULT_FROM_WIN32(ERROR_WRITE_FAULT));
+            };
+            const bool partial = inject(faults_, FaultPoint::after_partial_write);
+            const std::string_view content(image.data(), partial ? image.size() / 2 : image.size());
+            demand_win32(win32::write_all(file.get(), content));
+            demand_that(!partial, HRESULT_FROM_WIN32(ERROR_WRITE_FAULT));
+            reach(FaultPoint::before_flush);
+            demand_api(FlushFileBuffers(file.get()));
+            file.reset();
+            reach(FaultPoint::after_flush_before_replace);
+            reach(FaultPoint::before_replace);
+            demand_that(!expected_old || contents() == *expected_old, kConflict);
+            const DWORD flags = MOVEFILE_WRITE_THROUGH | (expected_old ? MOVEFILE_REPLACE_EXISTING : 0);
+            demand_api(MoveFileExW(temp.c_str(), path_.c_str(), flags));
+        });
         file.reset();
-        if (inject(faults, FaultPoint::after_flush_before_replace) || inject(faults, FaultPoint::before_replace))
-            return injected;
-        std::string current;
-        if (expected_old && !read_file(path, &current)) return win32::last_hresult();
-        if (expected_old && current != *expected_old) return storage::conflict;
-        const DWORD flags = MOVEFILE_WRITE_THROUGH | (expected_old ? MOVEFILE_REPLACE_EXISTING : 0);
-        return MoveFileExW(temp.c_str(), path.c_str(), flags) ? S_OK : win32::last_hresult();
-    };
-    const HRESULT result = publish();
-    file.reset();
-    return SUCCEEDED(result) || DeleteFileW(temp.c_str()) ? result : win32::last_hresult();
-}
+        demand_api(result == S_OK || DeleteFileW(temp.c_str()));
+        demand(result);
+    }
+
+private:
+    bool safe() const {
+        const fs::path expected = storage_root(identity_);
+        if (expected.empty() || (!root_.empty() && !same_path(root_, expected)) || !path_.is_absolute() ||
+            !same_path(path_.parent_path(), expected) || !storage::plain_directory_chain(expected))
+            return false;
+        const fs::path install = fs::path(identity_.install_root).lexically_normal();
+        if (identity_.schema_version >= 2 &&
+            (same_path(install, expected) || same_path(install.parent_path(), expected) ||
+             !storage::plain_directory_chain(install, storage::MissingDirectory::allow_last)))
+            return false;
+        return path_.has_filename() &&
+            (storage::missing(path_) || !(GetFileAttributesW(path_.c_str()) & FILE_ATTRIBUTE_REPARSE_POINT));
+    }
+};
 } // namespace detail
 
-class Store {
+class Store : detail::LedgerFile {
 public:
-    Store(fs::path journal_path, Identity identity, const FaultInjector* faults = nullptr,
-          DWORD lock_timeout_ms = 30000)
-        : Store(std::move(journal_path), identity, detail::storage_root(identity), faults, lock_timeout_ms) {}
-    Store(fs::path journal_path, Identity identity, fs::path storage_root, const FaultInjector* faults = nullptr,
-          DWORD lock_timeout_ms = 30000)
-        : location_{std::move(journal_path), std::move(identity), std::move(storage_root), lock_timeout_ms},
-          faults_(faults) {}
+    using LedgerFile::LedgerFile;
 
     HRESULT create() {
-        if (!detail::valid_identity(location_.identity) || !location_.safe()) return E_INVALIDARG;
-        const detail::PathGuard guard(location_);
-        if (FAILED(guard.status())) return guard.status();
-        const std::string image = detail::make_header(location_.identity);
-        return image.empty() ? E_FAIL : detail::write_image(location_.path, image, nullptr, faults_);
+        return exclusively(identity_, E_INVALIDARG, [&] {
+            const std::string image = detail::make_header(identity_);
+            demand_that(!image.empty(), E_FAIL);
+            publish(image);
+        });
     }
     HRESULT read(const Identity& expected, Document* out) const {
         if (!out) return E_POINTER;
         *out = {};
-        if (!location_.safe()) return E_ACCESSDENIED;
-        if (!detail::valid_identity(expected)) return E_INVALIDARG;
-        const detail::PathGuard guard(location_);
-        if (FAILED(guard.status())) return guard.status();
-        std::string image;
-        detail::Digest chain{};
-        if (!detail::read_file(location_.path, &image)) return win32::last_hresult();
-        return detail::parse_result(image, expected, out, &chain);
+        return exclusively(expected, E_ACCESSDENIED, [&] {
+            detail::Digest chain{};
+            detail::parse(contents(), expected, out, &chain);
+        });
     }
     HRESULT append_intent(const std::string& resource, const std::string& action, const std::string& before,
                           const std::string& desired, uint64_t* sequence) {
@@ -430,42 +439,35 @@ public:
         Event event;
         event.kind = Event::Kind::observation;
         event.observation = {sequence, operation_status, observed, may_mutate};
-        return append(event, nullptr);
+        return append(event);
     }
     HRESULT append_commit(const std::string& final_fingerprint) {
         Event event;
         event.kind = Event::Kind::commit;
         event.commit_fingerprint = final_fingerprint;
-        return append(event, nullptr);
+        return append(event);
     }
 
 private:
-    detail::Location location_;
-    const FaultInjector* faults_;
-
-    HRESULT append(Event event, uint64_t* assigned_sequence) {
-        const Identity& id = location_.identity;
-        if (!detail::valid_identity(id) || !detail::valid_event(id, event) || !location_.safe()) return E_INVALIDARG;
-        const detail::PathGuard guard(location_);
-        if (FAILED(guard.status())) return guard.status();
-        std::string image;
-        if (!detail::read_file(location_.path, &image)) return win32::last_hresult();
-        Document document;
-        detail::Digest chain{};
-        const HRESULT loaded = detail::parse_result(image, id, &document, &chain);
-        if (FAILED(loaded)) return loaded;
-        event.intent.sequence = document.last_complete_sequence + 1;
-        if (!detail::accepts(document, event)) return storage::uncertain;
-        detail::Writer payload;
-        detail::fields(payload, event);
-        if (!detail::advance(&chain, payload.out)) return E_FAIL;
-        detail::Writer io{image};
-        io.text(payload.out);
-        io.number(chain);
-        if (io.out.size() > detail::max_journal_size) return HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE);
-        const HRESULT written = detail::write_image(location_.path, io.out, &image, faults_);
-        if (SUCCEEDED(written) && assigned_sequence) *assigned_sequence = event.intent.sequence;
-        return written;
+    HRESULT append(Event event, uint64_t* assigned_sequence = nullptr) {
+        if (!detail::valid_event(identity_, event)) return E_INVALIDARG;
+        return exclusively(identity_, E_INVALIDARG, [&] {
+            const std::string image = contents();
+            Document document;
+            detail::Digest chain{};
+            detail::parse(image, identity_, &document, &chain);
+            event.intent.sequence = document.last_complete_sequence + 1;
+            demand_that(detail::accepts(document, event), kUncertain);
+            detail::Codec payload;
+            detail::fields(payload, event);
+            demand_that(detail::extend(&chain, payload.out), E_FAIL);
+            detail::Codec io{image};
+            io.list(payload.out, detail::max_record_size);
+            io.number(chain);
+            demand_that(io.out.size() <= detail::max_journal_size, HRESULT_FROM_WIN32(ERROR_FILE_TOO_LARGE));
+            publish(io.out, &image);
+            if (assigned_sequence) *assigned_sequence = event.intent.sequence;
+        });
     }
 };
 } // namespace boshiamy::installer::durable_journal

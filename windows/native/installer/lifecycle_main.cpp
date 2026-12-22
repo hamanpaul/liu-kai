@@ -74,8 +74,7 @@ int display_command(const InstallerCommand& command) {
     return lifecycle_exit_code(report.result.operation, report.result.cleanup, S_OK);
 }
 int deployment_access_command(const InstallerCommand& command) {
-    deployment_access::WindowsApi api;
-    const auto result = deployment_access::check(command.expected_user_sid, api);
+    const auto result = deployment_access::check(command.expected_user_sid);
     members('{', "kind", "deployment-access-preflight",
         "read_only", true,
         "expected_user_sid", result.expected_sid,
@@ -84,13 +83,13 @@ int deployment_access_command(const InstallerCommand& command) {
         "identity_match", result.identity_match,
         "requested_access", deployment_access::kRequestedAccess,
         "category_parent", deployment_access::kCategoryParent,
-        "category_checked", result.category_checked,
-        "category_probed_path", result.category_probed_path,
-        "category_open_status", when(result.category_checked, result.category_open_status),
+        "category_checked", result.category.checked,
+        "category_probed_path", result.category.path,
+        "category_open_status", when(result.category.checked, result.category.status),
         "item_parent", deployment_access::kItemParent,
-        "item_checked", result.item_checked,
-        "item_probed_path", result.item_probed_path,
-        "item_open_status", when(result.item_checked, result.item_open_status),
+        "item_checked", result.item.checked,
+        "item_probed_path", result.item.path,
+        "item_open_status", when(result.item.checked, result.item.status),
         "access_ready", result.passed());
     std::cout << "}\n";
     return result.passed() ? 0 : 1;
@@ -164,7 +163,7 @@ HRESULT profile_registry_absence() {
     bool machine = false;
     HRESULT status = raw.machine_present(&machine);
     if (status == S_OK) status = raw.read_user(&user);
-    return status == S_OK && (machine || user.present) ? HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH) : status;
+    return status == S_OK && (machine || user.present) ? kConflict : status;
 }
 HRESULT status_report(Backend& backend, TsfSharedApi& api, HRESULT operation, HRESULT cleanup,
                       const SharedStoreTrace* trace, bool machine_policy = false,
@@ -224,7 +223,7 @@ HRESULT status_report(Backend& backend, TsfSharedApi& api, HRESULT operation, HR
         "profile_caps", when(tray.profile_caps_status == S_OK, tray.profile_caps),
         "system_tray_category_result", tray.category_status,
         "system_tray_category_present", when(category_known, tray.category_present),
-        "system_tray_supported", [&] { std::cout << support_state_json(tray.support); });
+        "system_tray_supported", tray.supported);
     if (categories) {
         package_categories::Categories present_categories;
         const HRESULT category_result = categories->read(&present_categories);
@@ -237,7 +236,7 @@ HRESULT status_report(Backend& backend, TsfSharedApi& api, HRESULT operation, HR
             members(',', "profile_registry_absence_result", raw_result);
         }
     }
-    if (removal && removal->registrations_absent && !all_absent) observe(HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH));
+    if (removal && removal->registrations_absent && !all_absent) observe(kConflict);
     members(',', "readback", read_result);
     if (trace) diagnostic_trace_json(*trace);
     if (removal) package_uninstall_json(*removal, removal->registrations_absent && all_absent &&

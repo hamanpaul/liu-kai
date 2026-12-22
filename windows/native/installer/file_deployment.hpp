@@ -2,11 +2,8 @@
 
 // 驗證套件、把版本目錄與共用檔案發布到安裝目錄，並在失敗時復原。
 #include "storage.hpp"
-#include <objbase.h>
-#include <algorithm>
 #include <charconv>
-#include <cstring>
-#include <fstream>
+#include <fstream> // wix-legacy-runner-tests.cpp 由這裡取得。
 #include <functional>
 #include <map>
 #include <set>
@@ -120,27 +117,28 @@ private:
         }
         return false;
     }
+    /** 逗號分隔的項目，直到 close。 */
+    template <class Item> bool items(std::string_view close, const Item& item) {
+        if (next(close)) return true;
+        do {
+            if (!item()) return false;
+        } while (next(","));
+        return next(close);
+    }
     bool read_value(Json* out, unsigned depth) {
         if (depth > 32) return false;
         if (next("{")) {
             out->kind = Json::Kind::object;
-            if (next("}")) return true;
-            do {
+            return items("}", [&] {
                 std::string key;
                 Json value;
-                if (!string(&key) || !next(":") || !read_value(&value, depth + 1) ||
-                    !out->object.emplace(std::move(key), std::move(value)).second)
-                    return false;
-            } while (next(","));
-            return next("}");
+                return string(&key) && next(":") && read_value(&value, depth + 1) &&
+                    out->object.emplace(std::move(key), std::move(value)).second;
+            });
         }
         if (take("[")) {
             out->kind = Json::Kind::array;
-            if (next("]")) return true;
-            do {
-                if (!read_value(&out->array.emplace_back(), depth + 1)) return false;
-            } while (next(","));
-            return next("]");
+            return items("]", [&] { return read_value(&out->array.emplace_back(), depth + 1); });
         }
         if (rest_.substr(0, 1) == "\"") {
             out->kind = Json::Kind::string;
@@ -294,11 +292,27 @@ struct Row {
     std::string hash;
     uint64_t bytes = 0;
 };
-struct Package {
+/** 安裝狀態檔的內容；預設值代表尚未安裝。 */
+struct InstallState {
     std::string version;
-    std::map<std::string, Row> files;
     std::string cli_hash;
     std::string branding_hash;
+
+    bool expected_by(const DeploymentRequest& request) const {
+        return version == request.expected_old_version && cli_hash == request.expected_old_cli_sha256 &&
+            branding_hash == request.expected_old_branding_sha256;
+    }
+    /** 已安裝的程式與圖示資源仍是狀態檔記錄的內容。 */
+    bool matches_files(const fs::path& root) const {
+        const fs::path cli = root / "LiuKaiInstaller.exe";
+        const fs::path branding = root / "shared" / "branding.dll";
+        return sha256_file(cli) == cli_hash && architecture(cli, true, false) &&
+            sha256_file(branding) == branding_hash && resource_only_branding(branding);
+    }
+};
+/** 套件的內容；安裝後的狀態檔記錄其中的 InstallState。 */
+struct Package : InstallState {
+    std::map<std::string, Row> files;
     std::string manifest_sha256;
     bool has_x86 = true;
     bool legacy = false;
@@ -360,25 +374,29 @@ inline bool matches(const fs::path& file, const Row& row) {
     return fs::is_regular_file(file) && fs::file_size(file, error) == row.bytes && !error &&
         sha256_file(file) == row.hash;
 }
-/** 程式的架構正確，而且兩個架構的資料檔相同。 */
-inline bool valid_version_contents(const fs::path& version_root, const Package& package) {
+/** 每個架構的內容完整、程式的架構正確、兩個架構的資料檔相同，而且除了 markers 沒有其他檔案或目錄。 */
+inline bool valid_version_contents(const fs::path& version_root, const Package& package, std::set<fs::path> markers) {
+    const auto names = arch_files(package.legacy);
     const auto hash = [&](const char* arch, const std::string& name) {
         return package.files.at(version_prefix(package.version, arch) + name).hash;
     };
     for (const auto& arch : package.architectures()) {
         const fs::path directory = version_root / arch;
         const bool x64 = arch == "x64";
+        markers.insert(arch);
         if (!architecture(directory / "BoshiamyTsf.dll", x64, true) ||
             !architecture(directory / "LiuKaiLookup.exe", x64, false) ||
-            !architecture(directory / "LiuKaiSettings.exe", x64, false))
+            !architecture(directory / "LiuKaiSettings.exe", x64, false) ||
+            !contains_exactly(directory, {names.begin(), names.end()}))
             return false;
     }
-    const auto names = arch_files(package.legacy);
     for (size_t i = 3; package.has_x86 && i < names.size(); ++i)
         if (hash("x64", names[i]) != hash("x86", names[i])) return false;
-    return validate_recommendation_provenance(version_root / "x64" / "recommended-codes-source.json",
-                                              hash("x64", "recommended-codes.tsv"));
+    return contains_exactly(version_root, markers) &&
+        validate_recommendation_provenance(version_root / "x64" / "recommended-codes-source.json",
+                                           hash("x64", "recommended-codes.tsv"));
 }
+/** 只接受 manifest 描述的檔案與目錄。 */
 inline bool parse_package(const fs::path& root, Package* package) {
     if (!absolute_no_reparse(root, true) || !fs::is_directory(root)) return false;
     Package result;
@@ -388,24 +406,11 @@ inline bool parse_package(const fs::path& root, Package* package) {
         if (!absolute_no_reparse(root / name, true) || !matches(root / name, row)) return false;
     if (!architecture(root / "LiuKaiInstaller.exe", true, false) ||
         !resource_only_branding(root / "shared" / "branding.dll") ||
-        !valid_version_contents(root / "versions" / result.version, result))
+        !contains_exactly(root, {"manifest.json", "LiuKaiInstaller.exe", "shared", "versions"}) ||
+        !contains_exactly(root / "shared", {"branding.dll"}) ||
+        !contains_exactly(root / "versions", {result.version}) ||
+        !valid_version_contents(root / "versions" / result.version, result, {}))
         return false;
-    // 不接受 manifest 沒有描述的檔案或目錄。
-    std::set<std::string> directories = {"shared", "versions", "versions/" + result.version};
-    for (const auto& arch : result.architectures()) directories.insert("versions/" + result.version + "/" + arch);
-    size_t files = 0;
-    std::error_code error;
-    for (fs::recursive_directory_iterator it(root, error), end; !error && it != end; it.increment(error)) {
-        const std::string name = it->path().lexically_relative(root).generic_string();
-        if (reparse(it->path())) return false;
-        if (it->is_directory(error)) {
-            if (!directories.count(name)) return false;
-            continue;
-        }
-        if (!it->is_regular_file(error) || (name != "manifest.json" && !result.files.count(name))) return false;
-        ++files;
-    }
-    if (error || files != result.files.size() + 1) return false;
     *package = std::move(result);
     return true;
 }
@@ -420,7 +425,7 @@ inline std::string state_contents(const std::string& owner, const std::string& v
         "\nbranding_sha256=" + branding + "\n";
 }
 inline bool validate_installed_version(const fs::path& version_root, const std::string& owner,
-                                       const std::string& version, bool* has_x86 = nullptr) {
+                                       const std::string& version, Package* out = nullptr) {
     Package package;
     if (!safe_label(version) || !fs::is_directory(version_root) || reparse(version_root) ||
         read_text(version_root / ".liukai-version-owner") != version_owner_contents(owner, version) ||
@@ -430,35 +435,27 @@ inline bool validate_installed_version(const fs::path& version_root, const std::
     const std::string prefix = "versions/" + version + "/";
     for (const auto& [name, row] : package.files)
         if (!name.rfind(prefix, 0) && !matches(version_root / name.substr(prefix.size()), row)) return false;
-    if (!valid_version_contents(version_root, package)) return false;
-    const auto names = arch_files(package.legacy);
-    std::set<fs::path> top = {".liukai-version-owner", "package-manifest.json"};
-    for (const auto& arch : package.architectures()) {
-        top.insert(arch);
-        if (!contains_exactly(version_root / arch, {names.begin(), names.end()})) return false;
+    if (!valid_version_contents(version_root, package, {".liukai-version-owner", "package-manifest.json"}))
+        return false;
+    if (out) *out = std::move(package);
+    return true;
+}
+/** 安裝目錄的內容全部認得，而且有目前的版本；不接手未知的檔案或目錄。 */
+inline bool known_installation(const fs::path& root, const std::string& owner, const std::string& current) {
+    if (!contains_exactly(root, {".liukai-owner", ".liukai-install-state", "LiuKaiInstaller.exe", "shared",
+                                 "versions"}) ||
+        !contains_exactly(root / "shared", {"branding.dll"}))
+        return false;
+    bool current_seen = false;
+    std::error_code error;
+    for (fs::directory_iterator it(root / "versions", error), end; !error && it != end; it.increment(error)) {
+        const std::string version = it->path().filename().string();
+        if (!validate_installed_version(it->path(), owner, version)) return false;
+        current_seen = current_seen || version == current;
     }
-    if (has_x86) *has_x86 = package.has_x86;
-    return contains_exactly(version_root, top);
+    return !error && current_seen;
 }
 
-/** 安裝狀態檔的內容；預設值代表尚未安裝。 */
-struct InstallState {
-    std::string version;
-    std::string cli_hash;
-    std::string branding_hash;
-
-    bool expected_by(const DeploymentRequest& request) const {
-        return version == request.expected_old_version && cli_hash == request.expected_old_cli_sha256 &&
-            branding_hash == request.expected_old_branding_sha256;
-    }
-    /** 已安裝的程式與圖示資源仍是狀態檔記錄的內容。 */
-    bool matches_files(const fs::path& root) const {
-        const fs::path cli = root / "LiuKaiInstaller.exe";
-        const fs::path branding = root / "shared" / "branding.dll";
-        return sha256_file(cli) == cli_hash && architecture(cli, true, false) &&
-            sha256_file(branding) == branding_hash && resource_only_branding(branding);
-    }
-};
 inline bool parse_state(const std::string& text, const std::string& owner, InstallState* state) {
     std::istringstream in(text);
     std::string line;
@@ -473,6 +470,12 @@ inline bool parse_state(const std::string& text, const std::string& owner, Insta
     *state = {fields["current"], fields["cli_sha256"], fields["branding_sha256"]};
     return fields["owner"] == owner && fields.size() == 4 && safe_label(state->version) &&
         valid_hash(state->cli_hash) && valid_hash(state->branding_hash);
+}
+inline bool owned(const fs::path& root, const std::string& owner) {
+    return read_text(root / ".liukai-owner") == owner_contents(owner);
+}
+inline bool read_state(const fs::path& root, const std::string& owner, InstallState* state) {
+    return parse_state(read_text(root / ".liukai-install-state"), owner, state);
 }
 
 /** 交易暫存目錄只能有這些項目，發現其他內容時一律不清除；exact_types 另外要求每一項是目錄或檔案都符合。 */
@@ -545,19 +548,20 @@ inline bool remove_path(const fs::path& path) {
     fs::remove(path, error);
     return !error;
 }
-inline bool make_directories(const fs::path& path) {
-    std::error_code error;
-    fs::create_directories(path, error);
-    return !error;
-}
-inline void locate(const fs::path& root, const std::string& version, bool has_x86, DeploymentSnapshot* out) {
-    const fs::path version_root = root / "versions" / version;
-    out->version = version;
-    out->has_x86 = has_x86;
-    out->x64_dll = version_root / "x64" / "BoshiamyTsf.dll";
-    if (has_x86) out->x86_dll = version_root / "x86" / "BoshiamyTsf.dll";
-    out->branding_dll = root / "shared" / "branding.dll";
-    out->installer_cli = root / "LiuKaiInstaller.exe";
+/** 這個狀態與版本安裝在 root 時的檔案位置與雜湊。 */
+inline DeploymentPaths locate(const fs::path& root, const InstallState& state, const Package& package) {
+    DeploymentPaths paths;
+    paths.version = state.version;
+    paths.manifest_sha256 = package.manifest_sha256;
+    paths.installer_cli_sha256 = state.cli_hash;
+    paths.branding_sha256 = state.branding_hash;
+    paths.has_x86 = package.has_x86;
+    paths.version_root = root / "versions" / state.version;
+    paths.x64_dll = paths.version_root / "x64" / "BoshiamyTsf.dll";
+    if (package.has_x86) paths.x86_dll = paths.version_root / "x86" / "BoshiamyTsf.dll";
+    paths.branding_dll = root / "shared" / "branding.dll";
+    paths.installer_cli = root / "LiuKaiInstaller.exe";
+    return paths;
 }
 } // namespace detail
 
@@ -619,34 +623,27 @@ class PreparedDeployment {
     bool owner_created_ = false;
 
     PreparedDeployment(const DeploymentRequest& request, detail::Package package)
-        : request_(request), package_(std::move(package)) {
-        const fs::path& root = request_.install_root;
-        detail::locate(root, package_.version, package_.has_x86, &paths_);
-        paths_.manifest_sha256 = package_.manifest_sha256;
-        paths_.installer_cli_sha256 = package_.cli_hash;
-        paths_.branding_sha256 = package_.branding_hash;
-        paths_.version_root = root / "versions" / package_.version;
+        : request_(request), package_(std::move(package)),
+          paths_(detail::locate(request_.install_root, package_, package_)) {
         cli_.live = paths_.installer_cli;
         cli_.new_hash = package_.cli_hash;
         branding_.live = paths_.branding_dll;
         branding_.new_hash = package_.branding_hash;
-        state_.live = root / ".liukai-install-state";
+        state_.live = request_.install_root / ".liukai-install-state";
         state_.new_hash = detail::sha256_bytes(new_state());
     }
     std::string new_state() const {
         return detail::state_contents(request_.owner, package_.version, package_.cli_hash, package_.branding_hash);
     }
     std::string transaction_owner() const { return request_.owner + "\n" + token_ + "\n"; }
-    bool owned() const {
-        return detail::read_text(request_.install_root / ".liukai-owner") == detail::owner_contents(request_.owner);
+    bool owned() const { return detail::owned(request_.install_root, request_.owner); }
+    void clean_txn() {
+        demand_that(txn_.empty() || !fs::exists(txn_) ||
+                        (detail::known_transaction_inventory(txn_) &&
+                         detail::safe_remove_tree(request_.install_root, txn_, ".txn-owner", transaction_owner())),
+                    E_ACCESSDENIED);
     }
-    HRESULT clean_txn() {
-        if (txn_.empty() || !fs::exists(txn_)) return S_OK;
-        const bool removed = detail::known_transaction_inventory(txn_) &&
-            detail::safe_remove_tree(request_.install_root, txn_, ".txn-owner", transaction_owner());
-        return removed ? S_OK : E_ACCESSDENIED;
-    }
-    HRESULT undo_applied() {
+    void undo_applied() {
         const fs::path& root = request_.install_root;
         bool restored = state_.undo();
         restored = cli_.undo() && restored;
@@ -668,50 +665,37 @@ class PreparedDeployment {
             if (error || (empty && !detail::remove_path(root / name))) restored = false;
         }
         // 任何一項狀態不符而拒絕清理時，保留備份與暫存目錄。
-        if (!restored) return E_ACCESSDENIED;
-        const HRESULT cleaned = clean_txn();
-        if (FAILED(cleaned)) return cleaned;
-        if (fresh_ && fs::is_directory(root) && !detail::remove_path(root)) return E_ACCESSDENIED;
+        demand_that(restored, E_ACCESSDENIED);
+        clean_txn();
+        demand_that(!fresh_ || !fs::is_directory(root) || detail::remove_path(root), E_ACCESSDENIED);
         applied_ = false;
-        return S_OK;
-    }
-    HRESULT abort_apply(HRESULT cause) {
-        HRESULT cleanup = E_ACCESSDENIED;
-        try {
-            cleanup = undo_applied();
-        } catch (...) {
-        }
-        recovery_pending_ = FAILED(cleanup);
-        return recovery_pending_ ? cleanup : cause;
     }
 
-    /** 確認舊狀態並建立交易暫存目錄；失敗時沒有留下任何東西。 */
-    HRESULT begin() {
+    /** 確認舊狀態並建立交易暫存目錄；中止時沒有留下任何東西。 */
+    void begin() {
         const fs::path& root = request_.install_root;
         // 改動前一刻重新讀取套件與整個安裝目錄。
         std::unique_ptr<PreparedDeployment> rechecked;
-        const HRESULT preflight = FileDeployment::prepare(request_, &rechecked);
-        if (FAILED(preflight)) return preflight;
-        if (rechecked->package_.manifest_sha256 != package_.manifest_sha256) return storage::conflict;
-        const detail::InstallState target{package_.version, package_.cli_hash, package_.branding_hash};
+        demand(FileDeployment::prepare(request_, &rechecked));
+        demand_that(rechecked->package_.manifest_sha256 == package_.manifest_sha256, kConflict);
         fresh_ = !fs::exists(root);
         // 呼叫端指定的舊狀態就是目前安裝的內容，而且版本目錄與套件完全相同：視為重試，不建立暫存目錄也不重新發布，
         // 但仍讓外層記錄一次沒有改動的 TSF 交易與提交。
-        no_op_ = !fresh_ && target.expected_by(request_) &&
+        no_op_ = !fresh_ && package_.expected_by(request_) &&
             detail::sha256_file(paths_.version_root / "package-manifest.json") == package_.manifest_sha256 &&
             detail::validate_installed_version(paths_.version_root, request_.owner, package_.version);
-        if (no_op_) return S_OK;
+        if (no_op_) return;
         std::error_code error;
         detail::InstallState old;
         if (fresh_) {
-            if (!old.expected_by(request_)) return storage::conflict;
-            if (!fs::create_directory(root, error)) return E_ACCESSDENIED;
+            demand_that(old.expected_by(request_), kConflict);
+            demand_that(fs::create_directory(root, error), E_ACCESSDENIED);
         } else {
-            if (!fs::is_directory(root) || !owned()) return E_ACCESSDENIED;
+            demand_that(fs::is_directory(root) && owned(), E_ACCESSDENIED);
             const std::string text = detail::read_text(state_.live);
-            if (!detail::parse_state(text, request_.owner, &old) || !old.expected_by(request_) ||
-                !old.matches_files(root))
-                return storage::conflict;
+            demand_that(detail::parse_state(text, request_.owner, &old) && old.expected_by(request_) &&
+                            old.matches_files(root),
+                        kConflict);
             state_.old_hash = detail::sha256_bytes(text);
         }
         cli_.old_hash = old.cli_hash;
@@ -719,17 +703,17 @@ class PreparedDeployment {
         GUID id{};
         if (token_.empty() && CoCreateGuid(&id) == S_OK) token_ = storage::hex(storage::bytes_of(id));
         txn_ = root / (".txn-" + token_);
-        if (!token_.empty() && fs::create_directory(txn_, error)) {
-            cli_.backup = txn_ / "old-cli";
-            branding_.backup = txn_ / "old-branding";
-            state_.backup = txn_ / "old-state";
-            return S_OK;
+        if (token_.empty() || !fs::create_directory(txn_, error)) {
+            if (fresh_) fs::remove(root, error);
+            demand(token_.empty() ? E_FAIL : HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS));
         }
-        if (fresh_) fs::remove(root, error);
-        return token_.empty() ? E_FAIL : HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS);
+        cli_.backup = txn_ / "old-cli";
+        branding_.backup = txn_ / "old-branding";
+        state_.backup = txn_ / "old-state";
     }
-    bool copy(const std::string& relative, const fs::path& destination, const detail::Row& row, const char* label) {
-        return detail::copy_verified(request_.package_root / relative, destination, row, label, request_.faults);
+    void copy(const std::string& relative, const fs::path& destination, const detail::Row& row, const char* label) {
+        demand_that(detail::copy_verified(request_.package_root / relative, destination, row, label, request_.faults),
+                    E_FAIL);
     }
     bool replace(const fs::path& staged, Published* file, const std::string& label) {
         if (fs::exists(file->live) &&
@@ -742,55 +726,60 @@ class PreparedDeployment {
         if (!file->changed && fs::exists(file->backup)) detail::rename_checked(file->backup, file->live);
         return false;
     }
-    HRESULT publish() {
+    /** 寫出暫存檔，再換名成還不存在的 live。 */
+    bool write_live(const char* staged, const std::string& text, const fs::path& live, const char* label) {
+        return detail::write_text_new(txn_ / staged, text) &&
+            detail::rename_checked(txn_ / staged, live, label, request_.faults);
+    }
+    void publish() {
         const fs::path& root = request_.install_root;
         const fs::path stage = txn_ / "version";
-        const auto same_manifest = [&](const fs::path& path) {
-            return storage::sha256_file(path) == package_.manifest_sha256;
-        };
         const fs::path manifest = request_.package_root / "manifest.json";
         const std::string marker = detail::version_owner_contents(request_.owner, package_.version);
-        if (!detail::write_text_new(txn_ / ".txn-owner", transaction_owner())) return E_FAIL;
-        for (const auto& arch : package_.architectures())
-            if (!detail::make_directories(stage / arch)) return E_FAIL;
-        if (!detail::write_text_new(stage / ".liukai-version-owner", marker)) return E_FAIL;
+        const auto same_manifest = [&](const fs::path& path) {
+            demand_that(storage::sha256_file(path) == package_.manifest_sha256, kConflict);
+        };
+        demand_that(detail::write_text_new(txn_ / ".txn-owner", transaction_owner()), E_FAIL);
+        for (const auto& arch : package_.architectures()) fs::create_directories(stage / arch);
+        demand_that(detail::write_text_new(stage / ".liukai-version-owner", marker), E_FAIL);
         for (const auto& arch : package_.architectures()) {
             for (const auto& name : detail::arch_files()) {
                 const std::string relative = detail::version_prefix(package_.version, arch) + name;
-                if (!same_manifest(manifest)) return storage::conflict;
-                if (!copy(relative, stage / arch / name, package_.files.at(relative), relative.c_str())) return E_FAIL;
+                same_manifest(manifest);
+                copy(relative, stage / arch / name, package_.files.at(relative), relative.c_str());
             }
         }
-        if (!same_manifest(manifest)) return storage::conflict;
-        if (!copy("manifest.json", stage / "package-manifest.json", {package_.manifest_sha256, fs::file_size(manifest)},
-                  "package-manifest.json"))
-            return E_FAIL;
-        if (!same_manifest(manifest) || !same_manifest(stage / "package-manifest.json")) return storage::conflict;
-        if (!detail::validate_installed_version(stage, request_.owner, package_.version))
-            return HRESULT_FROM_WIN32(ERROR_CRC);
+        same_manifest(manifest);
+        copy("manifest.json", stage / "package-manifest.json", {package_.manifest_sha256, fs::file_size(manifest)},
+             "package-manifest.json");
+        same_manifest(manifest);
+        same_manifest(stage / "package-manifest.json");
+        demand_that(detail::validate_installed_version(stage, request_.owner, package_.version),
+                    HRESULT_FROM_WIN32(ERROR_CRC));
         for (const auto& [relative, staged] : {std::pair("LiuKaiInstaller.exe", "new-cli"),
                                                std::pair("shared/branding.dll", "new-branding")})
-            if (!copy(relative, txn_ / staged, package_.files.at(relative), relative)) return E_FAIL;
-        if (!detail::make_directories(root / "versions") || !detail::make_directories(root / "shared")) return E_FAIL;
-        if (fs::exists(paths_.version_root)) return HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS);
+            copy(relative, txn_ / staged, package_.files.at(relative), relative);
+        fs::create_directories(root / "versions");
+        fs::create_directories(root / "shared");
+        demand_that(!fs::exists(paths_.version_root), HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS));
         // 換名成功就立刻記錄擁有權，之後的失敗才能移除這個版本目錄；若它已被外部改動，復原時會拒絕移除並保留證據。
-        if (!detail::rename_checked(stage, paths_.version_root, "version-root", request_.faults, &created_version_) ||
-            !replace(txn_ / "new-cli", &cli_, "installer-cli") ||
-            !replace(txn_ / "new-branding", &branding_, "branding"))
-            return E_FAIL;
-        if (fs::exists(state_.live) == fresh_) return storage::conflict;
+        demand_that(
+            detail::rename_checked(stage, paths_.version_root, "version-root", request_.faults, &created_version_) &&
+                replace(txn_ / "new-cli", &cli_, "installer-cli") &&
+                replace(txn_ / "new-branding", &branding_, "branding"),
+            E_FAIL);
+        demand_that(fs::exists(state_.live) != fresh_, kConflict);
         if (!fresh_) {
-            if (storage::sha256_file(state_.live) != state_.old_hash || !owned()) return storage::conflict;
+            demand_that(storage::sha256_file(state_.live) == state_.old_hash && owned(), kConflict);
             state_.moved = detail::rename_checked(state_.live, state_.backup, "backup-state", request_.faults);
-            if (!state_.moved) return E_FAIL;
+            demand_that(state_.moved, E_FAIL);
         }
-        state_.changed = detail::write_text_new(txn_ / "new-state", new_state()) &&
-            detail::rename_checked(txn_ / "new-state", state_.live, "install-state", request_.faults);
-        if (!state_.changed) return E_FAIL;
-        if (!fresh_) return S_OK;
-        owner_created_ = detail::write_text_new(txn_ / "new-owner", detail::owner_contents(request_.owner)) &&
-            detail::rename_checked(txn_ / "new-owner", root / ".liukai-owner", "install-owner", request_.faults);
-        return owner_created_ ? S_OK : E_FAIL;
+        state_.changed = write_live("new-state", new_state(), state_.live, "install-state");
+        demand_that(state_.changed, E_FAIL);
+        if (!fresh_) return;
+        owner_created_ = write_live("new-owner", detail::owner_contents(request_.owner), root / ".liukai-owner",
+                                    "install-owner");
+        demand_that(owner_created_, E_FAIL);
     }
 
 public:
@@ -803,92 +792,77 @@ public:
     }
     HRESULT apply() {
         if (applied_ || recovery_pending_ || finished_) return E_UNEXPECTED;
-        try {
-            HRESULT status = begin();
-            if (FAILED(status)) return status;
-            if (!no_op_) status = publish();
-            if (FAILED(status)) return abort_apply(status);
+        HRESULT begun = S_OK;
+        const HRESULT status = attempt(E_FAIL, [&] {
+            begun = attempt([&] { begin(); });
+            demand(begun);
+            if (!no_op_) publish();
             applied_ = true;
-            return S_OK;
-        } catch (...) {
-            return abort_apply(E_FAIL);
-        }
+        });
+        if (status == S_OK || begun != S_OK) return status;
+        const HRESULT cleanup = attempt(E_ACCESSDENIED, [&] { undo_applied(); });
+        recovery_pending_ = cleanup != S_OK;
+        return recovery_pending_ ? cleanup : status;
     }
     HRESULT rollback() {
         if ((!applied_ && !recovery_pending_) || finished_) return E_UNEXPECTED;
-        const HRESULT status = no_op_ ? S_OK : undo_applied();
-        if (FAILED(status)) return status;
-        recovery_pending_ = false;
-        finished_ = true;
-        return S_OK;
+        return attempt([&] {
+            if (!no_op_) undo_applied();
+            recovery_pending_ = false;
+            finished_ = true;
+        });
     }
     HRESULT finalize() {
         if (!applied_ || finished_) return E_UNEXPECTED;
-        const HRESULT status = no_op_ ? S_OK : clean_txn();
-        finished_ = SUCCEEDED(status);
-        return status;
+        return attempt([&] {
+            if (!no_op_) clean_txn();
+            finished_ = true;
+        });
     }
 };
 
 inline HRESULT FileDeployment::prepare(const DeploymentRequest& request, std::unique_ptr<PreparedDeployment>* out) {
     if (!out) return E_POINTER;
     out->reset();
-    const fs::path& root = request.install_root;
-    const fs::path parent = root.parent_path();
-    detail::Package package;
-    detail::InstallState state;
-    if (!detail::safe_label(request.owner)) return E_INVALIDARG;
-    if (!detail::parse_package(request.package_root, &package)) return storage::invalid_data;
-    if ((request.include_machine_com_x64 && package.has_x86) || !detail::absolute_no_reparse(root, false) ||
-        detail::is_within(request.package_root, root) || detail::is_within(root, request.package_root))
-        return E_INVALIDARG;
-    if (!fs::is_directory(parent) || detail::reparse(parent)) return HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND);
-    if (fs::exists(root)) {
-        if (!fs::is_directory(root) ||
-            detail::read_text(root / ".liukai-owner") != detail::owner_contents(request.owner) ||
-            !detail::parse_state(detail::read_text(root / ".liukai-install-state"), request.owner, &state))
-            return E_ACCESSDENIED;
-        if (!state.expected_by(request) || !state.matches_files(root)) return storage::conflict;
-        // 既有內容必須全部認得；不接手未知的檔案或目錄。
-        if (!detail::contains_exactly(root, {".liukai-owner", ".liukai-install-state", "LiuKaiInstaller.exe",
-                                             "shared", "versions"}) ||
-            !detail::contains_exactly(root / "shared", {"branding.dll"}))
-            return E_ACCESSDENIED;
-        bool current_seen = false;
-        std::error_code error;
-        for (fs::directory_iterator it(root / "versions", error), end; !error && it != end; it.increment(error)) {
-            const std::string label = it->path().filename().string();
-            if (!detail::validate_installed_version(it->path(), request.owner, label)) return E_ACCESSDENIED;
-            current_seen = current_seen || label == state.version;
-        }
-        if (error || !current_seen) return E_ACCESSDENIED;
-    } else if (!state.expected_by(request)) {
-        return storage::conflict;
-    }
-    out->reset(new PreparedDeployment(request, std::move(package)));
-    return S_OK;
+    return attempt([&] {
+        const fs::path& root = request.install_root;
+        const fs::path parent = root.parent_path();
+        detail::Package package;
+        detail::InstallState state;
+        demand_that(detail::safe_label(request.owner), E_INVALIDARG);
+        demand_that(detail::parse_package(request.package_root, &package), kInvalidData);
+        demand_that((!request.include_machine_com_x64 || !package.has_x86) &&
+                        detail::absolute_no_reparse(root, false) && !detail::is_within(request.package_root, root) &&
+                        !detail::is_within(root, request.package_root),
+                    E_INVALIDARG);
+        demand_that(fs::is_directory(parent) && !detail::reparse(parent), HRESULT_FROM_WIN32(ERROR_PATH_NOT_FOUND));
+        const bool installed = fs::exists(root);
+        demand_that(!installed || (fs::is_directory(root) && detail::owned(root, request.owner) &&
+                                   detail::read_state(root, request.owner, &state)),
+                    E_ACCESSDENIED);
+        demand_that(state.expected_by(request) && (!installed || state.matches_files(root)), kConflict);
+        demand_that(!installed || detail::known_installation(root, request.owner, state.version), E_ACCESSDENIED);
+        out->reset(new PreparedDeployment(request, std::move(package)));
+    });
 }
 
 inline HRESULT FileDeployment::inspect(const fs::path& root, const std::string& owner, DeploymentSnapshot* out) {
     if (!out) return E_POINTER;
     *out = {};
-    detail::InstallState state;
-    bool has_x86 = false;
-    if (!detail::safe_label(owner) || !detail::absolute_no_reparse(root, true) || !fs::is_directory(root))
-        return E_INVALIDARG;
-    if (detail::read_text(root / ".liukai-owner") != detail::owner_contents(owner)) return E_ACCESSDENIED;
-    if (!detail::parse_state(detail::read_text(root / ".liukai-install-state"), owner, &state))
-        return storage::invalid_data;
-    const fs::path version_root = root / "versions" / state.version;
-    if (!state.matches_files(root) ||
-        !detail::validate_installed_version(version_root, owner, state.version, &has_x86))
-        return storage::conflict;
-    const std::string manifest = detail::sha256_file(version_root / "package-manifest.json");
-    if (manifest.empty()) return storage::invalid_data;
-    detail::locate(root, state.version, has_x86, out);
-    out->manifest_sha256 = manifest;
-    out->installer_cli_sha256 = state.cli_hash;
-    out->branding_sha256 = state.branding_hash;
-    return S_OK;
+    return attempt([&] {
+        detail::InstallState state;
+        detail::Package package;
+        demand_that(detail::safe_label(owner) && detail::absolute_no_reparse(root, true) && fs::is_directory(root),
+                    E_INVALIDARG);
+        demand_that(detail::owned(root, owner), E_ACCESSDENIED);
+        demand_that(detail::read_state(root, owner, &state), kInvalidData);
+        const fs::path version_root = root / "versions" / state.version;
+        demand_that(state.matches_files(root) &&
+                        detail::validate_installed_version(version_root, owner, state.version, &package),
+                    kConflict);
+        package.manifest_sha256 = detail::sha256_file(version_root / "package-manifest.json");
+        demand_that(!package.manifest_sha256.empty(), kInvalidData);
+        *out = detail::locate(root, state, package);
+    });
 }
 } // namespace boshiamy::installer::files
