@@ -1,30 +1,28 @@
-#include "../installer/tsf_shared_store.hpp"
+#include "fresh-registration.hpp"
+#include "registration-backend.hpp"
 #include "../installer/durable_cli_session.hpp"
 #include "../installer/dev_host_migration_history.hpp"
 #include <iostream>
-#include <memory>
 using namespace boshiamy::installer;
+
+/** 唯讀檢查機器與使用者的安裝歷史，把兩個 HRESULT 印成 JSON 交給舊版復原指令碼。 */
 int main() {
-    HRESULT init=CoInitializeEx(nullptr,COINIT_APARTMENTTHREADED);
-    if(FAILED(init))return 2;
     wchar_t directory[32768]{};
-    DWORD n=GetEnvironmentVariableW(L"ProgramFiles",directory,32768);
-    if(!n||n>=32768){CoUninitialize();return 2;}
-    const std::wstring root=(std::filesystem::path(directory)/L"LiuKai").wstring();
-    HRESULT machine=E_FAIL,user=E_FAIL;
+    const DWORD length = GetEnvironmentVariableW(L"ProgramFiles", directory, 32768);
+    if (!length || length >= 32768 || FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 2;
+    const auto root = (std::filesystem::path(directory) / L"LiuKai").wstring();
+    HRESULT machine = E_FAIL, user = E_FAIL;
     {
-        WindowsTsfSharedApi api;
-        RegistryOwnerMarkerStore markers(HKEY_CURRENT_USER,L"Software\\LiuKai\\Installer",kInstallerTsfClsid,L"LiuKai-TSF-v1");
-        WindowsTsfSharedStore shared(api,markers,L"LiuKai-TSF-v1");
-        std::unique_ptr<WindowsInstallerBackend> backend;
-        machine=WindowsInstallerBackend::open_scope(kInstallerTsfClsid,L"LiuKai-TSF-v1",shared,&backend,true,root,KEY_READ);
-        if(machine==S_OK) {
-            auto projection=[&backend](Resource r,const ResourceState& s,ResourceState* out){return backend->project_apply_state(r,s,out);};
-            machine=durable_cli::detail::inspect_machine_history(root,"LiuKai-TSF-v1",projection);
-            user=dev_host_migration_history::inspect(root);
+        const msi_registration::RegistrationBackend registration(root, KEY_READ);
+        machine = registration.status;
+        if (machine == S_OK) {
+            const auto projection = msi_registration::projection(*registration.backend);
+            machine = durable_cli::detail::inspect_machine_history(root, "LiuKai-TSF-v1", projection);
+            user = dev_host_migration_history::inspect(root);
         }
     }
     CoUninitialize();
-    std::cout<<"{\"kind\":\"liukai-history-preflight-v1\",\"machine_history\":"<<static_cast<uint32_t>(machine)<<",\"legacy_history\":"<<static_cast<uint32_t>(user)<<"}\n";
-    return machine==S_OK&&user==S_OK?0:1;
+    std::cout << "{\"kind\":\"liukai-history-preflight-v1\",\"machine_history\":" << static_cast<uint32_t>(machine)
+              << ",\"legacy_history\":" << static_cast<uint32_t>(user) << "}\n";
+    return machine == S_OK && user == S_OK ? 0 : 1;
 }

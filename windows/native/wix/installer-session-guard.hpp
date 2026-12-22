@@ -1,189 +1,94 @@
 #pragma once
-
-#include <windows.h>
-#include <sddl.h>
+#include "../win32.hpp"
 #include <tlhelp32.h>
 
+/** 同一部電腦同時只能有一個安裝程式：以具名 mutex 的存在為準，並由上層的 Burn 程序持有，直到它結束。 */
 namespace liukai::installer {
+namespace win32 = boshiamy::win32;
 
 inline constexpr wchar_t kInstallerSessionGuardName[] =
     L"Global\\LiuKai-Burn-94C1F608-8C0F-424C-A572-E0F4BCB10327-v1";
 
 namespace detail {
-
-inline DWORD guard_last_error() noexcept {
-    const DWORD error = GetLastError();
-    return error ? error : ERROR_GEN_FAILURE;
-}
-
-inline HRESULT guard_win32_hresult(DWORD error) noexcept {
-    return HRESULT_FROM_WIN32(error ? error : ERROR_GEN_FAILURE);
-}
-
-struct GuardHandle {
-    explicit GuardHandle(HANDLE initial = nullptr) noexcept : value(initial) {}
-    GuardHandle(const GuardHandle&) = delete;
-    GuardHandle& operator=(const GuardHandle&) = delete;
-    ~GuardHandle() { reset(); }
-    void reset(HANDLE next = nullptr) noexcept {
-        if (value && value != INVALID_HANDLE_VALUE) CloseHandle(value);
-        value = next;
+/** 程序擁有者的 SID，不配置記憶體。 */
+struct ProcessUser {
+    alignas(TOKEN_USER) BYTE storage[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE]{};
+    PSID sid = nullptr;
+    HRESULT load(HANDLE process) noexcept {
+        HANDLE raw = nullptr;
+        if (!OpenProcessToken(process, TOKEN_QUERY, &raw)) return win32::last_hresult();
+        const win32::Handle token(raw);
+        DWORD written = 0;
+        if (!GetTokenInformation(raw, TokenUser, storage, sizeof(storage), &written)) return win32::last_hresult();
+        sid = reinterpret_cast<TOKEN_USER*>(storage)->User.Sid;
+        return sid && IsValidSid(sid) ? S_OK : HRESULT_FROM_WIN32(ERROR_INVALID_SID);
     }
-    HANDLE release() noexcept {
-        const HANDLE result = value;
-        value = nullptr;
-        return result;
-    }
-    HANDLE value;
 };
-
-constexpr DWORD kTokenUserBufferSize =
-    static_cast<DWORD>(sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE);
-
-inline DWORD guard_process_user_sid(
-        HANDLE process, BYTE* storage, DWORD capacity, PSID* sid) noexcept {
-    *sid = nullptr;
-    HANDLE raw_token = nullptr;
-    if (!OpenProcessToken(process, TOKEN_QUERY, &raw_token))
-        return guard_last_error();
-    GuardHandle token(raw_token);
-    DWORD written = 0;
-    if (!GetTokenInformation(
-            token.value, TokenUser, storage, capacity, &written)) {
-        return guard_last_error();
-    }
-    if (written < sizeof(TOKEN_USER) || written > capacity)
-        return ERROR_INVALID_DATA;
-    auto* user = reinterpret_cast<TOKEN_USER*>(storage);
-    if (!user->User.Sid || !IsValidSid(user->User.Sid) ||
-        GetLengthSid(user->User.Sid) > SECURITY_MAX_SID_SIZE)
-        return ERROR_INVALID_SID;
-    *sid = user->User.Sid;
-    return ERROR_SUCCESS;
-}
-
-inline HRESULT guard_process_live(HANDLE process) noexcept {
+inline HRESULT process_live(HANDLE process) noexcept {
     const DWORD result = WaitForSingleObject(process, 0);
-    if (result == WAIT_TIMEOUT) return S_OK;
-    if (result == WAIT_FAILED)
-        return guard_win32_hresult(guard_last_error());
-    return HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+    if (result == WAIT_FAILED) return win32::last_hresult();
+    return result == WAIT_TIMEOUT ? S_OK : HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+}
 }
 
-} // namespace detail
-
+/** 開啟上層程序；PID 可能已被重複使用，所以還要確認它仍在執行、比目前程序早建立，而且屬於同一個使用者。 */
 inline HRESULT OpenInstallerGuardParent(HANDLE* parent) noexcept {
     if (!parent) return E_POINTER;
     *parent = nullptr;
-
-    detail::GuardHandle snapshot(
-        CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0));
-    if (snapshot.value == INVALID_HANDLE_VALUE)
-        return detail::guard_win32_hresult(detail::guard_last_error());
-
-    const DWORD own_pid = GetCurrentProcessId();
+    const auto snapshot = win32::own(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0));
+    if (!snapshot) return win32::last_hresult();
     DWORD parent_pid = 0;
-    bool found = false;
     PROCESSENTRY32W entry{};
     entry.dwSize = sizeof(entry);
-    if (!Process32FirstW(snapshot.value, &entry))
-        return detail::guard_win32_hresult(detail::guard_last_error());
-    for (;;) {
-        if (entry.th32ProcessID == own_pid) {
-            if (found) return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
-            parent_pid = entry.th32ParentProcessID;
-            found = true;
-        }
-        if (Process32NextW(snapshot.value, &entry)) continue;
-        const DWORD enumeration_error = GetLastError();
-        if (enumeration_error != ERROR_NO_MORE_FILES)
-            return detail::guard_win32_hresult(enumeration_error);
-        break;
+    for (BOOL more = Process32FirstW(snapshot.get(), &entry); more; more = Process32NextW(snapshot.get(), &entry)) {
+        if (entry.th32ProcessID != GetCurrentProcessId()) continue;
+        if (parent_pid) return HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+        parent_pid = entry.th32ParentProcessID;
     }
-    if (!found || !parent_pid || parent_pid == own_pid)
-        return HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+    if (GetLastError() != ERROR_NO_MORE_FILES) return win32::last_hresult();
+    if (!parent_pid || parent_pid == GetCurrentProcessId()) return HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
 
-    detail::GuardHandle candidate(OpenProcess(
-        PROCESS_DUP_HANDLE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE,
-        FALSE, parent_pid));
-    if (!candidate.value)
-        return detail::guard_win32_hresult(detail::guard_last_error());
-    HRESULT result = detail::guard_process_live(candidate.value);
+    win32::Handle candidate(
+        OpenProcess(PROCESS_DUP_HANDLE | PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, parent_pid));
+    if (!candidate) return win32::last_hresult();
+    HRESULT result = detail::process_live(candidate.get());
     if (FAILED(result)) return result;
-
-    FILETIME own_created{}, own_exit{}, own_kernel{}, own_user{};
-    FILETIME parent_created{}, parent_exit{}, parent_kernel{}, parent_user{};
-    if (!GetProcessTimes(
-            GetCurrentProcess(), &own_created, &own_exit, &own_kernel, &own_user) ||
-        !GetProcessTimes(
-            candidate.value, &parent_created, &parent_exit,
-            &parent_kernel, &parent_user))
-        return detail::guard_win32_hresult(detail::guard_last_error());
-    if (CompareFileTime(&parent_created, &own_created) > 0)
-        return HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
-
-    alignas(TOKEN_USER) BYTE own_storage[detail::kTokenUserBufferSize]{};
-    alignas(TOKEN_USER) BYTE parent_storage[detail::kTokenUserBufferSize]{};
-    PSID own_sid = nullptr;
-    PSID parent_sid = nullptr;
-    DWORD error = detail::guard_process_user_sid(
-        GetCurrentProcess(), own_storage, detail::kTokenUserBufferSize, &own_sid);
-    if (error) return detail::guard_win32_hresult(error);
-    error = detail::guard_process_user_sid(
-        candidate.value, parent_storage, detail::kTokenUserBufferSize, &parent_sid);
-    if (error) return detail::guard_win32_hresult(error);
-    if (!EqualSid(own_sid, parent_sid)) return E_ACCESSDENIED;
-    result = detail::guard_process_live(candidate.value);
+    FILETIME own_created, parent_created, ignored;
+    if (!GetProcessTimes(GetCurrentProcess(), &own_created, &ignored, &ignored, &ignored) ||
+        !GetProcessTimes(candidate.get(), &parent_created, &ignored, &ignored, &ignored)) return win32::last_hresult();
+    if (CompareFileTime(&parent_created, &own_created) > 0) return HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
+    detail::ProcessUser own_user, parent_user;
+    result = own_user.load(GetCurrentProcess());
+    if (SUCCEEDED(result)) result = parent_user.load(candidate.get());
     if (FAILED(result)) return result;
-
-    *parent = candidate.release();
-    return S_OK;
+    if (!EqualSid(own_user.sid, parent_user.sid)) return E_ACCESSDENIED;
+    result = detail::process_live(candidate.get());
+    if (SUCCEEDED(result)) *parent = candidate.release();
+    return result;
 }
 
-inline HRESULT AcquireInstallerSessionGuard(
-        const wchar_t* name, HANDLE keeperProcess, HANDLE* localHandle) noexcept {
-    if (!localHandle) return E_POINTER;
-    *localHandle = nullptr;
-    if (!name || !*name || !keeperProcess) return E_INVALIDARG;
-
-    PSECURITY_DESCRIPTOR descriptor = nullptr;
-    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x00100000;;;AU)",
-            SDDL_REVISION_1, &descriptor, nullptr)) {
-        const DWORD error = detail::guard_last_error();
-        if (descriptor) LocalFree(descriptor);
-        return detail::guard_win32_hresult(error);
-    }
-
-    SECURITY_ATTRIBUTES attributes{};
-    attributes.nLength = sizeof(attributes);
-    attributes.lpSecurityDescriptor = descriptor;
-    attributes.bInheritHandle = FALSE;
+/** 建立 mutex，並把控制代碼複製到 keeper_process，讓保護持續到那個程序結束。 */
+inline HRESULT AcquireInstallerSessionGuard(const wchar_t* name, HANDLE keeper_process, HANDLE* local_handle) noexcept {
+    if (!local_handle) return E_POINTER;
+    *local_handle = nullptr;
+    if (!name || !*name || !keeper_process) return E_INVALIDARG;
+    PSECURITY_DESCRIPTOR raw = nullptr;
+    if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x00100000;;;AU)",
+                                                              SDDL_REVISION_1, &raw, nullptr))
+        return win32::last_hresult();
+    const win32::Local<void> descriptor(raw);
+    SECURITY_ATTRIBUTES attributes{sizeof(attributes), raw, FALSE};
     SetLastError(ERROR_SUCCESS);
-    HANDLE local = CreateMutexExW(
-        &attributes, name, 0, SYNCHRONIZE);
-    const DWORD create_error = GetLastError();
-    LocalFree(descriptor);
-
-    detail::GuardHandle mutex(local);
-    if (!mutex.value)
-        return detail::guard_win32_hresult(create_error);
-
-    // Existence is the busy signal; the mutex has no thread ownership.
-    if (create_error == ERROR_ALREADY_EXISTS)
-        return HRESULT_FROM_WIN32(ERROR_INSTALL_ALREADY_RUNNING);
-
-    if (create_error != ERROR_SUCCESS)
-        return detail::guard_win32_hresult(create_error);
-
+    win32::Handle mutex(CreateMutexExW(&attributes, name, 0, SYNCHRONIZE));
+    if (!mutex) return win32::last_hresult();
+    // 存在就代表忙碌；這個 mutex 沒有執行緒擁有權。
+    const DWORD error = GetLastError();
+    if (error == ERROR_ALREADY_EXISTS) return HRESULT_FROM_WIN32(ERROR_INSTALL_ALREADY_RUNNING);
+    if (error != ERROR_SUCCESS) return HRESULT_FROM_WIN32(error);
     HANDLE remote = nullptr;
-    if (!DuplicateHandle(
-            GetCurrentProcess(), mutex.value, keeperProcess, &remote,
-            0, FALSE, DUPLICATE_SAME_ACCESS))
-        return detail::guard_win32_hresult(detail::guard_last_error());
-
-    *localHandle = mutex.release();
+    if (!DuplicateHandle(GetCurrentProcess(), mutex.get(), keeper_process, &remote, 0, FALSE, DUPLICATE_SAME_ACCESS))
+        return win32::last_hresult();
+    *local_handle = mutex.release();
     return S_OK;
 }
-
-} // namespace liukai::installer
+}
