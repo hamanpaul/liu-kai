@@ -423,7 +423,7 @@ inline HRESULT require_owner(HANDLE object, const std::vector<unsigned char> &ex
 struct UserSecurity {
     SECURITY_ATTRIBUTES attributes{sizeof(SECURITY_ATTRIBUTES), nullptr, FALSE};
     PSECURITY_DESCRIPTOR descriptor = nullptr;
-    HRESULT result = E_ACCESSDENIED;
+    HRESULT result;
 
     static UserSecurity create_mapping() {
         const auto token = detail::process_token();
@@ -453,9 +453,9 @@ struct UserSecurity {
         owned_.reset(descriptor);
     }
 
-private:
-    explicit UserSecurity(HRESULT failure) : result(failure) {}
+    explicit UserSecurity(HRESULT failure = E_UNEXPECTED) : result(failure) {}
 
+private:
     win32::Local<void> owned_;
 };
 

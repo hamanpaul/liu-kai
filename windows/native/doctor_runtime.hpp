@@ -115,7 +115,11 @@ inline PACL descriptor_dacl(PSECURITY_DESCRIPTOR descriptor, bool *is_protected)
     return dacl;
 }
 
-inline bool last_dacl_matches(HANDLE object, PSECURITY_DESCRIPTOR expected) {
+/**
+ * 物件的擁有者就是自己，而且擁有者與 DACL 都和 expected 一致，完整性標籤不低於中等。
+ * require_medium_label 時必須明確標示為中等。
+ */
+inline bool last_dacl_matches(HANDLE object, PSECURITY_DESCRIPTOR expected, bool require_medium_label = false) {
     auto actual = detail::object_security(
         object, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION);
     if (actual.empty() || !expected) return false;
@@ -144,23 +148,19 @@ inline bool last_dacl_matches(HANDLE object, PSECURITY_DESCRIPTOR expected) {
     if (!GetSecurityDescriptorSacl(actual.data(), &labels_present, &labels, &defaulted)) return false;
     // Windows treats an unlabeled object as medium integrity. Explicit low
     // labels must be rejected even when the owner and protected DACL match.
-    bool seen_label = false;
-    for (DWORD index = 0; labels_present && labels && index < labels->AceCount; ++index) {
-        void *raw = nullptr;
-        if (!GetAce(labels, index, &raw)) return false;
-        auto *label = static_cast<SYSTEM_MANDATORY_LABEL_ACE *>(raw);
-        if (label->Header.AceType != SYSTEM_MANDATORY_LABEL_ACE_TYPE) continue;
-        if (seen_label || label->Header.AceSize < sizeof(*label)) return false;
-        seen_label = true;
-        const PSID sid = &label->SidStart;
-        const SID_IDENTIFIER_AUTHORITY authority = SECURITY_MANDATORY_LABEL_AUTHORITY;
-        if (!IsValidSid(sid) || *GetSidSubAuthorityCount(sid) != 1 ||
-            std::memcmp(GetSidIdentifierAuthority(sid), &authority, sizeof(authority)) ||
-            *GetSidSubAuthority(sid, 0) < SECURITY_MANDATORY_MEDIUM_RID ||
-            !(label->Mask & SYSTEM_MANDATORY_LABEL_NO_WRITE_UP))
-            return false;
-    }
-    return true;
+    if (!labels_present || !labels || !labels->AceCount) return !require_medium_label;
+    void *raw = nullptr;
+    if (labels->AceCount != 1 || !GetAce(labels, 0, &raw)) return false;
+    auto *label = static_cast<SYSTEM_MANDATORY_LABEL_ACE *>(raw);
+    const PSID sid = &label->SidStart;
+    const SID_IDENTIFIER_AUTHORITY authority = SECURITY_MANDATORY_LABEL_AUTHORITY;
+    if (label->Header.AceType != SYSTEM_MANDATORY_LABEL_ACE_TYPE || label->Header.AceSize < sizeof(*label) ||
+        !IsValidSid(sid) || *GetSidSubAuthorityCount(sid) != 1 ||
+        std::memcmp(GetSidIdentifierAuthority(sid), &authority, sizeof(authority)) ||
+        !(label->Mask & SYSTEM_MANDATORY_LABEL_NO_WRITE_UP))
+        return false;
+    const DWORD level = *GetSidSubAuthority(sid, 0);
+    return require_medium_label ? level == SECURITY_MANDATORY_MEDIUM_RID : level >= SECURITY_MANDATORY_MEDIUM_RID;
 }
 
 /** 這些事件與按鍵內容無關，因此不受欄位範圍限制，也沒有回呼來源與操作編號。 */
@@ -263,7 +263,8 @@ private:
         if (FAILED(security.result)) return security.result;
         std::wstring user_sid;
         if (!detail::own_user_sid(&user_sid)) return E_ACCESSDENIED;
-        mutex_.reset(CreateMutexW(&security.attributes, FALSE, mutex_name(user_sid, scope).c_str()));
+        const auto name = mutex_name(user_sid, scope);
+        mutex_.reset(CreateMutexW(&security.attributes, FALSE, name.c_str()));
         if (!mutex_) return detail::hresult_from_last_error();
         if (!doctor_runtime_detail::last_dacl_matches(mutex_.get(), security.descriptor)) return E_ACCESSDENIED;
         const DWORD wait = WaitForSingleObject(mutex_.get(), 0);
