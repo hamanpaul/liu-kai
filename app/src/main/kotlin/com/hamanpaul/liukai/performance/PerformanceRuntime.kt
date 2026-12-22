@@ -1,16 +1,17 @@
 package com.hamanpaul.liukai.performance
 
 import com.hamanpaul.liukai.doctor.DoctorExportTarget
+import com.hamanpaul.liukai.performance.InputPerformanceStore.Failure.*
+import com.hamanpaul.liukai.performance.PerformanceOperation.*
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.Files
-import java.nio.file.LinkOption
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.NoSuchFileException
-import java.nio.file.StandardOpenOption
+import java.nio.file.StandardOpenOption.*
 import java.nio.file.attribute.BasicFileAttributes
-import java.util.Collections
 
 internal enum class PerformanceOperation { PREPARE, SAVE, CANCEL }
 
@@ -23,14 +24,15 @@ internal data class PerformancePreparedExport(
 
 internal data class PerformanceResult(
     val operation: PerformanceOperation,
-    val success: Boolean,
-    val failure: InputPerformanceStore.Failure?,
+    val failure: InputPerformanceStore.Failure? = null,
     val prepared: PerformancePreparedExport? = null,
-)
+) {
+    val success get() = failure == null
+}
 
 internal data class PerformanceStatus(
     val failure: InputPerformanceStore.Failure? = null,
-    val summary: InputPerformanceStore.Summary = InputPerformanceStore.Summary(0L, 0L, 0L, 0L, 0L, 0L, 0),
+    val summary: InputPerformanceStore.Summary = InputPerformanceStore.Summary(),
     val queueDepth: Int = 0,
     val dropped: Long = 0L,
     val droppedEpisodes: Long = 0L,
@@ -48,13 +50,14 @@ internal class PerformanceRuntime(
     private val build: InputPerformanceStore.Build,
     private val elapsedNs: () -> Long,
 ) {
-    private data class OwnedExport(
+    private class OwnedExport(
         val preview: PerformancePreparedExport,
         val snapshot: InputPerformanceStore.Snapshot,
         val clearSerial: Long,
     )
-    private var store: InputPerformanceStore? = null
-    private var summary = InputPerformanceStore.Summary(0L, 0L, 0L, 0L, 0L, 0L, 0)
+
+    private val store by lazy { InputPerformanceStore(directory, build) }
+    private var summary = InputPerformanceStore.Summary()
     private var collectionFailure: InputPerformanceStore.Failure? = null
     private var exportFailure: InputPerformanceStore.Failure? = null
     private var prepared: OwnedExport? = null
@@ -66,176 +69,178 @@ internal class PerformanceRuntime(
 
     val collectionFailed: Boolean get() = collectionFailure != null || pendingClear
 
-    fun markBusy() { busy = true }
-    fun finishWriterOperation() { busy = false; progress() }
+    fun markBusy() {
+        busy = true
+    }
+
+    fun finishWriterOperation() {
+        busy = false
+        progress()
+    }
+
     fun markPendingClearFailure() {
         prepared = null
         pendingClear = true
-        if (collectionFailure == null) collectionFailure = InputPerformanceStore.Failure.IO
+        collectionFailure = collectionFailure ?: IO
         busy = false
     }
 
     /** Only startup/explicit recovery reads old retention; append supplies its own exact summary. */
     fun recover(): Boolean {
-        if (pendingClear) { busy = false; return false }
-        return collectionCall {
-            summary = currentStore().createSnapshot().summary
-            initialized = true
-        }
+        if (!pendingClear) return collect { summary = store.createSnapshot().summary }
+        busy = false
+        return false
     }
 
-    fun append(batch: InputPerformanceRecorder.Batch, resources: List<InputPerformanceResources.Sample> = emptyList()): Boolean = collectionCall {
-        summary = currentStore().append(batch, resources)
-        initialized = true
-    }
+    fun append(
+        batch: InputPerformanceRecorder.Batch,
+        resources: List<InputPerformanceResources.Sample> = emptyList(),
+    ): Boolean = collect { summary = store.append(batch, resources) }
 
     fun clear(): Boolean {
         prepared = null
         pendingClear = true
-        val cleared = collectionCall {
-            currentStore().clear()
-            summary = InputPerformanceStore.Summary(0L, 0L, 0L, 0L, 0L, 0L, 0)
-            initialized = true
-        }
-        if (cleared) {
+        return collect {
+            store.clear()
+            summary = InputPerformanceStore.Summary()
             pendingClear = false
             exportFailure = null
         }
-        return cleared
     }
 
     fun prepare(clearSerial: Long, clearRequested: Boolean): PerformanceResult {
         if (clearRequested || pendingClear) {
             busy = false
-            return failed(PerformanceOperation.PREPARE, InputPerformanceStore.Failure.STALE_SNAPSHOT)
+            return finish(PREPARE, STALE_SNAPSHOT)
         }
         prepared = null // exactly one retained snapshot, including when replacement fails
-        busy = true
-        return try {
-            val snapshot = currentStore().createSnapshot()
-            if (snapshot.summary.rawBytes > MAX_SNAPSHOT_BYTES || snapshot.files.size > 128 || nextToken == Long.MAX_VALUE) {
-                throw InputPerformanceStore.StoreException(InputPerformanceStore.Failure.LIMIT_EXCEEDED)
-            }
-            val now = nowMs()
-            if (now > Long.MAX_VALUE - EXPORT_TTL_MS) {
-                throw InputPerformanceStore.StoreException(InputPerformanceStore.Failure.LIMIT_EXCEEDED)
-            }
+        val failure = attempt {
+            val snapshot = store.createSnapshot()
+            val now = elapsedNs()
+            if (now < 0L) throw InputPerformanceStore.StoreException(INVALID_DATA)
             nextToken++
-            val preview = PerformancePreparedExport(nextToken, snapshot.summary,
-                Collections.unmodifiableList(snapshot.files.toList()), now + EXPORT_TTL_MS)
+            val preview = PerformancePreparedExport(
+                nextToken, snapshot.summary, snapshot.files, now / NS_PER_MS + EXPORT_TTL_MS,
+            )
             prepared = OwnedExport(preview, snapshot, clearSerial)
             summary = snapshot.summary
-            exportFailure = null
-            progress()
-            PerformanceResult(PerformanceOperation.PREPARE, true, null, preview)
-        } catch (failure: Exception) {
-            val reason = storeFailure(failure)
-            collectionFailure = reason
-            failed(PerformanceOperation.PREPARE, reason)
-        } finally { busy = false }
+        }
+        return finish(PREPARE, failure, prepared?.preview)
     }
 
-    fun save(token: Long, target: DoctorExportTarget, clearSerial: Long, clearRequested: Boolean): PerformanceResult {
-        val owned = reviewed(token, clearSerial, clearRequested) ?: run {
-            busy = false
-            return failed(PerformanceOperation.SAVE, InputPerformanceStore.Failure.STALE_SNAPSHOT)
-        }
-        busy = true
+    fun save(
+        token: Long,
+        target: DoctorExportTarget,
+        clearSerial: Long,
+        clearRequested: Boolean,
+    ): PerformanceResult {
+        val owned = reviewed(token, clearSerial, clearRequested)
+        busy = false
+        if (owned == null) return finish(SAVE, STALE_SNAPSHOT)
         var opened = false
-        var result = try {
-            if (!target.validate()) {
-                failed(PerformanceOperation.SAVE, InputPerformanceStore.Failure.INVALID_DATA)
-            } else {
+        val failure = try {
+            if (target.validate()) {
                 val output = target.open() ?: throw IOException("performance destination unavailable")
                 opened = true
-                output.use { currentStore().writeZip(owned.snapshot, it) }
+                output.use { store.writeZip(owned.snapshot, it) }
                 prepared = null
-                exportFailure = null
-                progress()
-                PerformanceResult(PerformanceOperation.SAVE, true, null)
+                return finish(SAVE)
             }
+            INVALID_DATA
         } catch (failure: InputPerformanceStore.StoreException) {
-            failed(PerformanceOperation.SAVE, failure.failure)
+            failure.failure
         } catch (_: Exception) {
             // Document provider, stream close and permission failures remain local to this channel.
-            failed(PerformanceOperation.SAVE, InputPerformanceStore.Failure.IO)
-        } finally { busy = false }
-        if (!result.success && opened) {
-            try { target.discard() } catch (_: Exception) {
-                result = failed(PerformanceOperation.SAVE, InputPerformanceStore.Failure.IO)
+            IO
+        }
+        if (opened) {
+            try {
+                target.discard()
+            } catch (_: Exception) {
+                return finish(SAVE, IO)
             }
         }
-        return result
+        return finish(SAVE, failure)
     }
 
     fun cancel(token: Long, clearSerial: Long, clearRequested: Boolean): PerformanceResult {
-        if (reviewed(token, clearSerial, clearRequested) == null) {
-            return failed(PerformanceOperation.CANCEL, InputPerformanceStore.Failure.STALE_SNAPSHOT)
-        }
+        if (reviewed(token, clearSerial, clearRequested) == null) return finish(CANCEL, STALE_SNAPSHOT)
         prepared = null
-        exportFailure = null
-        progress()
-        return PerformanceResult(PerformanceOperation.CANCEL, true, null)
+        return finish(CANCEL)
     }
 
-    fun status(queue: InputPerformanceRecorder.Snapshot, capturing: Boolean, clearRequested: Boolean): PerformanceStatus {
+    fun status(
+        queue: InputPerformanceRecorder.Snapshot,
+        capturing: Boolean,
+        clearRequested: Boolean,
+    ): PerformanceStatus {
         expirePrepared()
         return PerformanceStatus(
-            failure = collectionFailure ?: exportFailure, summary = summary,
-            queueDepth = queue.pendingSamples, dropped = queue.dropped,
-            droppedEpisodes = queue.droppedEpisodes, contendedDropped = queue.contendedDropped,
+            failure = collectionFailure ?: exportFailure,
+            summary = summary,
+            queueDepth = queue.pendingSamples,
+            dropped = queue.dropped,
+            droppedEpisodes = queue.droppedEpisodes,
+            contendedDropped = queue.contendedDropped,
             writerStale = busy || !initialized || collectionFailed,
-            lastProgressElapsedNs = lastProgressNs, prepared = prepared != null,
-            pendingClear = pendingClear || clearRequested, capturing = capturing && !collectionFailed,
+            lastProgressElapsedNs = lastProgressNs,
+            prepared = prepared != null,
+            pendingClear = pendingClear || clearRequested,
+            capturing = capturing && !collectionFailed,
         )
     }
 
     private fun reviewed(token: Long, clearSerial: Long, clearRequested: Boolean): OwnedExport? {
         expirePrepared()
-        val owned = prepared ?: return null
-        if (clearRequested || owned.clearSerial != clearSerial) {
-            prepared = null
-            return null
-        }
-        return owned.takeIf { token == it.preview.token }
+        if (clearRequested || prepared?.clearSerial != clearSerial) prepared = null
+        return prepared?.takeIf { token == it.preview.token }
     }
 
     private fun expirePrepared() {
         val owned = prepared ?: return
         val now = elapsedNs()
-        if (now < 0L || now / 1_000_000L >= owned.preview.expiresAtElapsedMs) prepared = null
+        if (now < 0L || now / NS_PER_MS >= owned.preview.expiresAtElapsedMs) prepared = null
     }
 
-    private fun currentStore(): InputPerformanceStore = store ?: InputPerformanceStore(directory, build).also { store = it }
-    private fun nowMs(): Long = elapsedNs().let {
-        if (it < 0L) throw InputPerformanceStore.StoreException(InputPerformanceStore.Failure.INVALID_DATA)
-        it / 1_000_000L
+    private fun progress() {
+        val now = elapsedNs()
+        if (now >= 0L) lastProgressNs = now
     }
-    private fun progress() { elapsedNs().takeIf { it >= 0L }?.let { lastProgressNs = it } }
-    private fun failed(operation: PerformanceOperation, failure: InputPerformanceStore.Failure): PerformanceResult {
+
+    private fun finish(
+        operation: PerformanceOperation,
+        failure: InputPerformanceStore.Failure? = null,
+        preview: PerformancePreparedExport? = null,
+    ): PerformanceResult {
         exportFailure = failure
-        return PerformanceResult(operation, false, failure)
+        if (failure == null) progress()
+        return PerformanceResult(operation, failure, preview)
     }
-    private inline fun collectionCall(action: () -> Unit): Boolean {
-        busy = true
-        return try {
+
+    private fun collect(action: () -> Unit): Boolean = attempt {
+        action()
+        initialized = true
+        collectionFailure = null
+        progress()
+    } == null
+
+    private fun attempt(action: () -> Unit): InputPerformanceStore.Failure? {
+        val failure = try {
             action()
-            collectionFailure = null
-            progress()
-            true
-        } catch (failure: Exception) {
-            collectionFailure = storeFailure(failure)
-            false
-        } finally { busy = false }
+            null
+        } catch (failure: InputPerformanceStore.StoreException) {
+            failure.failure
+        } catch (_: Exception) {
+            INVALID_DATA
+        }
+        busy = false
+        if (failure != null) collectionFailure = failure
+        return failure
     }
-    private fun storeFailure(failure: Exception): InputPerformanceStore.Failure = when (failure) {
-        is InputPerformanceStore.StoreException -> failure.failure
-        is IOException, is SecurityException -> InputPerformanceStore.Failure.IO
-        else -> InputPerformanceStore.Failure.INVALID_DATA
-    }
+
     companion object {
+        private const val NS_PER_MS = 1_000_000L
         private const val EXPORT_TTL_MS = 15L * 60_000L
-        private const val MAX_SNAPSHOT_BYTES = 8_388_608L
     }
 }
 
@@ -245,17 +250,19 @@ internal class PerformanceClearIntent(directory: File) {
     private val path = parent.resolve("doctor-performance-clear.pending")
 
     fun exists(): Boolean = try {
-        Files.readAttributes(path, BasicFileAttributes::class.java, LinkOption.NOFOLLOW_LINKS)
+        Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
         true
-    } catch (_: NoSuchFileException) { false }
+    } catch (_: NoSuchFileException) {
+        false
+    }
 
     fun begin() {
-        if (!Files.isDirectory(parent, LinkOption.NOFOLLOW_LINKS) ||
-            (exists() && !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS))) throw IOException("clear intent unavailable")
+        if (!Files.isDirectory(parent, NOFOLLOW_LINKS) || (exists() && !Files.isRegularFile(path, NOFOLLOW_LINKS))) {
+            throw IOException("clear intent unavailable")
+        }
         // Even an interrupted write leaves an owned intent that startup treats as pending.
-        FileChannel.open(path, StandardOpenOption.CREATE, StandardOpenOption.WRITE,
-            StandardOpenOption.TRUNCATE_EXISTING, LinkOption.NOFOLLOW_LINKS).use { channel ->
-            val bytes = ByteBuffer.wrap("liukai-combined-clear-v1\n".toByteArray(Charsets.US_ASCII))
+        FileChannel.open(path, CREATE, WRITE, TRUNCATE_EXISTING, NOFOLLOW_LINKS).use { channel ->
+            val bytes = ByteBuffer.wrap("liukai-combined-clear-v1\n".toByteArray())
             while (bytes.hasRemaining()) channel.write(bytes)
             channel.force(true)
         }
@@ -264,12 +271,18 @@ internal class PerformanceClearIntent(directory: File) {
 
     fun complete() {
         Files.delete(path)
-        try { forceParent() } catch (failure: Exception) {
+        try {
+            forceParent()
+        } catch (failure: Exception) {
             // Removal was not durably confirmed. Restore the same intent if storage permits it.
-            try { begin() } catch (_: Exception) { /* caller keeps collection blocked and reports IO */ }
+            try {
+                begin()
+            } catch (_: Exception) {
+                /* caller keeps collection blocked and reports IO */
+            }
             throw failure
         }
     }
 
-    private fun forceParent() { FileChannel.open(parent, StandardOpenOption.READ).use { it.force(true) } }
+    private fun forceParent() = FileChannel.open(parent, READ).use { it.force(true) }
 }

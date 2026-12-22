@@ -1,9 +1,9 @@
 package com.hamanpaul.liukai.core.doctor
 
-data class DoctorBuildMetadata(
-    val version: String,
-    val sourceCommit: String,
-)
+import com.hamanpaul.liukai.core.doctor.DoctorEventFailure.*
+import kotlin.enums.enumEntries
+
+data class DoctorBuildMetadata(val version: String, val sourceCommit: String)
 
 enum class DoctorEventCode(val wireValue: Int) {
     CREATED(1),
@@ -23,36 +23,14 @@ enum class DoctorEventCode(val wireValue: Int) {
     HEALTH(65),
 }
 
-enum class DoctorCallbackSource(val wireValue: Int) {
-    NONE(0),
-    DISPATCH(1),
-    SLOT_FORWARD(2),
-    KEY_ACTION(3),
-}
+// 以下列舉的序號就是磁碟格式的數值，不可調換順序。
+enum class DoctorCallbackSource { NONE, DISPATCH, SLOT_FORWARD, KEY_ACTION }
 
-enum class DoctorEventMode(val wireValue: Int) {
-    NONE(0),
-    LIU(1),
-    ENGLISH(2),
-}
+enum class DoctorEventMode { NONE, LIU, ENGLISH }
 
-enum class DoctorEventPhase(val wireValue: Int) {
-    NONE(0),
-    TOUCH(1),
-    COMPOSITION(2),
-    CANDIDATE(3),
-    COMMIT(4),
-    HEALTH(5),
-    LIFECYCLE(6),
-}
+enum class DoctorEventPhase { NONE, TOUCH, COMPOSITION, CANDIDATE, COMMIT, HEALTH, LIFECYCLE }
 
-enum class DoctorResultCode(val wireValue: Int) {
-    NONE(0),
-    OK(1),
-    REJECTED(2),
-    UNAVAILABLE(3),
-    FAILED(4),
-}
+enum class DoctorResultCode { NONE, OK, REJECTED, UNAVAILABLE, FAILED }
 
 enum class DoctorEventFailure {
     UNKNOWN_FIELD,
@@ -66,7 +44,6 @@ enum class DoctorEventFailure {
     RESTRICTED_INPUT_EVENT,
     RESTRICTED_CORRELATION,
     RESTRICTED_COUNT_FIELD,
-    RESTRICTED_SEQUENCE_GAP,
 }
 
 data class DoctorEventRecord(
@@ -100,10 +77,7 @@ sealed interface DoctorEventEncode {
     data class Rejected(val reason: DoctorEventFailure) : DoctorEventEncode
 }
 
-data class DoctorEventEnvelope(
-    val build: DoctorBuildMetadata,
-    val event: DoctorEventRecord,
-)
+data class DoctorEventEnvelope(val build: DoctorBuildMetadata, val event: DoctorEventRecord)
 
 data class DoctorJsonlDecode(
     val events: List<DoctorEventEnvelope>,
@@ -116,493 +90,225 @@ object DoctorEventCodec {
 
     private val buildVersionPattern = Regex("[0-9A-Za-z][0-9A-Za-z.+_-]{0,127}")
     private val sourceCommitPattern = Regex("[0-9a-fA-F]{7,40}")
-    private val allowedFields = setOf(
-        "schemaVersion",
-        "version",
-        "sourceCommit",
-        "producerId",
-        "sessionId",
-        "epoch",
-        "operationId",
-        "sequence",
-        "monotonicNs",
-        "wallUtcMs",
-        "timezoneOffsetMinutes",
-        "eventCode",
-        "callbackSource",
-        "scope",
-        "mode",
-        "phase",
-        "focus",
-        "handled",
-        "resultCode",
-        "durationUs",
-        "gestureToken",
-        "pointerCount",
-        "pressed",
-        "dropCount",
-        "gapFromSequence",
-        "platformResultCode",
-    )
     private val requiredFields = setOf(
-        "schemaVersion",
-        "version",
-        "sourceCommit",
-        "producerId",
-        "sessionId",
-        "epoch",
-        "operationId",
-        "sequence",
-        "monotonicNs",
-        "wallUtcMs",
-        "timezoneOffsetMinutes",
-        "eventCode",
-        "callbackSource",
-        "scope",
-        "mode",
-        "phase",
-        "focus",
-        "handled",
-        "resultCode",
-        "durationUs",
+        "schemaVersion", "version", "sourceCommit", "producerId", "sessionId", "epoch", "operationId", "sequence",
+        "monotonicNs", "wallUtcMs", "timezoneOffsetMinutes", "eventCode", "callbackSource", "scope", "mode", "phase",
+        "focus", "handled", "resultCode", "durationUs",
     )
-    private val restrictedEventCodes = setOf(
-        DoctorEventCode.CREATED,
-        DoctorEventCode.ACTIVATE_BEGIN,
-        DoctorEventCode.ACTIVATE_END,
-        DoctorEventCode.FOCUS,
-        DoctorEventCode.DEACTIVATE,
-        DoctorEventCode.HEALTH,
+    private val allowedFields = requiredFields +
+        setOf("gestureToken", "pointerCount", "pressed", "dropCount", "gapFromSequence", "platformResultCode")
+
+    /** 非一般輸入欄只准記錄生命週期與健康事件，各自只能配這個階段。 */
+    private val restrictedPhases = mapOf(
+        DoctorEventCode.CREATED to DoctorEventPhase.LIFECYCLE,
+        DoctorEventCode.ACTIVATE_BEGIN to DoctorEventPhase.LIFECYCLE,
+        DoctorEventCode.ACTIVATE_END to DoctorEventPhase.LIFECYCLE,
+        DoctorEventCode.FOCUS to DoctorEventPhase.LIFECYCLE,
+        DoctorEventCode.DEACTIVATE to DoctorEventPhase.LIFECYCLE,
+        DoctorEventCode.HEALTH to DoctorEventPhase.HEALTH,
     )
 
     fun encodeLine(build: DoctorBuildMetadata, event: DoctorEventRecord): DoctorEventEncode {
-        if (!validBuild(build)) {
-            return DoctorEventEncode.Rejected(DoctorEventFailure.INVALID_BUILD_METADATA)
+        val failure = if (validBuild(build)) validateEvent(event) else INVALID_BUILD_METADATA
+        if (failure != null) return DoctorEventEncode.Rejected(failure)
+        val line = with(event) {
+            val optional = listOf(
+                "gestureToken" to gestureToken,
+                "pointerCount" to pointerCount,
+                "pressed" to pressed,
+                "dropCount" to dropCount,
+                "gapFromSequence" to gapFromSequence,
+                "platformResultCode" to platformResultCode,
+            ).filter { it.second != null }
+            """{"schemaVersion":$SCHEMA_VERSION,"version":"${build.version}",""" +
+                """"sourceCommit":"${build.sourceCommit}","producerId":$producerId,"sessionId":$sessionId,""" +
+                """"epoch":$epoch,"operationId":$operationId,"sequence":$sequence,"monotonicNs":$monotonicNs,""" +
+                """"wallUtcMs":$wallUtcMs,"timezoneOffsetMinutes":$timezoneOffsetMinutes,""" +
+                """"eventCode":${eventCode.wireValue},"callbackSource":${callbackSource.ordinal},""" +
+                """"scope":${scope.ordinal},"mode":${mode.ordinal},"phase":${phase.ordinal},"focus":$focus,""" +
+                """"handled":$handled,"resultCode":${resultCode.ordinal},"durationUs":$durationUs""" +
+                optional.joinToString("", postfix = "}") { (name, value) -> ",\"$name\":$value" }
         }
-        validateEvent(event)?.let { return DoctorEventEncode.Rejected(it) }
-
-        return DoctorEventEncode.Accepted(
-            buildString {
-                append("{\"schemaVersion\":").append(SCHEMA_VERSION)
-                append(",\"version\":\"").append(build.version).append('"')
-                append(",\"sourceCommit\":\"").append(build.sourceCommit).append('"')
-                append(",\"producerId\":").append(event.producerId)
-                append(",\"sessionId\":").append(event.sessionId)
-                append(",\"epoch\":").append(event.epoch)
-                append(",\"operationId\":").append(event.operationId)
-                append(",\"sequence\":").append(event.sequence)
-                append(",\"monotonicNs\":").append(event.monotonicNs)
-                append(",\"wallUtcMs\":").append(event.wallUtcMs)
-                append(",\"timezoneOffsetMinutes\":").append(event.timezoneOffsetMinutes)
-                append(",\"eventCode\":").append(event.eventCode.wireValue)
-                append(",\"callbackSource\":").append(event.callbackSource.wireValue)
-                append(",\"scope\":").append(scopeWireValue(event.scope))
-                append(",\"mode\":").append(event.mode.wireValue)
-                append(",\"phase\":").append(event.phase.wireValue)
-                append(",\"focus\":").append(event.focus)
-                append(",\"handled\":").append(event.handled)
-                append(",\"resultCode\":").append(event.resultCode.wireValue)
-                append(",\"durationUs\":").append(event.durationUs)
-                event.gestureToken?.let { append(",\"gestureToken\":").append(it) }
-                event.pointerCount?.let { append(",\"pointerCount\":").append(it) }
-                event.pressed?.let { append(",\"pressed\":").append(it) }
-                event.dropCount?.let { append(",\"dropCount\":").append(it) }
-                event.gapFromSequence?.let { append(",\"gapFromSequence\":").append(it) }
-                event.platformResultCode?.let { append(",\"platformResultCode\":").append(it) }
-                append('}')
-            },
-        )
+        return DoctorEventEncode.Accepted(line)
     }
 
     fun decodeJsonl(text: String): DoctorJsonlDecode {
         val events = mutableListOf<DoctorEventEnvelope>()
         var start = 0
-        var lineNumber = 1
         while (start < text.length) {
             val newline = text.indexOf('\n', start)
             val end = if (newline >= 0) newline else text.length
-            val nextStart = if (newline >= 0) newline + 1 else end
-            val rawLine = text.substring(start, end).removeSuffix("\r")
-            val decoded = decodeLine(rawLine)
-            if (decoded is DecodedLine.Rejected) {
-                val failure = if (
-                    nextStart >= text.length &&
-                    !rawLine.trimEnd().endsWith('}')
-                ) {
-                    DoctorEventFailure.TORN_LINE
-                } else {
-                    decoded.reason
-                }
-                return DoctorJsonlDecode(events, failure, lineNumber)
+            val line = text.substring(start, end).removeSuffix("\r")
+            start = end + 1
+            try {
+                events += decodeLine(line)
+            } catch (failure: DoctorJsonParseFailure) {
+                val torn = start >= text.length && !line.trimEnd().endsWith('}')
+                val reason = if (torn) TORN_LINE else failure.reason
+                return DoctorJsonlDecode(events, reason, events.size + 1)
             }
-
-            val envelope = (decoded as DecodedLine.Accepted).value
-            events += envelope
-            start = nextStart
-            lineNumber += 1
         }
-        return DoctorJsonlDecode(events, failure = null, failureLine = null)
+        return DoctorJsonlDecode(events, null, null)
     }
 
-    private fun decodeLine(text: String): DecodedLine {
-        val fields = try {
-            DoctorJsonParser(text).parseObject()
-        } catch (failure: DoctorJsonParseFailure) {
-            return DecodedLine.Rejected(failure.reason)
-        }
-        val unknown = fields.keys.firstOrNull { it !in allowedFields }
-        if (unknown != null) return DecodedLine.Rejected(DoctorEventFailure.UNKNOWN_FIELD)
-        if (!requiredFields.all(fields::containsKey)) {
-            return DecodedLine.Rejected(DoctorEventFailure.INVALID_TYPE)
-        }
-
-        return try {
-            val schemaVersion = fields.int("schemaVersion")
-            if (schemaVersion != SCHEMA_VERSION) {
-                return DecodedLine.Rejected(DoctorEventFailure.UNSUPPORTED_SCHEMA)
-            }
-            val build = DoctorBuildMetadata(
-                version = fields.string("version"),
-                sourceCommit = fields.string("sourceCommit"),
-            )
-            if (!validBuild(build)) {
-                return DecodedLine.Rejected(DoctorEventFailure.INVALID_BUILD_METADATA)
-            }
-            val event = DoctorEventRecord(
-                producerId = fields.long("producerId"),
-                sessionId = fields.long("sessionId"),
-                epoch = fields.long("epoch"),
-                operationId = fields.long("operationId"),
-                sequence = fields.long("sequence"),
-                monotonicNs = fields.long("monotonicNs"),
-                wallUtcMs = fields.long("wallUtcMs"),
-                timezoneOffsetMinutes = fields.int("timezoneOffsetMinutes"),
-                eventCode = eventEnum<DoctorEventCode>(
-                    fields.int("eventCode"),
-                    DoctorEventCode.entries,
-                    DoctorEventCode::wireValue,
-                ),
-                callbackSource = eventEnum<DoctorCallbackSource>(
-                    fields.int("callbackSource"),
-                    DoctorCallbackSource.entries,
-                    DoctorCallbackSource::wireValue,
-                ),
-                scope = when (fields.int("scope")) {
-                    0 -> DoctorInputScope.UNKNOWN
-                    1 -> DoctorInputScope.ORDINARY
-                    2 -> DoctorInputScope.SENSITIVE
-                    else -> throw DoctorJsonParseFailure(DoctorEventFailure.INVALID_ENUM)
-                },
-                mode = eventEnum<DoctorEventMode>(
-                    fields.int("mode"),
-                    DoctorEventMode.entries,
-                    DoctorEventMode::wireValue,
-                ),
-                phase = eventEnum<DoctorEventPhase>(
-                    fields.int("phase"),
-                    DoctorEventPhase.entries,
-                    DoctorEventPhase::wireValue,
-                ),
-                focus = fields.boolean("focus"),
-                handled = fields.boolean("handled"),
-                resultCode = eventEnum<DoctorResultCode>(
-                    fields.int("resultCode"),
-                    DoctorResultCode.entries,
-                    DoctorResultCode::wireValue,
-                ),
-                durationUs = fields.long("durationUs"),
-                gestureToken = fields.optionalLong("gestureToken"),
-                pointerCount = fields.optionalInt("pointerCount"),
-                pressed = fields.optionalBoolean("pressed"),
-                dropCount = fields.optionalLong("dropCount"),
-                gapFromSequence = fields.optionalLong("gapFromSequence"),
-                platformResultCode = fields.optionalInt("platformResultCode"),
-            )
-            validateEvent(event)?.let {
-                return DecodedLine.Rejected(it)
-            }
-            DecodedLine.Accepted(DoctorEventEnvelope(build, event))
-        } catch (failure: DoctorJsonParseFailure) {
-            DecodedLine.Rejected(failure.reason)
-        }
+    private fun decodeLine(text: String): DoctorEventEnvelope = with(DoctorJsonParser(text).parseObject()) {
+        if (!allowedFields.containsAll(keys)) reject(UNKNOWN_FIELD)
+        if (!keys.containsAll(requiredFields)) reject(INVALID_TYPE)
+        if (int("schemaVersion") != SCHEMA_VERSION) reject(UNSUPPORTED_SCHEMA)
+        val build = DoctorBuildMetadata(required("version"), required("sourceCommit"))
+        if (!validBuild(build)) reject(INVALID_BUILD_METADATA)
+        val event = DoctorEventRecord(
+            required("producerId"),
+            required("sessionId"),
+            required("epoch"),
+            required("operationId"),
+            required("sequence"),
+            required("monotonicNs"),
+            required("wallUtcMs"),
+            int("timezoneOffsetMinutes"),
+            int("eventCode").let { code -> DoctorEventCode.entries.find { it.wireValue == code } }
+                ?: reject(INVALID_ENUM),
+            ordinal("callbackSource"),
+            ordinal("scope"),
+            ordinal("mode"),
+            ordinal("phase"),
+            required("focus"),
+            required("handled"),
+            ordinal("resultCode"),
+            required("durationUs"),
+            optional("gestureToken"),
+            optional<Long>("pointerCount")?.let(::narrow),
+            optional("pressed"),
+            optional("dropCount"),
+            optional("gapFromSequence"),
+            optional<Long>("platformResultCode")?.let(::narrow),
+        )
+        validateEvent(event)?.let(::reject)
+        DoctorEventEnvelope(build, event)
     }
 
-    private fun validateEvent(event: DoctorEventRecord): DoctorEventFailure? {
-        if (event.scope != DoctorInputScope.ORDINARY) {
-            if (
-                event.eventCode !in restrictedEventCodes ||
-                event.callbackSource != DoctorCallbackSource.NONE ||
-                event.phase != if (event.eventCode == DoctorEventCode.HEALTH) {
-                    DoctorEventPhase.HEALTH
-                } else {
-                    DoctorEventPhase.LIFECYCLE
-                } ||
-                event.gestureToken != null ||
-                event.pointerCount != null ||
-                event.pressed != null
-            ) {
-                return DoctorEventFailure.RESTRICTED_INPUT_EVENT
-            }
-            if (event.operationId != 0L) {
-                return DoctorEventFailure.RESTRICTED_CORRELATION
-            }
-            if (event.dropCount != null || event.gapFromSequence != null) {
-                return DoctorEventFailure.RESTRICTED_COUNT_FIELD
-            }
+    private fun validateEvent(event: DoctorEventRecord): DoctorEventFailure? = with(event) {
+        val restricted = scope != DoctorInputScope.ORDINARY
+        val touchFields = listOfNotNull(gestureToken, pointerCount, pressed).size
+        val nonNegative = listOfNotNull(epoch, operationId, sequence, monotonicNs, wallUtcMs, durationUs,
+            gestureToken, pointerCount?.toLong(), dropCount, gapFromSequence)
+        when {
+            restricted && (callbackSource != DoctorCallbackSource.NONE || phase != restrictedPhases[eventCode] ||
+                touchFields != 0) -> RESTRICTED_INPUT_EVENT
+            restricted && operationId != 0L -> RESTRICTED_CORRELATION
+            restricted && (dropCount != null || gapFromSequence != null) -> RESTRICTED_COUNT_FIELD
+            minOf(producerId, sessionId) <= 0L || timezoneOffsetMinutes !in -12 * 60..14 * 60 ||
+                nonNegative.any { it < 0L } -> INVALID_VALUE
+            touchFields != if (eventCode == DoctorEventCode.TOUCH) 3 else 0 -> INVALID_TYPE
+            else -> null
         }
-
-        if (
-            event.producerId <= 0L ||
-            event.sessionId <= 0L ||
-            event.epoch < 0L ||
-            event.operationId < 0L ||
-            event.sequence < 0L ||
-            event.monotonicNs < 0L ||
-            event.wallUtcMs < 0L ||
-            event.timezoneOffsetMinutes !in -12 * 60..14 * 60 ||
-            event.durationUs < 0L ||
-            event.gestureToken?.let { it < 0L } == true ||
-            event.pointerCount?.let { it < 0 } == true ||
-            event.dropCount?.let { it < 0L } == true ||
-            event.gapFromSequence?.let { it < 0L } == true
-        ) {
-            return DoctorEventFailure.INVALID_VALUE
-        }
-        if (event.eventCode == DoctorEventCode.TOUCH) {
-            if (
-                event.gestureToken == null ||
-                event.pointerCount == null ||
-                event.pressed == null
-            ) {
-                return DoctorEventFailure.INVALID_TYPE
-            }
-        } else if (
-            event.gestureToken != null ||
-            event.pointerCount != null ||
-            event.pressed != null
-        ) {
-            return DoctorEventFailure.INVALID_TYPE
-        }
-        return null
     }
 
     internal fun validBuild(build: DoctorBuildMetadata): Boolean =
-        build.version.matches(buildVersionPattern) &&
-            build.sourceCommit.matches(sourceCommitPattern)
-
-    private fun scopeWireValue(scope: DoctorInputScope): Int =
-        when (scope) {
-            DoctorInputScope.UNKNOWN -> 0
-            DoctorInputScope.ORDINARY -> 1
-            DoctorInputScope.SENSITIVE -> 2
-        }
-
-    private inline fun <reified T : Enum<T>> eventEnum(
-        wireValue: Int,
-        values: List<T>,
-        wire: (T) -> Int,
-    ): T = values.firstOrNull { wire(it) == wireValue }
-        ?: throw DoctorJsonParseFailure(DoctorEventFailure.INVALID_ENUM)
-
-    private sealed interface DecodedLine {
-        data class Accepted(val value: DoctorEventEnvelope) : DecodedLine
-        data class Rejected(val reason: DoctorEventFailure) : DecodedLine
-    }
+        build.version.matches(buildVersionPattern) && build.sourceCommit.matches(sourceCommitPattern)
 }
 
-internal sealed interface DoctorJsonValue
-
-internal data class DoctorJsonString(val value: String) : DoctorJsonValue
-
-internal data class DoctorJsonLong(val value: Long) : DoctorJsonValue
-
-private data class DoctorJsonBoolean(val value: Boolean) : DoctorJsonValue
-
+/** 只接受單層物件；值只有 String、Long 與 Boolean。 */
 internal class DoctorJsonParser(private val input: String) {
     private var offset = 0
 
-    fun parseObject(): Map<String, DoctorJsonValue> {
-        whitespace()
+    fun parseObject(): Map<String, Any> {
+        val result = linkedMapOf<String, Any>()
         expect('{')
-        whitespace()
-        val result = linkedMapOf<String, DoctorJsonValue>()
-        if (take('}')) {
-            whitespace()
-            if (offset != input.length) throw DoctorJsonParseFailure(DoctorEventFailure.INVALID_JSON)
-            return result
+        if (!take('}')) {
+            do {
+                val key = parseString()
+                expect(':')
+                if (result.put(key, parseValue()) != null) reject()
+            } while (take(','))
+            expect('}')
         }
-        while (true) {
-            whitespace()
-            val key = parseString()
-            whitespace()
-            expect(':')
-            whitespace()
-            val value = parseValue()
-            if (result.put(key, value) != null) {
-                throw DoctorJsonParseFailure(DoctorEventFailure.INVALID_JSON)
-            }
-            whitespace()
-            if (take('}')) break
-            expect(',')
-        }
-        whitespace()
-        if (offset != input.length) throw DoctorJsonParseFailure(DoctorEventFailure.INVALID_JSON)
+        skipWhitespace()
+        if (offset != input.length) reject()
         return result
     }
 
-    private fun parseValue(): DoctorJsonValue =
-        when {
-            offset >= input.length -> throw DoctorJsonParseFailure(DoctorEventFailure.INVALID_JSON)
-            input[offset] == '"' -> DoctorJsonString(parseString())
-            input[offset] == 't' -> {
-                literal("true")
-                DoctorJsonBoolean(true)
-            }
-            input[offset] == 'f' -> {
-                literal("false")
-                DoctorJsonBoolean(false)
-            }
-            input[offset] == '{' || input[offset] == '[' ->
-                throw DoctorJsonParseFailure(DoctorEventFailure.INVALID_TYPE)
-            input[offset] == 'n' ->
-                throw DoctorJsonParseFailure(DoctorEventFailure.INVALID_TYPE)
-            else -> parseLong()
-        }
-
-    private fun parseLong(): DoctorJsonLong {
+    private fun parseValue(): Any {
+        skipWhitespace()
         val start = offset
-        if (input[offset] == '-') offset += 1
-        if (offset >= input.length) throw DoctorJsonParseFailure(DoctorEventFailure.INVALID_JSON)
-        if (input[offset] == '0') {
-            offset += 1
-        } else {
-            if (input[offset] !in '1'..'9') {
-                throw DoctorJsonParseFailure(DoctorEventFailure.INVALID_TYPE)
-            }
-            while (offset < input.length && input[offset].isDigit()) offset += 1
+        if (input.getOrNull(start) == '"') return parseString()
+        while (offset < input.length && input[offset] !in ",}" && !input[offset].isWhitespace()) offset += 1
+        val text = input.substring(start, offset)
+        val digits = text.removePrefix("-")
+        val first = digits.firstOrNull() ?: input.getOrNull(offset)
+        return when {
+            text == "true" || text == "false" -> text.toBoolean()
+            first == null || input[start] in "tf" -> reject()
+            // toLongOrNull 會接受 JSON 不允許的正號與前導零，先擋掉。
+            digits == "0" || first in '1'..'9' -> text.toLongOrNull() ?: reject(INVALID_TYPE)
+            else -> reject(INVALID_TYPE)
         }
-        if (
-            offset < input.length &&
-            input[offset] != ',' &&
-            input[offset] != '}' &&
-            !input[offset].isWhitespace()
-        ) {
-            throw DoctorJsonParseFailure(DoctorEventFailure.INVALID_TYPE)
-        }
-        val value = input.substring(start, offset).toLongOrNull()
-            ?: throw DoctorJsonParseFailure(DoctorEventFailure.INVALID_TYPE)
-        return DoctorJsonLong(value)
     }
 
     private fun parseString(): String {
         expect('"')
         val value = StringBuilder()
-        while (offset < input.length) {
-            val char = input[offset++]
-            when (char) {
-                '"' -> return value.toString()
-                '\\' -> {
-                    if (offset >= input.length) {
-                        throw DoctorJsonParseFailure(DoctorEventFailure.INVALID_JSON)
-                    }
-                    when (val escaped = input[offset++]) {
-                        '"', '\\', '/' -> value.append(escaped)
-                        'b' -> value.append('\b')
-                        'f' -> value.append('\u000C')
-                        'n' -> value.append('\n')
-                        'r' -> value.append('\r')
-                        't' -> value.append('\t')
-                        'u' -> value.append(unicodeEscape())
-                        else -> throw DoctorJsonParseFailure(DoctorEventFailure.INVALID_JSON)
-                    }
-                }
-                else -> {
-                    if (char < ' ') {
-                        throw DoctorJsonParseFailure(DoctorEventFailure.INVALID_JSON)
-                    }
-                    value.append(char)
-                }
+        while (true) {
+            val char = next()
+            when {
+                char == '"' -> return value.toString()
+                char == '\\' -> value.append(escaped())
+                char < ' ' -> reject()
+                else -> value.append(char)
             }
         }
-        throw DoctorJsonParseFailure(DoctorEventFailure.INVALID_JSON)
     }
 
-    private fun unicodeEscape(): Char {
-        if (offset + 4 > input.length) {
-            throw DoctorJsonParseFailure(DoctorEventFailure.INVALID_JSON)
+    private fun escaped(): Char =
+        when (val code = next()) {
+            '"', '\\', '/' -> code
+            'b' -> '\b'
+            'f' -> '\u000C'
+            'n' -> '\n'
+            'r' -> '\r'
+            't' -> '\t'
+            'u' -> (1..4).fold(0) { value, _ -> value * 16 + (next().digitToIntOrNull(16) ?: reject()) }.toChar()
+            else -> reject()
         }
-        var value = 0
-        repeat(4) {
-            val digit = input[offset++].digitToIntOrNull(16)
-                ?: throw DoctorJsonParseFailure(DoctorEventFailure.INVALID_JSON)
-            value = (value shl 4) or digit
-        }
-        return value.toChar()
-    }
 
-    private fun literal(expected: String) {
-        if (!input.startsWith(expected, offset)) {
-            throw DoctorJsonParseFailure(DoctorEventFailure.INVALID_JSON)
-        }
-        offset += expected.length
+    private fun next(): Char {
+        if (offset >= input.length) reject()
+        return input[offset++]
     }
 
     private fun expect(expected: Char) {
-        if (offset >= input.length || input[offset] != expected) {
-            throw DoctorJsonParseFailure(DoctorEventFailure.INVALID_JSON)
-        }
-        offset += 1
+        if (!take(expected)) reject()
     }
 
     private fun take(expected: Char): Boolean {
-        if (offset < input.length && input[offset] == expected) {
-            offset += 1
-            return true
-        }
-        return false
+        skipWhitespace()
+        val found = input.getOrNull(offset) == expected
+        if (found) offset += 1
+        return found
     }
 
-    private fun whitespace() {
+    private fun skipWhitespace() {
         while (offset < input.length && input[offset].isWhitespace()) offset += 1
     }
 }
 
-private fun Map<String, DoctorJsonValue>.long(name: String): Long =
-    (get(name) as? DoctorJsonLong)?.value
-        ?: throw DoctorJsonParseFailure(DoctorEventFailure.INVALID_TYPE)
+internal class DoctorJsonParseFailure(val reason: DoctorEventFailure) : RuntimeException()
 
-private fun Map<String, DoctorJsonValue>.int(name: String): Int =
-    long(name).let {
-        if (it in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong()) {
-            it.toInt()
-        } else {
-            throw DoctorJsonParseFailure(DoctorEventFailure.INVALID_TYPE)
-        }
-    }
+private inline fun reject(reason: DoctorEventFailure = INVALID_JSON): Nothing =
+    throw DoctorJsonParseFailure(reason)
 
-private fun Map<String, DoctorJsonValue>.string(name: String): String =
-    (get(name) as? DoctorJsonString)?.value
-        ?: throw DoctorJsonParseFailure(DoctorEventFailure.INVALID_TYPE)
+private inline fun <reified T> Map<String, Any>.required(name: String): T =
+    get(name) as? T ?: reject(INVALID_TYPE)
 
-private fun Map<String, DoctorJsonValue>.boolean(name: String): Boolean =
-    (get(name) as? DoctorJsonBoolean)?.value
-        ?: throw DoctorJsonParseFailure(DoctorEventFailure.INVALID_TYPE)
+private inline fun <reified T> Map<String, Any>.optional(name: String): T? =
+    if (name in this) required<T>(name) else null
 
-private fun Map<String, DoctorJsonValue>.optionalLong(name: String): Long? {
-    if (name !in this) return null
-    return long(name)
+private fun Map<String, Any>.int(name: String): Int = narrow(required(name))
+
+private inline fun <reified E : Enum<E>> Map<String, Any>.ordinal(name: String): E =
+    enumEntries<E>().getOrNull(int(name)) ?: reject(INVALID_ENUM)
+
+private fun narrow(value: Long): Int {
+    if (value != value.toInt().toLong()) reject(INVALID_TYPE)
+    return value.toInt()
 }
-
-private fun Map<String, DoctorJsonValue>.optionalInt(name: String): Int? {
-    if (name !in this) return null
-    return int(name)
-}
-
-private fun Map<String, DoctorJsonValue>.optionalBoolean(name: String): Boolean? {
-    if (name !in this) return null
-    return boolean(name)
-}
-
-internal class DoctorJsonParseFailure(
-    val reason: DoctorEventFailure,
-) : RuntimeException()
