@@ -74,7 +74,9 @@ public:
     virtual bool publish_permit(std::int64_t generation, bool enabled, std::uint64_t heartbeat_ms) noexcept {
         return view_.publish_permit(generation, enabled, heartbeat_ms);
     }
-    virtual bool refresh_heartbeat(std::uint64_t heartbeat_ms) noexcept { return view_.refresh_heartbeat(heartbeat_ms); }
+    virtual bool refresh_heartbeat(std::uint64_t heartbeat_ms) noexcept {
+        return view_.refresh_heartbeat(heartbeat_ms);
+    }
     virtual bool disable() noexcept { return view_.disable(); }
     virtual AnalysisReadResult read(AnalysisQueuedObservation* output, std::uint64_t now_ms) noexcept {
         return view_.read(output, now_ms);
@@ -377,8 +379,8 @@ private:
         DWORD error = win32::write_all(file.get(), bytes);
         if (!error && !FlushFileBuffers(file.get())) error = GetLastError();
         file.reset();
-        if (!error && !MoveFileExW(stage.c_str(), destination.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
-            error = GetLastError();
+        constexpr DWORD flags = MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH;
+        if (!error && !MoveFileExW(stage.c_str(), destination.c_str(), flags)) error = GetLastError();
         if (!error) return {};
         DeleteFileW(stage.c_str());
         return analysis_io_result(error);

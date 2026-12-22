@@ -132,36 +132,22 @@ public:
     }
 
     AnalysisStoreActionResult confirm_pair(std::int64_t generation, const PairKey& key, std::int64_t event_utc_ms) {
-        return mutate(generation, [&](AnalysisRecords& records) {
-            records.confirm_pair(key, event_utc_ms);
-            return true;
-        });
+        return mutate(generation, &AnalysisRecords::confirm_pair, key, event_utc_ms);
     }
-
     AnalysisStoreActionResult observe(std::int64_t generation, const ObservationKey& key, std::int64_t event_utc_ms) {
-        return mutate(generation, [&](AnalysisRecords& records) {
-            records.observe(key, event_utc_ms);
-            return true;
-        });
+        return mutate(generation, &AnalysisRecords::observe, key, event_utc_ms);
     }
-
     AnalysisStoreActionResult edit_category(std::int64_t generation, const PairKey& key, PairCategory category) {
-        return mutate(generation, [&](AnalysisRecords& records) { return records.edit_category(key, category); });
+        return mutate(generation, &AnalysisRecords::edit_category, key, category);
     }
-
     AnalysisStoreActionResult delete_pair(std::int64_t generation, const PairKey& key) {
-        return mutate(generation, [&](AnalysisRecords& records) { return records.delete_pair(key); });
+        return mutate(generation, &AnalysisRecords::delete_pair, key);
     }
-
     AnalysisStoreActionResult delete_observation(std::int64_t generation, const ObservationKey& key) {
-        return mutate(generation, [&](AnalysisRecords& records) { return records.delete_observation(key); });
+        return mutate(generation, &AnalysisRecords::delete_observation, key);
     }
-
     AnalysisStoreActionResult note_dropped(std::int64_t generation, std::int64_t count = 1) {
-        return mutate(generation, [&](AnalysisRecords& records) {
-            records.note_dropped(count);
-            return true;
-        });
+        return mutate(generation, &AnalysisRecords::note_dropped, count);
     }
 
 private:
@@ -196,13 +182,17 @@ private:
             result.platform_result_code);
     }
 
-    template <typename Change> AnalysisStoreActionResult mutate(std::int64_t generation, Change change) {
+    /** 套用一項變更後存檔；會回傳 bool 的變更以 false 表示找不到對象。 */
+    template <typename Result, typename... Parameters, typename... Arguments>
+    AnalysisStoreActionResult mutate(std::int64_t generation, Result (AnalysisRecords::*change)(Parameters...),
+        const Arguments&... arguments) {
         if (generation != runtime_generation_) return {AnalysisStoreFailure::GenerationMismatch};
         if (!failure_.ok()) return failure_;
         if (!runtime_enabled_) return {AnalysisStoreFailure::Disabled};
         AnalysisRecords records(snapshot_);
         try {
-            if (!change(records)) return {AnalysisStoreFailure::NotFound};
+            if constexpr (std::is_void_v<Result>) (records.*change)(arguments...);
+            else if (!(records.*change)(arguments...)) return {AnalysisStoreFailure::NotFound};
             return persist(records.bounded_snapshot(clock_.wall_utc_ms()));
         } catch (const std::exception&) {
             return {AnalysisStoreFailure::InvalidSnapshot};
@@ -337,7 +327,8 @@ private:
         if (sid.empty()) fail(AnalysisStoreFailure::UnsafeAcl, E_ACCESSDENIED);
         AnalysisSecurity security;
         if (!security.build(L"D:P(A;OICI;FA;;;" + sid + L")")) fail(AnalysisStoreFailure::UnsafeAcl, security.result);
-        if (!CreateDirectoryW(root_.c_str(), &security.attributes) && GetLastError() != ERROR_ALREADY_EXISTS) fail_win32();
+        if (!CreateDirectoryW(root_.c_str(), &security.attributes) && GetLastError() != ERROR_ALREADY_EXISTS)
+            fail_win32();
         check_security(root_, true);
     }
 

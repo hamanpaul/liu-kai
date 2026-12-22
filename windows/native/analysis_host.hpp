@@ -62,11 +62,6 @@ struct AnalysisHostWireHeader {
     std::uint32_t total_bytes = 0;
 };
 
-struct AnalysisHostWireSnapshot {
-    std::int64_t generation = 0;
-    std::uint64_t handle = 0;
-};
-
 struct AnalysisHostWireRequest {
     AnalysisHostWireHeader header{};
     std::uint32_t command = 0;
@@ -78,7 +73,7 @@ struct AnalysisHostWireRequest {
     std::uint32_t language = 0;
     std::uint32_t code_available = 0;
     std::uint32_t unavailable = 0;
-    AnalysisHostWireSnapshot snapshot{};
+    AnalysisControllerSnapshot snapshot{};
     std::uint32_t wrong_bytes = 0;
     std::uint32_t correct_bytes = 0;
     std::uint32_t code_bytes = 0;
@@ -112,8 +107,12 @@ inline bool command_uses_snapshot(AnalysisHostCommand command) {
     return command >= AnalysisHostCommand::Preview && command <= AnalysisHostCommand::Cancel;
 }
 
-inline bool snapshot_valid(std::int64_t generation, std::uint64_t handle) { return generation > 0 && handle != 0; }
-inline bool snapshot_empty(std::int64_t generation, std::uint64_t handle) { return generation == 0 && handle == 0; }
+inline bool snapshot_valid(const AnalysisControllerSnapshot& snapshot) {
+    return snapshot.generation > 0 && snapshot.handle != 0;
+}
+inline bool snapshot_empty(const AnalysisControllerSnapshot& snapshot) {
+    return snapshot.generation == 0 && snapshot.handle == 0;
+}
 
 /** used 之後到 capacity 為止必須全是零。 */
 inline bool zero_padded(const void* field, std::uint64_t used, std::size_t capacity) {
@@ -127,12 +126,11 @@ inline bool encode_request_wire(const AnalysisHostRequest& request, AnalysisHost
     const bool pair = command >= AnalysisHostCommand::ConfirmPair && command <= AnalysisHostCommand::DeletePair;
     const bool observation = command == AnalysisHostCommand::DeleteObservation;
     const auto& destination = request.destination.native();
-    const auto& [snapshot_generation, handle] = request.snapshot;
     if (command < AnalysisHostCommand::Status || command > AnalysisHostCommand::Cancel ||
         destination.size() > kAnalysisHostMaximumDestinationCodeUnits || destination.find(L'\0') != destination.npos ||
         destination.empty() == (command == AnalysisHostCommand::Save) ||
         (pair || observation ? request.generation <= 0 : request.generation != 0) ||
-        !(command_uses_snapshot(command) ? snapshot_valid : snapshot_empty)(snapshot_generation, handle) ||
+        !(command_uses_snapshot(command) ? snapshot_valid : snapshot_empty)(request.snapshot) ||
         (command == AnalysisHostCommand::EditCategory ? !detail::valid_enum(request.category)
                                                       : request.category != PairCategory::UNKNOWN))
         return false;
@@ -141,7 +139,7 @@ inline bool encode_request_wire(const AnalysisHostRequest& request, AnalysisHost
                     : request.observation.code_snapshot || request.observation.unavailable_reason)
         return false;
     try {
-        if (pair) detail::validate_pair_key(request.pair);
+        if (pair) detail::validate_key(request.pair);
         else if (request.pair != PairKey{}) return false;
     } catch (const std::invalid_argument&) {
         return false;
@@ -158,7 +156,7 @@ inline bool encode_request_wire(const AnalysisHostRequest& request, AnalysisHost
     wire->language = encoded.language;
     wire->code_available = encoded.code_available;
     wire->unavailable = encoded.unavailable;
-    wire->snapshot = {snapshot_generation, handle};
+    wire->snapshot = request.snapshot;
     wire->wrong_bytes = request.pair.wrong.copy(wire->wrong, sizeof(wire->wrong));
     wire->correct_bytes = request.pair.correct.copy(wire->correct, sizeof(wire->correct));
     wire->code_bytes = encoded.code_length;
@@ -189,7 +187,7 @@ inline AnalysisHostProtocolFailure decode_request_wire(
     if (destination.find(L'\0') != destination.npos) return AnalysisHostProtocolFailure::Content;
 
     AnalysisHostRequest decoded{command, wire.generation, {}, static_cast<PairCategory>(wire.category), {},
-        {wire.snapshot.generation, wire.snapshot.handle}, destination};
+        wire.snapshot, destination};
     decoded.pair.wrong.assign(wire.wrong, wire.wrong_bytes);
     decoded.pair.correct.assign(wire.correct, wire.correct_bytes);
     if (command == AnalysisHostCommand::DeleteObservation) {
@@ -226,7 +224,6 @@ auto reply_fields(Header& header, Reply& reply, Size& preview_bytes) {
 
 /** 兩端共用的回覆檢查；預覽內容必須是完整的分析檔。 */
 inline bool reply_valid(const AnalysisHostReply& reply) {
-    const auto& [generation, handle] = reply.snapshot;
     if (reply.protocol_failure > AnalysisHostProtocolFailure::Reply || reply.outcome < AnalysisControlOutcome::Ack ||
         reply.outcome > AnalysisControlOutcome::Failure || reply.failure > AnalysisStoreFailure::IoError ||
         reply.status.failure > AnalysisStoreFailure::IoError ||
@@ -234,7 +231,7 @@ inline bool reply_valid(const AnalysisHostReply& reply) {
             reply.clear_result != ClearResult::CLEARED_AT_GENERATION_LIMIT) ||
         (reply.status.collecting && !reply.status.enabled) || reply.status.generation <= 0 ||
         reply.status.attachment_count > AnalysisController::kMaximumAttachments ||
-        !(snapshot_empty(generation, handle) || snapshot_valid(generation, handle)))
+        !(snapshot_empty(reply.snapshot) || snapshot_valid(reply.snapshot)))
         return false;
     try {
         if (!reply.preview_tsv.empty()) AnalysisCodec::decode(reply.preview_tsv);
@@ -273,8 +270,8 @@ inline bool decode_reply_wire(const unsigned char* bytes, std::size_t size, Anal
         next += sizeof(field);
         return true;
     };
-    if (!std::apply([&](auto&... fields) { return (take(fields) && ...); }, reply_fields(header, decoded, preview_bytes)))
-        return false;
+    const auto take_all = [&](auto&... fields) { return (take(fields) && ...); };
+    if (!std::apply(take_all, reply_fields(header, decoded, preview_bytes))) return false;
     decoded.preview_tsv.assign(next, bytes + size);
     if (std::memcmp(&header, &expected_header, sizeof(header)) != 0 || preview_bytes != decoded.preview_tsv.size() ||
         !reply_valid(decoded))

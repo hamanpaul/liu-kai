@@ -18,8 +18,9 @@ struct AnalysisSecurity {
     HRESULT result = E_UNEXPECTED;
 
     bool build(const std::wstring& sddl) noexcept {
-        result = ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr)
-            ? S_OK : win32::last_hresult();
+        const bool built = ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr);
+        result = built ? S_OK : win32::last_hresult();
         owned_.reset(descriptor);
         attributes = {sizeof(attributes), descriptor, FALSE};
         return SUCCEEDED(result);

@@ -73,7 +73,8 @@ struct ObservationKey {
     std::optional<CodeUnavailableReason> unavailable_reason;
 
     template <typename Self> static auto fields(Self& self) {
-        return std::tie(self.kind, self.reason, self.code_kind, self.language, self.code_snapshot, self.unavailable_reason);
+        return std::tie(
+            self.kind, self.reason, self.code_kind, self.language, self.code_snapshot, self.unavailable_reason);
     }
 };
 
@@ -97,7 +98,8 @@ struct AnalysisControl {
     std::int64_t clock_rollback = 0;
 
     template <typename Self> static auto fields(Self& self) {
-        return std::tie(self.enabled, self.consent_version, self.generation, self.dropped, self.pruned, self.clock_rollback);
+        return std::tie(
+            self.enabled, self.consent_version, self.generation, self.dropped, self.pruned, self.clock_rollback);
     }
 };
 
@@ -145,8 +147,12 @@ template <typename Enum> bool valid_enum(Enum value) {
     return static_cast<std::size_t>(value) < std::size(kNames<Enum>);
 }
 
+template <typename... Enums> void require_enums(Enums... values) {
+    require((valid_enum(values) && ...), "invalid analysis enum");
+}
+
 template <typename Enum> std::string_view enum_name(Enum value) {
-    require(valid_enum(value), "invalid analysis enum");
+    require_enums(value);
     return kNames<Enum>[static_cast<std::size_t>(value)];
 }
 
@@ -201,7 +207,8 @@ inline std::string observation_row(const EngineObservation& value) { return tsv_
 inline std::optional<CodeUnavailableReason> analysis_text_problem(std::string_view text) {
     // 控制字元會先被拒絕，因此只列出其餘的 Unicode 空白。
     constexpr std::u32string_view spaces =
-        U" \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000";
+        U" \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a"
+        U"\u2028\u2029\u202f\u205f\u3000";
     if (text.empty()) return CodeUnavailableReason::EMPTY;
     std::size_t code_points = 0;
     bool blank = true;
@@ -230,16 +237,15 @@ inline void validate_text(const std::string& text) {
     require(!analysis_text_problem(text), "analysis text must be safe nonblank Unicode within 64 code points");
 }
 
-inline void validate_pair_key(const PairKey& key) {
+inline void validate_key(const PairKey& key) {
     validate_text(key.wrong);
     validate_text(key.correct);
     require(key.wrong != key.correct, "pair texts must differ");
 }
 
-inline void validate_observation_key(const ObservationKey& key) {
-    require(valid_enum(key.kind) && valid_enum(key.reason) && valid_enum(key.code_kind) && valid_enum(key.language) &&
-            (!key.unavailable_reason || valid_enum(*key.unavailable_reason)),
-        "invalid analysis enum");
+inline void validate_key(const ObservationKey& key) {
+    require_enums(key.kind, key.reason, key.code_kind, key.language,
+        key.unavailable_reason.value_or(CodeUnavailableReason::EMPTY));
     require(key.code_snapshot.has_value() != key.unavailable_reason.has_value(),
         "observation requires exactly one code or unavailable reason");
     if (key.code_snapshot) validate_text(*key.code_snapshot);
@@ -248,8 +254,7 @@ inline void validate_observation_key(const ObservationKey& key) {
         "observation kind and reason are incompatible");
 }
 
-template <typename Row, typename Key>
-void validate_rows(const std::vector<Row>& rows, void (*validate_key)(const Key&)) {
+template <typename Row> void validate_rows(const std::vector<Row>& rows) {
     for (auto row = rows.begin(); row != rows.end(); ++row) {
         validate_key(row->key);
         require(row->count > 0, "record count must be positive");
@@ -261,12 +266,12 @@ void validate_rows(const std::vector<Row>& rows, void (*validate_key)(const Key&
 }
 
 template <typename Row, typename Key> auto find_key(std::vector<Row>& rows, const Key& key) {
+    validate_key(key);
     return std::find_if(rows.begin(), rows.end(), [&](const Row& row) { return row.key == key; });
 }
 
 inline void add_saturated(std::int64_t& value, std::int64_t delta) {
-    value = delta > std::numeric_limits<std::int64_t>::max() - value ? std::numeric_limits<std::int64_t>::max()
-                                                                     : value + delta;
+    value += std::min(delta, std::numeric_limits<std::int64_t>::max() - value);
 }
 
 }  // namespace detail
@@ -279,38 +284,24 @@ public:
         : data_(initial) {
         detail::require(key_count() <= maximum_keys, "analysis key limit exceeded");
         detail::validate_control(data_.control);
-        for (const auto& pair : data_.pairs) detail::enum_name(pair.category);
-        detail::validate_rows(data_.pairs, detail::validate_pair_key);
-        detail::validate_rows(data_.observations, detail::validate_observation_key);
+        for (const auto& pair : data_.pairs) detail::require_enums(pair.category);
+        detail::validate_rows(data_.pairs);
+        detail::validate_rows(data_.observations);
     }
 
-    void confirm_pair(const PairKey& key, std::int64_t event_utc_ms) {
-        detail::validate_pair_key(key);
-        record(data_.pairs, key, event_utc_ms);
-    }
-
+    void confirm_pair(const PairKey& key, std::int64_t event_utc_ms) { record(data_.pairs, key, event_utc_ms); }
     void observe(const ObservationKey& key, std::int64_t event_utc_ms) {
-        detail::validate_observation_key(key);
         record(data_.observations, key, event_utc_ms);
     }
+    bool delete_pair(const PairKey& key) { return erase(data_.pairs, key); }
+    bool delete_observation(const ObservationKey& key) { return erase(data_.observations, key); }
 
     bool edit_category(const PairKey& key, PairCategory category) {
-        detail::validate_pair_key(key);
-        detail::require(detail::valid_enum(category), "invalid analysis enum");
+        detail::require_enums(category);
         const auto found = detail::find_key(data_.pairs, key);
         if (found == data_.pairs.end()) return false;
         found->category = category;
         return true;
-    }
-
-    bool delete_pair(const PairKey& key) {
-        detail::validate_pair_key(key);
-        return erase(data_.pairs, key);
-    }
-
-    bool delete_observation(const ObservationKey& key) {
-        detail::validate_observation_key(key);
-        return erase(data_.observations, key);
     }
 
     void note_dropped(std::int64_t count = 1) {

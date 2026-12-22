@@ -158,7 +158,7 @@ inline namespace analysis_transport_detail {
 /** output 必須是剛建立的空紀錄。 */
 inline bool encode_key(const ObservationKey& key, AnalysisQueuedObservation* output) noexcept {
     try {
-        detail::validate_observation_key(key);
+        detail::validate_key(key);
     } catch (const std::exception&) {
         return false;
     }
@@ -195,14 +195,15 @@ inline AnalysisIdentityFacts process_identity(DWORD process_id) {
     const win32::Handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, process_id));
     FILETIME created{}, exited{}, kernel{}, user{};
     HANDLE raw_token = nullptr;
-    if (!process || !GetProcessTimes(process.get(), &created, &exited, &kernel, &user) ||
-        !OpenProcessToken(process.get(), TOKEN_QUERY, &raw_token)) {
+    const bool opened = process && GetProcessTimes(process.get(), &created, &exited, &kernel, &user) &&
+        OpenProcessToken(process.get(), TOKEN_QUERY, &raw_token);
+    result.process_creation = static_cast<std::uint64_t>(created.dwHighDateTime) << 32 | created.dwLowDateTime;
+    if (!opened) {
         result.token_result_hr = win32::last_hresult();
         return result;
     }
     const win32::Handle token(raw_token);
     const auto identity = doctor::detail::token_identity(raw_token);
-    result.process_creation = static_cast<std::uint64_t>(created.dwHighDateTime) << 32 | created.dwLowDateTime;
     result.user_sid = analysis_token_sid(raw_token);
     TOKEN_ELEVATION elevation{};
     DWORD size = 0;
@@ -224,10 +225,10 @@ inline bool decode_analysis_observation(const AnalysisQueuedObservation& queued,
         return false;
     try {
         ObservationKey key{static_cast<ObservationKind>(queued.kind), static_cast<ObservationReason>(queued.reason),
-            static_cast<CodeKind>(queued.code_kind), static_cast<Language>(queued.language), std::nullopt, std::nullopt};
+            static_cast<CodeKind>(queued.code_kind), static_cast<Language>(queued.language), {}, {}};
         if (queued.code_available) key.code_snapshot.emplace(queued.code_bytes, queued.code_length);
         else key.unavailable_reason = static_cast<CodeUnavailableReason>(queued.unavailable);
-        detail::validate_observation_key(key);
+        detail::validate_key(key);
         *output = std::move(key);
         return true;
     } catch (const std::exception&) {
@@ -563,9 +564,10 @@ public:
     HRESULT create(const AnalysisIdentityFacts& owner) {
         auto security = AnalysisMappingSecurity::create(owner.user_sid);
         if (FAILED(security.result)) return security.result;
+        const auto name = analysis_mapping_name(owner.process_id, owner.process_creation);
         SetLastError(ERROR_SUCCESS);
-        win32::Handle mapping(CreateFileMappingW(INVALID_HANDLE_VALUE, &security.attributes, PAGE_READWRITE, 0,
-            storage_bytes(), analysis_mapping_name(owner.process_id, owner.process_creation).c_str()));
+        win32::Handle mapping(CreateFileMappingW(
+            INVALID_HANDLE_VALUE, &security.attributes, PAGE_READWRITE, 0, storage_bytes(), name.c_str()));
         const DWORD error = GetLastError();
         if (error == ERROR_ALREADY_EXISTS || (!mapping && error == ERROR_ACCESS_DENIED)) {
             mapping.reset();
