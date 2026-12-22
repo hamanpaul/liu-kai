@@ -48,6 +48,7 @@ COVERAGE_DIR="$ROOT/app/build/outputs/e2e-coverage"
 
 adb() { "$ADB_EXE" -s "$SERIAL" "$@" | tr -d '\r'; }
 log() { printf '[e2e] %s\n' "$*"; }
+gradle() { (cd "$ROOT" && ./gradlew --no-daemon -q "$@"); }
 
 create_avd() {
   [ -f "$AVD_DIR/$AVD_NAME.ini" ] && return
@@ -137,30 +138,13 @@ settle_ms: 400
 EOF
 }
 
-install_apps() {
-  local stage=""
-  if [ -z "${LINUX_SDK:-}" ]; then
-    stage="$WIN_HOME/AppData/Local/Temp/liu-kai-e2e"
-    mkdir -p "$stage"
-  fi
-  for apk in app/build/outputs/apk/debug/app-debug.apk testhost/build/outputs/apk/debug/testhost-debug.apk; do
-    local install_path="$ROOT/$apk"
-    if [ -n "$stage" ]; then
-      cp "$ROOT/$apk" "$stage/"
-      install_path=$(wslpath -w "$stage/$(basename "$apk")")
-    fi
-    adb install -r -t "$install_path"
-    log "已安裝 $(basename "$apk")"
-  done
-}
-
-install_instrumentation() {
-  local apk="$ROOT/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
-  local install_path="$apk"
+install_apk() {
+  local install_path=$1
   if [ -z "${LINUX_SDK:-}" ]; then
     local stage="$WIN_HOME/AppData/Local/Temp/liu-kai-e2e"
-    cp "$apk" "$stage/"
-    install_path=$(wslpath -w "$stage/$(basename "$apk")")
+    mkdir -p "$stage"
+    cp "$1" "$stage/"
+    install_path=$(wslpath -w "$stage/$(basename "$1")")
   fi
   adb install -r -t "$install_path"
 }
@@ -175,9 +159,10 @@ if [ $BUILD -eq 1 ]; then
   log "Gradle 建置（debug 版含 JaCoCo instrumentation）"
   GRADLE_TASKS=(:app:assembleDebug :testhost:assembleDebug)
   [ ${#CASES[@]} -ne 0 ] || GRADLE_TASKS+=(:app:assembleDebugAndroidTest)
-  (cd "$ROOT" && ./gradlew --no-daemon -q "${GRADLE_TASKS[@]}")
+  gradle "${GRADLE_TASKS[@]}"
 fi
-if [ ${#CASES[@]} -eq 0 ] && [ ! -f "$ROOT/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk" ]; then
+INSTRUMENTATION_APK="$ROOT/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
+if [ ${#CASES[@]} -eq 0 ] && [ ! -f "$INSTRUMENTATION_APK" ]; then
   log "完整案例需要 Android framework instrumentation APK；請重新執行並建置"
   exit 2
 fi
@@ -189,11 +174,14 @@ fi
 create_avd
 boot_emulator
 write_testbed
-install_apps
+for apk in app/build/outputs/apk/debug/app-debug.apk testhost/build/outputs/apk/debug/testhost-debug.apk; do
+  install_apk "$ROOT/$apk"
+  log "已安裝 $(basename "$apk")"
+done
 
 rm -rf "$COVERAGE_DIR"
 if [ ${#CASES[@]} -eq 0 ]; then
-  install_instrumentation
+  install_apk "$INSTRUMENTATION_APK"
   # 先驗證輸入分析 fixture，再執行可能透過 IME 改寫資料的 TestPilot 案例。
   ADB_EXE="$ADB_EXE" bash "$ROOT/scripts/analysis-device-regressions.sh" "$SERIAL" "$COVERAGE_DIR"
 fi
@@ -271,12 +259,12 @@ DOCTOR_PROBES
   [ "$doctor_probe_count" -eq 4 ] || { log "Doctor 模式執行數不完整：$doctor_probe_count/4"; exit 1; }
   ADB_EXE="$ADB_EXE" bash "$ROOT/scripts/performance-device-regressions.sh" "$SERIAL" "$COVERAGE_DIR"
 fi
-(cd "$ROOT" && ./gradlew --no-daemon -q :app:jacocoE2eReport)
+gradle :app:jacocoE2eReport
 python3 "$ROOT/scripts/coverage-gaps.py" "$ROOT/app/build/reports/jacoco/jacocoE2eReport/jacocoE2eReport.xml" || true
 [ -n "$latest" ] && log "報告：$latest/report.md"
 
 [ $status -eq 0 ] || { log "案例未全數通過"; exit $status; }
 if [ ${#CASES[@]} -eq 0 ]; then
-  (cd "$ROOT" && ./gradlew --no-daemon -q :app:jacocoE2eCoverageVerification)
+  gradle :app:jacocoE2eCoverageVerification
   log "app 覆蓋率 100% 門檻通過"
 fi

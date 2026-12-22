@@ -1,15 +1,21 @@
 """Analyze Windows Doctor JSONL/ZIP and optional numeric performance samples."""
 
 import argparse
+import importlib
 import json
+from operator import itemgetter
 from pathlib import Path
-import re
+import struct
 import sys
 import zipfile
-import zlib
 
+# JSON、欄位表、分組與百分位數的規則和 Android 端共用。
+shared = importlib.import_module("analyze-input-performance")
+LONG, POSITIVE, LONG_MAX = shared.LONG, shared.POSITIVE, shared.LONG_MAX
+STREAM_FIELDS = ("producerId", "sessionId", "epoch")
+OPERATION_FIELDS = (*STREAM_FIELDS, "operationId")
+check, pick, require, stream_key = shared.check, shared.pick, shared.require, shared.STREAM
 
-LONG_MAX = (1 << 63) - 1
 MAX_INPUT_BYTES = 32 * 1024 * 1024
 SLOW_WINDOW_NS = 250_000_000
 DEFAULT_SLOW_THRESHOLD_US = 10_000
@@ -22,441 +28,166 @@ EVENTS_ENTRY = "doctor/events-v1.jsonl"
 PERFORMANCE_ENTRY = "doctor/performance-v1.jsonl"
 
 EVENT_CODE_NAMES = {
-    1: "created",
-    2: "activateBegin",
-    3: "activateEnd",
-    4: "keySinkAdvice",
-    5: "focus",
-    6: "testDown",
-    7: "keyDown",
-    8: "editRequest",
-    9: "editApplied",
-    10: "deactivate",
-    11: "extendedInterfaceQuery",
-    12: "shiftTestUp",
-    13: "shiftUp",
-    14: "engineAction",
-    15: "candidateUpdate",
-    16: "candidatePublish",
-    17: "settingsReload",
-    18: "dictionaryLoad",
+    **dict(enumerate((
+        "created", "activateBegin", "activateEnd", "keySinkAdvice", "focus", "testDown", "keyDown",
+        "editRequest", "editApplied", "deactivate", "extendedInterfaceQuery", "shiftTestUp", "shiftUp",
+        "engineAction", "candidateUpdate", "candidatePublish", "settingsReload", "dictionaryLoad",
+    ), 1)),
     64: "touch",
     65: "health",
 }
-RESULT_NAMES = {
-    0: "None",
-    1: "Ok",
-    2: "Rejected",
-    3: "Unavailable",
-    4: "Failed",
-}
+RESULT_NAMES = ("None", "Ok", "Rejected", "Unavailable", "Failed")
 RESTRICTED_EVENT_CODES = {1, 2, 3, 5, 10, 65}
-EVENT_REQUIRED_FIELDS = {
-    "schemaVersion",
-    "version",
-    "sourceCommit",
-    "producerId",
-    "sessionId",
-    "epoch",
-    "operationId",
-    "sequence",
-    "monotonicNs",
-    "wallUtcMs",
-    "timezoneOffsetMinutes",
-    "eventCode",
-    "callbackSource",
-    "scope",
-    "mode",
-    "phase",
-    "focus",
-    "handled",
-    "resultCode",
-    "durationUs",
+RESOURCE_METRICS = {"cpuDelta100ns": 1, "privateBytes": 2, "workingSetBytes": 4}
+INT32_LIMIT = 1 << 31
+BUILD_FIELDS = {
+    "schemaVersion": range(1, 2),
+    "version": "[0-9A-Za-z][0-9A-Za-z.+_-]{0,127}",
+    "sourceCommit": "[0-9A-Fa-f]{7,40}",
 }
-EVENT_OPTIONAL_FIELDS = {
-    "gestureToken",
-    "pointerCount",
-    "pressed",
-    "dropCount",
-    "gapFromSequence",
-    "platformResultCode",
+EVENT_FIELDS = {
+    **BUILD_FIELDS,
+    **dict.fromkeys(("producerId", "sessionId"), POSITIVE),
+    **dict.fromkeys(("epoch", "operationId", "sequence", "monotonicNs", "wallUtcMs", "durationUs"), LONG),
+    "timezoneOffsetMinutes": range(-12 * 60, 14 * 60 + 1),
+    "eventCode": range(66),
+    "callbackSource": range(4),
+    **dict.fromkeys(("scope", "mode"), range(3)),
+    "phase": range(7),
+    "resultCode": range(len(RESULT_NAMES)),
+    **dict.fromkeys(("focus", "handled"), bool),
+}
+TOUCH_FIELDS = {"gestureToken": LONG, "pointerCount": range(INT32_LIMIT), "pressed": bool}
+OPTIONAL_EVENT_FIELDS = {
+    **TOUCH_FIELDS,
+    **dict.fromkeys(("dropCount", "gapFromSequence"), LONG),
+    "platformResultCode": range(-INT32_LIMIT, INT32_LIMIT),
 }
 PERFORMANCE_FIELDS = {
-    "schemaVersion",
-    "producerId",
-    "sessionId",
-    "epoch",
-    "sequence",
-    "monotonicStartNs",
-    "monotonicEndNs",
-    "wallUtcMs",
-    "cpuDelta100ns",
-    "privateBytes",
-    "workingSetBytes",
-    "missingMask",
+    "schemaVersion": range(1, 2),
+    **dict.fromkeys(("producerId", "sessionId", "sequence"), POSITIVE),
+    **dict.fromkeys(("epoch", "monotonicStartNs", "monotonicEndNs", "wallUtcMs", *RESOURCE_METRICS), LONG),
+    "missingMask": range(8),
 }
 MANIFEST_FIELDS = {
-    "schemaVersion",
-    "version",
-    "sourceCommit",
-    "epoch",
-    "createdAtMs",
-    "expiresAtMs",
-    "recordCount",
-    "oldestRetainedMs",
-    "newestRetainedMs",
-    "ignoredLines",
-    "sequenceGap",
+    **BUILD_FIELDS,
+    **dict.fromkeys(("epoch", "createdAtMs", "expiresAtMs", "recordCount", "oldestRetainedMs",
+                     "newestRetainedMs", "ignoredLines", "sequenceGap"), LONG),
 }
 MARK_FIELDS = {
-    "schemaVersion",
-    "epoch",
-    "actionTimeMs",
-    "selectedIssueTimeMs",
-    "beforeMs",
-    "afterMs",
-}
-RESOURCE_METRICS = {
-    "cpuDelta100ns": 1 << 0,
-    "privateBytes": 1 << 1,
-    "workingSetBytes": 1 << 2,
+    "schemaVersion": range(1, 2),
+    **dict.fromkeys(("epoch", "actionTimeMs", "selectedIssueTimeMs", "beforeMs", "afterMs"), LONG),
 }
 MISSING_MEANING = (
     "event count with a gapFromSequence coordinate; the coordinate is not "
     "a missing-record quantity and its extent is otherwise unknown"
 )
+BOUNDARIES = (
+    "sequenceGapBefore", "sequenceGapAfter", "focusChange", "scopeChange", "declaredGap", "drop",
+    "windowClippedAtZero", "missingWindowCoverageBefore", "missingWindowCoverageAfter",
+)
 
 
-def _unique_object(pairs):
-    value = {}
-    for key, item in pairs:
-        if key in value:
-            raise ValueError("duplicate JSON field")
-        value[key] = item
-    return value
+def _jsonl(raw, archived):
+    if not archived:
+        raw = raw.replace(b"\r\n", b"\n")
+    require(b"\r" not in raw and (not archived or raw[-1:] in b"\n"), "JSONL is truncated or not LF")
+    return [shared.json_object(line) for line in raw.removesuffix(b"\n").split(b"\n")] if raw else []
 
 
-def _reject_constant(_value):
-    raise ValueError("non-finite JSON number")
+def _end_ns(event):
+    return event["monotonicNs"] + event["durationUs"] * 1000
 
 
-def _load_json(raw, label):
-    try:
-        value = json.loads(
-            raw.decode("utf-8"),
-            object_pairs_hook=_unique_object,
-            parse_constant=_reject_constant,
-        )
-    except (UnicodeError, json.JSONDecodeError) as error:
-        raise ValueError(f"{label} is not strict UTF-8 JSON") from error
-    return value
-
-
-def _object(value, required, optional, label):
-    if not isinstance(value, dict):
-        raise ValueError(f"{label} must be an object")
-    if not required <= value.keys() or value.keys() - required - optional:
-        raise ValueError(f"{label} fields do not match its fixed schema")
-
-
-def _integer(value, minimum, label, maximum=LONG_MAX):
-    if type(value) is not int or not minimum <= value <= maximum:
-        raise ValueError(f"{label} integer is out of range")
-    return value
-
-
-def _build_fields(value):
-    version = value["version"]
-    commit = value["sourceCommit"]
-    if (
-        not isinstance(version, str)
-        or not re.fullmatch(r"[0-9A-Za-z][0-9A-Za-z.+_-]{0,127}", version)
-    ):
-        raise ValueError("build version is invalid")
-    if (
-        not isinstance(commit, str)
-        or not re.fullmatch(r"[0-9A-Fa-f]{7,40}", commit)
-    ):
-        raise ValueError("build sourceCommit is invalid")
-
-
-def _jsonl(raw, label, validator, archive_strict=False):
-    if len(raw) > MAX_INPUT_BYTES:
-        raise ValueError(f"{label} exceeds the fixed limit")
-    try:
-        text = raw.decode("utf-8")
-    except UnicodeError as error:
-        raise ValueError(f"{label} is not UTF-8") from error
-    if not text:
-        return []
-    if archive_strict and (not text.endswith("\n") or "\r" in text):
-        raise ValueError(f"{label} is truncated or not LF JSONL")
-    if not archive_strict:
-        text = text.replace("\r\n", "\n")
-        if "\r" in text:
-            raise ValueError(f"{label} contains a bare carriage return")
-    final_newline = text.endswith("\n")
-    content = text[:-1] if final_newline else text
-    if not content:
-        raise ValueError(f"{label} contains no records")
-    values = []
-    for index, line in enumerate(content.split("\n"), 1):
-        if not line:
-            raise ValueError(f"{label} contains an empty line")
-        try:
-            value = json.loads(
-                line,
-                object_pairs_hook=_unique_object,
-                parse_constant=_reject_constant,
-            )
-        except (json.JSONDecodeError, ValueError) as error:
-            raise ValueError(f"{label} line is invalid JSON") from error
-        validator(value, index)
-        values.append(value)
-    return values
-
-
-def _validate_event(value, index):
-    label = f"event[{index}]"
-    _object(value, EVENT_REQUIRED_FIELDS, EVENT_OPTIONAL_FIELDS, label)
-    if type(value["schemaVersion"]) is not int or value["schemaVersion"] != 1:
-        raise ValueError("event schemaVersion must be 1")
-    _build_fields(value)
-    _integer(value["producerId"], 1, f"{label}.producerId")
-    _integer(value["sessionId"], 1, f"{label}.sessionId")
-    for field in ("epoch", "operationId", "sequence", "monotonicNs", "wallUtcMs"):
-        _integer(value[field], 0, f"{label}.{field}")
-    _integer(
-        value["timezoneOffsetMinutes"],
-        -12 * 60,
-        f"{label}.timezoneOffsetMinutes",
-        14 * 60,
-    )
-    event_code = _integer(value["eventCode"], 0, f"{label}.eventCode", 65)
-    if event_code not in EVENT_CODE_NAMES:
-        raise ValueError("eventCode is unknown")
-    for field, maximum in (
-        ("callbackSource", 3),
-        ("scope", 2),
-        ("mode", 2),
-        ("phase", 6),
-        ("resultCode", 4),
-    ):
-        _integer(value[field], 0, f"{label}.{field}", maximum)
-    for field in ("focus", "handled"):
-        if type(value[field]) is not bool:
-            raise ValueError(f"{label}.{field} must be boolean")
-    duration = _integer(value["durationUs"], 0, f"{label}.durationUs")
-    if value["monotonicNs"] > LONG_MAX - duration * 1000:
-        raise ValueError("event duration end overflows signed 64-bit nanoseconds")
-
-    for field in ("gestureToken", "pointerCount", "dropCount", "gapFromSequence"):
-        if field in value:
-            _integer(value[field], 0, f"{label}.{field}")
-    if "pointerCount" in value:
-        _integer(value["pointerCount"], 0, f"{label}.pointerCount", (1 << 31) - 1)
-    if "platformResultCode" in value:
-        _integer(
-            value["platformResultCode"],
-            -(1 << 31),
-            f"{label}.platformResultCode",
-            (1 << 31) - 1,
-        )
-    if "pressed" in value and type(value["pressed"]) is not bool:
-        raise ValueError(f"{label}.pressed must be boolean")
-
-    touch = {"gestureToken", "pointerCount", "pressed"}
-    present_touch = touch & value.keys()
-    if value["scope"] == 1:
-        if event_code == 64 and present_touch != touch:
-            raise ValueError("Touch events require all touch fields")
-        if event_code != 64 and present_touch:
-            raise ValueError("non-Touch events cannot contain touch fields")
+def _check_event(event):
+    optional = event.keys() & OPTIONAL_EVENT_FIELDS.keys()
+    check(event, {**EVENT_FIELDS, **pick(OPTIONAL_EVENT_FIELDS, *optional)})
+    code = event["eventCode"]
+    require(code in EVENT_CODE_NAMES and _end_ns(event) <= LONG_MAX, "event code or duration end is invalid")
+    if event["scope"] == 1:
+        require(optional & TOUCH_FIELDS.keys() == (TOUCH_FIELDS.keys() if code == 64 else set()),
+                "only Touch events carry touch fields, and they need all of them")
         return
-
-    if event_code not in RESTRICTED_EVENT_CODES:
-        raise ValueError("non-ordinary input event is restricted")
-    expected_phase = 5 if event_code == 65 else 6
-    if (
-        value["operationId"] != 0
-        or value["callbackSource"] != 0
-        or value["phase"] != expected_phase
-    ):
-        raise ValueError("restricted event correlation is invalid")
-    if present_touch or "dropCount" in value or "gapFromSequence" in value:
-        raise ValueError("restricted event count fields are invalid")
+    require(code in RESTRICTED_EVENT_CODES and event["operationId"] == event["callbackSource"] == 0
+            and event["phase"] == (5 if code == 65 else 6) and optional <= {"platformResultCode"},
+            "non-ordinary input event is restricted")
 
 
-def _validate_performance(value, index):
-    label = f"performance[{index}]"
-    _object(value, PERFORMANCE_FIELDS, set(), label)
-    if type(value["schemaVersion"]) is not int or value["schemaVersion"] != 1:
-        raise ValueError("performance schemaVersion must be 1")
-    _integer(value["producerId"], 1, f"{label}.producerId")
-    _integer(value["sessionId"], 1, f"{label}.sessionId")
-    _integer(value["epoch"], 0, f"{label}.epoch")
-    _integer(value["sequence"], 1, f"{label}.sequence")
-    start = _integer(
-        value["monotonicStartNs"], 0, f"{label}.monotonicStartNs"
-    )
-    end = _integer(value["monotonicEndNs"], 0, f"{label}.monotonicEndNs")
-    if end <= start:
-        raise ValueError("performance interval must have positive length")
-    for field in ("wallUtcMs", "cpuDelta100ns", "privateBytes", "workingSetBytes"):
-        _integer(value[field], 0, f"{label}.{field}")
-    mask = _integer(value["missingMask"], 0, f"{label}.missingMask", 7)
-    for field, bit in RESOURCE_METRICS.items():
-        if mask & bit and value[field] != 0:
-            raise ValueError("masked resource values must use the zero placeholder")
+def _check_performance(sample):
+    check(sample, PERFORMANCE_FIELDS)
+    require(sample["monotonicStartNs"] < sample["monotonicEndNs"], "performance interval must have positive length")
+    require(not any(sample[field] and sample["missingMask"] & bit for field, bit in RESOURCE_METRICS.items()),
+            "masked resource values must use the zero placeholder")
 
 
-def _stream_key(record):
-    return record["producerId"], record["sessionId"], record["epoch"]
+def _check_archive(manifest, mark, events, resources):
+    check(manifest, MANIFEST_FIELDS)
+    check(mark, MARK_FIELDS)
+    issue_ms = mark["selectedIssueTimeMs"]
+    window_end_ms = issue_ms + mark["afterMs"]
+    times = [event["wallUtcMs"] for event in events]
+    require(manifest["createdAtMs"] <= manifest["expiresAtMs"], "ZIP manifest expiry precedes creation")
+    require([manifest["recordCount"], manifest["oldestRetainedMs"], manifest["newestRetainedMs"]]
+            == [len(times), min(times, default=0), max(times, default=0)], "ZIP manifest does not match events")
+    require(window_end_ms <= LONG_MAX and all(issue_ms - mark["beforeMs"] <= time <= window_end_ms for time in times),
+            "ZIP mark window overflows or excludes an event")
+    require(all(record["epoch"] == manifest["epoch"] for record in (mark, *events, *resources)),
+            "ZIP epochs do not match")
 
 
-def _event_streams(events):
-    groups = {}
-    sequence_gaps = 0
-    for event in events:
-        key = _stream_key(event)
-        group = groups.setdefault(key, [])
-        if group:
-            previous = group[-1]
-            if event["sequence"] <= previous["sequence"]:
-                raise ValueError("event sequence is not strictly increasing")
-            sequence_gaps += event["sequence"] - previous["sequence"] - 1
-            if event["monotonicNs"] < previous["monotonicNs"]:
-                raise ValueError("event monotonic clock moves backwards")
-        group.append(event)
-    return groups, sequence_gaps
+def _operations(events):
+    operations = shared.group_by((event for event in events if event["operationId"]), itemgetter(*OPERATION_FIELDS))
+    return [{
+        **dict(zip(OPERATION_FIELDS, key)),
+        "eventCount": len(members),
+        "phaseNames": [EVENT_CODE_NAMES[code] for code in sorted({event["eventCode"] for event in members})],
+    } for key, members in sorted(operations.items())]
 
 
-def _performance_streams(samples):
-    groups = {}
-    sequence_gaps = 0
-    for sample in samples:
-        key = _stream_key(sample)
-        group = groups.setdefault(key, [])
-        if group:
-            previous = group[-1]
-            if sample["sequence"] <= previous["sequence"]:
-                raise ValueError("performance sequence is not strictly increasing")
-            sequence_gaps += sample["sequence"] - previous["sequence"] - 1
-            if sample["monotonicStartNs"] < previous["monotonicEndNs"]:
-                raise ValueError("performance intervals overlap or move backwards")
-        group.append(sample)
-    return groups, sequence_gaps
+def _event_counts(events):
+    results = [event["resultCode"] for event in events]
+    return ({name: results.count(code) for code, name in enumerate(RESULT_NAMES)},
+            sum("gapFromSequence" in event for event in events), sum(event.get("dropCount", 0) for event in events))
 
 
-def _distribution(values):
-    ordered = sorted(values)
-    if not ordered:
-        return {"p50": None, "p95": None, "p99": None, "max": None}
+def _phase_summary(code, events):
+    results, missing, drop = _event_counts(events)
+    operations = _operations(events)
+    correlated = sum(map(itemgetter("eventCount"), operations))
     return {
-        **{
-            f"p{percentile}": ordered[
-                (len(ordered) * percentile + 99) // 100 - 1
-            ]
-            for percentile in (50, 95, 99)
+        "eventCode": code,
+        "N": len(events),
+        **shared.distribution(event["durationUs"] for event in events),
+        "results": results,
+        "missing": missing,
+        "missingMeaning": MISSING_MEANING,
+        "drop": drop,
+        "operationIdCorrelation": {
+            "correlatedEventCount": correlated,
+            "uncorrelatedEventCount": len(events) - correlated,
+            "operations": operations,
         },
-        "max": ordered[-1],
     }
 
 
-def _public_event(event):
-    return {
-        "producerId": event["producerId"],
-        "sessionId": event["sessionId"],
-        "epoch": event["epoch"],
-        "operationId": event["operationId"],
-        "sequence": event["sequence"],
-        "eventCode": event["eventCode"],
-        "phaseName": EVENT_CODE_NAMES[event["eventCode"]],
-        "monotonicNs": event["monotonicNs"],
-        "durationUs": event["durationUs"],
-        "focus": event["focus"],
-        "scope": event["scope"],
-        "resultCode": event["resultCode"],
-    }
-
-
-def _operation_record(key, events):
-    return {
-        "producerId": key[0],
-        "sessionId": key[1],
-        "epoch": key[2],
-        "operationId": key[3],
-        "eventCount": len(events),
-        "phaseNames": [
-            EVENT_CODE_NAMES[code]
-            for code in EVENT_CODE_NAMES
-            if any(event["eventCode"] == code for event in events)
-        ],
-    }
-
-
-def _declared_gap_count(events):
-    return sum("gapFromSequence" in event for event in events)
-
-
-def _phase_summary(events):
-    phases = {}
-    for code, name in EVENT_CODE_NAMES.items():
-        selected = [event for event in events if event["eventCode"] == code]
-        results = dict.fromkeys(RESULT_NAMES.values(), 0)
-        for event in selected:
-            results[RESULT_NAMES[event["resultCode"]]] += 1
-        operations = {}
-        for event in selected:
-            if event["operationId"] != 0:
-                operations.setdefault(
-                    (*_stream_key(event), event["operationId"]), []
-                ).append(event)
-        phases[name] = {
-            "eventCode": code,
-            "N": len(selected),
-            **_distribution([event["durationUs"] for event in selected]),
-            "results": results,
-            "missing": _declared_gap_count(selected),
-            "missingMeaning": MISSING_MEANING,
-            "drop": sum(event.get("dropCount", 0) for event in selected),
-            "operationIdCorrelation": {
-                "correlatedEventCount": sum(map(len, operations.values())),
-                "uncorrelatedEventCount": len(selected)
-                - sum(map(len, operations.values())),
-                "operations": [
-                    _operation_record(key, operations[key])
-                    for key in sorted(operations)
-                ],
-            },
-        }
-    return phases
-
-
-def _resource_summary(samples, groups, sequence_gaps, provided):
+def _resource_summary(samples, streams, provided):
     metrics = {}
     for field, bit in RESOURCE_METRICS.items():
-        known = sorted(
-            sample[field] for sample in samples if not sample["missingMask"] & bit
-        )
+        known = sorted(sample[field] for sample in samples if not sample["missingMask"] & bit)
         metrics[field] = {
             "N": len(known),
             "missingCount": len(samples) - len(known),
-            **_distribution(known),
+            **shared.distribution(known),
             "knownValues": known,
         }
-    metrics["cpuDelta100ns"]["meaning"] = (
-        "single-producer interval delta in 100ns units; not whole-system percent"
-    )
+    metrics["cpuDelta100ns"]["meaning"] = "single-producer interval delta in 100ns units; not whole-system percent"
     measured = any(metric["N"] for metric in metrics.values())
     if measured:
         reason = "measured from performance.jsonl"
+    elif samples:
+        reason = "performance.jsonl is present but all resource metrics are missing"
     elif provided:
-        reason = (
-            "performance.jsonl is present but all resource metrics are missing"
-            if samples
-            else "performance.jsonl is present but contains no resource samples"
-        )
+        reason = "performance.jsonl is present but contains no resource samples"
     else:
         reason = "resource context not measured: performance.jsonl is absent"
     return {
@@ -464,359 +195,156 @@ def _resource_summary(samples, groups, sequence_gaps, provided):
         "provided": provided,
         "reason": reason,
         "sampleCount": len(samples),
-        "streamCount": len(groups),
-        "sequenceGaps": sequence_gaps,
+        "streamCount": len(streams),
+        "sequenceGaps": shared.sequence_gaps(streams.values(), "monotonicStartNs", "monotonicEndNs"),
         "intervalUnit": "ns",
-        "missingMaskBits": {
-            "cpu": 1,
-            "private": 2,
-            "workingSet": 4,
-        },
+        "missingMaskBits": {"cpu": 1, "private": 2, "workingSet": 4},
         "metrics": metrics,
     }
 
 
-def _event_loss_boundaries(event):
-    boundaries = []
-    if "gapFromSequence" in event:
-        boundaries.append("declaredGap")
-    if event.get("dropCount", 0):
-        boundaries.append("drop")
-    return boundaries
-
-
-def _window_boundaries(first, second, side):
-    boundaries = []
-    if second["sequence"] > first["sequence"] + 1:
-        boundaries.append(
-            "sequenceGapBefore" if side == "before" else "sequenceGapAfter"
-        )
-    if first["focus"] != second["focus"]:
-        boundaries.append("focusChange")
-    if first["scope"] != second["scope"]:
-        boundaries.append("scopeChange")
-    boundaries.extend(_event_loss_boundaries(second))
-    return boundaries
+def _public_event(event):
+    return {
+        **pick(event, *OPERATION_FIELDS, "sequence", "eventCode"),
+        "phaseName": EVENT_CODE_NAMES[event["eventCode"]],
+        **pick(event, "monotonicNs", "durationUs", "focus", "scope", "resultCode"),
+    }
 
 
 def _public_resource(sample):
     return {
-        "producerId": sample["producerId"],
-        "sessionId": sample["sessionId"],
-        "epoch": sample["epoch"],
-        "sequence": sample["sequence"],
-        "monotonicStartNs": sample["monotonicStartNs"],
-        "monotonicEndNs": sample["monotonicEndNs"],
-        "missingMask": sample["missingMask"],
-        "cpuDelta100ns": (
-            None
-            if sample["missingMask"] & RESOURCE_METRICS["cpuDelta100ns"]
-            else sample["cpuDelta100ns"]
-        ),
-        "privateBytes": (
-            None
-            if sample["missingMask"] & RESOURCE_METRICS["privateBytes"]
-            else sample["privateBytes"]
-        ),
-        "workingSetBytes": (
-            None
-            if sample["missingMask"] & RESOURCE_METRICS["workingSetBytes"]
-            else sample["workingSetBytes"]
-        ),
+        **pick(sample, *STREAM_FIELDS, "sequence", "monotonicStartNs", "monotonicEndNs", "missingMask"),
+        **{field: None if sample["missingMask"] & bit else sample[field] for field, bit in RESOURCE_METRICS.items()},
+    }
+
+
+def _boundaries(event, previous=None, sequence_gap="sequenceGapBefore"):
+    """事件本身宣告的遺失，加上與同一來源前一筆事件之間的斷點。"""
+    found = {"declaredGap": "gapFromSequence" in event, "drop": event.get("dropCount")}
+    if previous:
+        found[sequence_gap] = event["sequence"] > previous["sequence"] + 1
+        found["focusChange"] = event["focus"] != previous["focus"]
+        found["scopeChange"] = event["scope"] != previous["scope"]
+    return {name for name, present in found.items() if present}
+
+
+def _slow_window(group, position, samples):
+    anchor = group[position]
+    start_ns = max(0, anchor["monotonicNs"] - SLOW_WINDOW_NS)
+    end_ns = _end_ns(anchor) + SLOW_WINDOW_NS
+    require(end_ns <= LONG_MAX, "slow window end exceeds signed 64-bit nanoseconds")
+    boundaries = {name for name, found in (
+        ("windowClippedAtZero", anchor["monotonicNs"] < SLOW_WINDOW_NS),
+        ("missingWindowCoverageBefore", group[0]["monotonicNs"] > start_ns),
+        ("missingWindowCoverageAfter", _end_ns(group[-1]) < end_ns),
+    ) if found}
+
+    events = [anchor]
+    safe_start_ns = start_ns
+    backwards = group[position::-1]
+    for event, previous in zip(backwards, [*backwards[1:], None]):
+        # 錨點本身已宣告遺失時，不再歸因於它與前一筆之間的斷點。
+        found = event is anchor and _boundaries(event) or _boundaries(event, previous)
+        if found:
+            if event["monotonicNs"] >= start_ns:
+                boundaries |= found
+                safe_start_ns = event["monotonicNs"]
+            break
+        if previous and _end_ns(previous) >= start_ns:
+            events.append(previous)
+    events.reverse()
+
+    safe_end_ns = end_ns
+    blocked = False
+    for previous, event in zip(group[position:], group[position + 1:]):
+        found = _boundaries(event, previous, "sequenceGapAfter")
+        if found:
+            blocked = True
+            boundaries |= found
+            # 只換焦點或範圍時，可信到新事件開始；紀錄有遺失時，只可信到前一筆結束。
+            lossless = found <= {"focusChange", "scopeChange"}
+            safe_end_ns = min(safe_end_ns, event["monotonicNs"] if lossless else _end_ns(previous))
+        if event["monotonicNs"] > end_ns:
+            break
+        if not blocked:
+            events.append(event)
+
+    overlapping = [sample for sample in samples
+                   if sample["monotonicEndNs"] > start_ns and sample["monotonicStartNs"] < end_ns]
+    resources = [_public_resource(sample) for sample in overlapping
+                 if sample["monotonicStartNs"] >= safe_start_ns and sample["monotonicEndNs"] <= safe_end_ns]
+    return {
+        "anchor": _public_event(anchor),
+        "windowStartNs": start_ns,
+        "windowEndNs": end_ns,
+        "complete": not boundaries,
+        "boundaries": sorted(boundaries, key=BOUNDARIES.index),
+        "events": list(map(_public_event, events)),
+        "resources": resources,
+        "excludedCrossBoundaryResourceSamples": len(overlapping) - len(resources),
     }
 
 
 def _slow_event_windows(event_groups, resource_groups, threshold_us):
     anchors = sorted(
-        (
-            (event, group, position)
-            for group in event_groups.values()
-            for position, event in enumerate(group)
-            if event["durationUs"] >= threshold_us
-        ),
-        key=lambda item: (
-            item[0]["monotonicNs"],
-            item[0]["producerId"],
-            item[0]["sessionId"],
-            item[0]["epoch"],
-            item[0]["sequence"],
-        ),
+        (event["monotonicNs"], stream, position)
+        for stream, group in event_groups.items()
+        for position, event in enumerate(group)
+        if event["durationUs"] >= threshold_us
     )
-    if len(anchors) > MAX_SLOW_WINDOWS:
-        raise ValueError("slow window count exceeds the fixed expansion limit")
+    require(len(anchors) <= MAX_SLOW_WINDOWS, "slow window count exceeds the fixed expansion limit")
     windows = []
-    association_count = 0
-    boundary_order = {
-        "sequenceGapBefore": 0,
-        "sequenceGapAfter": 1,
-        "focusChange": 2,
-        "scopeChange": 3,
-        "declaredGap": 4,
-        "drop": 5,
-        "windowClippedAtZero": 6,
-        "missingWindowCoverageBefore": 7,
-        "missingWindowCoverageAfter": 8,
-    }
-    for anchor, group, position in anchors:
-        anchor_end = anchor["monotonicNs"] + anchor["durationUs"] * 1000
-        start_ns = max(0, anchor["monotonicNs"] - SLOW_WINDOW_NS)
-        end_ns = anchor_end + SLOW_WINDOW_NS
-        if end_ns > LONG_MAX:
-            raise ValueError("slow window end exceeds signed 64-bit nanoseconds")
-        boundaries = set()
-        anchor_loss = _event_loss_boundaries(anchor)
-        boundaries.update(anchor_loss)
-        if anchor["monotonicNs"] < SLOW_WINDOW_NS:
-            boundaries.add("windowClippedAtZero")
-        included = {position}
-        boundary_before_ns = start_ns
-        if anchor_loss:
-            boundary_before_ns = anchor["monotonicNs"]
-        else:
-            for index in range(position - 1, -1, -1):
-                previous = group[index]
-                previous_end = (
-                    previous["monotonicNs"] + previous["durationUs"] * 1000
-                )
-                following = group[index + 1]
-                edge_boundaries = _window_boundaries(
-                    previous, following, "before"
-                )
-                if edge_boundaries:
-                    if following["monotonicNs"] >= start_ns:
-                        boundaries.update(edge_boundaries)
-                        boundary_before_ns = max(
-                            boundary_before_ns,
-                            following["monotonicNs"],
-                        )
-                    break
-                if index == 0 and previous["monotonicNs"] >= start_ns:
-                    first_loss = _event_loss_boundaries(previous)
-                    if first_loss:
-                        boundaries.update(first_loss)
-                        boundary_before_ns = max(
-                            boundary_before_ns,
-                            previous["monotonicNs"],
-                        )
-                        included.add(index)
-                        association_count += 1
-                        if (
-                            association_count
-                            > MAX_SLOW_WINDOW_ASSOCIATIONS
-                        ):
-                            raise ValueError(
-                                "slow window events exceed the "
-                                "fixed expansion limit"
-                            )
-                        break
-                if previous_end < start_ns:
-                    continue
-                included.add(index)
-                association_count += 1
-                if association_count > MAX_SLOW_WINDOW_ASSOCIATIONS:
-                    raise ValueError(
-                        "slow window events exceed the fixed expansion limit"
-                    )
-
-        boundary_after_ns = end_ns
-        blocked = False
-        previous = anchor
-        for index in range(position + 1, len(group)):
-            current = group[index]
-            edge_boundaries = _window_boundaries(previous, current, "after")
-            boundaries.update(edge_boundaries)
-            if edge_boundaries:
-                blocked = True
-                previous_end = (
-                    previous["monotonicNs"]
-                    + previous["durationUs"] * 1000
-                )
-                hard_loss = (
-                    "sequenceGapAfter" in edge_boundaries
-                    or "declaredGap" in edge_boundaries
-                    or "drop" in edge_boundaries
-                )
-                boundary_after_ns = min(
-                    boundary_after_ns,
-                    previous_end if hard_loss else current["monotonicNs"],
-                )
-            if current["monotonicNs"] > end_ns:
-                break
-            if not blocked:
-                included.add(index)
-                association_count += 1
-                if association_count > MAX_SLOW_WINDOW_ASSOCIATIONS:
-                    raise ValueError(
-                        "slow window events exceed the fixed expansion limit"
-                    )
-            previous = current
-
-        ordered = [group[index] for index in sorted(included)]
-        association_count += 1
-        if association_count > MAX_SLOW_WINDOW_ASSOCIATIONS:
-            raise ValueError(
-                "slow window events exceed the fixed expansion limit"
-            )
-        first_event = group[0]
-        last_event = group[-1]
-        last_end = last_event["monotonicNs"] + last_event["durationUs"] * 1000
-        if first_event["monotonicNs"] > start_ns:
-            boundaries.add("missingWindowCoverageBefore")
-        if last_end < end_ns:
-            boundaries.add("missingWindowCoverageAfter")
-
-        safe_start = boundary_before_ns
-        safe_end = boundary_after_ns
-        resource_values = []
-        resource_excluded = 0
-        for sample in resource_groups.get(_stream_key(anchor), []):
-            overlaps = (
-                sample["monotonicEndNs"] > start_ns
-                and sample["monotonicStartNs"] < end_ns
-            )
-            if not overlaps:
-                continue
-            if (
-                sample["monotonicStartNs"] < safe_start
-                or sample["monotonicEndNs"] > safe_end
-            ):
-                resource_excluded += 1
-                continue
-            resource_values.append(_public_resource(sample))
-            association_count += 1
-            if association_count > MAX_SLOW_WINDOW_ASSOCIATIONS:
-                raise ValueError(
-                    "slow window resources exceed the fixed expansion limit"
-                )
-
-        windows.append(
-            {
-                "anchor": _public_event(anchor),
-                "windowStartNs": start_ns,
-                "windowEndNs": end_ns,
-                "complete": not boundaries,
-                "boundaries": sorted(
-                    boundaries, key=lambda item: boundary_order[item]
-                ),
-                "events": [_public_event(event) for event in ordered],
-                "resources": resource_values,
-                "excludedCrossBoundaryResourceSamples": resource_excluded,
-            }
-        )
+    associations = 0
+    for _, stream, position in anchors:
+        window = _slow_window(event_groups[stream], position, resource_groups.get(stream, []))
+        associations += len(window["events"]) + len(window["resources"])
+        require(associations <= MAX_SLOW_WINDOW_ASSOCIATIONS, "slow windows exceed the fixed expansion limit")
+        windows.append(window)
     return windows
 
 
-def _operation_summaries(events):
-    operations = {}
+def _analyze(event_bytes, performance_bytes, slow_threshold_us, manifest=None, mark=None):
+    archived = manifest is not None
+    events = _jsonl(event_bytes, archived)
+    resources = _jsonl(performance_bytes or b"", archived)
     for event in events:
-        if event["operationId"] == 0:
-            continue
-        key = (*_stream_key(event), event["operationId"])
-        operations.setdefault(key, []).append(event)
-    return [
-        _operation_record(key, operations[key])
-        for key in sorted(operations)
-    ]
-
-
-def _analyze_bytes(
-    event_bytes,
-    performance_bytes,
-    slow_threshold_us,
-    input_kind,
-    manifest=None,
-    mark=None,
-):
-    archive_strict = input_kind == "doctorZip"
-    events = _jsonl(
-        event_bytes,
-        "events JSONL",
-        _validate_event,
-        archive_strict,
-    )
-    provided = performance_bytes is not None
-    resources = (
-        _jsonl(
-            performance_bytes,
-            "performance JSONL",
-            _validate_performance,
-            archive_strict,
-        )
-        if provided
-        else []
-    )
-    event_groups, event_gaps = _event_streams(events)
-    resource_groups, resource_gaps = _performance_streams(resources)
-    declared_gap_count = _declared_gap_count(events)
-    phases = _phase_summary(events)
-    result_counts = dict.fromkeys(RESULT_NAMES.values(), 0)
-    for event in events:
-        result_counts[RESULT_NAMES[event["resultCode"]]] += 1
-
-    if manifest is not None:
-        if manifest["recordCount"] != len(events):
-            raise ValueError("ZIP manifest recordCount does not match events")
-        times = [event["wallUtcMs"] for event in events]
-        oldest = min(times) if times else 0
-        newest = max(times) if times else 0
-        if (
-            manifest["oldestRetainedMs"] != oldest
-            or manifest["newestRetainedMs"] != newest
-        ):
-            raise ValueError("ZIP manifest retained range does not match events")
-        if mark is None or mark["epoch"] != manifest["epoch"]:
-            raise ValueError("ZIP mark and manifest epochs do not match")
-        if mark["selectedIssueTimeMs"] > LONG_MAX - mark["afterMs"]:
-            raise ValueError("ZIP mark window overflows signed 64-bit milliseconds")
-        window_begin = max(
-            0,
-            mark["selectedIssueTimeMs"] - mark["beforeMs"],
-        )
-        window_end = mark["selectedIssueTimeMs"] + mark["afterMs"]
-        for event in events:
-            if event["epoch"] != manifest["epoch"]:
-                raise ValueError("ZIP event epoch differs from its manifest")
-            if not window_begin <= event["wallUtcMs"] <= window_end:
-                raise ValueError("ZIP event lies outside its mark window")
-        if any(sample["epoch"] != manifest["epoch"] for sample in resources):
-            raise ValueError("ZIP performance epoch differs from its manifest")
-
+        _check_event(event)
+    for sample in resources:
+        _check_performance(sample)
+    if archived:
+        _check_archive(manifest, mark, events, resources)
+    event_groups = shared.group_by(events, stream_key)
+    resource_groups = shared.group_by(resources, stream_key)
+    event_gaps = shared.sequence_gaps(event_groups.values(), "monotonicNs", "monotonicNs")
+    results, declared_gaps, drop = _event_counts(events)
+    phases = shared.group_by(events, itemgetter("eventCode"))
     return {
         "format": "liukai-windows-input-performance-analysis",
         "schemaVersion": 1,
-        "inputKind": input_kind,
+        "inputKind": "doctorZip" if archived else "rawJsonl",
         "durationUnit": "us",
         "events": {
             "N": len(events),
             "streamCount": len(event_groups),
             "sequenceGaps": event_gaps,
-            "declaredGapCount": declared_gap_count,
+            "declaredGapCount": declared_gaps,
             "knownMissingCount": event_gaps,
-            "unknownDeclaredGapExtent": declared_gap_count > 0,
+            "unknownDeclaredGapExtent": declared_gaps > 0,
             "missingMeaning": MISSING_MEANING,
-            "dropCount": sum(event.get("dropCount", 0) for event in events),
-            "results": result_counts,
+            "dropCount": drop,
+            "results": results,
             "zipManifest": manifest,
             "zipMark": mark,
         },
-        "phases": phases,
-        "operations": _operation_summaries(events),
+        "phases": {name: _phase_summary(code, phases[code]) for code, name in EVENT_CODE_NAMES.items()},
+        "operations": _operations(events),
         "slowThresholdUs": slow_threshold_us,
         "slowWindowMs": 250,
-        "slowEvents": _slow_event_windows(
-            event_groups, resource_groups, slow_threshold_us
-        ),
-        "resources": _resource_summary(
-            resources, resource_groups, resource_gaps, provided
-        ),
-        "measurement": {
-            "textReadable": "notMeasured",
-            "paint": "notMeasured",
-        },
+        "slowEvents": _slow_event_windows(event_groups, resource_groups, slow_threshold_us),
+        "resources": _resource_summary(resources, resource_groups, performance_bytes is not None),
+        "measurement": {"textReadable": "notMeasured", "paint": "notMeasured"},
         "measurementNotes": {
-            "nestedDurations": (
-                "Do not add nested phase distributions or percentiles."
-            ),
+            "nestedDurations": "Do not add nested phase distributions or percentiles.",
             "lookup": (
                 "EngineAction is measured only at its own event boundary; "
                 "KeyDown minus another percentile is not lookup time."
@@ -825,231 +353,64 @@ def _analyze_bytes(
                 "Windows join only a contiguous producer/session/epoch/focus/"
                 "scope sequence and mark gaps instead of crossing them."
             ),
-            "visuals": (
-                "text-readable and paint latency are not measured by this "
-                "offline Doctor summary."
-            ),
+            "visuals": "text-readable and paint latency are not measured by this offline Doctor summary.",
         },
     }
 
 
-def _read_bounded(path, label):
+def _read_bounded(path):
     size = path.stat().st_size
-    if size > MAX_INPUT_BYTES:
-        raise ValueError(f"{label} exceeds the fixed limit")
+    require(size <= MAX_INPUT_BYTES, "input exceeds the fixed limit")
     with path.open("rb") as source:
         raw = source.read(MAX_INPUT_BYTES + 1)
-    if len(raw) != size or len(raw) > MAX_INPUT_BYTES:
-        raise ValueError(f"{label} changed or exceeds the fixed limit")
+    require(len(raw) == size, "input changed while reading")
     return raw
 
 
-def _validate_manifest(value):
-    _object(value, MANIFEST_FIELDS, set(), "ZIP manifest")
-    if type(value["schemaVersion"]) is not int or value["schemaVersion"] != 1:
-        raise ValueError("ZIP manifest schemaVersion must be 1")
-    _build_fields(value)
-    for field in (
-        "epoch",
-        "createdAtMs",
-        "expiresAtMs",
-        "oldestRetainedMs",
-        "newestRetainedMs",
-    ):
-        _integer(value[field], 0, f"ZIP manifest {field}")
-    for field in ("recordCount", "ignoredLines", "sequenceGap"):
-        _integer(value[field], 0, f"ZIP manifest {field}")
-    if value["expiresAtMs"] < value["createdAtMs"]:
-        raise ValueError("ZIP manifest expiry precedes creation")
-    if (
-        value["recordCount"] == 0
-        and (
-            value["oldestRetainedMs"] != 0
-            or value["newestRetainedMs"] != 0
-        )
-    ):
-        raise ValueError("empty ZIP manifest has a retained range")
-    if value["newestRetainedMs"] < value["oldestRetainedMs"]:
-        raise ValueError("ZIP manifest retained range is reversed")
+def _analyze_zip(path, slow_threshold_us):
+    raw = _read_bounded(path)
+    signature, disk, central_disk, disk_count, count, central_size, central_offset, comment_size = struct.unpack(
+        "<4s4H2LH", raw[-22:])
+    require(signature == b"PK\x05\x06" and disk == central_disk == comment_size == 0 and disk_count == count
+            and central_offset + central_size == len(raw) - 22, "ZIP end record does not match the fixed Store layout")
+    with zipfile.ZipFile(path) as archive:
+        infos = archive.infolist()
+        names = sorted(info.filename for info in infos)
+        required = [EVENTS_ENTRY, MANIFEST_ENTRY, MARK_ENTRY]
+        require(names in (required, [*required, PERFORMANCE_ENTRY]), "ZIP names do not match the fixed whitelist")
+        require(not archive.comment and not any(
+            info.orig_filename != info.filename or info.flag_bits & 9 or info.compress_type != zipfile.ZIP_STORED
+            or info.comment for info in infos), "ZIP encoding or comment is unsupported")
+        require(sum(info.file_size for info in infos) <= MAX_INPUT_BYTES, "ZIP expanded bytes exceed the fixed limit")
+        members = {name: shared.read_member(archive, name, MAX_INPUT_BYTES) for name in names}
+    return _analyze(members[EVENTS_ENTRY], members.get(PERFORMANCE_ENTRY), slow_threshold_us,
+                    shared.json_object(members[MANIFEST_ENTRY]), shared.json_object(members[MARK_ENTRY]))
 
 
-def _validate_mark(value):
-    _object(value, MARK_FIELDS, set(), "ZIP mark")
-    if type(value["schemaVersion"]) is not int or value["schemaVersion"] != 1:
-        raise ValueError("ZIP mark schemaVersion must be 1")
-    for field in MARK_FIELDS - {"schemaVersion"}:
-        _integer(value[field], 0, f"ZIP mark {field}")
-
-
-def _read_member(archive, info):
-    if info.file_size > MAX_INPUT_BYTES:
-        raise ValueError("ZIP member exceeds the fixed limit")
-    with archive.open(info) as source:
-        raw = source.read(MAX_INPUT_BYTES + 1)
-    if len(raw) != info.file_size or len(raw) > MAX_INPUT_BYTES:
-        raise ValueError("ZIP member size changed or exceeds the fixed limit")
-    return raw
-
-
-def _validate_zip_end(path, size):
-    if size < 22:
-        raise ValueError("ZIP is too short")
-    with path.open("rb") as source:
-        source.seek(size - 22)
-        end = source.read(22)
-    if len(end) != 22 or end[:4] != b"PK\x05\x06":
-        raise ValueError("ZIP end record is not at end-of-file")
-    disk = int.from_bytes(end[4:6], "little")
-    central_disk = int.from_bytes(end[6:8], "little")
-    disk_count = int.from_bytes(end[8:10], "little")
-    count = int.from_bytes(end[10:12], "little")
-    central_size = int.from_bytes(end[12:16], "little")
-    central_offset = int.from_bytes(end[16:20], "little")
-    comment_size = int.from_bytes(end[20:22], "little")
-    if (
-        disk != 0
-        or central_disk != 0
-        or disk_count != count
-        or comment_size != 0
-        or central_offset + central_size != size - 22
-    ):
-        raise ValueError("ZIP end record does not match the fixed Store layout")
-
-
-def analyze_zip(path, slow_threshold_us=DEFAULT_SLOW_THRESHOLD_US):
-    path = Path(path)
-    size = path.stat().st_size
-    if size > MAX_INPUT_BYTES:
-        raise ValueError("ZIP archive exceeds the fixed limit")
-    _validate_zip_end(path, size)
-    try:
-        with zipfile.ZipFile(path) as archive:
-            infos = archive.infolist()
-            names = [info.filename for info in infos]
-            required = {MANIFEST_ENTRY, MARK_ENTRY, EVENTS_ENTRY}
-            if archive.comment:
-                raise ValueError("ZIP archive comment is unsupported")
-            if (
-                len(infos) not in (3, 4)
-                or len(set(names)) != len(names)
-                or not required <= set(names)
-                or set(names) - required - {PERFORMANCE_ENTRY}
-            ):
-                raise ValueError("ZIP names do not match the fixed whitelist")
-            total = 0
-            for info in infos:
-                if (
-                    info.orig_filename != info.filename
-                    or info.flag_bits & 1
-                    or info.flag_bits & 8
-                    or info.compress_type != zipfile.ZIP_STORED
-                    or info.comment
-                    or info.file_size < 0
-                    or info.compress_size < 0
-                ):
-                    raise ValueError("ZIP member encoding is unsupported")
-                total += info.file_size
-                if total > MAX_INPUT_BYTES:
-                    raise ValueError("ZIP expanded bytes exceed the fixed limit")
-            by_name = {info.filename: info for info in infos}
-            manifest = _load_json(
-                _read_member(archive, by_name[MANIFEST_ENTRY]),
-                "ZIP manifest",
-            )
-            mark = _load_json(
-                _read_member(archive, by_name[MARK_ENTRY]),
-                "ZIP mark",
-            )
-            _validate_manifest(manifest)
-            _validate_mark(mark)
-            event_bytes = _read_member(archive, by_name[EVENTS_ENTRY])
-            performance_bytes = (
-                _read_member(archive, by_name[PERFORMANCE_ENTRY])
-                if PERFORMANCE_ENTRY in by_name
-                else None
-            )
-            return _analyze_bytes(
-                event_bytes,
-                performance_bytes,
-                slow_threshold_us,
-                "doctorZip",
-                manifest,
-                mark,
-            )
-    except (
-        zipfile.BadZipFile,
-        zipfile.LargeZipFile,
-        UnicodeError,
-        RuntimeError,
-        NotImplementedError,
-        EOFError,
-        zlib.error,
-    ) as error:
-        raise ValueError("ZIP is corrupt or unsupported") from error
-
-
-def analyze_paths(
-    events_path,
-    performance_path=None,
-    slow_threshold_us=DEFAULT_SLOW_THRESHOLD_US,
-):
-    events_path = Path(events_path)
-    performance_path = Path(performance_path) if performance_path else None
+def _analyze_paths(events_path, performance_path, slow_threshold_us):
     if events_path.suffix.lower() == ".zip":
-        if performance_path is not None:
-            raise ValueError("a performance path cannot accompany a ZIP input")
-        return analyze_zip(events_path, slow_threshold_us)
-    event_bytes = _read_bounded(events_path, "event JSONL")
-    performance_bytes = (
-        _read_bounded(performance_path, "performance JSONL")
-        if performance_path is not None
-        else None
-    )
-    return _analyze_bytes(
-        event_bytes,
-        performance_bytes,
-        slow_threshold_us,
-        "rawJsonl",
-    )
+        require(performance_path is None, "a performance path cannot accompany a ZIP input")
+        return _analyze_zip(events_path, slow_threshold_us)
+    return _analyze(_read_bounded(events_path), performance_path and _read_bounded(performance_path), slow_threshold_us)
 
 
-def main(argv=None):
+def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("events", type=Path, help="existing Doctor events-v1.jsonl or Doctor export ZIP")
+    parser.add_argument("--performance", type=Path, help="explicit raw numeric performance.jsonl companion")
     parser.add_argument(
-        "events",
-        type=Path,
-        help="existing Doctor events-v1.jsonl or Doctor export ZIP",
-    )
-    parser.add_argument(
-        "--performance",
-        type=Path,
-        help="explicit raw numeric performance.jsonl companion",
-    )
-    parser.add_argument(
-        "--slow-threshold-us",
-        type=int,
-        default=DEFAULT_SLOW_THRESHOLD_US,
-        help=f"duration threshold for +/-250ms event windows (default {DEFAULT_SLOW_THRESHOLD_US})",
-    )
-    args = parser.parse_args(argv)
-    if not 0 <= args.slow_threshold_us <= LONG_MAX:
-        print(
-            "error: slow threshold must be a non-negative 64-bit integer",
-            file=sys.stderr,
-        )
-        return 2
+        "--slow-threshold-us", type=int, default=DEFAULT_SLOW_THRESHOLD_US,
+        help=f"duration threshold for +/-250ms event windows (default {DEFAULT_SLOW_THRESHOLD_US})")
+    args = parser.parse_args()
+    if args.slow_threshold_us not in LONG:
+        print("error: slow threshold must be a non-negative 64-bit integer", file=sys.stderr)
+        raise SystemExit(2)
     try:
-        report = analyze_paths(
-            args.events,
-            args.performance,
-            args.slow_threshold_us,
-        )
-    except (OSError, ValueError, RecursionError):
-        print("error: invalid Windows Doctor performance input", file=sys.stderr)
-        return 1
-    print(json.dumps(report, ensure_ascii=True, indent=2, allow_nan=False))
-    return 0
+        report = _analyze_paths(args.events, args.performance, args.slow_threshold_us)
+    except (OSError, ValueError, RuntimeError, EOFError, struct.error, zipfile.BadZipFile):
+        raise SystemExit("error: invalid Windows Doctor performance input")
+    print(json.dumps(report, indent=2))
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    main()
