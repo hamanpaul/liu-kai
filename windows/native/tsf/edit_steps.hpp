@@ -1,7 +1,7 @@
 #ifndef LIUKAI_TSF_EDIT_STEPS_HPP
 #define LIUKAI_TSF_EDIT_STEPS_HPP
 #include "../win32.hpp"
-#include "com_support.hpp"
+#include "service_com.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdint>

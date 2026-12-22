@@ -23,13 +23,13 @@
 #include "candidate_ui_element.hpp"
 #include "candidate_window.hpp"
 #include "cold_start_summary.hpp"
-#include "com_support.hpp"
 #include "compartment_ids.hpp"
 #include "doctor_scope.hpp"
 #include "edit_steps.hpp"
 #include "language_bar.hpp"
 #include "open_close_binding.hpp"
 #include "preserved_keys.hpp"
+#include "service_com.hpp"
 #include "text_layout.hpp"
 
 static const CLSID CLSID_BoshiamyTsf = {
@@ -726,7 +726,7 @@ class Service final
     }
     void paint_candidate() {
         const auto place = candidate_placement;
-        if (!IsWindow(place.owner)) return hide_candidate();
+        if (!place.owner || !IsWindow(place.owner)) return hide_candidate();
         const auto out = engine->snapshot();
         const auto host_draws = [this](const auto& element) {
             return element.suppressed() || (ui_elements_only && element.missing());

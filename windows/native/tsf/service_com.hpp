@@ -1,5 +1,5 @@
-#ifndef LIUKAI_TSF_COM_SUPPORT_HPP
-#define LIUKAI_TSF_COM_SUPPORT_HPP
+#ifndef LIUKAI_TSF_SERVICE_COM_HPP
+#define LIUKAI_TSF_SERVICE_COM_HPP
 #include <windows.h>
 #include <msctf.h>
 #include <olectl.h>
