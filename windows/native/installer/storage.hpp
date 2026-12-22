@@ -40,6 +40,10 @@ inline void demand_api(bool succeeded) {
 namespace boshiamy::installer::storage {
 namespace fs = std::filesystem;
 using Digest = std::array<uint8_t, 32>;
+// wix 的日誌檢查以這些名稱引用相同的狀態。
+constexpr HRESULT conflict = kConflict;
+constexpr HRESULT uncertain = kUncertain;
+constexpr HRESULT invalid_data = kInvalidData;
 
 template <typename T> std::string_view bytes_of(const T& value) {
     return {reinterpret_cast<const char*>(&value), sizeof(value)};
