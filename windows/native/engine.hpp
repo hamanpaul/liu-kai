@@ -1,25 +1,13 @@
 #ifndef BOSHIAMY_ENGINE_HPP
 #define BOSHIAMY_ENGINE_HPP
-
-#include <algorithm>
-#include <cctype>
-#include <map>
-#include <memory>
-#include <new>
-#include <set>
-#include <string>
-#include <utility>
-#include <vector>
-#include "extension_filter.hpp"
-#include "readings.hpp"
-#include "phonetic_candidates.hpp"
-#include "observed_primary_homophones.hpp"
-#include "zhuyin_keyboard.hpp"
-#include "modes.hpp"
-#include "recommended_codes.hpp"
-#include "associated_phrases.hpp"
 #include "analysis_records.hpp"
-#include <limits>
+#include "code_table.hpp"
+#include "extension_filter.hpp"
+#include "phonetic_candidates.hpp"
+#include "recommended_codes.hpp"
+#include "zhuyin_keyboard.hpp"
+#include <array>
+#include <new>
 #include <tuple>
 
 namespace boshiamy {
@@ -27,17 +15,21 @@ enum class HintKind { Shortest, Recommended, All };
 enum class Key { Space, Backspace, Escape, PageUp, PageDown, Enter, Up, Down };
 enum class QueryStage { None, HomophoneSeed, Homophones, PhoneticInput };
 struct Candidate { std::string text; std::string reverse_code; };
-inline std::string candidate_display_text(const Candidate& candidate) {
-    if(candidate.reverse_code.empty())return candidate.text;
-    std::string code=candidate.reverse_code;
-    for(char& c:code)c=static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-    return candidate.text+" "+code;
+
+inline std::string upper_ascii(std::string_view text) {
+    std::string result(text);
+    for (char& c : result) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    return result;
 }
+inline std::string candidate_display_text(const Candidate& candidate) {
+    return candidate.reverse_code.empty() ? candidate.text : candidate.text + " " + upper_ascii(candidate.reverse_code);
+}
+
 struct Outcome {
     std::string commit;
     std::string composition;
-    std::vector<Candidate> candidates;
-    // Full visible lookup snapshot for stable candidate-panel sizing across pages.
+    std::vector<Candidate> candidates; // The current page.
+    // Every candidate, for stable panel sizing across pages. Null when empty.
     std::shared_ptr<const std::vector<Candidate>> layout_candidates;
     std::vector<std::size_t> candidate_page_indices;
     std::size_t candidate_selection = 0; // Absolute index in layout_candidates.
@@ -45,752 +37,508 @@ struct Outcome {
     std::size_t page = 0;
     QueryStage query = QueryStage::None;
     bool query_preview = false;
-    bool related_stage = false;
+    bool related_stage = false; // Reserved; related phrases ship without data.
     std::string hint;
     HintKind hint_kind = HintKind::Shortest;
     std::optional<analysis::ObservationKey> no_match;
 };
 
+// Copying an Engine copies only the typing state; the tables are shared.
 class Engine {
 public:
-    void add(std::string code, std::vector<std::string> texts, Mode mode = Mode::Traditional) {
-        normalize(code);
-        if (!dictionaries_.unique())
-            dictionaries_ = std::make_shared<Dictionaries>(*dictionaries_);
-        auto& dest = (*dictionaries_)[mode][code];
-        for (auto& text : texts) dest.push_back({std::move(text)});
-        traditional_eligible_texts_.reset();
-    }
+    using Sections = std::array<std::shared_ptr<CodeTable>, 4>; // Indexed by Mode.
 
-    Outcome snapshot() const {
-        Outcome result = outcome_;
-        result.no_match.reset();
-        return result;
+    Engine() = default;
+    explicit Engine(const Sections& sections) { tables_->sections = sections; }
+
+    void add(std::string_view code, const std::vector<std::string>& texts, Mode mode = Mode::Traditional) {
+        auto& table = edit().sections[section(mode)];
+        if (!table) table = std::make_shared<CodeTable>();
+        else if (table.use_count() > 1) table = std::make_shared<CodeTable>(*table);
+        for (const auto& text : texts) table->push(code, text);
     }
-    bool is_phonetic_input() const noexcept {
-        return query_ == QueryStage::PhoneticInput || phonetic_homophones_;
+    void set_readings(Readings readings) {
+        edit().readings = std::move(readings);
+        set_mode(mode_);
     }
+    void set_phonetic_candidates(PhoneticCandidateIndex index) { edit().phonetic = std::move(index); }
+    void set_observed_primary_homophones(ObservedPrimaryHomophoneIndex index) { edit().observed = std::move(index); }
+    void set_recommendations(RecommendedCodes data) {
+        edit().recommended = std::move(data);
+        dismiss_hint();
+        annotate_homophones();
+    }
+    void set_speed_hint_only(bool enabled) { speed_hint_only_ = enabled; }
+    void set_reverse_mode(ReverseMode mode) {
+        reverse_mode_ = mode;
+        annotate_homophones();
+    }
+    void set_mode(Mode mode) {
+        mode_ = mode;
+        dismiss_hint();
+        reset_input();
+    }
+    void set_show_extensions(bool show) {
+        if (show_extensions_ == show) return;
+        show_extensions_ = show;
+        outcome_.commit.clear();
+        const auto visible = current_rows();
+        if (phonetic_homophones_ && !visible) reopen_phonetic_input();
+        page_ = (std::min)(page_, visible ? (visible->size() - 1) / 10 : 0);
+        refresh();
+    }
+    bool show_extensions() const { return show_extensions_; }
+    void dismiss_hint() { outcome_.hint.clear(); outcome_.commit.clear(); }
+
+    const Outcome& snapshot() const { return outcome_; }
+    bool is_phonetic_input() const noexcept { return query_ == QueryStage::PhoneticInput || phonetic_homophones_; }
     // The key that opened the current phonetic homophone list: a tone digit
     // for tone-triggered confirmation, or Space for explicit confirmation.
-    char phonetic_confirmation_key() const noexcept {
-        return phonetic_confirmation_key_;
-    }
-    void clear_phonetic_confirmation_key() noexcept {
-        phonetic_confirmation_key_ = 0;
-    }
+    char phonetic_confirmation_key() const noexcept { return phonetic_confirmation_key_; }
+    void clear_phonetic_confirmation_key() noexcept { phonetic_confirmation_key_ = 0; }
+
     bool set_candidate_page_indices(const std::vector<std::size_t>& starts) {
-        if (related_stage_ || reverse_mode_ == ReverseMode::Associated) return false;
-        const auto all = visible_candidates();
-        if (starts.empty() || starts.front() != 0) return false;
-        for (std::size_t i = 0; i < starts.size(); ++i) {
-            if (starts[i] >= all.size() || (i && starts[i] <= starts[i - 1])) return false;
-        }
-        candidate_page_indices_ = starts;
-        page_ = 0;
-        candidate_selection_ = 0;
+        if (starts.empty() || starts.front() != 0 || starts.back() >= row_count() ||
+            std::adjacent_find(starts.begin(), starts.end(), std::greater_equal<>()) != starts.end()) return false;
+        page_starts_ = starts;
+        page_ = selection_ = 0;
         outcome_.commit.clear();
         refresh();
         return true;
     }
     bool set_candidate_selection_global(std::size_t index) {
-        if (related_stage_) return false;
-        const auto all = visible_candidates();
-        const auto starts = page_starts(all);
-        if (index >= all.size() || starts.empty()) return false;
-        const auto next = std::upper_bound(starts.begin(), starts.end(), index);
-        page_ = static_cast<std::size_t>(next - starts.begin() - 1);
-        candidate_selection_ = index;
+        if (index >= row_count()) return false;
+        const auto& starts = outcome_.candidate_page_indices;
+        page_ = static_cast<std::size_t>(std::upper_bound(starts.begin(), starts.end(), index) - starts.begin() - 1);
+        selection_ = index;
         outcome_.commit.clear();
         refresh();
         return true;
     }
     bool finalize_candidate_selection_global(std::size_t index, Outcome& selected) {
-        if (related_stage_ || !preview_.empty() || !fast_preview_code_.empty() ||
-            !query_preview_codes_.empty() || index != candidate_selection_) return false;
-        const auto all = visible_candidates();
-        const auto starts = page_starts(all);
-        if (index >= all.size() || page_ >= starts.size()) return false;
-        const auto end = page_ + 1 < starts.size() ? starts[page_ + 1] : all.size();
-        if (index < starts[page_] || index >= end) return false;
-        outcome_.commit.clear();outcome_.hint.clear();
-        const auto local = index - starts[page_];
-        if (query_ == QueryStage::HomophoneSeed) preview_selection(local);
+        if (!preview_.empty() || index != selection_ || index >= row_count()) return false;
+        dismiss_hint();
+        const auto local = index - outcome_.candidate_page_indices[page_];
+        if (query_ == QueryStage::HomophoneSeed) preview_selection(outcome_.candidates[local].text);
         else select(local);
         selected = outcome_;
         return true;
     }
     Outcome commit_query_preview() {
-        outcome_.commit.clear();outcome_.hint.clear();
-        if(preview_.empty())return outcome_;
-        const auto selected=preview_;composition_.clear();clear_query();page_=0;refresh();
-        outcome_.commit=selected;query_hint(selected);return outcome_;
-    }
-    void set_speed_hint_only(bool enabled) { speed_hint_only_ = enabled; }
-    void set_reverse_mode(ReverseMode mode) {
-        reverse_mode_=mode;
-        if(query_==QueryStage::Homophones){annotate_homophones();refresh();}
-        if(mode==ReverseMode::Associated&&!candidate_page_indices_.empty()){
-            candidate_page_indices_.clear();page_=0;refresh();
+        dismiss_hint();
+        if (!preview_.empty()) {
+            const auto selected = preview_;
+            reset_input();
+            outcome_.commit = selected;
+            query_hint(selected);
         }
-        if(mode!=ReverseMode::Associated&&related_stage_){outcome_.commit.clear();outcome_.hint.clear();close_related_stage(false);}
-    }
-    void set_associated_phrases(AssociatedPhrases phrases) { associated_phrases_=std::move(phrases); }
-    void set_related_enter_space(bool enabled) { related_enter_space_=enabled; }
-    void cancel_related_on_focus_loss() {
-        if(!related_stage_)return;
-        outcome_.commit.clear();outcome_.hint.clear();
-        close_related_stage(true);
-    }
-    void set_recommendations(RecommendedCodes data) { recommendations_ = std::move(data); dismiss_hint(); if(query_==QueryStage::Homophones){annotate_homophones();refresh();} }
-    void dismiss_hint() { outcome_.hint.clear(); outcome_.commit.clear(); }
-    void set_readings(Readings readings) {
-        readings_=std::move(readings);composition_.clear();clear_query();close_related_state();page_=0;
-        outcome_.commit.clear();outcome_.hint.clear();refresh();
-    }
-    void set_phonetic_candidates(PhoneticCandidateIndex index) {
-        phonetic_candidates_ = std::move(index);
-        (void)traditional_eligible_texts();
-    }
-    void set_observed_primary_homophones(ObservedPrimaryHomophoneIndex index) {
-        observed_primary_homophones_ = std::move(index);
+        return outcome_;
     }
 
-    void set_show_extensions(bool show) {
-        if (show_extensions_ == show) return;
-        show_extensions_ = show;
-        outcome_.commit.clear();
-        const auto visible = visible_candidates();
-        if(phonetic_homophones_&&visible.empty()){
-            query_=QueryStage::PhoneticInput;homophones_.clear();phonetic_homophones_=false;phonetic_confirmation_key_=0;page_=0;
-            refresh();return;
-        }
-        const std::size_t last_page = visible.empty() ? 0 : (visible.size() - 1) / 10;
-        page_ = std::min(page_, last_page);
-        refresh();
-    }
-
-    bool show_extensions() const { return show_extensions_; }
-
-    void set_mode(Mode mode) {
-        mode_ = mode; composition_.clear(); clear_query();close_related_state();page_ = 0; outcome_.commit.clear();outcome_.hint.clear(); refresh();
-    }
-
-    Outcome key(Key key, bool shift = false, bool capture_no_match = false) {
-        outcome_.commit.clear();
-        outcome_.hint.clear();
-        outcome_.no_match.reset();
-        if(related_stage_)return related_key(key);
-        if(!preview_.empty()) {
-            if(key==Key::Backspace){preview_.clear();fast_preview_code_.clear();query_preview_codes_.clear();}
-            else if(key==Key::Enter){
-                outcome_.commit=raw_input_;
-                composition_.clear();clear_query();page_=0;refresh();return outcome_;
+    Outcome key(Key key, bool = false, bool capture_no_match = false) {
+        dismiss_hint();
+        if (!preview_.empty()) {
+            if (key == Key::Backspace) { preview_.clear(); preview_codes_.clear(); }
+            else {
+                if (key == Key::Enter) outcome_.commit = raw_input_;
+                if (key == Key::Enter || key == Key::Space || key == Key::Escape) reset_input();
+                return outcome_;
             }
-            else if(key==Key::Space||key==Key::Escape){
-                composition_.clear();clear_query();page_=0;refresh();return outcome_;
-            }else return outcome_;
         }
-        std::optional<analysis::ObservationKey> no_match;
+        NoMatch no_match;
         switch (key) {
         case Key::Enter:
-            if(query_==QueryStage::Homophones){
-                const auto all=visible_candidates();const auto starts=page_starts(all);
-                if(!starts.empty()&&candidate_selection_<all.size()){
-                    select(candidate_selection_-starts[page_]);return outcome_;
-                }
-                if(phonetic_homophones_)break;
-            }
-            if(query_==QueryStage::PhoneticInput)break;
-            // Enter is an English-text commit while input is active. Keep the
-            // original keys because query composition may be a Zhuyin display.
-            if(!raw_input_.empty()){
-                outcome_.commit=raw_input_;
-                composition_.clear();clear_query();page_=0;refresh();
+            if (query_ == QueryStage::Homophones && row_count()) {
+                select(selection_ - outcome_.candidate_page_indices[page_]);
+            } else if (!is_phonetic_input() && !raw_input_.empty()) {
+                // Enter commits the original keys as English text.
+                outcome_.commit = raw_input_;
+                reset_input();
             }
             break;
         case Key::Space:
-            if(query_==QueryStage::PhoneticInput) no_match=open_phonetic(true,' ',capture_no_match);
-            else if(query_==QueryStage::Homophones){phonetic_confirmation_key_=0;return this->key(Key::PageDown);}
-            else if (query_!=QueryStage::None) no_match=select(0, true, capture_no_match);
-            else if (!run_command()&&!open_related_after_seed()) no_match=select(0, true, capture_no_match);
+            if (query_ == QueryStage::PhoneticInput) no_match = open_phonetic(true, ' ', capture_no_match);
+            else if (query_ == QueryStage::Homophones) { phonetic_confirmation_key_ = 0; return this->key(Key::PageDown); }
+            else if (query_ != QueryStage::None || !run_command()) no_match = select(0, true, capture_no_match);
             break;
         case Key::Backspace:
-            if(query_==QueryStage::Homophones&&phonetic_homophones_){
-                query_=QueryStage::PhoneticInput;homophones_.clear();phonetic_homophones_=false;phonetic_confirmation_key_=0;
+            if (phonetic_homophones_) reopen_phonetic_input();
+            else {
+                if (query_ == QueryStage::Homophones) { query_ = QueryStage::HomophoneSeed; homophones_.reset(); }
+                if (!composition_.empty()) composition_.pop_back();
+                if (!raw_input_.empty()) raw_input_.pop_back();
             }
-            else if(query_==QueryStage::PhoneticInput&&composition_.empty()){clear_query();}
-            else if(query_==QueryStage::PhoneticInput){composition_.pop_back();}
-            else if(query_==QueryStage::Homophones){
-                query_=QueryStage::HomophoneSeed;homophones_.clear();
-                if(!composition_.empty())composition_.pop_back();
-                if(!raw_input_.empty())raw_input_.pop_back();
-            }
-            else if (!composition_.empty()) { composition_.pop_back();if(!raw_input_.empty())raw_input_.pop_back(); }
-            else clear_query();
-            if(raw_input_.empty()&&composition_.empty())clear_query();
-            page_ = 0; refresh(); break;
-        case Key::Escape:
-            composition_.clear(); clear_query();page_ = 0;
-            refresh(); break;
-        case Key::PageUp: {
-            const auto all = visible_candidates();
-            const auto count = page_count(all);
-            if(all.empty())page_=0;
-            else page_=page_==0?count-1:page_-1;
-            refresh();break;
-        }
-        case Key::PageDown: {
-            const auto all = visible_candidates();
-            const auto count = page_count(all);
-            if (all.empty()) page_ = 0;
-            else page_ = (page_ + 1) % count;
+            if (raw_input_.empty() && composition_.empty()) clear_query();
+            page_ = 0;
             refresh();
             break;
-        }
+        case Key::Escape: reset_input(); break;
+        case Key::PageUp:
+        case Key::PageDown:
+            if (const auto pages = outcome_.candidate_page_indices.size())
+                page_ = (page_ + (key == Key::PageDown ? 1 : pages - 1)) % pages;
+            refresh();
+            break;
         case Key::Up:
-        case Key::Down: {
-            if(query_!=QueryStage::Homophones)break;
-            const auto all=visible_candidates();
-            if(all.empty())break;
-            const auto next=key==Key::Down?(candidate_selection_+1)%all.size():
-                (candidate_selection_+all.size()-1)%all.size();
-            set_candidate_selection_global(next);
+        case Key::Down:
+            if (const auto rows = row_count(); rows && query_ == QueryStage::Homophones)
+                set_candidate_selection_global((selection_ + (key == Key::Down ? 1 : rows - 1)) % rows);
             break;
         }
-        }
-        (void)shift; // Shift+comma/period are also supplied as page keys by the adapter.
-        return outcome_with_no_match(std::move(no_match));
+        return with_no_match(std::move(no_match));
     }
 
     Outcome key(char input, bool shift = false, bool shift_lower_symbols = false, bool capture_no_match = false) {
-        outcome_.no_match.reset();
-        if(related_stage_){outcome_.commit.clear();outcome_.hint.clear();return related_key(input,shift);}
-        char raw_character = input;
         if (shift && shift_lower_symbols) {
-            switch (input) {
-            case ',': input = '<'; break;
-            case '.': input = '>'; break;
-            case '\'': input = '"'; break;
-            case '[': input = '{'; break;
-            case ']': input = '}'; break;
-            default: break;
-            }
-            raw_character = input;
-            shift = false;
-        } else {
-            if (shift && input == ',') return key(Key::PageUp);
-            if (shift && input == '.') return key(Key::PageDown);
-        }
-        outcome_.commit.clear();
-        outcome_.hint.clear();
-        unsigned char u = static_cast<unsigned char>(input);
-        char c = static_cast<char>(std::tolower(u));
-        if(!preview_.empty()){
-            if(is_root(c)){
-                auto selected=preview_;composition_.clear();clear_query();page_=0;
-                key(input,shift,shift_lower_symbols,capture_no_match);outcome_.commit=std::move(selected);return outcome_;
-            }
-            if(c>='0'&&c<='9'){composition_.clear();clear_query();page_=0;refresh();}
+            constexpr std::string_view plain = ",.'[]", shifted = "<>\"{}";
+            if (const auto at = plain.find(input); at != plain.npos) input = shifted[at];
+        } else if (shift && input == ',') return key(Key::PageUp);
+        else if (shift && input == '.') return key(Key::PageDown);
+        dismiss_hint();
+        const char c = static_cast<char>(std::tolower(static_cast<unsigned char>(input)));
+        const bool digit = c >= '0' && c <= '9';
+        if (!preview_.empty()) {
+            if (is_root(c)) {
+                auto selected = preview_;
+                reset_input();
+                key(input, shift && !shift_lower_symbols);
+                outcome_.commit = std::move(selected);
+            } else if (digit) reset_input();
             return outcome_;
         }
-        if(query_==QueryStage::PhoneticInput){
-            if(zhuyin::is_symbol(c)||zhuyin::is_tone(c)){
-                std::optional<analysis::ObservationKey> no_match;
-                composition_=zhuyin::append_canonical(std::move(composition_),c);page_=0;
-                if(zhuyin::has_tone(composition_))no_match=open_phonetic(false,raw_character,capture_no_match);
-                else refresh();
-                return outcome_with_no_match(std::move(no_match));
-            }
-            return outcome_;
-        }
-        if(query_==QueryStage::Homophones){if(c>='0'&&c<='9')select(static_cast<std::size_t>(c-'0'));return outcome_;}
-        if(query_==QueryStage::None&&composition_=="'"&&!readings_.empty()&&c==';'){
-            query_=QueryStage::PhoneticInput;composition_.clear();raw_input_.clear();page_=0;refresh();return outcome_;
-        }
-        if(query_==QueryStage::None&&composition_=="'"&&!readings_.empty()&&is_root(c)&&!is_shifted_symbol(c)&&c!='\''){
-            query_=QueryStage::HomophoneSeed;composition_.clear();
-        }
-        if (is_root(c)) {
-            // Normal composition can also be committed literally with Enter;
-            // dictionary/query code length must not truncate that text.
-            if (query_ == QueryStage::None || composition_.size() < 5) { composition_.push_back(c);raw_input_.push_back(raw_character); }
+        if (query_ == QueryStage::PhoneticInput) {
+            if (!zhuyin::is_symbol(c) && !zhuyin::is_tone(c)) return outcome_;
+            composition_ = zhuyin::append_canonical(std::move(composition_), c);
             page_ = 0;
-            refresh();
-        } else if (c >= '0' && c <= '9') {
-            const std::size_t index = static_cast<std::size_t>(c - '0');
-            const auto all = lookup(composition_);
-            const auto starts = page_starts(all);
-            const auto end = page_ + 1 < starts.size() ? starts[page_ + 1] : all.size();
-            if (!starts.empty() && page_ < starts.size() && starts[page_] + index < end) select(index);
-            else if (page_ > 0) {
-                // Official last-page missing slots cancel; page-zero digits
-                // retain their separate role as code extensions.
-                composition_.clear();clear_query();page_ = 0;refresh();
-            }
-            else if (!composition_.empty() && (query_ == QueryStage::None || composition_.size() < 5)) {
-                composition_.push_back(c);raw_input_.push_back(raw_character);
-                page_ = 0;
+            NoMatch no_match;
+            if (zhuyin::has_tone(composition_)) no_match = open_phonetic(false, input, capture_no_match);
+            else refresh();
+            return with_no_match(std::move(no_match));
+        }
+        if (query_ == QueryStage::Homophones) {
+            if (digit) select(static_cast<std::size_t>(c - '0'));
+            return outcome_;
+        }
+        if (query_ == QueryStage::None && composition_ == "'" && !tables_->readings.empty()) {
+            if (c == ';') {
+                reset_input();
+                query_ = QueryStage::PhoneticInput;
                 refresh();
+                return outcome_;
             }
-        } else if (is_custom_aux(c) && !composition_.empty() && (query_ == QueryStage::None || composition_.size() < 5)) {
-            composition_.push_back(c);raw_input_.push_back(raw_character);
+            if (is_root(c) && !is_shifted_symbol(c) && c != '\'') { query_ = QueryStage::HomophoneSeed; composition_.clear(); }
+        }
+        // Normal composition can also be committed literally with Enter, so
+        // only query codes are limited to dictionary length.
+        const bool room = query_ == QueryStage::None || composition_.size() < 5;
+        const auto type = [&] {
+            if (room) { composition_.push_back(c); raw_input_.push_back(input); }
             page_ = 0;
             refresh();
-        }
+        };
+        if (is_root(c)) type();
+        else if (digit) {
+            const auto index = static_cast<std::size_t>(c - '0');
+            if (index < outcome_.candidates.size()) select(index);
+            // A digit past the last page's rows cancels; on the first page it
+            // extends the code instead.
+            else if (page_ > 0) reset_input();
+            else if (!composition_.empty() && room) type();
+        } else if ((c == ';' || c == '/' || c == '-') && !composition_.empty() && room) type();
         return outcome_;
     }
 
 private:
-    using Dict = std::map<std::string, std::vector<Candidate>>;
-    using Dictionaries = std::map<Mode, Dict>;
-    // Tentative TSF states share immutable tables. Only a later add() detaches.
-    std::shared_ptr<Dictionaries> dictionaries_ = std::make_shared<Dictionaries>();
-    mutable std::shared_ptr<const std::set<std::string>> traditional_eligible_texts_;
+    using Rows = std::shared_ptr<const std::vector<Candidate>>;
+    using NoMatch = std::optional<analysis::ObservationKey>;
+    struct Tables {
+        Sections sections;
+        Readings readings;
+        PhoneticCandidateIndex phonetic;
+        ObservedPrimaryHomophoneIndex observed;
+        RecommendedCodes recommended;
+    };
+    std::shared_ptr<Tables> tables_ = std::make_shared<Tables>();
     std::string composition_;
     std::string raw_input_;
-    AssociatedPhrases associated_phrases_;
-    std::vector<Candidate> related_candidates_;
-    bool related_enter_space_=false;
-    bool related_stage_=false;
     Mode mode_ = Mode::Traditional;
-    std::size_t page_ = 0;
-    std::vector<std::size_t> candidate_page_indices_;
-    std::size_t candidate_selection_ = 0;
-    std::string candidate_identity_composition_;
-    QueryStage candidate_identity_query_ = QueryStage::None;
-    Mode candidate_identity_mode_ = Mode::Traditional;
-    bool candidate_identity_show_extensions_ = true;
-    bool candidate_identity_related_stage_ = false;
-    bool has_candidate_identity_ = false;
-    std::vector<std::string> candidate_identity_texts_;
+    QueryStage query_ = QueryStage::None;
+    ReverseMode reverse_mode_ = ReverseMode::Recommended;
     bool show_extensions_ = true;
     bool speed_hint_only_ = false;
-    ReverseMode reverse_mode_ = ReverseMode::Recommended;
-    RecommendedCodes recommendations_;
+    bool phonetic_homophones_ = false; // The homophone list came from Zhuyin input, not a seed.
+    char phonetic_confirmation_key_ = 0;
+    std::size_t page_ = 0;
+    std::size_t selection_ = 0;
+    std::vector<std::size_t> page_starts_; // Host-supplied paging; empty means ten per page.
+    Rows homophones_;
+    std::string preview_;                    // Selected text waiting for the next key,
+    std::vector<std::string> preview_codes_; // shown with the codes that type it.
+    std::string listed_composition_; // Input state that produced the rows in outcome_.
+    bool listed_extensions_ = true;
     Outcome outcome_;
-    Readings readings_;
-    PhoneticCandidateIndex phonetic_candidates_;
-    ObservedPrimaryHomophoneIndex observed_primary_homophones_;
-    QueryStage query_=QueryStage::None;
-    std::string preview_;
-    std::string fast_preview_code_;
-    std::vector<std::string> query_preview_codes_;
-    std::vector<Candidate> homophones_;
-    bool phonetic_homophones_=false; // Distinguishes the editable Zhuyin source from a seed query.
-    char phonetic_confirmation_key_=0;
-    void clear_query(){query_=QueryStage::None;homophones_.clear();preview_.clear();fast_preview_code_.clear();query_preview_codes_.clear();raw_input_.clear();phonetic_homophones_=false;phonetic_confirmation_key_=0;}
-    void close_related_state(){related_stage_=false;related_candidates_.clear();}
-    void close_related_stage(bool discard_seed){
-        close_related_state();page_=0;raw_input_.clear();
-        if(discard_seed)composition_.clear();
-        else { outcome_.commit=composition_;composition_.clear(); }
+
+    static std::size_t section(Mode mode) { return mode == Mode::Fast ? 0 : static_cast<std::size_t>(mode); }
+    static bool is_shifted_symbol(char c) { return c == '<' || c == '>' || c == '"' || c == '{' || c == '}'; }
+    static bool is_root(char c) {
+        return (c >= 'a' && c <= 'z') || c == ',' || c == '.' || c == '\'' || c == '[' || c == ']' || is_shifted_symbol(c);
+    }
+
+    Tables& edit() {
+        if (tables_.use_count() > 1) tables_ = std::make_shared<Tables>(*tables_);
+        return *tables_;
+    }
+    const CodeTable& table() const {
+        static const CodeTable empty;
+        const auto& found = tables_->sections[section(mode_)];
+        return found ? *found : empty;
+    }
+    std::size_t row_count() const { return outcome_.layout_candidates ? outcome_.layout_candidates->size() : 0; }
+    bool shown(std::string_view text) const { return show_extensions_ || !extension_filter::contains_extension_han(text); }
+
+    void clear_query() {
+        query_ = QueryStage::None;
+        homophones_.reset();
+        preview_.clear();
+        preview_codes_.clear();
+        raw_input_.clear();
+        phonetic_homophones_ = false;
+        phonetic_confirmation_key_ = 0;
+    }
+    void reset_input() {
+        composition_.clear();
+        clear_query();
+        page_ = 0;
         refresh();
     }
-    bool open_related_after_seed(){
-        if(reverse_mode_!=ReverseMode::Associated||query_!=QueryStage::None)return false;
-        const auto all=lookup(composition_);
-        const auto selected=page_*10;
-        if(selected>=all.size())return false;
-        const auto seed=all[selected].text;
-        auto suffixes=associated_phrases_.suffixes_for_prefix(seed);
-        if(suffixes.empty())return false;
-        composition_=seed;raw_input_.clear();related_candidates_.clear();
-        related_candidates_.reserve(suffixes.size());
-        for(auto& suffix:suffixes)related_candidates_.push_back({std::move(suffix)});
-        related_stage_=true;page_=0;refresh();return true;
+    void reopen_phonetic_input() {
+        query_ = QueryStage::PhoneticInput;
+        homophones_.reset();
+        phonetic_homophones_ = false;
+        phonetic_confirmation_key_ = 0;
     }
-    Outcome related_key(Key key){
-        switch(key){
-        case Key::Space:
-            if(related_enter_space_)select_related(0);
-            else close_related_stage(false);
-            break;
-        case Key::Enter:
-        case Key::Backspace:
-        case Key::Escape: close_related_stage(false);break;
-        case Key::PageUp:
-            page_=page_==0?(related_candidates_.size()-1)/10:page_-1;refresh();break;
-        case Key::PageDown:
-            page_=(page_+1)%((related_candidates_.size()-1)/10+1);refresh();break;
-        default:break;
+    bool run_command() {
+        static constexpr std::pair<std::string_view, Mode> commands[] = {
+            {",,t", Mode::Traditional}, {",,c", Mode::Simplified}, {",,ct", Mode::TradToSimplified},
+            {",,j", Mode::Japanese}, {",,sp", Mode::Fast}};
+        for (const auto& command : commands) {
+            if (composition_ != command.first) continue;
+            mode_ = command.second;
+            reset_input();
+            return true;
         }
-        return outcome_;
-    }
-    Outcome related_key(char input,bool shift){
-        const auto c=static_cast<char>(std::tolower(static_cast<unsigned char>(input)));
-        if(c>='0'&&c<='9'){
-            if(shift)select_related(static_cast<std::size_t>(c-'0'));
-            else close_related_stage(false);
-            return outcome_;
-        }
-        if(is_root(c)){
-            const auto seed=composition_;
-            close_related_stage(true);
-            auto next=key(input,shift);
-            next.commit=seed;outcome_=std::move(next);return outcome_;
-        }
-        return outcome_;
-    }
-    void select_related(std::size_t index){
-        const auto at=page_*10+index;
-        if(at>=related_candidates_.size()){
-            close_related_stage(false);return;
-        }
-        outcome_.commit=composition_+related_candidates_[at].text;
-        close_related_stage(true);
-    }
-    std::string best_code(const std::string& text)const{
-        std::string best;
-        for(const auto& code:active_dict())for(const auto& candidate:code.second)
-            if(candidate.text==text&&(best.empty()||std::make_pair(code.first.size(),code.first)<std::make_pair(best.size(),best)))best=code.first;
-        return best;
-    }
-    void query_hint(const std::string& text){
-        outcome_.hint.clear();
-        if(reverse_mode_==ReverseMode::Shortest){outcome_.hint=best_code(text);outcome_.hint_kind=HintKind::Shortest;}
-        else if(reverse_mode_==ReverseMode::Recommended){
-            outcome_.hint_kind=HintKind::Recommended;
-            const auto code=recommendations_.get(text,mode_);
-            auto found=active_dict().find(code);
-            if(!code.empty()&&found!=active_dict().end()&&std::any_of(found->second.begin(),found->second.end(),[&](const Candidate& candidate){return candidate.text==text;}))outcome_.hint=code;
-        }else if(reverse_mode_==ReverseMode::All){
-            outcome_.hint_kind=HintKind::All;
-            std::vector<std::string> codes;
-            for(const auto& code:active_dict())if(std::any_of(code.second.begin(),code.second.end(),[&](const Candidate& candidate){return candidate.text==text;}))codes.push_back(code.first);
-            std::sort(codes.begin(),codes.end(),[](const std::string& a,const std::string& b){return std::make_pair(a.size(),a)<std::make_pair(b.size(),b);});
-            for(const auto& code:codes){if(!outcome_.hint.empty())outcome_.hint+=" / ";outcome_.hint+=code;}
-        }
-    }
-    std::vector<std::string> query_preview_codes(const std::string& text) const {
-        if(query_!=QueryStage::HomophoneSeed)return {};
-        if(reverse_mode_==ReverseMode::Recommended)
-            return outcome_.hint.empty()?std::vector<std::string>{}:std::vector<std::string>{outcome_.hint};
-        if(reverse_mode_!=ReverseMode::Shortest&&reverse_mode_!=ReverseMode::All)return {};
-        std::vector<std::string> codes;
-        std::size_t shortest=std::numeric_limits<std::size_t>::max();
-        // active_dict is keyed by original code, so iteration gives unique
-        // lexicographic rows. Shortest retains every minimum-length tie.
-        for(const auto& row:active_dict()){
-            if(!std::any_of(row.second.begin(),row.second.end(),[&](const Candidate& candidate){return candidate.text==text;}))continue;
-            if(reverse_mode_==ReverseMode::Shortest){
-                if(row.first.size()>shortest)continue;
-                if(row.first.size()<shortest){shortest=row.first.size();codes.clear();}
-            }
-            codes.push_back(row.first);
-        }
-        return codes;
-    }
-    void prepare_query(std::vector<std::string> texts,const std::string& excluded={}){
-        if (texts.empty()) {
-            homophones_.clear();
-            return;
-        }
-        std::map<std::string,std::string> codes;
-        for(const auto& code:active_dict())for(const auto& candidate:code.second){
-            auto found=codes.find(candidate.text);
-            if(found==codes.end()||std::make_pair(code.first.size(),code.first)<std::make_pair(found->second.size(),found->second))codes[candidate.text]=code.first;
-        }
-        texts.erase(std::remove_if(texts.begin(),texts.end(),[&](const std::string& text){return text==excluded||!codes.count(text);}),texts.end());
-        // Data-based provisional ordering; full official ordering is unverified.
-        auto rank=[&](const std::string& text){return std::make_tuple(readings_.grade(text).value_or(std::numeric_limits<int>::max()),codes.at(text).size(),codes.at(text),text);};
-        std::sort(texts.begin(),texts.end(),[&](const std::string& a,const std::string& b){return rank(a)<rank(b);});
-        homophones_.clear();for(auto& text:texts)homophones_.push_back({std::move(text)});
-    }
-    const std::set<std::string>& traditional_eligible_texts() const {
-        if (!traditional_eligible_texts_) {
-            auto texts = std::make_shared<std::set<std::string>>();
-            const auto found = dictionaries_->find(Mode::Traditional);
-            if (found != dictionaries_->end())
-                for (const auto& code : found->second)
-                    for (const auto& candidate : code.second) texts->insert(candidate.text);
-            traditional_eligible_texts_ = std::move(texts);
-        }
-        return *traditional_eligible_texts_;
-    }
-    void prepare_indexed_homophone_query(const std::vector<std::string>& texts) {
-        const auto& eligible = traditional_eligible_texts();
-        homophones_.clear();
-        for (const auto& text : texts)
-            if (eligible.count(text)) homophones_.push_back({text});
-    }
-    void open_homophones(const std::string& seed){
-        const auto indexed = mode_ == Mode::Traditional
-            ? observed_primary_or_h3(observed_primary_homophones_, phonetic_candidates_, seed)
-            : std::optional<std::vector<std::string>>{};
-        if (indexed) prepare_indexed_homophone_query(*indexed);
-        else prepare_query(readings_.primary_matches(seed),seed);
-        annotate_homophones();
-        query_=QueryStage::Homophones;page_=0;refresh();
-    }
-    void annotate_homophones(){
-        std::map<std::string,std::vector<std::string>> codes;
-        for(const auto& candidate:homophones_)codes.emplace(candidate.text,std::vector<std::string>{});
-        for(const auto& row:active_dict())for(const auto& candidate:row.second){
-            auto found=codes.find(candidate.text);
-            if(found!=codes.end())found->second.push_back(row.first);
-        }
-        for(auto& candidate:homophones_){
-            auto& values=codes[candidate.text];
-            std::sort(values.begin(),values.end(),[](const std::string& a,const std::string& b){return std::make_pair(a.size(),a)<std::make_pair(b.size(),b);});
-            values.erase(std::unique(values.begin(),values.end()),values.end());
-            candidate.reverse_code.clear();
-            if(values.empty())continue;
-            if(reverse_mode_==ReverseMode::All){
-                for(const auto& code:values){if(!candidate.reverse_code.empty())candidate.reverse_code+=" / ";candidate.reverse_code+=code;}
-            }else if(reverse_mode_==ReverseMode::Recommended){
-                const auto recommended=recommendations_.get(candidate.text,mode_);
-                candidate.reverse_code=std::find(values.begin(),values.end(),recommended)!=values.end()?recommended:values.front();
-            }else candidate.reverse_code=values.front();
-        }
-    }
-    std::optional<analysis::ObservationKey> open_phonetic(
-        bool explicit_confirmation=false,
-        char confirming_key=0,
-        bool capture_no_match=false
-    ){
-        const auto reading=zhuyin::reading(composition_);
-        const bool neutral=reading&&reading->rfind("˙",0)==0;
-        const bool confirmed = reading && (!neutral || explicit_confirmation);
-        prepare_query(confirmed ? readings_.matches_primary_reading(*reading) : std::vector<std::string>{});
-        if(confirmed)annotate_homophones();
-        phonetic_homophones_=confirmed&&!homophones_.empty();
-        query_=phonetic_homophones_?QueryStage::Homophones:QueryStage::PhoneticInput;
-        if(phonetic_homophones_&&visible_candidates().empty()){
-            homophones_.clear();phonetic_homophones_=false;query_=QueryStage::PhoneticInput;
-        }
-        phonetic_confirmation_key_=phonetic_homophones_?confirming_key:0;
-        page_=0;refresh();
-        if(!capture_no_match||!confirmed||phonetic_homophones_)return std::nullopt;
-        return try_make_no_match_observation(
-            analysis::ObservationReason::ZHUYIN_NO_MATCH,
-            composition_
-        );
-    }
-    void preview_selection(std::size_t index){
-        auto all=lookup(composition_);const auto starts=page_starts(all);
-        const auto at=starts.empty()?all.size():starts[page_]+index;
-        const auto end=!starts.empty()&&page_+1<starts.size()?starts[page_+1]:all.size();
-        if(!starts.empty()&&at<end){
-            preview_=all[at].text;query_hint(preview_);
-            query_preview_codes_=query_preview_codes(preview_);
-            refresh();
-        }
-        else {composition_.clear();clear_query();page_=0;refresh();}
+        return false;
     }
 
-    static void normalize(std::string& s) { for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c))); }
-    static bool is_shifted_symbol(char c) { return c == '<' || c == '>' || c == '"' || c == '{' || c == '}'; }
-    static bool is_root(char c) { return (c >= 'a' && c <= 'z') || c == ',' || c == '.' || c == '\'' || c == '[' || c == ']' || is_shifted_symbol(c); }
-    static bool is_custom_aux(char c) { return c == ';' || c == '/' || c == '-'; }
-    bool run_command() {
-        Mode target;
-        if (composition_ == ",,t") target = Mode::Traditional;
-        else if (composition_ == ",,c") target = Mode::Simplified;
-        else if (composition_ == ",,ct") target = Mode::TradToSimplified;
-        else if (composition_ == ",,j") target = Mode::Japanese;
-        else if (composition_ == ",,sp") target = Mode::Fast;
-        else return false;
-        mode_ = target; composition_.clear();raw_input_.clear(); page_ = 0; refresh();
-        return true;
-    }
-    const Dict& active_dict() const {
-        auto key = mode_ == Mode::Fast ? Mode::Traditional : mode_;
-        auto it = dictionaries_->find(key);
-        if (it == dictionaries_->end()) { static const Dict empty; return empty; }
-        return it->second;
-    }
-    std::vector<Candidate> lookup(const std::string& code) const {
-        std::vector<Candidate> result;
-        if(query_==QueryStage::PhoneticInput)return result;
-        if(query_==QueryStage::Homophones){result=homophones_;filter_extensions(result);return result;}
-        auto it = active_dict().find(code);
-        if (it != active_dict().end()) {
-            result = it->second;
-            filter_extensions(result);
-            return result;
-        }
-        if (code.size() > 1) {
-            const std::string assists = "vrsfwlcb";
-            const auto pos = assists.find(code.back());
-            if (pos != std::string::npos) {
-                auto base = active_dict().find(code.substr(0, code.size() - 1));
-                if (base != active_dict().end()) {
-                    auto visible = base->second;
-                    filter_extensions(visible);
-                    const std::size_t candidate_index = pos + 1; // #0 is the first candidate; V selects #1.
-                    if (candidate_index < visible.size()) result = {visible[candidate_index]};
-                }
-            }
-        }
+    static std::string joined(const std::vector<std::string_view>& codes) {
+        std::string result;
+        for (const auto code : codes) result.append(result.empty() ? "" : " / ").append(code);
         return result;
     }
-    std::vector<Candidate> visible_candidates() const {
-        if(!query_preview_codes_.empty()){
-            std::vector<Candidate> rows;
-            rows.reserve(query_preview_codes_.size());
-            for(auto code:query_preview_codes_){
-                for(char& c:code)c=static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-                rows.push_back({std::move(code)});
-            }
-            return rows;
-        }
-        if(fast_preview_code_.empty())return lookup(composition_);
-        std::string code=fast_preview_code_;
-        for(char& c:code)c=static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-        return {{std::move(code)}};
+    // The recommended code, only if it really types the text.
+    std::string recommended(const std::string& text, const std::vector<std::string_view>& codes) const {
+        auto code = tables_->recommended.get(text, mode_);
+        return std::find(codes.begin(), codes.end(), code) == codes.end() ? std::string{} : code;
     }
-    void filter_extensions(std::vector<Candidate>& candidates) const {
-        if (!show_extensions_)
-            candidates.erase(std::remove_if(candidates.begin(), candidates.end(), [](const Candidate& candidate) {
-                return extension_filter::contains_extension_han(candidate.text);
-            }), candidates.end());
+    void query_hint(const std::string& text) {
+        const auto codes = table().codes_of(text);
+        outcome_.hint.clear();
+        switch (reverse_mode_) {
+        case ReverseMode::Shortest:
+            outcome_.hint_kind = HintKind::Shortest;
+            if (!codes.empty()) outcome_.hint = codes.front();
+            break;
+        case ReverseMode::Recommended:
+            outcome_.hint_kind = HintKind::Recommended;
+            outcome_.hint = recommended(text, codes);
+            break;
+        case ReverseMode::All:
+            outcome_.hint_kind = HintKind::All;
+            outcome_.hint = joined(codes);
+            break;
+        case ReverseMode::Associated: break;
+        }
+    }
+    void preview_selection(std::string text) {
+        preview_ = std::move(text);
+        query_hint(preview_);
+        preview_codes_.clear();
+        if (reverse_mode_ == ReverseMode::Recommended) {
+            if (!outcome_.hint.empty()) preview_codes_.push_back(outcome_.hint);
+        } else if (reverse_mode_ != ReverseMode::Associated) {
+            // Shortest keeps every minimum-length tie.
+            for (const auto code : table().codes_of(preview_))
+                if (reverse_mode_ == ReverseMode::All || preview_codes_.empty() || code.size() == preview_codes_[0].size())
+                    preview_codes_.emplace_back(code);
+            std::sort(preview_codes_.begin(), preview_codes_.end());
+        }
+        refresh();
+    }
+
+    void annotate_homophones() {
+        if (query_ != QueryStage::Homophones) return;
+        std::vector<std::string> texts;
+        if (homophones_) for (const auto& row : *homophones_) texts.push_back(row.text);
+        list_homophones(std::move(texts));
+        refresh();
+    }
+    // Keeps the texts this table can type, each with its reverse code.
+    void list_homophones(std::vector<std::string> texts) {
+        auto rows = std::make_shared<std::vector<Candidate>>();
+        rows->reserve(texts.size());
+        for (auto& text : texts) {
+            const auto codes = table().codes_of(text);
+            if (codes.empty()) continue;
+            auto code = reverse_mode_ == ReverseMode::All ? joined(codes)
+                : reverse_mode_ == ReverseMode::Recommended ? recommended(text, codes) : std::string{};
+            if (code.empty()) code = codes.front();
+            rows->push_back({std::move(text), std::move(code)});
+        }
+        homophones_ = std::move(rows);
+    }
+    // Same-reading characters by school grade, then by shortest code.
+    std::vector<std::string> ranked_homophones(std::string_view reading, std::string_view excluded = {}) const {
+        std::vector<std::tuple<int, std::size_t, std::string_view, std::string_view>> ranks;
+        tables_->readings.each_with_primary(reading, [&](std::string_view text, int grade) {
+            const auto code = table().best_code(text);
+            if (text != excluded && !code.empty()) ranks.emplace_back(grade, code.size(), code, text);
+        });
+        std::sort(ranks.begin(), ranks.end());
+        std::vector<std::string> result;
+        result.reserve(ranks.size());
+        for (const auto& rank : ranks) result.emplace_back(std::get<3>(rank));
+        return result;
+    }
+    void open_homophones(const std::string& seed) {
+        HomophoneTexts texts;
+        if (mode_ == Mode::Traditional) {
+            texts = tables_->observed.lookup(seed);
+            if (!texts) texts = tables_->phonetic.primary_homophones(seed);
+        }
+        list_homophones(texts ? std::move(*texts) : ranked_homophones(tables_->readings.primary_of(seed), seed));
+        query_ = QueryStage::Homophones;
+        page_ = 0;
+        refresh();
+    }
+    NoMatch open_phonetic(bool explicit_confirmation, char confirming_key, bool capture_no_match) {
+        const auto reading = zhuyin::reading(composition_);
+        const bool confirmed = reading && (explicit_confirmation || reading->rfind("˙", 0) != 0);
+        list_homophones(confirmed ? ranked_homophones(*reading) : std::vector<std::string>{});
+        query_ = QueryStage::Homophones;
+        phonetic_homophones_ = current_rows() != nullptr;
+        phonetic_confirmation_key_ = confirming_key;
+        if (!phonetic_homophones_) reopen_phonetic_input();
+        page_ = 0;
+        refresh();
+        if (!capture_no_match || !confirmed || phonetic_homophones_) return std::nullopt;
+        return observe_no_match(analysis::ObservationReason::ZHUYIN_NO_MATCH, composition_);
+    }
+
+    NoMatch select(std::size_t index, bool cancel_unmatched = false, bool capture_no_match = false) {
+        if (index < outcome_.candidates.size()) {
+            const auto text = outcome_.candidates[index].text;
+            if (query_ == QueryStage::HomophoneSeed) { open_homophones(text); return std::nullopt; }
+            if (query_ == QueryStage::None && mode_ == Mode::Fast) {
+                const std::string shortest(table().best_code(text));
+                if (!shortest.empty() && composition_.size() > shortest.size()) {
+                    if (!speed_hint_only_) {
+                        preview_ = text;
+                        preview_codes_ = {shortest};
+                        page_ = 0;
+                        refresh();
+                        return std::nullopt;
+                    }
+                    outcome_.hint = shortest;
+                    outcome_.hint_kind = HintKind::Shortest;
+                    reset_input();
+                    return std::nullopt;
+                }
+            }
+            reset_input();
+            outcome_.commit = text;
+        } else if (cancel_unmatched && !row_count()) {
+            NoMatch no_match;
+            if (capture_no_match && !composition_.empty() && !(query_ == QueryStage::None && composition_ == "'"))
+                no_match = observe_no_match(analysis::ObservationReason::NO_MATCH_AT_CONFIRMATION, raw_input_);
+            reset_input();
+            return no_match;
+        }
+        return std::nullopt;
+    }
+
+    // What the current input state lists; null when there is nothing.
+    Rows current_rows() const {
+        std::vector<Candidate> rows;
+        if (!preview_.empty()) {
+            for (const auto& code : preview_codes_) rows.push_back({upper_ascii(code), {}});
+        } else if (query_ == QueryStage::Homophones) {
+            if (homophones_ && std::all_of(homophones_->begin(), homophones_->end(),
+                    [&](const Candidate& row) { return shown(row.text); })) return homophones_->empty() ? nullptr : homophones_;
+            if (homophones_) for (const auto& row : *homophones_) if (shown(row.text)) rows.push_back(row);
+        } else if (query_ != QueryStage::PhoneticInput && !composition_.empty()) {
+            const auto& codes = table();
+            for (const auto row : codes.typed(composition_, [&](std::string_view text) { return shown(text); }))
+                rows.push_back({std::string(codes.text(row)), {}});
+        }
+        return rows.empty() ? nullptr : std::make_shared<const std::vector<Candidate>>(std::move(rows));
     }
     void refresh() {
-        std::vector<Candidate> all=related_stage_?related_candidates_:
-            (preview_.empty()||!fast_preview_code_.empty()||!query_preview_codes_.empty()
-                ? visible_candidates() : std::vector<Candidate>{});
-        bool identity_changed = !has_candidate_identity_ ||
-            candidate_identity_composition_ != composition_ ||
-            candidate_identity_query_ != query_ || candidate_identity_mode_ != mode_ ||
-            candidate_identity_show_extensions_ != show_extensions_ ||
-            candidate_identity_related_stage_ != related_stage_ ||
-            candidate_identity_texts_.size() != all.size();
-        if (!identity_changed) {
-            for (std::size_t i = 0; i < all.size(); ++i) {
-                if (candidate_identity_texts_[i] != all[i].text) { identity_changed = true; break; }
-            }
+        const auto rows = current_rows();
+        const auto& listed = outcome_.layout_candidates;
+        const auto same_text = [](const Candidate& a, const Candidate& b) { return a.text == b.text; };
+        const bool unchanged = listed_composition_ == composition_ && listed_extensions_ == show_extensions_ &&
+            outcome_.query == query_ && outcome_.mode == mode_ && (rows == listed ||
+                (rows && listed && std::equal(rows->begin(), rows->end(), listed->begin(), listed->end(), same_text)));
+        if (!unchanged) {
+            if (!page_starts_.empty()) page_ = 0;
+            page_starts_.clear();
+            selection_ = 0;
+            listed_composition_ = composition_;
+            listed_extensions_ = show_extensions_;
         }
-        if (identity_changed && !candidate_page_indices_.empty()) {
-            candidate_page_indices_.clear();
-            page_ = 0;
-        }
-        if (identity_changed) candidate_selection_ = 0;
-        candidate_identity_composition_ = composition_;
-        candidate_identity_query_ = query_;
-        candidate_identity_mode_ = mode_;
-        candidate_identity_show_extensions_ = show_extensions_;
-        candidate_identity_related_stage_ = related_stage_;
-        candidate_identity_texts_.clear();
-        candidate_identity_texts_.reserve(all.size());
-        for (const auto& candidate : all) candidate_identity_texts_.push_back(candidate.text);
-        has_candidate_identity_ = true;
-
-        const auto starts = page_starts(all);
+        const std::size_t count = rows ? rows->size() : 0;
+        auto& starts = outcome_.candidate_page_indices;
+        starts = page_starts_;
+        if (starts.empty()) for (std::size_t at = 0; at < count; at += 10) starts.push_back(at);
         if (page_ >= starts.size()) page_ = 0;
-        const std::size_t start = starts.empty() ? 0 : starts[page_];
-        const std::size_t end = !starts.empty() && page_ + 1 < starts.size() ? starts[page_ + 1] : all.size();
-        if (all.empty()) candidate_selection_ = 0;
-        else if (candidate_selection_ < start || candidate_selection_ >= end) candidate_selection_ = start;
-        std::vector<Candidate> page;
-        if (start < all.size()) {
-            page.assign(all.begin() + static_cast<std::ptrdiff_t>(start), all.begin() + static_cast<std::ptrdiff_t>(end));
-        }
-        outcome_.composition = !preview_.empty()?preview_:
-            (query_==QueryStage::PhoneticInput||phonetic_homophones_)
-            ? "注"+zhuyin::display(composition_) : (query_==QueryStage::None?"":"'")+composition_;
-        outcome_.candidates = std::move(page);
-        outcome_.candidate_page_indices = starts;
-        outcome_.candidate_selection = candidate_selection_;
-        outcome_.layout_candidates = all.empty()
-            ? nullptr : std::make_shared<const std::vector<Candidate>>(std::move(all));
+        const std::size_t start = count ? starts[page_] : 0;
+        const std::size_t end = page_ + 1 < starts.size() ? starts[page_ + 1] : count;
+        if (selection_ < start || selection_ >= end) selection_ = start;
+        outcome_.candidates.clear();
+        if (rows) outcome_.candidates.assign(rows->begin() + static_cast<std::ptrdiff_t>(start),
+            rows->begin() + static_cast<std::ptrdiff_t>(end));
+        outcome_.composition = !preview_.empty() ? preview_
+            : is_phonetic_input() ? "注" + zhuyin::display(composition_)
+            : query_ == QueryStage::None ? composition_ : "'" + composition_;
+        outcome_.candidate_selection = selection_;
+        outcome_.layout_candidates = rows;
         outcome_.page = page_;
         outcome_.mode = mode_;
         outcome_.query = query_;
         outcome_.query_preview = !preview_.empty();
-        outcome_.related_stage=related_stage_;
     }
-    analysis::Language analysis_language() const {
-        switch(mode_){
-        case Mode::Simplified:return analysis::Language::SIMPLIFIED;
-        case Mode::TradToSimplified:return analysis::Language::TW_SIMPLIFIED;
-        case Mode::Japanese:return analysis::Language::JAPANESE;
-        case Mode::Traditional:
-        case Mode::Fast:return analysis::Language::TRADITIONAL;
-        }
-        return analysis::Language::TRADITIONAL;
-    }
-    analysis::CodeKind no_match_code_kind() const {
-        if(query_==QueryStage::HomophoneSeed)return analysis::CodeKind::HOMOPHONE;
-        return analysis::CodeKind::LIU;
-    }
-    std::optional<analysis::ObservationKey> try_make_no_match_observation(
-        analysis::ObservationReason reason,
-        const std::string& code
-    ) const noexcept {
+
+    NoMatch observe_no_match(analysis::ObservationReason reason, const std::string& code) const noexcept {
+        static constexpr analysis::Language languages[] = {analysis::Language::TRADITIONAL,
+            analysis::Language::SIMPLIFIED, analysis::Language::TW_SIMPLIFIED, analysis::Language::JAPANESE};
         try {
             analysis::ObservationKey result;
-            result.kind=analysis::ObservationKind::NO_MATCH;
-            result.reason=reason;
-            result.code_kind=reason==analysis::ObservationReason::ZHUYIN_NO_MATCH
-                ? analysis::CodeKind::ZHUYIN
-                : no_match_code_kind();
-            result.language=analysis_language();
-            const auto unavailable=analysis::analysis_text_problem(code);
-            if(unavailable)result.unavailable_reason=unavailable;
-            else result.code_snapshot=code;
+            result.kind = analysis::ObservationKind::NO_MATCH;
+            result.reason = reason;
+            result.code_kind = reason == analysis::ObservationReason::ZHUYIN_NO_MATCH ? analysis::CodeKind::ZHUYIN
+                : query_ == QueryStage::HomophoneSeed ? analysis::CodeKind::HOMOPHONE : analysis::CodeKind::LIU;
+            result.language = languages[section(mode_)];
+            if (const auto problem = analysis::analysis_text_problem(code)) result.unavailable_reason = problem;
+            else result.code_snapshot = code;
             return result;
-        } catch(const std::bad_alloc&) {
+        } catch (const std::bad_alloc&) {
             return std::nullopt;
         }
     }
-    Outcome outcome_with_no_match(
-        std::optional<analysis::ObservationKey> no_match
-    ) const {
-        Outcome result=outcome_;
-        result.no_match=std::move(no_match);
+    Outcome with_no_match(NoMatch no_match) const {
+        Outcome result = outcome_;
+        result.no_match = std::move(no_match);
         return result;
-    }
-    std::optional<analysis::ObservationKey> select(
-        std::size_t index,
-        bool cancel_unmatched=false,
-        bool capture_no_match=false
-    ) {
-        auto all = lookup(composition_);
-        const auto starts = page_starts(all);
-        const auto at = starts.empty() ? all.size() : starts[page_] + index;
-        const auto end = !starts.empty() && page_ + 1 < starts.size() ? starts[page_ + 1] : all.size();
-        if (!starts.empty() && at < end) {
-            const auto text=all[at].text;
-            if(query_==QueryStage::HomophoneSeed){open_homophones(text);return std::nullopt;}
-            if(query_==QueryStage::Homophones){
-                outcome_.commit=text;composition_.clear();clear_query();page_=0;refresh();return std::nullopt;
-            }
-            const bool fast_input=mode_==Mode::Fast&&query_==QueryStage::None;
-            const auto shortest=fast_input?best_code(text):std::string{};
-            const bool longer=fast_input&&!shortest.empty()&&composition_.size()>shortest.size();
-            if(longer&&!speed_hint_only_){
-                preview_=text;fast_preview_code_=shortest;page_=0;refresh();return std::nullopt;
-            }
-            if(longer){outcome_.hint=shortest;outcome_.hint_kind=HintKind::Shortest;}
-            const bool suppress=longer&&speed_hint_only_;
-            if(!suppress)outcome_.commit = text;
-            composition_.clear();clear_query(); page_ = 0;
-        }
-        else if (cancel_unmatched && all.empty()) {
-            std::optional<analysis::ObservationKey> no_match;
-            const bool query_marker_only=query_==QueryStage::None&&composition_=="'";
-            if(capture_no_match&&!composition_.empty()&&!query_marker_only){
-                no_match=try_make_no_match_observation(
-                    analysis::ObservationReason::NO_MATCH_AT_CONFIRMATION,
-                    raw_input_
-                );
-            }
-            composition_.clear();clear_query(); page_ = 0;
-            refresh();
-            return no_match;
-        }
-        refresh();
-        return std::nullopt;
-    }
-    std::vector<std::size_t> page_starts(const std::vector<Candidate>& all) const {
-        if (!related_stage_ && !candidate_page_indices_.empty()) return candidate_page_indices_;
-        std::vector<std::size_t> starts;
-        if (all.empty()) return {};
-        for (std::size_t index = 0; index < all.size(); index += 10) starts.push_back(index);
-        return starts;
-    }
-    std::size_t page_count(const std::vector<Candidate>& all) const {
-        return page_starts(all).size();
     }
 };
 } // namespace boshiamy

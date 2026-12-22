@@ -19,6 +19,14 @@ data class TableBundle(
 ) {
     fun section(kind: SectionKind): TableSection? = sections.firstOrNull { it.kind == kind }
 
+    /** 給使用者看的匯入報告：來源檔與載入的區段。 */
+    fun report(): String = buildString {
+        append("來源：\n")
+        for (s in sources) append("  ${s.name}\n  sha256 ${s.sha256.take(16)}…\n")
+        append("載入區段：\n")
+        for (s in stats) append("  ${s.kind}：${s.uniquePairs} 組、${s.uniqueCodes} 碼、${s.uniqueTexts} 字（原始 ${s.rawRows} 列）\n")
+    }
+
     fun write(out: OutputStream) {
         val d = DataOutputStream(BufferedOutputStream(out))
         d.write(MAGIC)

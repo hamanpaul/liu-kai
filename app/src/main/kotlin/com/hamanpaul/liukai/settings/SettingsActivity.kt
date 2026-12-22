@@ -18,7 +18,6 @@ import android.widget.ScrollView
 import android.widget.TextView
 import com.hamanpaul.liukai.core.table.ImportResult
 import com.hamanpaul.liukai.core.table.NamedBytes
-import com.hamanpaul.liukai.core.table.TableBundle
 import com.hamanpaul.liukai.data.TableStore
 import com.hamanpaul.liukai.data.readAllAndClose
 import java.io.FileNotFoundException
@@ -109,7 +108,7 @@ class SettingsActivity : Activity() {
                         { if (it == null) "尚未匯入" else if (it.bundled) "內建" else "已匯入" },
                         { "損毀（${it.message}），請重新匯入" },
                     )
-                loaded.getOrNull()?.let { if (report.text.isEmpty()) report.text = describe(it.bundle) }
+                loaded.getOrNull()?.let { if (report.text.isEmpty()) report.text = it.image.report }
             }
         }
     }
@@ -165,19 +164,10 @@ class SettingsActivity : Activity() {
 
         fun describe(result: ImportResult): String = buildString {
             append("匯入成功\n")
-            append(describe(result.bundle))
+            append(result.bundle.report())
             append("\n全部區段：\n")
             result.allSections.forEachIndexed { i, s ->
                 append("  [$i] ${s.kind} ${s.name ?: ""} 原始 ${s.rawRows} 列／去重 ${s.uniquePairs} 組\n")
-            }
-        }
-
-        fun describe(bundle: TableBundle): String = buildString {
-            append("來源：\n")
-            bundle.sources.forEach { append("  ${it.name}\n  sha256 ${it.sha256.take(16)}…\n") }
-            append("載入區段：\n")
-            bundle.stats.forEach {
-                append("  ${it.kind}：${it.uniquePairs} 組、${it.uniqueCodes} 碼、${it.uniqueTexts} 字（原始 ${it.rawRows} 列）\n")
             }
         }
     }

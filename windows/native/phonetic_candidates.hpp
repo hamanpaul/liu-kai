@@ -1,154 +1,128 @@
 #ifndef BOSHIAMY_PHONETIC_CANDIDATES_HPP
 #define BOSHIAMY_PHONETIC_CANDIDATES_HPP
-
 #include "cp950.hpp"
-
-#include <algorithm>
-#include <istream>
-#include <map>
-#include <memory>
-#include <optional>
-#include <set>
-#include <string>
-#include <utility>
-#include <vector>
-#include <stdexcept>
+#include "observed_primary_homophones_data.hpp"
+#include "readings.hpp"
 
 namespace boshiamy {
+// Ordered homophone sources for the traditional table. nullopt means "not
+// covered, ask the next source"; an empty list is an authoritative answer.
+using HomophoneTexts = std::optional<std::vector<std::string>>;
 
-// Immutable, ordered phonetic candidate data. A present reading with an empty
-// vector is distinct from a reading that is absent from the index.
+// reading -> texts in official order.
 class PhoneticCandidateIndex {
     struct Data {
-        std::map<std::string, std::vector<std::string>> ordered;
-        std::map<std::string, std::vector<std::string>> primary_reverse;
+        TextRows rows; // key: reading, value: text
+        RowOrder by_reading, by_text;
     };
-    std::shared_ptr<const Data> data_;
+    LazyTable<Data> table_;
 
-    explicit PhoneticCandidateIndex(std::shared_ptr<const Data> data)
-        : data_(std::move(data)) {}
-
-    static std::shared_ptr<const Data> empty_data() {
-        static const auto value = std::make_shared<const Data>();
-        return value;
-    }
-
-    static bool valid_utf8(const std::string& value) {
-        std::size_t i = 0;
-        while (i < value.size()) {
-            const auto a = static_cast<unsigned char>(value[i]);
-            if (a <= 0x7f) { ++i; continue; }
-            if (a >= 0xc2 && a <= 0xdf) {
-                if (i + 1 >= value.size()) return false;
-                const auto b = static_cast<unsigned char>(value[i + 1]);
-                if (b < 0x80 || b > 0xbf) return false;
-                i += 2; continue;
-            }
-            if (a >= 0xe0 && a <= 0xef) {
-                if (i + 2 >= value.size()) return false;
-                const auto b = static_cast<unsigned char>(value[i + 1]);
-                const auto c = static_cast<unsigned char>(value[i + 2]);
-                if (c < 0x80 || c > 0xbf ||
-                    (a == 0xe0 ? (b < 0xa0 || b > 0xbf) :
-                     a == 0xed ? (b < 0x80 || b > 0x9f) : (b < 0x80 || b > 0xbf))) return false;
-                i += 3; continue;
-            }
-            if (a >= 0xf0 && a <= 0xf4) {
-                if (i + 3 >= value.size()) return false;
-                const auto b = static_cast<unsigned char>(value[i + 1]);
-                const auto c = static_cast<unsigned char>(value[i + 2]);
-                const auto d = static_cast<unsigned char>(value[i + 3]);
-                if (c < 0x80 || c > 0xbf || d < 0x80 || d > 0xbf ||
-                    (a == 0xf0 ? (b < 0x90 || b > 0xbf) :
-                     a == 0xf4 ? (b < 0x80 || b > 0x8f) : (b < 0x80 || b > 0xbf))) return false;
-                i += 4; continue;
-            }
-            return false;
-        }
-        return true;
+    static Data parse_rows(const ByteSource& source) {
+        Data data;
+        bool header = true;
+        each_tsv_row<2>(source, [&](std::string_view* fields, std::size_t count) {
+            if (header ? count != 2 || fields[0] != "reading" || fields[1] != "text"
+                       : count != 2 || fields[0].empty() || !valid_utf8(fields[0]) || !valid_utf8(fields[1]))
+                throw std::runtime_error("invalid phonetic candidate row");
+            if (!header) data.rows.push(fields[0], fields[1]);
+            header = false;
+        });
+        data.rows.shrink();
+        const auto by_row = [](std::uint32_t a, std::uint32_t b) { return a < b; };
+        data.by_reading.get(data.rows.size(), [&](std::uint32_t row) { return data.rows.key(row); }, by_row);
+        data.by_text.get(data.rows.size(), [&](std::uint32_t row) { return data.rows.value(row); }, by_row);
+        return data;
     }
 
 public:
-    PhoneticCandidateIndex() : data_(empty_data()) {}
-
+    PhoneticCandidateIndex() = default;
+    explicit PhoneticCandidateIndex(std::function<ByteSource()> open)
+        : table_([open = std::move(open)] { return parse_rows(open()); }) {}
     static PhoneticCandidateIndex parse(std::istream& input) {
-        std::string line;
-        if (!std::getline(input, line) || line != "reading\ttext")
-            throw std::runtime_error("invalid phonetic candidate index header");
-
-        auto data = std::make_shared<Data>();
-        std::map<std::string, std::set<std::string>> seen;
-        std::set<std::string> empty_readings;
-        std::vector<std::string> source_reading_order;
-        std::map<std::string, bool> cp950_eligible;
-        while (std::getline(input, line)) {
-            if (line.find('\r') != std::string::npos)
-                throw std::runtime_error("phonetic candidate index must use LF lines");
-            const auto tab = line.find('\t');
-            if (tab == std::string::npos || line.find('\t', tab + 1) != std::string::npos)
-                throw std::runtime_error("phonetic candidate index row must have two columns");
-            const std::string reading = line.substr(0, tab);
-            const std::string text = line.substr(tab + 1);
-            if (reading.empty() || !valid_utf8(reading) || !valid_utf8(text))
-                throw std::runtime_error("invalid UTF-8 or empty reading in phonetic candidate index");
-
-            if (text.empty()) {
-                if (data->ordered.count(reading) || !empty_readings.insert(reading).second)
-                    throw std::runtime_error("duplicate or mixed empty phonetic candidate reading");
-                data->ordered.emplace(reading, std::vector<std::string>{});
-                source_reading_order.push_back(reading);
-                continue;
-            }
-            if (empty_readings.count(reading) || !seen[reading].insert(text).second)
-                throw std::runtime_error("duplicate or mixed empty phonetic candidate reading");
-            if (!data->ordered.count(reading)) source_reading_order.push_back(reading);
-            data->ordered[reading].push_back(text);
-            if (!cp950_eligible.count(text))
-                cp950_eligible.emplace(text, strict_cp950_roundtrip_utf8(text));
-        }
-        if (input.bad() || (input.fail() && !input.eof()))
-            throw std::runtime_error("failed while reading phonetic candidate index");
-
-        struct Membership {
-            std::size_t seed_position;
-            std::size_t source_order;
-            const std::vector<std::string>* group;
-        };
-        std::map<std::string, std::vector<Membership>> memberships;
-        for (std::size_t order = 0; order < source_reading_order.size(); ++order) {
-            const auto& group = data->ordered.at(source_reading_order[order]);
-            for (std::size_t position = 0; position < group.size(); ++position)
-                memberships[group[position]].push_back({position, order, &group});
-        }
-        for (auto& entry : memberships) {
-            const auto& seed = entry.first;
-            auto& groups = entry.second;
-            std::sort(groups.begin(), groups.end(), [](const Membership& a, const Membership& b) {
-                if (a.seed_position != b.seed_position) return a.seed_position < b.seed_position;
-                return a.source_order < b.source_order;
-            });
-            auto& result = data->primary_reverse[seed];
-            for (const auto& membership : groups) {
-                for (const auto& text : *membership.group) {
-                    if (text != seed && cp950_eligible.at(text)) result.push_back(text);
-                }
-            }
-        }
-        return PhoneticCandidateIndex(std::move(data));
+        PhoneticCandidateIndex result;
+        result.table_ = LazyTable<Data>(parse_rows(source_of(input)));
+        return result;
     }
 
-    const std::vector<std::string>* lookup(const std::string& reading) const {
-        const auto found = data_->ordered.find(reading);
-        return found == data_->ordered.end() ? nullptr : &found->second;
-    }
-
-    std::optional<std::vector<std::string>> primary_homophones(const std::string& seed) const {
-        const auto found = data_->primary_reverse.find(seed);
-        if (found == data_->primary_reverse.end()) return std::nullopt;
-        return found->second;
+    // Groups holding the seed, nearest the front of its group first.
+    HomophoneTexts primary_homophones(std::string_view seed) const {
+        const auto& data = table_.get();
+        const auto& rows = data.rows;
+        const auto seeds = data.by_text.find(seed, [&](std::uint32_t row) { return rows.value(row); });
+        if (seed.empty() || seeds.first == seeds.second) return std::nullopt;
+        struct Group { std::ptrdiff_t position; TextRows::Range rows; };
+        std::vector<Group> groups;
+        for (auto row = seeds.first; row != seeds.second; ++row) {
+            const auto group = data.by_reading.find(rows.key(*row), [&](std::uint32_t at) { return rows.key(at); });
+            groups.push_back({std::find(group.first, group.second, *row) - group.first, group});
+        }
+        std::sort(groups.begin(), groups.end(), [](const Group& a, const Group& b) {
+            return a.position != b.position ? a.position < b.position : *a.rows.first < *b.rows.first;
+        });
+        std::vector<std::string> result;
+        for (const auto& group : groups)
+            for (auto row = group.rows.first; row != group.rows.second; ++row)
+                if (const auto text = rows.value(*row); text != seed && cp950_roundtrips(text)) result.emplace_back(text);
+        return result;
     }
 };
 
-} // namespace boshiamy
+// Exact traditional-mode lists captured from the official IME.
+class ObservedPrimaryHomophoneIndex {
+    struct Data {
+        TextRows rows; // key: seed, value: candidate; ordinal 0 keeps an empty value
+        RowOrder by_seed;
+    };
+    LazyTable<Data> table_;
 
+    static Data parse_rows(const ByteSource& source) {
+        Data data;
+        std::size_t expected = 0;
+        bool header = true;
+        each_tsv_row<4>(source, [&](std::string_view* fields, std::size_t count) {
+            if (count != 4) throw std::runtime_error("invalid observed homophone row");
+            if (header) {
+                header = false;
+                if (fields[0] != "mode" || fields[1] != "seed" || fields[2] != "ordinal" || fields[3] != "candidate_text")
+                    throw std::runtime_error("invalid observed homophone index header");
+                return;
+            }
+            const auto last = data.rows.size();
+            expected = last && fields[1] == data.rows.key(last - 1) ? expected + 1 : fields[3].empty() ? 0 : 1;
+            if (fields[0] != "traditional" || !one_utf8_scalar(fields[1]) || !valid_utf8(fields[3]) ||
+                fields[2] != std::to_string(expected) || fields[3].empty() != (expected == 0))
+                throw std::runtime_error("invalid observed homophone row");
+            data.rows.push(fields[1], fields[3]);
+        });
+        data.rows.shrink();
+        data.by_seed.get(data.rows.size(), [&](std::uint32_t row) { return data.rows.key(row); },
+            [](std::uint32_t a, std::uint32_t b) { return a < b; });
+        return data;
+    }
+
+public:
+    ObservedPrimaryHomophoneIndex() = default;
+    explicit ObservedPrimaryHomophoneIndex(std::function<ByteSource()> open)
+        : table_([open = std::move(open)] { return parse_rows(open()); }) {}
+    static ObservedPrimaryHomophoneIndex parse(std::istream& input) {
+        ObservedPrimaryHomophoneIndex result;
+        result.table_ = LazyTable<Data>(parse_rows(source_of(input)));
+        return result;
+    }
+    static const ObservedPrimaryHomophoneIndex& built_in() {
+        static const ObservedPrimaryHomophoneIndex index(
+            [] { return source_of(std::string_view(generated::observed_primary_homophone_tsv)); });
+        return index;
+    }
+    HomophoneTexts lookup(std::string_view seed) const {
+        const auto& data = table_.get();
+        const auto rows = data.by_seed.find(seed, [&](std::uint32_t row) { return data.rows.key(row); });
+        if (rows.first == rows.second) return std::nullopt;
+        std::vector<std::string> result;
+        for (auto row = rows.first; row != rows.second; ++row)
+            if (!data.rows.value(*row).empty()) result.emplace_back(data.rows.value(*row));
+        return result;
+    }
+};
+} // namespace boshiamy
 #endif

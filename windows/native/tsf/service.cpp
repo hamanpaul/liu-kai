@@ -9,7 +9,7 @@
 #include <memory>
 #include <string>
 #include <filesystem>
-#include "../dictionary.hpp"
+#include "../engine_loader.hpp"
 #include "../keyboard_modes.hpp"
 #include "candidate_window.hpp"
 #include "candidate_ui_element.hpp"
@@ -159,16 +159,8 @@ static std::filesystem::path dll_directory() {
  return n?std::filesystem::path(path).parent_path():std::filesystem::path();
 }
 static std::unique_ptr<boshiamy::Engine> load_engine() {
- try {std::ifstream f(dll_directory()/L"dictionary.tsv",std::ios::binary);if(!f)return {};auto d=boshiamy::load_dictionary(f);auto engine=std::make_unique<boshiamy::Engine>(d.make_engine());
-  std::ifstream readings(dll_directory()/L"readings.tsv",std::ios::binary);
-  if(readings){try{engine->set_readings(boshiamy::Readings::parse(readings));}catch(...){/* Keep ordinary input available if the optional reading model cannot load. */}}
-  std::ifstream phonetic_candidates(dll_directory()/L"phonetic-candidates.tsv",std::ios::binary);
-  if(phonetic_candidates){try{engine->set_phonetic_candidates(boshiamy::PhoneticCandidateIndex::parse(phonetic_candidates));}catch(...){/* Keep ordinary input and legacy readings available if the optional ordered index cannot load. */}}
-  engine->set_observed_primary_homophones(boshiamy::ObservedPrimaryHomophoneIndex::built_in());
-  std::ifstream recommendations(dll_directory()/L"recommended-codes.tsv",std::ios::binary);
-  if(recommendations){try{engine->set_recommendations(boshiamy::RecommendedCodes::parse(recommendations));}catch(...){/* Unknown recommendations remain absent; never infer from shortest codes. */}}
-  return engine;}
- catch(...){return {};}
+ // Without a usable dictionary every key stays available to the application.
+ try{return boshiamy::load_engine_from(dll_directory());}catch(...){return {};}
 }
 static std::wstring to_wide(const std::string& s) {
  if(s.empty())return {};int n=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,s.data(),(int)s.size(),nullptr,0);if(n<=0)return {};
@@ -858,10 +850,9 @@ class Service final: public ITfTextInputProcessorEx, public ITfKeyEventSink,
     analysis_test_hooks.settings_loader(settings_path):boshiamy::Settings::load(settings_path);
    bool first_profile=initial&&!initial_settings_applied;
    if(next.reverse_mode==boshiamy::ReverseMode::Associated)next.reverse_mode=boshiamy::ReverseMode::Recommended;
-   next.related_enter_space=false;
    if(!applied_settings||*applied_settings!=next){
     if(!applied_settings||applied_settings->shift_toggle!=next.shift_toggle)set_shift_toggle_enabled(next.shift_toggle);
-    shift_uppercase=next.shift_uppercase;shift_lower_symbols=next.shift_lower_symbols;engine->set_show_extensions(next.show_extensions);engine->set_speed_hint_only(next.speed_hint_only);engine->set_reverse_mode(next.reverse_mode);engine->set_related_enter_space(next.related_enter_space);applied_settings=next;
+    shift_uppercase=next.shift_uppercase;shift_lower_symbols=next.shift_lower_symbols;engine->set_show_extensions(next.show_extensions);engine->set_speed_hint_only(next.speed_hint_only);engine->set_reverse_mode(next.reverse_mode);applied_settings=next;
    }
    if(first_profile){
     if(next.inherit_system){
@@ -925,7 +916,7 @@ class Service final: public ITfTextInputProcessorEx, public ITfKeyEventSink,
  }
  bool has_focus=true,layout_refresh_pending=false,layout_subscription_active=false;
  std::size_t layout_generation=0;
- ITfContext* candidate_context=nullptr;ITfSource* layout_source=nullptr;DWORD layout_cookie=TF_INVALID_COOKIE;bool related_focus_cleanup_pending=false;
+ ITfContext* candidate_context=nullptr;ITfSource* layout_source=nullptr;DWORD layout_cookie=TF_INVALID_COOKIE;
  HRESULT layout_watch_status=E_UNEXPECTED,layout_cleanup_status=S_OK;
  static bool same_context(ITfContext* a,ITfContext* b){if(!a||!b)return false;IUnknown *x=nullptr,*y=nullptr;HRESULT hx=a->QueryInterface(IID_IUnknown,(void**)&x),hy=b->QueryInterface(IID_IUnknown,(void**)&y);bool same=SUCCEEDED(hx)&&SUCCEEDED(hy)&&x==y;if(x)x->Release();if(y)y->Release();return same;}
  static bool same_document(ITfDocumentMgr* a,ITfDocumentMgr* b){if(!a||!b)return false;IUnknown *x=nullptr,*y=nullptr;HRESULT hx=a->QueryInterface(IID_IUnknown,(void**)&x),hy=b->QueryInterface(IID_IUnknown,(void**)&y);bool same=SUCCEEDED(hx)&&SUCCEEDED(hy)&&x==y;if(x)x->Release();if(y)y->Release();return same;}
@@ -971,7 +962,7 @@ class Service final: public ITfTextInputProcessorEx, public ITfKeyEventSink,
   if(generation!=layout_generation)return S_FALSE;
   layout_refresh_pending=false;
   if(!mgr||!engine||!layout_subscription_active||(!composition&&engine->snapshot().hint.empty())||!has_focus||!same_context(ctx,candidate_context))return S_FALSE;
-  update_candidate(ctx,ec,engine->snapshot());return S_OK;
+  const auto current=engine->snapshot();update_candidate(ctx,ec,current);return S_OK;
  }
  std::function<HRESULT(const std::filesystem::path&)> launch_tool;
  std::function<HRESULT(const std::filesystem::path&,const std::wstring&)> launch_doctor_tool;
@@ -1066,7 +1057,6 @@ class Service final: public ITfTextInputProcessorEx, public ITfKeyEventSink,
  }
  HRESULT behavior_abort(){
   if(!behavior_context_ready()||candidate_ui_publishing)return E_UNEXPECTED;
-  if(engine->snapshot().related_stage)return E_INVALIDARG;
   boshiamy::Engine trial=*engine;auto out=trial.key(boshiamy::Key::Escape);
   return behavior_apply(std::move(trial),out);
  }
@@ -1240,18 +1230,6 @@ class Service final: public ITfTextInputProcessorEx, public ITfKeyEventSink,
  boshiamy::doctor::ColdLoad doctor_cold_load;
  std::unique_ptr<boshiamy::Engine> engine; ITfComposition* composition=nullptr; ITfDocumentMgr* composing_document=nullptr; CompositionSink* compSink=nullptr;
  friend class EditRequest; friend class CompositionSink; friend class LayoutRefresh;
- HRESULT cancel_related_seed_on_focus_loss(){
-  if(!engine)return S_FALSE;
-  if(!engine->snapshot().related_stage){related_focus_cleanup_pending=false;return S_FALSE;}
-  if(!candidate_context){related_focus_cleanup_pending=true;if(candidate_window)candidate_window->hide();return E_UNEXPECTED;}
-  boshiamy::Engine trial=*engine;trial.cancel_related_on_focus_loss();const auto outcome=trial.snapshot();
-  const auto operation=begin_doctor_operation(candidate_context);doctor_composing=!outcome.composition.empty();
-  ITfContext* context=candidate_context;context->AddRef();auto* edit=new(std::nothrow)EditRequest(this,context,outcome,std::move(trial),operation);if(!edit){context->Release();related_focus_cleanup_pending=true;if(candidate_window)candidate_window->hide();return E_OUTOFMEMORY;}
-  HRESULT session=E_FAIL;HRESULT hr=request_doctor_edit(context,edit,TF_ES_SYNC|TF_ES_READWRITE,&session,operation);edit->Release();
-  context->Release();
-  if(FAILED(hr)||FAILED(session)){related_focus_cleanup_pending=true;if(candidate_window)candidate_window->hide();return FAILED(hr)?hr:session;}
-  related_focus_cleanup_pending=false;publish_candidate(nullptr,operation);sync_language_bar();return S_OK;
- }
  void dismiss_learning_hint(bool stop_watch=true){
   if(engine&&!engine->snapshot().hint.empty()){engine->dismiss_hint();if(stop_watch&&!composition)stop_watching_context();if(candidate_window)candidate_window->hide();}
   end_reading_ui();
@@ -1709,7 +1687,7 @@ class Service final: public ITfTextInputProcessorEx, public ITfKeyEventSink,
    );r->Release();}return h;
  }
 public:
- explicit Service(std::function<HRESULT(const std::filesystem::path&)> launcher=launch_tool_process,std::filesystem::path configuration={},boshiamy::AssociatedPhrases fixture_phrases={},DoctorScopeReader scope_reader={},std::function<HRESULT(const std::filesystem::path&,const std::wstring&)> doctor_launcher=launch_tool_process_arguments,AnalysisServiceTestHooks test_hooks={}):doctor_scope_reader(std::move(scope_reader)),settings_path(std::move(configuration)),launch_tool(std::move(launcher)),launch_doctor_tool(std::move(doctor_launcher)),engine(boshiamy::doctor::measure_cold_load(doctor_cold_load,load_engine)){analysis_test_hooks=std::move(test_hooks);doctor_scope_lifetime=std::make_shared<DoctorScopeLifetime>();doctor_scope_lifetime->owner=this;doctor_scope_pin=std::make_shared<ModuleObjectLifetime>();const bool doctor_ready=doctor.ensure();auto doctor_cold_record=boshiamy::doctor::make_cold_load_record(doctor_cold_load);doctor_cold_load.state=boshiamy::doctor::ColdLoad::State::Done;if(doctor_ready&&doctor_cold_record&&doctor.can_write())(void)doctor.try_write(*doctor_cold_record);if(engine)engine->set_associated_phrases(std::move(fixture_phrases));shift_toggle.set_enabled(true);++objects;trace(boshiamy::doctor::Event::Created);} ~Service(){if(doctor_scope_lifetime)doctor_scope_lifetime->owner=nullptr;clear_doctor_scope();analysis.deactivate();doctor_unadvise_thread_events();end_reading_ui();end_candidate_ui();reading_ui.reset();candidate_ui.reset();conversion.detach();open_close.detach();reset_shift_gesture();clear_query_releases();stop_watching_context();clear_composing_document();detach_language_bar();candidate_window.reset();if(composition){composition->Release();composition=nullptr;}if(compSink){compSink->Release();compSink=nullptr;}if(keys){preserved_keys.clear(*keys);keys->Release();}if(mgr)mgr->Release();LIUKAI_COLD_START_DIAGNOSTIC(publish());--objects;}
+ explicit Service(std::function<HRESULT(const std::filesystem::path&)> launcher=launch_tool_process,std::filesystem::path configuration={},boshiamy::AssociatedPhrases={},DoctorScopeReader scope_reader={},std::function<HRESULT(const std::filesystem::path&,const std::wstring&)> doctor_launcher=launch_tool_process_arguments,AnalysisServiceTestHooks test_hooks={}):doctor_scope_reader(std::move(scope_reader)),settings_path(std::move(configuration)),launch_tool(std::move(launcher)),launch_doctor_tool(std::move(doctor_launcher)),engine(boshiamy::doctor::measure_cold_load(doctor_cold_load,load_engine)){analysis_test_hooks=std::move(test_hooks);doctor_scope_lifetime=std::make_shared<DoctorScopeLifetime>();doctor_scope_lifetime->owner=this;doctor_scope_pin=std::make_shared<ModuleObjectLifetime>();const bool doctor_ready=doctor.ensure();auto doctor_cold_record=boshiamy::doctor::make_cold_load_record(doctor_cold_load);doctor_cold_load.state=boshiamy::doctor::ColdLoad::State::Done;if(doctor_ready&&doctor_cold_record&&doctor.can_write())(void)doctor.try_write(*doctor_cold_record);shift_toggle.set_enabled(true);++objects;trace(boshiamy::doctor::Event::Created);} ~Service(){if(doctor_scope_lifetime)doctor_scope_lifetime->owner=nullptr;clear_doctor_scope();analysis.deactivate();doctor_unadvise_thread_events();end_reading_ui();end_candidate_ui();reading_ui.reset();candidate_ui.reset();conversion.detach();open_close.detach();reset_shift_gesture();clear_query_releases();stop_watching_context();clear_composing_document();detach_language_bar();candidate_window.reset();if(composition){composition->Release();composition=nullptr;}if(compSink){compSink->Release();compSink=nullptr;}if(keys){preserved_keys.clear(*keys);keys->Release();}if(mgr)mgr->Release();LIUKAI_COLD_START_DIAGNOSTIC(publish());--objects;}
  HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id,void** out) override {if(!out)return E_POINTER;*out=nullptr;if(IsEqualIID(id,IID_IUnknown)||IsEqualIID(id,IID_ITfTextInputProcessor))*out=static_cast<ITfTextInputProcessor*>(this);else if(IsEqualIID(id,boshiamy::tsf_activation::kTextInputProcessorExIid)){*out=static_cast<ITfTextInputProcessorEx*>(this);trace(boshiamy::doctor::Event::ExtendedInterfaceQuery,nullptr,S_OK);}else if(IsEqualIID(id,IID_ITfKeyEventSink))*out=static_cast<ITfKeyEventSink*>(this);else if(IsEqualIID(id,IID_ITfThreadMgrEventSink))*out=static_cast<ITfThreadMgrEventSink*>(this);else if(IsEqualIID(id,IID_ITfTextEditSink))*out=static_cast<ITfTextEditSink*>(this);else if(IsEqualIID(id,boshiamy::layout_sink_iid))*out=static_cast<ITfTextLayoutSink*>(this);else return E_NOINTERFACE;AddRef();return S_OK;}
  ULONG STDMETHODCALLTYPE AddRef() override{return ++refs;} ULONG STDMETHODCALLTYPE Release() override{ULONG n=--refs;if(!n)delete this;return n;}
  HRESULT STDMETHODCALLTYPE Activate(ITfThreadMgr* m,TfClientId c) override {
@@ -1842,7 +1820,7 @@ public:
   }
   return S_OK;
  }
- HRESULT STDMETHODCALLTYPE OnSetFocus(BOOL focused) override{ServicePin pin(this);has_focus=focused!=FALSE;publish_analysis_focus(has_focus);if(!has_focus){clear_doctor_scope();if(engine)engine->clear_phonetic_confirmation_key();clear_query_releases();dismiss_learning_hint();reset_shift_gesture();++layout_generation;layout_refresh_pending=false;cancel_related_seed_on_focus_loss();end_candidate_ui();if(candidate_window)candidate_window->on_focus_lost();}else{refresh_doctor_scope();if(related_focus_cleanup_pending)cancel_related_seed_on_focus_loss();if(engine&&engine->snapshot().composition.empty())reload_settings();if(related_focus_cleanup_pending){if(candidate_window)candidate_window->hide();}else request_candidate_refresh();}trace(boshiamy::doctor::Event::Focus);return S_OK;}
+ HRESULT STDMETHODCALLTYPE OnSetFocus(BOOL focused) override{ServicePin pin(this);has_focus=focused!=FALSE;publish_analysis_focus(has_focus);if(!has_focus){clear_doctor_scope();if(engine)engine->clear_phonetic_confirmation_key();clear_query_releases();dismiss_learning_hint();reset_shift_gesture();++layout_generation;layout_refresh_pending=false;end_candidate_ui();if(candidate_window)candidate_window->on_focus_lost();}else{refresh_doctor_scope();if(engine&&engine->snapshot().composition.empty())reload_settings();request_candidate_refresh();}trace(boshiamy::doctor::Event::Focus);return S_OK;}
   HRESULT STDMETHODCALLTYPE OnLayoutChange(ITfContext* ctx,TfLayoutCode code,ITfContextView*) override{if(!layout_subscription_active||!same_context(ctx,candidate_context))return S_OK;if(code==TF_LC_DESTROY){ServicePin pin(this);if(engine)engine->clear_phonetic_confirmation_key();if(!composition&&engine)engine->dismiss_hint();stop_watching_context();candidate_placement.valid=false;hide_candidate();end_reading_ui();end_candidate_ui();return S_OK;}request_candidate_refresh();return S_OK;}
  static bool root_key(WPARAM w,char& ch){ if(w>=0x41&&w<=0x5a){ch=(char)('a'+(w-0x41));return true;} switch(w){case VK_OEM_COMMA:ch=',';return true;case VK_OEM_PERIOD:ch='.';return true;case VK_OEM_7:ch=static_cast<char>(39);return true;case VK_OEM_4:ch='[';return true;case VK_OEM_6:ch=']';return true;default:return false;} }
  static bool lower_symbol_key(WPARAM w){return w==VK_OEM_COMMA||w==VK_OEM_PERIOD||w==VK_OEM_7||w==VK_OEM_4||w==VK_OEM_6;}
@@ -1981,7 +1959,6 @@ HRESULT key_down_for_state(ITfContext* ctx,WPARAM w,bool shift,bool control,bool
    engine->clear_phonetic_confirmation_key();
    clear_composing_document();doctor_composing=false;
    clear_query_releases();reset_shift_gesture();
-   related_focus_cleanup_pending=false;
    candidate_placement.valid=false;hide_candidate();end_candidate_ui();end_reading_ui();
   }else if(composition&&!composition_matches_context(ctx)){
    // WPF can replace an edit context while the focused document is unchanged.
@@ -2073,7 +2050,7 @@ HRESULT STDMETHODCALLTYPE OnKeyDown(ITfContext* ctx,WPARAM w,LPARAM flags,BOOL* 
    // Only live Chinese roots use Enter's raw input. Never replay a retired
    // range, query marker, preview or selected character into the document.
    const bool commit_roots=composition&&!modes.english()&&state.mode!=boshiamy::Mode::Japanese&&
-    state.query==boshiamy::QueryStage::None&&state.composition!="'"&&!state.query_preview&&!state.related_stage;
+    state.query==boshiamy::QueryStage::None&&state.composition!="'"&&!state.query_preview;
    boshiamy::Engine trial=*engine;
    auto out=trial.key(commit_roots?boshiamy::Key::Enter:boshiamy::Key::Escape);
    trace_operation(boshiamy::doctor::Event::EngineAction,ctx,S_OK,S_OK,operation,FALSE,doctor_elapsed_us(engine_started));

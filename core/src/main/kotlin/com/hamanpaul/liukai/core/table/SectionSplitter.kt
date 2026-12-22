@@ -72,16 +72,13 @@ data class SectionStats(
 )
 
 object TableNormalizer {
-    /**
-     * 字碼轉小寫；同一 (code,text) 去重並保留首次出現的位置（即候選順位），頻率取最大值。
-     */
-    fun normalize(entries: List<TableEntry>): List<TableEntry> {
-        val index = LinkedHashMap<Pair<String, String>, TableEntry>()
-        for (e in entries) {
-            val key = e.code.lowercase() to e.text
-            val prev = index[key]
-            index[key] = if (prev == null) e.copy(code = key.first) else prev.copy(freq = maxOf(prev.freq, e.freq))
-        }
+    /** 字碼轉小寫後去重。 */
+    fun normalize(entries: List<TableEntry>): List<TableEntry> = distinct(entries.map { it.copy(code = it.code.lowercase()) })
+
+    /** 同一 (code,text) 只保留首次出現的位置（即候選順位），頻率取最大值。 */
+    internal fun distinct(entries: List<TableEntry>): List<TableEntry> {
+        val index = LinkedHashMap<TableEntry, TableEntry>()
+        for (e in entries) index.merge(e.copy(freq = 0), e) { old, new -> if (new.freq > old.freq) new else old }
         return index.values.toList()
     }
 
@@ -89,12 +86,10 @@ object TableNormalizer {
     fun stats(section: TableSection, rawRows: Int): SectionStats {
         val norm = section.entries
         return SectionStats(
-            kind = section.kind,
-            name = section.name,
-            rawRows = rawRows,
+            section.kind, section.name, rawRows,
             uniquePairs = norm.size,
-            uniqueCodes = norm.map { it.code }.toSet().size,
-            uniqueTexts = norm.map { it.text }.toSet().size,
+            uniqueCodes = norm.mapTo(HashSet()) { it.code }.size,
+            uniqueTexts = norm.mapTo(HashSet()) { it.text }.size,
         )
     }
 }

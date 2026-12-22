@@ -5,7 +5,7 @@ param(
 $ErrorActionPreference='Stop'
 $bin=(Resolve-Path -LiteralPath $ToolchainBin).Path
 $compiler=(Resolve-Path -LiteralPath (Join-Path $bin 'g++.exe')).Path
-$windowsTargetFlags=& (Join-Path $PSScriptRoot '..\windows-target-flags.ps1')
+$releaseFlags=& (Join-Path $PSScriptRoot '..\windows-release-flags.ps1')
 $sdk=Join-Path $PSScriptRoot 'sdk'
 $manifestPath=Join-Path $sdk 'SOURCE.json'
 $manifest=Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8|ConvertFrom-Json
@@ -33,7 +33,7 @@ $oldPath=$env:PATH
 try{
  $env:PATH=$bin+';'+$oldPath
  # Match the existing MSI action DLL: no external MinGW runtime DLLs.
- & $compiler @windowsTargetFlags -std=c++17 -static -shared -O2 '-Wl,--no-insert-timestamp' '-Wl,--exclude-all-symbols' "-I$sdk" (Join-Path $PSScriptRoot 'installer-bafunctions.cpp') -ladvapi32 -luser32 -o $output
+ & $compiler @releaseFlags -shared '-Wl,--no-insert-timestamp' '-Wl,--exclude-all-symbols' "-I$sdk" (Join-Path $PSScriptRoot 'installer-bafunctions.cpp') -ladvapi32 -luser32 -o $output
  if($LASTEXITCODE -ne 0){throw 'Installer guard DLL compilation failed.'}
 }finally{$env:PATH=$oldPath}
 if(-not(Test-Path -LiteralPath $output -PathType Leaf)){throw 'Installer guard DLL was not produced.'}

@@ -59,7 +59,11 @@ android {
             enableAndroidTestCoverage = true
         }
         release {
-            isMinifyEnabled = false
+            // 移除未使用的程式與 Kotlin 標準函式庫；效能量測版由另一個 APK 直接呼叫 app 類別，須保留原名
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            if (releasePerformanceTests) proguardFiles("performance-rules.pro")
             // Public APKs use this historical signing identity for in-place upgrades.
             // The release entry point verifies the public certificate before distribution.
             if (providers.gradleProperty("liukai.signForDistribution").isPresent) {

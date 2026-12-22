@@ -84,7 +84,7 @@ class LiuKaiImeService : InputMethodService(), ImeActions {
         if (loaded == null) {
             controller.engine.setTables(null, Readings.EMPTY)
         } else {
-            controller.engine.setTables(loaded.traditional, loaded.readings, loaded.others)
+            loaded.image.run { controller.engine.setTables(traditional, readings, others) }
         }
     }
 
