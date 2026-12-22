@@ -66,9 +66,7 @@ struct DoctorLifecycleTarget {
 namespace doctor_lifecycle_detail {
 
 namespace files = boshiamy::installer::files::detail;
-using doctor_host_detail::TokenContext;
-using doctor_host_detail::normal_same_user;
-using doctor_host_detail::token_context;
+using namespace doctor_host_detail;
 
 /** 可以直接把 value 的位址交給 API 填入的控制代碼。 */
 struct UniqueHandle {
@@ -155,13 +153,13 @@ inline HRESULT medium_primary_token(HANDLE selected, const std::wstring &expecte
     if (!ProcessIdToSessionId(shell_pid, &shell_session) || shell_session != expected_session) return E_ACCESSDENIED;
     const win32::Handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, shell_pid));
     if (!process) return last_hresult();
-    const auto image = doctor_host_detail::process_image(process.get());
+    const auto image = process_image(process.get());
     if (image.empty()) return last_hresult();
-    std::wstring windows(doctor_host_detail::kMaximumImagePath, L'\0');
-    windows.resize(GetWindowsDirectoryW(windows.data(), doctor_host_detail::kMaximumImagePath));
+    std::wstring windows(kMaximumImagePath, L'\0');
+    windows.resize(GetWindowsDirectoryW(windows.data(), kMaximumImagePath));
     const auto explorer = std::filesystem::path(windows) / L"explorer.exe";
     if (!files::absolute_no_reparse(explorer, true) || !files::absolute_no_reparse(image, true) ||
-        !doctor_host_detail::same_path(image, explorer))
+        !same_path(image, explorer))
         return E_ACCESSDENIED;
 
     const auto token = detail::process_token(process.get(), TOKEN_QUERY | TOKEN_DUPLICATE);
@@ -175,7 +173,7 @@ inline HRESULT medium_primary_token(HANDLE selected, const std::wstring &expecte
 inline bool trusted_original_caller(
     const TokenContext &context, const std::wstring &expected_sid, bool for_stop_preflight) {
     return SUCCEEDED(context.result) && !context.user_sid.empty() && context.user_sid == expected_sid &&
-        context.session_id && !context.app_container && !doctor_host_detail::service_account(context.user_sid) &&
+        context.session_id && !context.app_container && !service_account(context.user_sid) &&
         (!for_stop_preflight || ordinary_integrity(context.elevated, context.integrity_rid));
 }
 
@@ -219,8 +217,8 @@ inline std::filesystem::path verified_settings_exe(const DoctorLifecycleTarget &
     if (!files::absolute_no_reparse(target.product_root, true) ||
         !files::absolute_no_reparse(target.settings_exe_path, true))
         return {};
-    const auto root = doctor_host_detail::canonical_path(target.product_root);
-    const auto executable = doctor_host_detail::canonical_path(target.settings_exe_path);
+    const auto root = canonical_path(target.product_root);
+    const auto executable = canonical_path(target.settings_exe_path);
     std::error_code error;
     if (!std::filesystem::is_directory(root, error) || !std::filesystem::is_regular_file(executable, error) ||
         !files::is_within(root, executable) || executable.filename() != L"LiuKaiSettings.exe")
@@ -276,7 +274,7 @@ inline DoctorLifecycleResult launch_impl(
     result.integrity_rid = SECURITY_MANDATORY_MEDIUM_RID;
 
     constexpr DWORD kCreationFlags = CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT;
-    auto startup = doctor_host_detail::hidden_startup();
+    auto startup = hidden_startup();
     PROCESS_INFORMATION process{};
     BOOL created = FALSE;
     if (original.elevated) {
@@ -299,9 +297,9 @@ inline DoctorLifecycleResult launch_impl(
     const win32::Handle child(process.hProcess);
     const win32::Handle thread(process.hThread);
 
-    const auto image = doctor_host_detail::process_image(child.get());
+    const auto image = process_image(child.get());
     if (image.empty()) return fail(last_hresult());
-    if (!doctor_host_detail::same_path(image, settings_exe)) return fail(HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH));
+    if (!same_path(image, settings_exe)) return fail(HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH));
     const auto child_token = detail::process_token(child.get());
     if (!child_token) return fail(last_hresult());
     const auto context = token_context(child_token.get());

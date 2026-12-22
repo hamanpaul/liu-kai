@@ -55,52 +55,6 @@ inline constexpr std::uint32_t kEnglishFlag = 1U << 2;
 inline constexpr std::uint32_t kComposingFlag = 1U << 3;
 inline constexpr std::uint32_t kHandledFlag = 1U << 4;
 inline constexpr std::uint32_t kKnownFlags = (1U << 5) - 1;
-inline constexpr std::int64_t kInt64Max = std::numeric_limits<std::int64_t>::max();
-inline constexpr std::uint64_t kSigned63Max = kInt64Max;
-inline constexpr std::int64_t kPerformanceIntervalNs = 250'000'000;
-inline constexpr std::int64_t kHealthIntervalNs = 10'000'000'000;
-
-inline constexpr DoctorStoreActionResult kUnexpected{DoctorStoreFailure::IoError, E_UNEXPECTED};
-inline constexpr DoctorStoreActionResult kInvalidArgument{DoctorStoreFailure::InvalidSchema, E_INVALIDARG};
-inline constexpr DoctorStoreActionResult kOutOfBounds{DoctorStoreFailure::InvalidSchema, E_BOUNDS};
-
-inline ProcessFacts read_process_facts(HANDLE process) noexcept {
-    ProcessFacts result;
-    result.exited = WaitForSingleObject(process, 0) == WAIT_OBJECT_0;
-    FILETIME created{}, exited{}, kernel{}, user{};
-    result.cpu_ok = GetProcessTimes(process, &created, &exited, &kernel, &user);
-    result.cpu_100ns = detail::ticks(kernel) + detail::ticks(user);
-
-    PROCESS_MEMORY_COUNTERS_EX counters{};
-    counters.cb = sizeof(counters);
-    result.priv_ok = result.ws_ok = K32GetProcessMemoryInfo(
-        process, reinterpret_cast<PPROCESS_MEMORY_COUNTERS>(&counters), counters.cb);
-    result.priv = counters.PrivateUsage;
-    result.ws = counters.WorkingSetSize;
-    return result;
-}
-
-class DoctorAnalysisClock final : public analysis::AnalysisClock {
-public:
-    explicit DoctorAnalysisClock(const DoctorClock &clock) : clock_(clock) {}
-    std::int64_t wall_utc_ms() const override { return clock_.wall_utc_ms(); }
-
-private:
-    const DoctorClock &clock_;
-};
-
-inline DoctorStoreActionResult failed(HRESULT result) noexcept {
-    const bool denied = result == E_ACCESSDENIED || result == HRESULT_FROM_WIN32(ERROR_SHARING_VIOLATION) ||
-        result == HRESULT_FROM_WIN32(ERROR_LOCK_VIOLATION) || result == HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS);
-    return {denied ? DoctorStoreFailure::PermissionDenied : DoctorStoreFailure::IoError, result};
-}
-
-/** 帶值的儲存庫結果只取失敗的部分。 */
-template <typename Result>
-DoctorStoreActionResult failure_of(const Result &result) noexcept {
-    return {result.failure, result.platform_result_code};
-}
-
 /** 有 DACL 時回傳它，並在 is_protected 取出是否禁止繼承。 */
 inline PACL descriptor_dacl(PSECURITY_DESCRIPTOR descriptor, bool *is_protected) noexcept {
     PACL dacl = nullptr;
@@ -163,74 +117,6 @@ inline bool last_dacl_matches(HANDLE object, PSECURITY_DESCRIPTOR expected, bool
     return require_medium_label ? level == SECURITY_MANDATORY_MEDIUM_RID : level >= SECURITY_MANDATORY_MEDIUM_RID;
 }
 
-/** 這些事件與按鍵內容無關，因此不受欄位範圍限制，也沒有回呼來源與操作編號。 */
-inline bool lifecycle_event(Event event) noexcept {
-    return event <= Event::ActivateEnd || event == Event::Focus || event == Event::Deactivate;
-}
-
-inline DoctorCallbackSource callback_source(const EventRecord &record) noexcept {
-    const auto event = static_cast<Event>(record.event_code);
-    if (lifecycle_event(event)) return DoctorCallbackSource::None;
-    const auto recorded = static_cast<DoctorCallbackSource>(record.callback_source);
-    if (recorded >= DoctorCallbackSource::Dispatch && recorded <= DoctorCallbackSource::KeyAction) return recorded;
-    switch (event) {
-    case Event::KeySinkAdvice:
-    case Event::ExtendedInterfaceQuery:
-    case Event::CandidatePublish:
-        return DoctorCallbackSource::Dispatch;
-    case Event::EditRequest:
-    case Event::EditApplied:
-    case Event::CandidateUpdate:
-        return DoctorCallbackSource::SlotForward;
-    case Event::SettingsReload:
-    case Event::DictionaryLoad:
-        return DoctorCallbackSource::None;
-    default:
-        return DoctorCallbackSource::KeyAction;
-    }
-}
-
-inline DoctorEventPhase phase(const EventRecord &record) noexcept {
-    const bool composing = record.flags & kComposingFlag;
-    switch (static_cast<Event>(record.event_code)) {
-    case Event::DictionaryLoad:
-        return DoctorEventPhase::Health;
-    case Event::TestDown:
-    case Event::KeyDown:
-    case Event::EditRequest:
-    case Event::EngineAction:
-        return DoctorEventPhase::Composition;
-    case Event::EditApplied:
-        return composing ? DoctorEventPhase::Composition : DoctorEventPhase::Commit;
-    case Event::ShiftTestUp:
-    case Event::ShiftUp:
-        return composing ? DoctorEventPhase::Composition : DoctorEventPhase::Candidate;
-    case Event::ExtendedInterfaceQuery:
-    case Event::CandidateUpdate:
-    case Event::CandidatePublish:
-        return DoctorEventPhase::Candidate;
-    default:
-        return DoctorEventPhase::Lifecycle;
-    }
-}
-
-inline DoctorResultCode fixed_result(HRESULT result) noexcept {
-    if (SUCCEEDED(result)) return DoctorResultCode::Ok;
-    if (result == E_ABORT || result == E_ACCESSDENIED || result == HRESULT_FROM_WIN32(ERROR_CANCELLED))
-        return DoctorResultCode::Rejected;
-    if (result == E_PENDING || result == E_NOTIMPL || result == HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED))
-        return DoctorResultCode::Unavailable;
-    return DoctorResultCode::Failed;
-}
-
-inline std::int32_t timezone_offset_minutes() noexcept {
-    TIME_ZONE_INFORMATION zone{};
-    const DWORD state = GetTimeZoneInformation(&zone);
-    if (state == TIME_ZONE_ID_STANDARD) zone.Bias += zone.StandardBias;
-    if (state == TIME_ZONE_ID_DAYLIGHT) zone.Bias += zone.DaylightBias;
-    return std::clamp<LONG>(-zone.Bias, -12 * 60, 14 * 60);
-}
-
 } // namespace doctor_runtime_detail
 
 class DoctorRuntimeOwnership {
@@ -284,6 +170,9 @@ class DoctorRuntimeHolder {
 public:
     using ReadFacts = ProcessFacts (*)(HANDLE);
     static constexpr std::size_t kMaximumAttachments = 64;
+    static constexpr DoctorStoreActionResult kUnexpected{DoctorStoreFailure::IoError, E_UNEXPECTED};
+    static constexpr DoctorStoreActionResult kInvalidArgument{DoctorStoreFailure::InvalidSchema, E_INVALIDARG};
+    static constexpr DoctorStoreActionResult kOutOfBounds{DoctorStoreFailure::InvalidSchema, E_BOUNDS};
 
     DoctorRuntimeHolder(const DoctorRuntimeHolder &) = delete;
 
@@ -296,7 +185,7 @@ public:
         const std::filesystem::path &root, const DoctorBuildMetadata &build, const DoctorClock &clock,
         DoctorStoreLimits limits = DoctorStoreLimits::defaults(), DoctorIoFaults *io_faults = nullptr,
         std::size_t maximum_attachments = kMaximumAttachments,
-        ReadFacts read_facts = doctor_runtime_detail::read_process_facts) {
+        ReadFacts read_facts = read_process_facts) {
         return open_with_analysis(root, {}, build, clock, limits, io_faults, maximum_attachments, {}, read_facts);
     }
 
@@ -305,18 +194,18 @@ public:
         const DoctorBuildMetadata &build, const DoctorClock &clock,
         DoctorStoreLimits limits = DoctorStoreLimits::defaults(), DoctorIoFaults *io_faults = nullptr,
         std::size_t maximum_attachments = kMaximumAttachments, std::wstring writer_scope = {},
-        ReadFacts read_facts = doctor_runtime_detail::read_process_facts) {
+        ReadFacts read_facts = read_process_facts) {
         DoctorRuntimeOwnership ownership;
         const auto fail = [&ownership](const DoctorStoreActionResult &failure) {
             return DoctorRuntimeOpenResult{
                 nullptr, failure.failure, failure.platform_result_code, ownership.recovered_abandoned()};
         };
         if (!maximum_attachments || maximum_attachments > kMaximumAttachments)
-            return fail(doctor_runtime_detail::kInvalidArgument);
+            return fail(kInvalidArgument);
         try {
-            if (!ownership.try_acquire(writer_scope)) return fail(doctor_runtime_detail::failed(ownership.result()));
+            if (!ownership.try_acquire(writer_scope)) return fail(failed(ownership.result()));
             auto store = DoctorStore::open(root, build, clock, limits, io_faults);
-            if (!store) return fail(doctor_runtime_detail::kUnexpected);
+            if (!store) return fail(kUnexpected);
             auto result = fail({});
             result.holder.reset(new DoctorRuntimeHolder(
                 std::move(ownership), std::move(store), analysis_root, clock, maximum_attachments, read_facts));
@@ -324,6 +213,34 @@ public:
         } catch (const std::bad_alloc &) {
             return fail({DoctorStoreFailure::IoError, E_OUTOFMEMORY});
         }
+    }
+
+    static ProcessFacts read_process_facts(HANDLE process) noexcept {
+        ProcessFacts result;
+        result.exited = WaitForSingleObject(process, 0) == WAIT_OBJECT_0;
+        FILETIME created{}, exited{}, kernel{}, user{};
+        result.cpu_ok = GetProcessTimes(process, &created, &exited, &kernel, &user);
+        result.cpu_100ns = detail::ticks(kernel) + detail::ticks(user);
+
+        PROCESS_MEMORY_COUNTERS_EX counters{};
+        counters.cb = sizeof(counters);
+        result.priv_ok = result.ws_ok = K32GetProcessMemoryInfo(
+            process, reinterpret_cast<PPROCESS_MEMORY_COUNTERS>(&counters), counters.cb);
+        result.priv = counters.PrivateUsage;
+        result.ws = counters.WorkingSetSize;
+        return result;
+    }
+
+    static DoctorStoreActionResult failed(HRESULT result) noexcept {
+        const bool denied = result == E_ACCESSDENIED || result == HRESULT_FROM_WIN32(ERROR_SHARING_VIOLATION) ||
+            result == HRESULT_FROM_WIN32(ERROR_LOCK_VIOLATION) || result == HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS);
+        return {denied ? DoctorStoreFailure::PermissionDenied : DoctorStoreFailure::IoError, result};
+    }
+
+    /** 帶值的儲存庫結果只取失敗的部分。 */
+    template <typename Result>
+    static DoctorStoreActionResult failure_of(const Result &result) noexcept {
+        return {result.failure, result.platform_result_code};
     }
 
     DoctorStoreState status() {
@@ -433,7 +350,7 @@ public:
 
     DoctorStoreActionResult attach(DWORD process_id, std::uint64_t process_creation) {
         const std::lock_guard lock(command_mutex_);
-        if (!process_id || !process_creation) return doctor_runtime_detail::kInvalidArgument;
+        if (!process_id || !process_creation) return kInvalidArgument;
         const auto reaped = reap_finished_attachments_locked();
         if (!reaped.ok()) return reaped;
         for (const auto &attachment : attachments_)
@@ -441,27 +358,27 @@ public:
 
         DWORD session_id = 0;
         if (!ProcessIdToSessionId(process_id, &session_id))
-            return doctor_runtime_detail::failed(detail::hresult_from_last_error());
-        if (!session_id) return doctor_runtime_detail::kInvalidArgument;
+            return failed(detail::hresult_from_last_error());
+        if (!session_id) return kInvalidArgument;
         win32::Handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, process_id));
         std::uint64_t actual_creation = 0;
         if (!process || !detail::creation_stamp(process.get(), &actual_creation))
-            return doctor_runtime_detail::failed(detail::hresult_from_last_error());
+            return failed(detail::hresult_from_last_error());
         if (actual_creation != process_creation || WaitForSingleObject(process.get(), 0) != WAIT_TIMEOUT)
-            return doctor_runtime_detail::failed(HRESULT_FROM_WIN32(ERROR_INVALID_STATE));
+            return failed(HRESULT_FROM_WIN32(ERROR_INVALID_STATE));
 
         Attachment attachment{process_id, process_creation, session_id,
                               std::make_unique<ProcessCollectorView>(process_id, process_creation),
                               std::move(process), {}};
         auto &view = *attachment.view;
-        if (!view.open()) return doctor_runtime_detail::failed(view.last_hr());
+        if (!view.open()) return failed(view.last_hr());
         if (attachments_.size() >= maximum_attachments_) {
             producer_limit_reached_ = true;
-            return doctor_runtime_detail::failed(HRESULT_FROM_WIN32(ERROR_TOO_MANY_OPEN_FILES));
+            return failed(HRESULT_FROM_WIN32(ERROR_TOO_MANY_OPEN_FILES));
         }
         const auto state = status_locked();
-        if (!view.initialize(state.epoch, state.collecting)) return doctor_runtime_detail::kUnexpected;
-        auto started = doctor_runtime_detail::kUnexpected;
+        if (!view.initialize(state.epoch, state.collecting)) return kUnexpected;
+        auto started = kUnexpected;
         if (producer_id_locked(attachment, state))
             started = state.collecting ? start_sampling_locked(&attachment, 1, state) : discard_queue(view);
         if (started.ok()) attachments_.push_back(std::move(attachment));
@@ -484,10 +401,10 @@ public:
             return {};
         }
         const auto now = clock_.monotonic_ns();
-        if (now < 0) return fail_closed_locked(doctor_runtime_detail::kOutOfBounds);
+        if (now < 0) return fail_closed_locked(kOutOfBounds);
         for (auto &attachment : attachments_) {
             if (!attachment.perf.current(state.epoch) || now < attachment.perf.monotonic_end_ns ||
-                now - attachment.perf.monotonic_end_ns < doctor_runtime_detail::kPerformanceIntervalNs)
+                now - attachment.perf.monotonic_end_ns < kPerformanceIntervalNs)
                 continue;
             const auto sampled = sample_attachment_locked(attachment, state, now);
             if (!sampled.ok()) return fail_closed_locked(sampled);
@@ -505,8 +422,8 @@ public:
         const auto state = status_locked();
         const auto now = clock_.monotonic_ns();
         if (!state.collecting || now < last_health_ns_ ||
-            now - last_health_ns_ < doctor_runtime_detail::kHealthIntervalNs ||
-            health_sequence_ == doctor_runtime_detail::kInt64Max)
+            now - last_health_ns_ < kHealthIntervalNs ||
+            health_sequence_ == kInt64Max)
             return {};
         last_health_ns_ = now;
         DoctorEventRecord event;
@@ -516,7 +433,7 @@ public:
         event.sequence = ++health_sequence_;
         event.monotonic_ns = now;
         event.wall_utc_ms = clock_.wall_utc_ms();
-        event.timezone_offset_minutes = doctor_runtime_detail::timezone_offset_minutes();
+        event.timezone_offset_minutes = timezone_offset_minutes();
         event.event_code = DoctorEventCode::Health;
         event.phase = DoctorEventPhase::Health;
         event.handled = true;
@@ -525,6 +442,20 @@ public:
     }
 
 private:
+    static constexpr std::int64_t kInt64Max = std::numeric_limits<std::int64_t>::max();
+    static constexpr std::uint64_t kSigned63Max = kInt64Max;
+    static constexpr std::int64_t kPerformanceIntervalNs = 250'000'000;
+    static constexpr std::int64_t kHealthIntervalNs = 10'000'000'000;
+
+    class DoctorAnalysisClock final : public analysis::AnalysisClock {
+    public:
+        explicit DoctorAnalysisClock(const DoctorClock &clock) : clock_(clock) {}
+        std::int64_t wall_utc_ms() const override { return clock_.wall_utc_ms(); }
+
+    private:
+        const DoctorClock &clock_;
+    };
+
     /** 下一筆效能樣本的起點；沒有 cpu_100ns 時該筆的 CPU 欄位記為缺少。 */
     struct PerfBaseline {
         std::optional<std::uint64_t> cpu_100ns;
@@ -624,13 +555,13 @@ private:
         const auto state = status_locked();
         for (auto &attachment : attachments_)
             if (!attachment.view->initialize(state.epoch, state.collecting))
-                return fail_closed_locked(doctor_runtime_detail::kUnexpected);
+                return fail_closed_locked(kUnexpected);
         if (state.collecting) return start_sampling_locked(attachments_.data(), attachments_.size(), state);
 
         invalidate_performance_baselines_locked();
         if (!state.enabled || state.pending_clear || attachments_.empty()) return {};
-        const auto persisted = doctor_runtime_detail::failure_of(store_->read_performance_samples(state.epoch));
-        return fail_closed_locked(persisted.ok() ? doctor_runtime_detail::failure_of(state) : persisted);
+        const auto persisted = failure_of(store_->read_performance_samples(state.epoch));
+        return fail_closed_locked(persisted.ok() ? failure_of(state) : persisted);
     }
 
     /** 替還沒有目前世代基準的生產端決定下一筆效能樣本的起點與流水號。 */
@@ -640,7 +571,7 @@ private:
         const auto stale = [&state](const Attachment &attachment) { return !attachment.perf.current(state.epoch); };
         if (std::none_of(attachments, attachments + count, stale)) return {};
         const auto persisted = store_->read_performance_samples(state.epoch);
-        if (!persisted.ok()) return fail_closed_locked(doctor_runtime_detail::failure_of(persisted));
+        if (!persisted.ok()) return fail_closed_locked(failure_of(persisted));
         const auto now = clock_.monotonic_ns();
         for (; attachments != end; ++attachments) {
             if (!stale(*attachments)) continue;
@@ -657,7 +588,7 @@ private:
             if (result == ReadResult::Empty) return {};
             if (result != ReadResult::Read) break;
         }
-        return doctor_runtime_detail::kUnexpected;
+        return kUnexpected;
     }
 
     DoctorStoreActionResult stop_queues_locked() {
@@ -670,7 +601,7 @@ private:
             const auto result = discard_queue(*attachment.view);
             if (discarded.ok()) discarded = result;
         }
-        return gated ? discarded : doctor_runtime_detail::kUnexpected;
+        return gated ? discarded : kUnexpected;
     }
 
     void invalidate_performance_baselines_locked() noexcept {
@@ -686,23 +617,26 @@ private:
         const bool same = snapshot.valid && snapshot.process_id == attachment.process_id &&
             snapshot.process_creation == attachment.process_creation && state.epoch >= 0 &&
             snapshot.epoch == static_cast<std::uint64_t>(state.epoch) &&
-            snapshot.producer_id <= doctor_runtime_detail::kSigned63Max;
+            snapshot.producer_id <= kSigned63Max;
         return same ? snapshot.producer_id : 0;
     }
 
     DoctorStoreActionResult initialize_perf_baseline_locked(
         Attachment &attachment, const DoctorStoreState &state, const std::vector<DoctorPerformanceSample> &persisted,
         std::int64_t now) {
-        if (now < 0) return doctor_runtime_detail::kOutOfBounds;
+        if (now < 0) return kOutOfBounds;
         const auto producer_id = producer_id_locked(attachment, state);
-        if (!producer_id) return doctor_runtime_detail::kUnexpected;
-        auto last_sequence = attachment.perf.epoch == state.epoch ? attachment.perf.next_sequence - 1 : 0;
-        for (const auto &sample : persisted)
-            if (sample.producer_id == producer_id && sample.session_id == attachment.session_id &&
-                sample.epoch == state.epoch)
-                last_sequence = std::max(last_sequence, sample.sequence);
-        if (last_sequence >= doctor_runtime_detail::kInt64Max - 1) return doctor_runtime_detail::kOutOfBounds;
-        attachment.perf = {std::nullopt, now, state.epoch, last_sequence + 1};
+        if (!producer_id) return kUnexpected;
+        auto next_sequence = attachment.perf.epoch == state.epoch ? attachment.perf.next_sequence : 1;
+        if (next_sequence == kInt64Max) return kOutOfBounds;
+        for (const auto &sample : persisted) {
+            if (sample.producer_id != producer_id || sample.session_id != attachment.session_id ||
+                sample.epoch != state.epoch)
+                continue;
+            if (sample.sequence == kInt64Max) return kOutOfBounds;
+            next_sequence = std::max(next_sequence, sample.sequence + 1);
+        }
+        attachment.perf = {std::nullopt, now, state.epoch, next_sequence};
         return {};
     }
 
@@ -710,10 +644,10 @@ private:
     DoctorStoreActionResult begin_sample_locked(
         const Attachment &attachment, const DoctorStoreState &state, DoctorPerformanceSample *sample) const {
         sample->producer_id = producer_id_locked(attachment, state);
-        if (!sample->producer_id) return doctor_runtime_detail::kUnexpected;
+        if (!sample->producer_id) return kUnexpected;
         const auto &baseline = attachment.perf;
-        if (!baseline.current(state.epoch) || baseline.next_sequence == doctor_runtime_detail::kInt64Max)
-            return doctor_runtime_detail::kOutOfBounds;
+        if (!baseline.current(state.epoch) || baseline.next_sequence == kInt64Max)
+            return kOutOfBounds;
         sample->session_id = attachment.session_id;
         sample->epoch = state.epoch;
         sample->sequence = baseline.next_sequence;
@@ -725,7 +659,7 @@ private:
         Attachment &attachment, DoctorPerformanceSample &sample, std::int64_t end, const ProcessFacts &facts) {
         const auto record = [&sample](
             bool known, std::uint64_t value, std::int64_t *field, DoctorPerformanceMissing metric) {
-            if (known && value <= doctor_runtime_detail::kSigned63Max) *field = value;
+            if (known && value <= kSigned63Max) *field = value;
             else sample.missing_mask |= static_cast<std::uint32_t>(metric);
         };
         auto &baseline = attachment.perf;
@@ -759,8 +693,8 @@ private:
         const auto begun = begin_sample_locked(attachment, state, &sample);
         if (!begun.ok()) return begun;
         auto end = clock_.monotonic_ns();
-        if (end < sample.monotonic_start_ns || end == doctor_runtime_detail::kInt64Max)
-            return doctor_runtime_detail::kOutOfBounds;
+        if (end < sample.monotonic_start_ns || end == kInt64Max)
+            return kOutOfBounds;
         if (end == sample.monotonic_start_ns) ++end;
         return finish_sample_locked(attachment, sample, end, {});
     }
@@ -770,16 +704,16 @@ private:
         if (!state.collecting) {
             const auto discarded = stop_queues_locked();
             if (!discarded.ok() || !state.enabled || state.pending_clear) return discarded;
-            return doctor_runtime_detail::failure_of(state);
+            return failure_of(state);
         }
         for (auto &attachment : attachments_) {
-            if (!attachment.view->refresh_heartbeat()) return fail_closed_locked(doctor_runtime_detail::kUnexpected);
+            if (!attachment.view->refresh_heartbeat()) return fail_closed_locked(kUnexpected);
             for (std::size_t count = 0; count < kQueueCapacity * 2; ++count) {
                 EventRecord queued;
                 std::uint64_t queued_epoch = 0;
                 const auto read = attachment.view->read(&queued, &queued_epoch);
                 if (read == ReadResult::Empty) break;
-                if (read != ReadResult::Read) return fail_closed_locked(doctor_runtime_detail::kUnexpected);
+                if (read != ReadResult::Read) return fail_closed_locked(kUnexpected);
                 DoctorEventRecord event;
                 event.epoch = state.epoch;
                 if (queued_epoch != static_cast<std::uint64_t>(state.epoch) ||
@@ -794,6 +728,74 @@ private:
         return {};
     }
 
+    /** 這些事件與按鍵內容無關，因此不受欄位範圍限制，也沒有回呼來源與操作編號。 */
+    static bool lifecycle_event(Event event) noexcept {
+        return event <= Event::ActivateEnd || event == Event::Focus || event == Event::Deactivate;
+    }
+
+    static DoctorCallbackSource callback_source(const EventRecord &record) noexcept {
+        const auto event = static_cast<Event>(record.event_code);
+        if (lifecycle_event(event)) return DoctorCallbackSource::None;
+        const auto recorded = static_cast<DoctorCallbackSource>(record.callback_source);
+        if (recorded >= DoctorCallbackSource::Dispatch && recorded <= DoctorCallbackSource::KeyAction) return recorded;
+        switch (event) {
+        case Event::KeySinkAdvice:
+        case Event::ExtendedInterfaceQuery:
+        case Event::CandidatePublish:
+            return DoctorCallbackSource::Dispatch;
+        case Event::EditRequest:
+        case Event::EditApplied:
+        case Event::CandidateUpdate:
+            return DoctorCallbackSource::SlotForward;
+        case Event::SettingsReload:
+        case Event::DictionaryLoad:
+            return DoctorCallbackSource::None;
+        default:
+            return DoctorCallbackSource::KeyAction;
+        }
+    }
+
+    static DoctorEventPhase phase(const EventRecord &record) noexcept {
+        const bool composing = record.flags & doctor_runtime_detail::kComposingFlag;
+        switch (static_cast<Event>(record.event_code)) {
+        case Event::DictionaryLoad:
+            return DoctorEventPhase::Health;
+        case Event::TestDown:
+        case Event::KeyDown:
+        case Event::EditRequest:
+        case Event::EngineAction:
+            return DoctorEventPhase::Composition;
+        case Event::EditApplied:
+            return composing ? DoctorEventPhase::Composition : DoctorEventPhase::Commit;
+        case Event::ShiftTestUp:
+        case Event::ShiftUp:
+            return composing ? DoctorEventPhase::Composition : DoctorEventPhase::Candidate;
+        case Event::ExtendedInterfaceQuery:
+        case Event::CandidateUpdate:
+        case Event::CandidatePublish:
+            return DoctorEventPhase::Candidate;
+        default:
+            return DoctorEventPhase::Lifecycle;
+        }
+    }
+
+    static DoctorResultCode fixed_result(HRESULT result) noexcept {
+        if (SUCCEEDED(result)) return DoctorResultCode::Ok;
+        if (result == E_ABORT || result == E_ACCESSDENIED || result == HRESULT_FROM_WIN32(ERROR_CANCELLED))
+            return DoctorResultCode::Rejected;
+        if (result == E_PENDING || result == E_NOTIMPL || result == HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED))
+            return DoctorResultCode::Unavailable;
+        return DoctorResultCode::Failed;
+    }
+
+    static std::int32_t timezone_offset_minutes() noexcept {
+        TIME_ZONE_INFORMATION zone{};
+        const DWORD state = GetTimeZoneInformation(&zone);
+        if (state == TIME_ZONE_ID_STANDARD) zone.Bias += zone.StandardBias;
+        if (state == TIME_ZONE_ID_DAYLIGHT) zone.Bias += zone.DaylightBias;
+        return std::clamp<LONG>(-zone.Bias, -12 * 60, 14 * 60);
+    }
+
     /** 驗證共享記憶體來的紀錄；任何不認得或不該收集的內容都整筆捨棄。event->epoch 由呼叫端填好。 */
     bool convert_record_locked(
         const Attachment &attachment, const EventRecord &queued, DoctorEventRecord *event) const {
@@ -803,20 +805,20 @@ private:
             code > Event::DictionaryLoad || queued.scope > static_cast<std::uint32_t>(ScopeClass::Sensitive))
             return false;
         const bool cold_load = code == Event::DictionaryLoad;
-        const bool lifecycle = doctor_runtime_detail::lifecycle_event(code);
+        const bool lifecycle = lifecycle_event(code);
         if (cold_load) {
             if (queued.scope || queued.operation_id || queued.callback_source || queued.flags ||
                 (queued.result_code != S_OK && queued.result_code != E_FAIL))
                 return false;
         } else if (!lifecycle) {
             if (static_cast<ScopeClass>(queued.scope) != ScopeClass::Ordinary ||
-                queued.operation_id > doctor_runtime_detail::kSigned63Max)
+                queued.operation_id > kSigned63Max)
                 return false;
             event->operation_id = queued.operation_id;
         }
-        event->producer_id = queued.producer_id & doctor_runtime_detail::kSigned63Max;
-        if (!event->producer_id || queued.sequence > doctor_runtime_detail::kSigned63Max ||
-            queued.monotonic_ns > doctor_runtime_detail::kSigned63Max)
+        event->producer_id = queued.producer_id & kSigned63Max;
+        if (!event->producer_id || queued.sequence > kSigned63Max ||
+            queued.monotonic_ns > kSigned63Max)
             return false;
         event->session_id = attachment.session_id;
         event->sequence = queued.sequence;
@@ -834,17 +836,17 @@ private:
             if (event->wall_utc_ms < 0) return false;
         }
 
-        event->timezone_offset_minutes = doctor_runtime_detail::timezone_offset_minutes();
+        event->timezone_offset_minutes = timezone_offset_minutes();
         event->event_code = static_cast<DoctorEventCode>(queued.event_code);
-        event->callback_source = doctor_runtime_detail::callback_source(queued);
+        event->callback_source = callback_source(queued);
         event->scope = static_cast<DoctorInputScope>(queued.scope);
         if (queued.flags & doctor_runtime_detail::kEngineFlag)
             event->mode = queued.flags & doctor_runtime_detail::kEnglishFlag ? DoctorEventMode::English
                                                                              : DoctorEventMode::Liu;
-        event->phase = doctor_runtime_detail::phase(queued);
+        event->phase = phase(queued);
         event->focus = queued.flags & doctor_runtime_detail::kFocusFlag;
         event->handled = queued.flags & doctor_runtime_detail::kHandledFlag;
-        event->result_code = doctor_runtime_detail::fixed_result(queued.result_code);
+        event->result_code = fixed_result(queued.result_code);
         if (queued.result_code != S_OK) event->platform_result_code = queued.result_code;
         return true;
     }
@@ -861,7 +863,7 @@ private:
     std::int64_t health_session_id_ = 1;
     std::int64_t health_sequence_ = 0;
     const DoctorClock &clock_;
-    doctor_runtime_detail::DoctorAnalysisClock analysis_clock_;
+    DoctorAnalysisClock analysis_clock_;
     ReadFacts read_facts_;
     std::mutex command_mutex_;
     DoctorStoreActionResult runtime_failure_;

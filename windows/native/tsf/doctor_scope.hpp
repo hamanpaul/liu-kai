@@ -61,7 +61,7 @@ inline HRESULT unpack_input_scope(const VARIANT &value, InputScope **scopes, UIN
     if (!unknown) return E_NOINTERFACE;
     ITfInputScope *input_scope = nullptr;
     HRESULT result = unknown->QueryInterface(__uuidof(ITfInputScope), reinterpret_cast<void **>(&input_scope));
-    if (FAILED(result)) return result;
+    if (FAILED(result) || !input_scope) return FAILED(result) ? result : E_NOINTERFACE;
     result = input_scope->GetInputScopes(scopes, count);
     input_scope->Release();
     if (SUCCEEDED(result) && *scopes && *count) return S_OK;
@@ -132,8 +132,8 @@ class ScopeReadSession final : public ITfEditSession {
 public:
     ScopeReadSession(ITfContext *context, std::uint64_t generation, ScopeObservation *synchronous_result,
                      ScopeReadCompletion completion = {}, std::shared_ptr<void> lifetime = {})
-        : context_(context), generation_(generation), synchronous_result_(synchronous_result),
-          completion_(std::move(completion)), lifetime_(std::move(lifetime)) {
+        : generation_(generation), synchronous_result_(synchronous_result), completion_(std::move(completion)),
+          lifetime_(std::move(lifetime)), context_(context) {
         context->AddRef();
     }
 
@@ -160,11 +160,12 @@ public:
 
 private:
     std::atomic<ULONG> refs_{1};
-    ComOwner<ITfContext> context_;
     std::uint64_t generation_;
     ScopeObservation *synchronous_result_;
     ScopeReadCompletion completion_;
     std::shared_ptr<void> lifetime_;
+    // 最後宣告才會最先釋放：lifetime_ 可能是讓服務繼續存在的最後一個參考。
+    ComOwner<ITfContext> context_;
 };
 
 /** 建立並送出一次唯讀編輯工作；context 是空的或配置失敗時 outer 直接是原因。 */
@@ -184,7 +185,7 @@ inline ScopeObservation read_input_scope(TfClientId client_id, ITfContext *conte
     ScopeObservation result;
     result.context_available = context != nullptr;
     const auto request = request_scope_read(client_id, context, TF_ES_SYNC, 0, &result);
-    result.request_outer_hr = request.outer;
+    if (context) result.request_outer_hr = request.outer;
     if (SUCCEEDED(request.outer)) result.request_inner_hr = request.inner;
     const HRESULT failure = FAILED(request.outer) ? request.outer : request.inner;
     if (FAILED(failure)) result.query_result = failure;

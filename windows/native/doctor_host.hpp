@@ -203,7 +203,8 @@ static_assert(sizeof(DoctorHostWireRequest) == 2132 && sizeof(DoctorHostWireRepl
 
 namespace doctor_host_detail {
 
-namespace analysis_wire = analysis::analysis_host_detail;
+using namespace analysis;
+namespace analysis_wire = analysis_host_detail;
 
 inline constexpr DWORD kPipeIoTimeoutMs = 4'000;
 inline constexpr DWORD kIoPollMs = 25;
@@ -374,7 +375,7 @@ inline DoctorHostProtocolFailure request_failure(const DoctorHostWireRequest &wi
     return DoctorHostProtocolFailure::None;
 }
 
-inline bool encode_request_wire(const DoctorHostRequest &request, DoctorHostWireRequest *wire) {
+inline bool encode_wire_request(const DoctorHostRequest &request, DoctorHostWireRequest *wire) {
     *wire = {};
     if (request.destination.size() > kDoctorHostMaximumPathCodeUnits) return false;
     wire->header = wire_header(*wire);
@@ -483,7 +484,7 @@ inline DoctorStoreActionResult registry_result(LSTATUS error) {
 
 inline DoctorStoreActionResult set_run_value(const HostOptions &options) {
     const auto executable = options.settings_exe_path.wstring();
-    if (executable.find(L'"') != std::wstring::npos) return doctor_runtime_detail::kInvalidArgument;
+    if (executable.find(L'"') != std::wstring::npos) return DoctorRuntimeHolder::kInvalidArgument;
     const auto value = L"\"" + executable + L"\" --doctor-collector";
     HKEY key = nullptr;
     LSTATUS status = RegCreateKeyExW(HKEY_CURRENT_USER, options.run_key_path.c_str(), 0, nullptr,
@@ -620,14 +621,14 @@ public:
         if (mode_ == Mode::Collector && !holder_->any_enabled()) return DoctorHostExitCode::Success;
 
         PipeSecurity security;
-        analysis::AnalysisHostPipeSecurity analysis_security;
+        AnalysisHostPipeSecurity analysis_security;
         if (!security.create(user_sid) || !analysis_security.create(user_sid) ||
             !create_pipe(DoctorHostEndpoint::pipe_name(user_sid, options_.endpoint_scope), &security.attributes,
                          sizeof(DoctorHostWireReply) + 1, sizeof(DoctorHostWireRequest) + 1, &pipe_) ||
-            !create_pipe(analysis::AnalysisHostEndpoint::pipe_name(user_sid, options_.endpoint_scope),
+            !create_pipe(AnalysisHostEndpoint::pipe_name(user_sid, options_.endpoint_scope),
                          &analysis_security.attributes,
-                         sizeof(analysis::AnalysisHostWireReply) + analysis::kAnalysisMaxBytes,
-                         sizeof(analysis::AnalysisHostWireRequest) + 1, &analysis_pipe_))
+                         sizeof(AnalysisHostWireReply) + kAnalysisMaxBytes,
+                         sizeof(AnalysisHostWireRequest) + 1, &analysis_pipe_))
             return DoctorHostExitCode::Error;
 
         const IdleWork until_stopped = [this] {
@@ -647,12 +648,12 @@ public:
     }
 
 private:
-    using AnalysisCommand = analysis::AnalysisHostCommand;
-    using AnalysisOutcome = analysis::AnalysisControlOutcome;
-    using AnalysisFailure = analysis::AnalysisStoreFailure;
+    using AnalysisCommand = AnalysisHostCommand;
+    using AnalysisOutcome = AnalysisControlOutcome;
+    using AnalysisFailure = AnalysisStoreFailure;
 
-    analysis::AnalysisControllerReply cancel_analysis() {
-        analysis::AnalysisControllerRequest request;
+    AnalysisControllerReply cancel_analysis() {
+        AnalysisControllerRequest request;
         request.command = AnalysisCommand::Cancel;
         request.snapshot = active_analysis_->snapshot;
         return holder_->analysis_execute(request);
@@ -745,13 +746,13 @@ private:
     bool answer_analysis(ProcessIdentity *client) {
         const HANDLE pipe = analysis_pipe_.get();
         std::vector<unsigned char> bytes;
-        if (read_pipe(pipe, sizeof(analysis::AnalysisHostWireRequest) + 1, kPipeIoTimeoutMs, &bytes) != ERROR_SUCCESS)
+        if (read_pipe(pipe, sizeof(AnalysisHostWireRequest) + 1, kPipeIoTimeoutMs, &bytes) != ERROR_SUCCESS)
             return false;
-        analysis::AnalysisHostRequest request;
-        analysis::AnalysisHostReply reply;
+        AnalysisHostRequest request;
+        AnalysisHostReply reply;
         bool stopping = false;
         reply.protocol_failure = analysis_wire::decode_request_wire(bytes.data(), bytes.size(), &request);
-        if (reply.protocol_failure == analysis::AnalysisHostProtocolFailure::None) {
+        if (reply.protocol_failure == AnalysisHostProtocolFailure::None) {
             const std::lock_guard lock(host_control_mutex_);
             process_analysis_request(request, client, &reply);
             last_activity_ms_ = GetTickCount64();
@@ -769,7 +770,7 @@ private:
         return stopping;
     }
 
-    static void report_analysis(const DoctorStoreActionResult &result, analysis::AnalysisHostReply *reply) {
+    static void report_analysis(const DoctorStoreActionResult &result, AnalysisHostReply *reply) {
         if (result.ok()) return;
         reply->outcome = AnalysisOutcome::Failure;
         reply->failure = result.failure == DoctorStoreFailure::PermissionDenied ? AnalysisFailure::PermissionDenied
@@ -778,8 +779,8 @@ private:
         reply->platform_result_code = result.platform_result_code;
     }
 
-    void process_analysis_request(const analysis::AnalysisHostRequest &request, ProcessIdentity *client,
-                                  analysis::AnalysisHostReply *reply) {
+    void process_analysis_request(const AnalysisHostRequest &request, ProcessIdentity *client,
+                                  AnalysisHostReply *reply) {
         if (stop_) {
             reply->outcome = AnalysisOutcome::Busy;
             reply->platform_result_code = HRESULT_FROM_WIN32(ERROR_OPERATION_ABORTED);
@@ -801,7 +802,7 @@ private:
                 if (registered.ok()) {
                     stop_after_pending_export_ = false;
                 } else {
-                    analysis::AnalysisControllerRequest disable;
+                    AnalysisControllerRequest disable;
                     disable.command = AnalysisCommand::Disable;
                     holder_->analysis_execute(disable);
                 }
@@ -829,7 +830,7 @@ private:
         DoctorHostReply reply;
         reply.protocol_failure = decode_request_wire(bytes.data(), bytes.size(), &request);
         if (maintenance_host_command(request.command) && !client->normal_medium) {
-            report(doctor_runtime_detail::failed(E_ACCESSDENIED), &reply);
+            report(DoctorRuntimeHolder::failed(E_ACCESSDENIED), &reply);
         } else if (reply.protocol_failure == DoctorHostProtocolFailure::None) {
             const std::lock_guard lock(host_control_mutex_);
             process_request(request, client, &reply);
@@ -906,7 +907,7 @@ private:
 
     void process_request(const DoctorHostRequest &request, ProcessIdentity *client, DoctorHostReply *reply) {
         if (stop_ && request.command != DoctorHostCommand::Status) {
-            report(doctor_runtime_detail::failed(HRESULT_FROM_WIN32(ERROR_OPERATION_ABORTED)), reply);
+            report(DoctorRuntimeHolder::failed(HRESULT_FROM_WIN32(ERROR_OPERATION_ABORTED)), reply);
             return;
         }
         const auto &mark = request.mark;
@@ -980,7 +981,7 @@ private:
     win32::Handle analysis_pipe_;
     std::thread analysis_thread_;
     std::optional<SnapshotLease<DoctorExportSnapshot>> active_snapshot_;
-    std::optional<SnapshotLease<analysis::AnalysisControllerSnapshot>> active_analysis_;
+    std::optional<SnapshotLease<AnalysisControllerSnapshot>> active_analysis_;
     std::mutex host_control_mutex_;
     std::atomic<bool> stop_after_pending_export_{false};
     std::atomic<bool> analysis_control_retry_pending_{false};
@@ -1118,26 +1119,26 @@ bool exchange(const HostOptions &options, const ClientEndpoint &endpoint, const 
                                                    : Failure::Disconnect);
 }
 
-inline analysis::AnalysisHostClientResult analysis_request_internal(
-    const HostOptions &options, const analysis::AnalysisHostRequest &request, DWORD timeout_ms,
+inline AnalysisHostClientResult analysis_request(
+    const HostOptions &options, const AnalysisHostRequest &request, DWORD timeout_ms,
     bool auto_start_if_absent) {
-    using Failure = analysis::AnalysisHostClientFailure;
-    analysis::AnalysisHostClientResult result;
+    using Failure = AnalysisHostClientFailure;
+    AnalysisHostClientResult result;
     result.failure = Failure::InvalidRequest;
-    analysis::AnalysisHostWireRequest wire{};
+    AnalysisHostWireRequest wire{};
     std::wstring user_sid;
     if (!analysis_wire::encode_request_wire(request, &wire) || !detail::own_user_sid(&user_sid)) return result;
     const ClientEndpoint endpoint{
-        analysis::AnalysisHostEndpoint::pipe_name(user_sid, options.endpoint_scope), user_sid,
-        analysis::analysis_host_object_security_valid, true, true,
-        sizeof(analysis::AnalysisHostWireReply) + analysis::kAnalysisMaxBytes};
+        AnalysisHostEndpoint::pipe_name(user_sid, options.endpoint_scope), user_sid,
+        analysis_host_object_security_valid, true, true,
+        sizeof(AnalysisHostWireReply) + kAnalysisMaxBytes};
     ProcessIdentity server;
     std::vector<unsigned char> bytes;
     if (!exchange(options, endpoint, wire, GetTickCount64() + timeout_ms, auto_start_if_absent, &server, &bytes,
                   &result))
         return result;
     const bool accepted = analysis_wire::decode_reply_wire(bytes.data(), bytes.size(), &result.reply) &&
-        result.reply.protocol_failure == analysis::AnalysisHostProtocolFailure::None;
+        result.reply.protocol_failure == AnalysisHostProtocolFailure::None;
     result.failure = accepted ? Failure::None : Failure::ProtocolRejected;
     if (accepted) result.platform_result_code = result.reply.platform_result_code;
     return result;
@@ -1146,18 +1147,18 @@ inline analysis::AnalysisHostClientResult analysis_request_internal(
 /** Doctor 已停用時，主機仍可能為了分析收集而繼續執行。 */
 inline bool kept_by_analysis(const HostOptions &options, const ProcessIdentity &server, std::uint64_t deadline) {
     if (WaitForSingleObject(server.process.get(), 0) == WAIT_OBJECT_0) return false;
-    const auto status = analysis_request_internal(options, {}, remaining_ms(deadline), false);
-    return status.failure == analysis::AnalysisHostClientFailure::None &&
-        status.reply.outcome == analysis::AnalysisControlOutcome::Ack && status.reply.status.enabled;
+    const auto status = analysis_request(options, {}, remaining_ms(deadline), false);
+    return status.failure == AnalysisHostClientFailure::None &&
+        status.reply.outcome == AnalysisControlOutcome::Ack && status.reply.status.enabled;
 }
 
-inline DoctorHostClientResult request_internal(
+inline DoctorHostClientResult request(
     const HostOptions &options, const DoctorHostRequest &request, DWORD timeout_ms, bool auto_start_if_absent) {
     DoctorHostClientResult result;
     result.failure = DoctorHostClientFailure::InvalidRequest;
     DoctorHostWireRequest wire;
     std::wstring user_sid;
-    if (!encode_request_wire(request, &wire) || !detail::own_user_sid(&user_sid)) return result;
+    if (!encode_wire_request(request, &wire) || !detail::own_user_sid(&user_sid)) return result;
     const auto deadline = GetTickCount64() + timeout_ms;
     const bool maintenance = maintenance_host_command(request.command);
     const ClientEndpoint endpoint{DoctorHostEndpoint::pipe_name(user_sid, options.endpoint_scope), user_sid,
@@ -1208,10 +1209,10 @@ inline int run_owner(const HostOptions &options, DoctorHostOwner::Mode mode) {
 inline int run_maintenance(const HostOptions &options, DoctorHostMaintenanceAction action, DWORD timeout_ms) {
     bool succeeded = false;
     try {
-        DoctorHostRequest request;
-        request.command = maintenance_command(action);
-        if (maintenance_process_token_valid() && maintenance_host_command(request.command)) {
-            const auto result = request_internal(options, request, timeout_ms, true);
+        DoctorHostRequest message;
+        message.command = maintenance_command(action);
+        if (maintenance_process_token_valid() && maintenance_host_command(message.command)) {
+            const auto result = request(options, message, timeout_ms, true);
             succeeded = result.failure == DoctorHostClientFailure::None &&
                 result.reply.failure == DoctorStoreFailure::None;
         }
@@ -1224,30 +1225,23 @@ inline int run_maintenance(const HostOptions &options, DoctorHostMaintenanceActi
 
 namespace doctor_host {
 
-using Mode = doctor_host_detail::DoctorHostOwner::Mode;
+using namespace doctor_host_detail;
+using Mode = DoctorHostOwner::Mode;
 
-inline int run_once() {
-    return doctor_host_detail::run_owner(doctor_host_detail::product_host_options(), Mode::Once);
-}
-
-inline int run_collector() {
-    return doctor_host_detail::run_owner(doctor_host_detail::product_host_options(), Mode::Collector);
-}
+inline int run_once() { return run_owner(product_host_options(), Mode::Once); }
+inline int run_collector() { return run_owner(product_host_options(), Mode::Collector); }
 
 inline int run_maintenance(DoctorHostMaintenanceAction action) {
-    return doctor_host_detail::run_maintenance(
-        doctor_host_detail::product_host_options(), action, doctor_host_detail::kMaintenanceTimeoutMs);
+    return run_maintenance(product_host_options(), action, kMaintenanceTimeoutMs);
 }
 
-inline DoctorHostClientResult request(const DoctorHostRequest &request, DWORD timeout_ms, bool auto_start_if_absent) {
-    return doctor_host_detail::request_internal(
-        doctor_host_detail::product_host_options(), request, timeout_ms, auto_start_if_absent);
+inline DoctorHostClientResult request(const DoctorHostRequest &message, DWORD timeout_ms, bool auto_start_if_absent) {
+    return request(product_host_options(), message, timeout_ms, auto_start_if_absent);
 }
 
-inline analysis::AnalysisHostClientResult analysis_request(
-    const analysis::AnalysisHostRequest &request, DWORD timeout_ms, bool auto_start_if_absent) {
-    return doctor_host_detail::analysis_request_internal(
-        doctor_host_detail::product_host_options(), request, timeout_ms, auto_start_if_absent);
+inline AnalysisHostClientResult analysis_request(
+    const AnalysisHostRequest &message, DWORD timeout_ms, bool auto_start_if_absent) {
+    return analysis_request(product_host_options(), message, timeout_ms, auto_start_if_absent);
 }
 
 } // namespace doctor_host
@@ -1255,55 +1249,40 @@ inline analysis::AnalysisHostClientResult analysis_request(
 #ifdef BOSHIAMY_DOCTOR_HOST_TESTING
 using DoctorHostTestProducer = doctor_host_detail::ProducerIdentity;
 
+/** 測試另外直接使用 doctor_host_detail 裡接受選項的 request、analysis_request 與 encode_wire_request。 */
 namespace doctor_host_test {
 
+using namespace doctor_host_detail;
 using doctor_host::Mode;
 
-struct Options : doctor_host_detail::HostOptions {
+struct Options : HostOptions {
     Options() {
         idle_timeout_ms = 30'000;
         test_environment = true;
     }
 };
 
-inline int run_once(const Options &options) { return doctor_host_detail::run_owner(options, Mode::Once); }
-inline int run_collector(const Options &options) { return doctor_host_detail::run_owner(options, Mode::Collector); }
+inline int run_once(const Options &options) { return run_owner(options, Mode::Once); }
+inline int run_collector(const Options &options) { return run_owner(options, Mode::Collector); }
 
 inline int run_owner_from_environment(Mode mode) {
     Options options;
-    return doctor_host_detail::environment_host_options(&options) ? doctor_host_detail::run_owner(options, mode)
-                                                                  : static_cast<int>(DoctorHostExitCode::Error);
+    return environment_host_options(&options) ? run_owner(options, mode) : static_cast<int>(DoctorHostExitCode::Error);
 }
 inline int run_once_from_environment() { return run_owner_from_environment(Mode::Once); }
 inline int run_collector_from_environment() { return run_owner_from_environment(Mode::Collector); }
 
 inline int run_maintenance_from_environment(DoctorHostMaintenanceAction action) {
     Options options;
-    return doctor_host_detail::environment_host_options(&options)
-        ? doctor_host_detail::run_maintenance(options, action, doctor_host_detail::kMaintenanceTimeoutMs)
-        : static_cast<int>(DoctorHostExitCode::Error);
-}
-
-inline DoctorHostClientResult request(
-    const Options &options, const DoctorHostRequest &request, DWORD timeout_ms, bool auto_start_if_absent) {
-    return doctor_host_detail::request_internal(options, request, timeout_ms, auto_start_if_absent);
+    return environment_host_options(&options) ? run_maintenance(options, action, kMaintenanceTimeoutMs)
+                                              : static_cast<int>(DoctorHostExitCode::Error);
 }
 
 inline DoctorHostClientResult maintenance_request(
     const Options &options, DoctorHostMaintenanceAction action, DWORD timeout_ms) {
-    DoctorHostRequest value;
-    value.command = doctor_host_detail::maintenance_command(action);
-    return request(options, value, timeout_ms, true);
-}
-
-inline analysis::AnalysisHostClientResult analysis_request(
-    const Options &options, const analysis::AnalysisHostRequest &request, DWORD timeout_ms,
-    bool auto_start_if_absent) {
-    return doctor_host_detail::analysis_request_internal(options, request, timeout_ms, auto_start_if_absent);
-}
-
-inline bool encode_wire_request(const DoctorHostRequest &request, DoctorHostWireRequest *wire) {
-    return doctor_host_detail::encode_request_wire(request, wire);
+    DoctorHostRequest message;
+    message.command = maintenance_command(action);
+    return request(options, message, timeout_ms, true);
 }
 
 } // namespace doctor_host_test
