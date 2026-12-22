@@ -2,85 +2,96 @@ param(
     [Parameter(Mandatory=$true)][string]$WixExe,
     [Parameter(Mandatory=$true)][string]$BalExtension,
     [Parameter(Mandatory=$true)][string]$SourceBundle,
-    [Parameter(Mandatory=$true)][string]$R64Msi,
+    # build-disabled-prototype.ps1 passes an empty path: the MSI then keeps its
+    # launch block and the bundle carries no migration patch.
+    [Parameter(Mandatory=$true)][AllowEmptyString()][string]$R64Msi,
     [Parameter(Mandatory=$true)][string]$OutputDir,
     [Parameter(Mandatory=$true)][string]$ToolchainBin,
-    [string]$MsiVersion='64.0.0',
+    [string]$MsiVersion = '64.0.0',
     [switch]$PublishBuild
 )
-$ErrorActionPreference='Stop'
-$releaseFlags = & (Join-Path $PSScriptRoot '../windows-release-flags.ps1')
-if($PSVersionTable.PSVersion.Major -lt 7){throw 'PowerShell 7 is required.'}
-$repo=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
-$wix=(Resolve-Path -LiteralPath $WixExe).Path
-$bal=(Resolve-Path -LiteralPath $BalExtension).Path
-$uiTheme=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot 'ui\rtf-theme.xml')).Path
-$uiLocalization=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot 'ui\zh-TW.wxl')).Path
-$uiLicense=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot 'ui\LICENSE.TXT')).Path
-$wixVersion=(& $wix --version | Out-String).Trim()
-if($LASTEXITCODE -ne 0 -or $wixVersion -cnotmatch '^6\.0\.2\+'){throw 'WiX 6.0.2 is required for this prototype.'}
-$source=(Resolve-Path -LiteralPath $SourceBundle).Path
-$legacy=(Resolve-Path -LiteralPath $R64Msi).Path
-$out=[IO.Path]::GetFullPath($OutputDir)
-if(Test-Path -LiteralPath $out){throw 'Output directory already exists.'}
-if(-not (Test-Path -LiteralPath (Split-Path -Parent $out) -PathType Container)){throw 'Output parent must exist.'}
-if($MsiVersion -cnotmatch '^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,5})$' -or [int]$Matches[1] -gt 255 -or [int]$Matches[2] -gt 255 -or [int]$Matches[3] -gt 65535){throw 'MSI version must use the supported major.minor.build ranges.'}
-$release=Get-Content -LiteralPath (Join-Path $source 'release-manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-if($release.format -cne 'liukai-release-v1' -or $release.architecture -cne 'x64' -or $release.registration_scope -cne 'user-and-machine-com-x64-v1'){throw 'Invalid source release metadata.'}
-$seen=@{}
-foreach($row in $release.files){
-    if($row.path -cnotmatch '^[A-Za-z0-9._/-]+$' -or $row.path.Contains('..') -or $row.path.StartsWith('/') -or $seen.ContainsKey($row.path)){throw 'Unsafe or duplicate source path.'}
-    $seen[$row.path]=$true;$file=Join-Path $source $row.path.Replace('/','\')
-    if((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -cne $row.sha256 -or (Get-Item -LiteralPath $file).Length -ne $row.bytes){throw "Source manifest mismatch: $($row.path)"}
+$ErrorActionPreference = 'Stop'
+. "$PSScriptRoot\wix-common.ps1"
+$installable = [bool]$R64Msi
+$wix = Resolve-Existing $WixExe
+$bal = Resolve-Existing $BalExtension
+$bin = Resolve-Existing $ToolchainBin
+$source = Resolve-Existing $SourceBundle
+$wixVersion = (& $wix --version | Out-String).Trim()
+Assert-Build ($LASTEXITCODE -eq 0 -and $wixVersion -cmatch '^6\.0\.2\+') 'WiX 6.0.2 is required for this prototype.'
+$out = Resolve-NewPath $OutputDir 'Output directory already exists.' 'Output parent must exist.'
+Assert-Build ($MsiVersion -cmatch '^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,5})$' -and [int]$Matches[1] -le 255 -and
+    [int]$Matches[2] -le 255 -and [int]$Matches[3] -le 65535) `
+    'MSI version must use the supported major.minor.build ranges.'
+$release = Read-ReleaseManifest $source 'Invalid source release metadata.' 'Unsafe or duplicate source path.' `
+    'Source manifest mismatch: '
+$missing = 'package/manifest.json', 'package/LiuKaiInstaller.exe', 'LiuKaiRegister.exe' |
+    Where-Object { $_ -notin $release.files.path }
+Assert-Build (-not $missing) 'Release manifest does not bind required MSI inputs.'
+$package = "$source\package"
+$version = [string](Read-Json "$package\manifest.json").version
+Assert-Build ($version -cmatch '^(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9._-]{0,63}$' -and $version -ceq $release.version) `
+    'Invalid runtime version.'
+[IO.Directory]::CreateDirectory($out) | Out-Null
+$guardDll = "$out\LiuKaiInstallerGuard.dll"
+& "$PSScriptRoot\build-installer-guard.ps1" -ToolchainBin $bin -OutputFile $guardDll
+$patch = ''
+if ($installable) {
+    $patch = "$out\r64-migration\r64-migration.msp"
+    & "$PSScriptRoot\build-r64-migration.ps1" -WixExe $wix -R64Msi $R64Msi -ToolchainBin $bin `
+        -WorkDir "$out\r64-migration"
 }
-if(-not $seen.ContainsKey('package/manifest.json') -or -not $seen.ContainsKey('package/LiuKaiInstaller.exe') -or -not $seen.ContainsKey('LiuKaiRegister.exe')){throw 'Release manifest does not bind required MSI inputs.'}
-$package=Join-Path $source 'package';$manifest=Get-Content -LiteralPath (Join-Path $package 'manifest.json') -Raw -Encoding UTF8|ConvertFrom-Json
-$version=[string]$manifest.version
-if($version -cnotmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$' -or $version.Contains('..') -or $version -cne $release.version){throw 'Invalid runtime version.'}
-$runtime=Join-Path $package ('versions\'+$version+'\x64')
-[IO.Directory]::CreateDirectory($out)|Out-Null
-$guardDll=Join-Path $out 'LiuKaiInstallerGuard.dll'
-& (Join-Path $PSScriptRoot 'build-installer-guard.ps1') -ToolchainBin $ToolchainBin -OutputFile $guardDll
-$migrationWork=Join-Path $out 'r64-migration'
-& (Join-Path $PSScriptRoot 'build-r64-migration.ps1') -WixExe $wix -R64Msi $legacy -ToolchainBin $ToolchainBin -WorkDir $migrationWork
-$migrationPatch=Join-Path $migrationWork 'r64-migration.msp'
-if(-not (Test-Path -LiteralPath $migrationPatch -PathType Leaf)){throw 'R64 migration patch missing.'}
-$compiler=Join-Path (Resolve-Path -LiteralPath $ToolchainBin).Path 'g++.exe'
-$contextDll=Join-Path $out 'user-context.dll'
-$manifestHash=(Get-FileHash -LiteralPath (Join-Path $package 'manifest.json') -Algorithm SHA256).Hash.ToLowerInvariant()
-$helperHash=(Get-FileHash -LiteralPath (Join-Path $package 'LiuKaiInstaller.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
-$tsfHash=(Get-FileHash -LiteralPath (Join-Path $runtime 'BoshiamyTsf.dll') -Algorithm SHA256).Hash.ToLowerInvariant()
-$settingsHash=(Get-FileHash -LiteralPath (Join-Path $runtime 'LiuKaiSettings.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
-$brandingHash=(Get-FileHash -LiteralPath (Join-Path $package 'shared\branding.dll') -Algorithm SHA256).Hash.ToLowerInvariant()
-$diagnosticsHash=(Get-FileHash -LiteralPath (Join-Path $repo 'native\collect-install-diagnostics.ps1') -Algorithm SHA256).Hash.ToLowerInvariant()
-$historyProbe=Join-Path $out 'legacy-history-probe.exe'
-& $compiler @releaseFlags (Join-Path $PSScriptRoot 'legacy-history-probe.cpp') -lole32 -loleaut32 -luuid -ladvapi32 -lbcrypt -lshlwapi -o $historyProbe
-if($LASTEXITCODE -ne 0){throw 'Legacy history probe compilation failed.'}
-$extraProof=[ordered]@{}
-$extraProof['LiuKaiRegister.exe']=(Get-FileHash -LiteralPath (Join-Path $source 'LiuKaiRegister.exe') -Algorithm SHA256).Hash.ToLowerInvariant()
-foreach($name in @('recover-legacy-profile.ps1','legacy-prepared-root.ps1','legacy-recovery-policy.ps1','legacy-recovery-observe.ps1','legacy-recovery-transaction.ps1','legacy-recovery-adapter.ps1','legacy-recovery-backup.ps1','legacy-recovery-registry.ps1','legacy-owner-marker.ps1')){
-    $extraProof['support/'+$name]=(Get-FileHash -LiteralPath (Join-Path $PSScriptRoot $name) -Algorithm SHA256).Hash.ToLowerInvariant()
+$historyProbe = "$out\legacy-history-probe.exe"
+Invoke-Native 'Legacy history probe compilation failed.' {
+    & "$bin\g++.exe" @releaseFlags "$PSScriptRoot\legacy-history-probe.cpp" -lole32 -loleaut32 -luuid -ladvapi32 `
+        -lbcrypt -lshlwapi -o $historyProbe
 }
-$extraProof['support/legacy-history-probe.exe']=(Get-FileHash -LiteralPath $historyProbe -Algorithm SHA256).Hash.ToLowerInvariant()
-$extraProof['support/collect-install-diagnostics.ps1']=$diagnosticsHash
-$proofText=(@($extraProof.GetEnumerator()|ForEach-Object {$_.Key+'='+$_.Value}) -join ';')
-$binding="#pragma once`ninline constexpr char kWixRuntimeVersion[] = `"$version`";`ninline constexpr char kWixManifestSha256[] = `"$manifestHash`";`ninline constexpr char kWixHelperSha256[] = `"$helperHash`";`ninline constexpr char kWixTsfSha256[] = `"$tsfHash`";`ninline constexpr char kWixSettingsSha256[] = `"$settingsHash`";`ninline constexpr char kWixBrandingSha256[] = `"$brandingHash`";`ninline constexpr char kWixDiagnosticsSha256[] = `"$diagnosticsHash`";`ninline constexpr char kWixHistorySha256[] = `"$($extraProof['support/legacy-history-probe.exe'])`";`ninline constexpr char kWixRecoveryProof[] = `"$proofText`";`n"
-[IO.File]::WriteAllText((Join-Path $out 'wix-binding.hpp'),$binding,[Text.Encoding]::ASCII)
-& $compiler @releaseFlags -shared "-I$out" (Join-Path $PSScriptRoot 'user-context.cpp') (Join-Path $PSScriptRoot 'registration-action.cpp') -lmsi -lole32 -loleaut32 -luuid -ladvapi32 -lbcrypt -lshlwapi -lshell32 -lwtsapi32 -o $contextDll
-if($LASTEXITCODE -ne 0){throw 'User context action compilation failed.'}
-$msi=Join-Path $out 'LiuKai.msi';$setup=Join-Path $out 'LiuKai-win-setup.exe';$icon=Join-Path $repo 'assets\liukai.ico'
-$testWxs=Join-Path $out 'build-package.wxs'
-$wxs=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'package.wxs') -Raw -Encoding UTF8
-if(-not $wxs.Contains('<Launch Condition="0"')){throw 'Development guard missing.'}
-$wxs=$wxs.Replace('<Launch Condition="0"','<Launch Condition="VersionNT64"')
-[IO.File]::WriteAllText($testWxs,$wxs,[Text.UTF8Encoding]::new($false))
-& $wix build -arch x64 -dcl high -d ("MsiVersion=$MsiVersion") -d ("PayloadRoot=$package") -d ("RegistrationTool=$(Join-Path $source 'LiuKaiRegister.exe')") -d ("RuntimeVersion=$version") -d ("RuntimeRoot=$runtime") -d ("UserContextDll=$contextDll") -d ("SupportRoot=$PSScriptRoot") -d ("LegacyHistoryProbe=$historyProbe") -d ("DiagnosticsScript=$(Join-Path $repo 'native\collect-install-diagnostics.ps1')") -d ("ManifestSha256=$manifestHash") -o $msi $testWxs
-if($LASTEXITCODE -ne 0){throw 'Prototype MSI build failed.'}
-& powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'native\tests\wix-product-layout-tests.ps1') -Msi $msi -Installable
-if($LASTEXITCODE -ne 0){throw 'Prototype MSI layout check failed.'}
-& (Join-Path $PSScriptRoot 'verify-msi-payload.ps1') -WixExe $wix -Msi $msi -SourceBundle $source -HistoryProbe $historyProbe -ActionDll $contextDll -ExtractDir (Join-Path $out 'msi-verification')
-& $wix build -arch x64 -dcl high -ext $bal -d ("BundleVersion=$MsiVersion") -d ("RuntimeVersion=$version") -d ("IconPath=$icon") -d ("LicensePath=$(Join-Path $PSScriptRoot 'install-notice.rtf')") -d ("LogoPath=$(Join-Path $repo 'assets\liukai-installer-logo.png')") -d ("UiThemePath=$uiTheme") -d ("UiLocalizationPath=$uiLocalization") -d ("UiLicensePath=$uiLicense") -d ("GuardDll=$guardDll") -d ("MsiPath=$msi") -d ("R64Patch=$migrationPatch") -o $setup (Join-Path $PSScriptRoot 'bundle-migration.wxs')
-if($LASTEXITCODE -ne 0){throw 'Prototype Burn build failed.'}
-& (Join-Path $PSScriptRoot 'verify-bundle.ps1') -WixExe $wix -Bundle $setup -Msi $msi -Patch $migrationPatch -Icon $icon -Logo (Join-Path $repo 'assets\liukai-installer-logo.png') -Notice (Join-Path $PSScriptRoot 'install-notice.rtf') -Theme $uiTheme -Localization $uiLocalization -UiLicense $uiLicense -GuardDll $guardDll -ExtractDir (Join-Path $out 'verification-extracted')
-if(-not $PublishBuild){$note='Test candidate only; do not distribute as a release.'; [IO.File]::WriteAllText((Join-Path $out 'TEST-ONLY.txt'),$note)}
-[pscustomobject]@{kind=if($PublishBuild){'wix-release'}else{'wix-test-candidate'};runtime_version=$version;msi=$msi;setup=$setup;installable=$true}|ConvertTo-Json
+$payload = Get-MsiPayload $source $historyProbe
+Build-UserContext $bin $out $version $payload 'user-context.dll' 'User context action compilation failed.'
+function Invoke-WixBuild([string]$Failure, [string]$Output, [string]$Authoring, $Defines, [string[]]$Options) {
+    $arguments = $Defines.Keys | ForEach-Object { '-d'; "$_=$($Defines[$_])" }
+    Invoke-Native $Failure { & $wix build -arch x64 -dcl high @Options @arguments -o $Output $Authoring }
+}
+$authoring = "$PSScriptRoot\package.wxs"
+$msi = "$out\LiuKai-development-disabled.msi"
+if ($installable) {
+    $msi = "$out\LiuKai.msi"
+    $wxs = [IO.File]::ReadAllText($authoring)
+    Assert-Build ($wxs.Contains('<Launch Condition="0"')) 'Development guard missing.'
+    $authoring = "$out\build-package.wxs"
+    [IO.File]::WriteAllText($authoring, $wxs.Replace('<Launch Condition="0"', '<Launch Condition="VersionNT64"'))
+}
+Invoke-WixBuild 'Prototype MSI build failed.' $msi $authoring @{
+    MsiVersion=$MsiVersion; RuntimeVersion=$version; PayloadRoot=$package
+    RegistrationTool=$payload['LiuKaiRegister.exe']
+    RuntimeRoot="$package\versions\$version\x64"; UserContextDll="$out\user-context.dll"; SupportRoot=$PSScriptRoot
+    LegacyHistoryProbe=$historyProbe; DiagnosticsScript=$payload['collect-install-diagnostics.ps1']
+    ManifestSha256=Get-Sha256 $payload['package-manifest.json']
+}
+Invoke-LayoutTest $msi 'Prototype MSI layout check failed.' @(if ($installable) { '-Installable' })
+& "$PSScriptRoot\verify-msi-payload.ps1" -WixExe $wix -Msi $msi -SourceBundle $source -HistoryProbe $historyProbe `
+    -ActionDll "$out\user-context.dll" -ExtractDir "$out\msi-verification"
+$setup = "$out\LiuKai-win-setup.exe"
+$bundle = 'bundle.wxs'
+$defines = @{
+    BundleVersion=$MsiVersion; IconPath="$windowsRoot\assets\liukai.ico"; GuardDll=$guardDll; MsiPath=$msi
+    LicensePath="$PSScriptRoot\install-notice.rtf"; LogoPath="$windowsRoot\assets\liukai-installer-logo.png"
+}
+if ($installable) {
+    $bundle = 'bundle-migration.wxs'
+    $defines += @{RuntimeVersion=$version; R64Patch=$patch}
+}
+Invoke-WixBuild 'Prototype Burn build failed.' $setup "$PSScriptRoot\$bundle" $defines '-ext', $bal
+& "$PSScriptRoot\verify-bundle.ps1" -WixExe $wix -Bundle $setup -Msi $msi -Patch $patch -GuardDll $guardDll `
+    -ExtractDir "$out\verification-extracted"
+$kind = 'wix-release'
+if (-not $installable) {
+    $kind = 'wix-disabled-prototype'
+    [IO.File]::WriteAllText("$out\DO-NOT-INSTALL.txt", 'Development prototype only. The MSI intentionally refuses ' +
+        "installation; TSF lifecycle and rollback are not implemented.`r`n")
+} elseif (-not $PublishBuild) {
+    $kind = 'wix-test-candidate'
+    [IO.File]::WriteAllText("$out\TEST-ONLY.txt", 'Test candidate only; do not distribute as a release.')
+}
+[pscustomobject]@{kind=$kind; runtime_version=$version; msi=$msi; setup=$setup; installable=$installable} |
+    ConvertTo-Json

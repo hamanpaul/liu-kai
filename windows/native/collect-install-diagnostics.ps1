@@ -10,35 +10,41 @@ param(
     [string]$FailureHResult
 )
 $ErrorActionPreference = 'Stop'
-$issues = New-Object 'System.Collections.Generic.List[string]'
-$inventory = New-Object 'System.Collections.Generic.List[object]'
-$utf8 = New-Object Text.UTF8Encoding($false)
+$issues = [Collections.Generic.List[string]]::new()
+$inventory = [Collections.Generic.List[object]]::new()
 if (-not $InstallRoot) {
-    $programs = $env:ProgramW6432
-    if (-not $programs) { $programs = $env:ProgramFiles }
-    $InstallRoot = Join-Path $programs 'LiuKai'
+    $programs = if ($env:ProgramW6432) { $env:ProgramW6432 } else { $env:ProgramFiles }
+    $InstallRoot = "$programs\LiuKai"
 }
 $InstallRoot = [IO.Path]::GetFullPath($InstallRoot)
 $output = (Resolve-Path -LiteralPath $OutputDirectory).Path
-$name = 'WuGai-diagnostics-' + [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ') + '-' + [Guid]::NewGuid().ToString('N').Substring(0,8)
-$report = Join-Path $output $name
+$stamp = [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssZ')
+$report = Join-Path $output "WuGai-diagnostics-$stamp-$([Guid]::NewGuid().ToString('N').Substring(0,8))"
 [IO.Directory]::CreateDirectory($report) | Out-Null
 
 function Write-Json($Value, [string]$RelativePath) {
-    [IO.File]::WriteAllText((Join-Path $report $RelativePath), (ConvertTo-Json -InputObject $Value -Depth 16), $utf8)
+    [IO.File]::WriteAllText("$report\$RelativePath", (ConvertTo-Json -InputObject $Value -Depth 16))
+}
+function Get-Sha256([string]$Path) { (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant() }
+# Newest matching files, or with -Folder the newest matching real directories.
+function Get-Newest([string]$Directory, [string]$Pattern, [int]$Count, [switch]$Folder) {
+    if (-not (Test-Path -LiteralPath $Directory -PathType Container)) { return }
+    Get-ChildItem -LiteralPath $Directory -File:(-not $Folder) -Directory:$Folder |
+        Where-Object { $_.Name -match $Pattern -and -not ($Folder -and $_.Attributes -band 'ReparsePoint') } |
+        Sort-Object LastWriteTimeUtc -Descending | Select-Object -First $Count
 }
 function Copy-Evidence([string]$Source, [string]$RelativePath) {
     try {
         if (-not (Test-Path -LiteralPath $Source -PathType Leaf)) { return }
         $item = Get-Item -LiteralPath $Source
-        if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0 -or $item.Length -gt 8MB) {
+        if ($item.Attributes -band 'ReparsePoint' -or $item.Length -gt 8MB) {
             throw 'Skipped reparse point or file larger than 8 MB.'
         }
-        $destination = Join-Path $report $RelativePath
+        $destination = "$report\$RelativePath"
         [IO.Directory]::CreateDirectory((Split-Path -Parent $destination)) | Out-Null
         Copy-Item -LiteralPath $Source -Destination $destination
         $inventory.Add([pscustomobject]@{source=$Source; copy=$RelativePath; bytes=$item.Length;
-            sha256=(Get-FileHash -LiteralPath $destination -Algorithm SHA256).Hash.ToLowerInvariant()})
+            sha256=(Get-Sha256 $destination)})
     } catch { $issues.Add("$Source : $($_.Exception.Message)") }
 }
 function File-Identity([string]$Path) {
@@ -47,160 +53,142 @@ function File-Identity([string]$Path) {
         $item = Get-Item -LiteralPath $Path
         $signature = Get-AuthenticodeSignature -LiteralPath $Path
         [pscustomobject]@{path=$Path; bytes=$item.Length; modified_utc=$item.LastWriteTimeUtc.ToString('o');
-            sha256=(Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash.ToLowerInvariant();
-            file_version=$item.VersionInfo.FileVersion; product_version=$item.VersionInfo.ProductVersion;
-            signature_status=$signature.Status.ToString();
-            signer=$(if ($signature.SignerCertificate) { $signature.SignerCertificate.Subject } else { $null })}
+            sha256=(Get-Sha256 $Path); file_version=$item.VersionInfo.FileVersion;
+            product_version=$item.VersionInfo.ProductVersion; signature_status=$signature.Status.ToString();
+            signer=$signature.SignerCertificate.Subject}
     } catch { $issues.Add("$Path : $($_.Exception.Message)") }
 }
 
 $osKey = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
-$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
 Write-Json ([ordered]@{format='wugai-install-diagnostics-v1'; collected_utc=[DateTime]::UtcNow.ToString('o');
     install_root=$InstallRoot; os_build=$osKey.CurrentBuildNumber; os_revision=$osKey.UBR;
     os_display_version=$osKey.DisplayVersion; os_64bit=[Environment]::Is64BitOperatingSystem;
     process_64bit=[Environment]::Is64BitProcess; powershell=$PSVersionTable.PSVersion.ToString();
-    elevated=(New-Object Security.Principal.WindowsPrincipal($identity)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator);
-    note='Only WuGai installer evidence was read. No installer, repair, or registry write was executed.'}) 'environment.json'
-$identity.Dispose()
+    elevated=$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator);
+    note='Only WuGai installer evidence was read. No installer, repair, or registry write was executed.'}) `
+    'environment.json'
 
-$logs = Join-Path $env:LOCALAPPDATA 'LiuKai\installer-logs'
-if (Test-Path -LiteralPath $logs -PathType Container) {
-    Get-ChildItem -LiteralPath $logs -File -Filter '*.log' | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 10 | ForEach-Object {
-        Copy-Evidence $_.FullName ('logs\' + $_.Name)
-    }
-}
+Get-Newest "$env:LOCALAPPDATA\LiuKai\installer-logs" '\.log$' 10 |
+    ForEach-Object { Copy-Evidence $_.FullName "logs\$($_.Name)" }
 # WiX supplies explicit logs for the transaction that failed. Treat log paths
 # as data and copy only the specified files, under fixed names in the archive.
-if ($MsiLog) { if (Test-Path -LiteralPath $MsiLog -PathType Leaf) { Copy-Evidence ([IO.Path]::GetFullPath($MsiLog)) 'logs\wix-msi.log' } else { $issues.Add('Specified MSI log was unavailable.') } }
-if ($BundleLog) { if (Test-Path -LiteralPath $BundleLog -PathType Leaf) { Copy-Evidence ([IO.Path]::GetFullPath($BundleLog)) 'logs\wix-bundle.log' } else { $issues.Add('Specified Burn log was unavailable.') } }
-Copy-Evidence (Join-Path $InstallRoot '.liukai-install-state') 'installed\install-state.txt'
-Copy-Evidence (Join-Path $InstallRoot 'manifest.json') 'installed\manifest.json'
-$identities = @(File-Identity (Join-Path $InstallRoot 'LiuKaiInstaller.exe'); File-Identity (Join-Path $InstallRoot 'shared\branding.dll'))
-if ($InstallerPath) {
-    $identities += @(File-Identity ([IO.Path]::GetFullPath($InstallerPath)))
-} else {
-    $downloads = Join-Path $env:USERPROFILE 'Downloads'
-    if (Test-Path -LiteralPath $downloads) {
-        Get-ChildItem -LiteralPath $downloads -File -Filter 'WuGai-*-Setup*.exe' | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 5 | ForEach-Object {
-            $identities += @(File-Identity $_.FullName)
-        }
+foreach ($log in @($MsiLog, 'wix-msi', 'MSI'), @($BundleLog, 'wix-bundle', 'Burn')) {
+    $path, $name, $kind = $log
+    if (-not $path) { continue }
+    if (Test-Path -LiteralPath $path -PathType Leaf) { Copy-Evidence ([IO.Path]::GetFullPath($path)) "logs\$name.log" }
+    else { $issues.Add("Specified $kind log was unavailable.") }
+}
+Copy-Evidence "$InstallRoot\.liukai-install-state" 'installed\install-state.txt'
+Copy-Evidence "$InstallRoot\manifest.json" 'installed\manifest.json'
+$identities = @(
+    File-Identity "$InstallRoot\LiuKaiInstaller.exe"
+    File-Identity "$InstallRoot\shared\branding.dll"
+    if ($InstallerPath) { File-Identity ([IO.Path]::GetFullPath($InstallerPath)) }
+    else {
+        Get-Newest "$env:USERPROFILE\Downloads" '^WuGai-.*-Setup.*\.exe$' 5 |
+            ForEach-Object { File-Identity $_.FullName }
     }
-}
-$setupRoots = @(Get-ChildItem -LiteralPath ([IO.Path]::GetTempPath()) -Directory -Filter 'LiuKai-Setup-*' |
-    Where-Object { ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0 } |
-    Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 5)
-foreach ($setupRoot in $setupRoots) {
-    Copy-Evidence (Join-Path $setupRoot.FullName 'release-manifest.json') ('bundles\' + $setupRoot.Name + '\release-manifest.json')
-    Copy-Evidence (Join-Path $setupRoot.FullName 'package\manifest.json') ('bundles\' + $setupRoot.Name + '\package-manifest.json')
-    $identities += @(File-Identity (Join-Path $setupRoot.FullName 'package\LiuKaiInstaller.exe'))
-}
-Write-Json @($identities) 'file-identities.json'
+    foreach ($setup in Get-Newest ([IO.Path]::GetTempPath()) '^LiuKai-Setup-' 5 -Folder) {
+        Copy-Evidence "$($setup.FullName)\release-manifest.json" "bundles\$($setup.Name)\release-manifest.json"
+        Copy-Evidence "$($setup.FullName)\package\manifest.json" "bundles\$($setup.Name)\package-manifest.json"
+        File-Identity "$($setup.FullName)\package\LiuKaiInstaller.exe"
+    }
+)
+Write-Json $identities 'file-identities.json'
 
 # Only this product's machine-COM transaction directories, never the whole Program Files tree.
-$ledger = Join-Path (Split-Path -Parent $InstallRoot) '.liukai-installer-ledger-machine-com-x64\LiuKai-TSF-v1'
-if (Test-Path -LiteralPath $ledger -PathType Container) {
-    $transactions = @(Get-ChildItem -LiteralPath $ledger -Directory |
-        Where-Object { $_.Name -match '^[0-9a-fA-F]{32}$' -and ($_.Attributes -band [IO.FileAttributes]::ReparsePoint) -eq 0 } |
-        Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 32)
-    foreach ($transaction in $transactions) {
-        foreach ($file in @('transaction.journal','transaction.snapshot','terminal-compensation.journal','terminal-registration-compensation.journal')) {
-            Copy-Evidence (Join-Path $transaction.FullName $file) ('transactions\' + $transaction.Name + '\' + $file)
-        }
+$ledger = "$(Split-Path -Parent $InstallRoot)\.liukai-installer-ledger-machine-com-x64\LiuKai-TSF-v1"
+foreach ($transaction in Get-Newest $ledger '^[0-9a-f]{32}$' 32 -Folder) {
+    foreach ($file in 'transaction.journal', 'transaction.snapshot', 'terminal-compensation.journal',
+        'terminal-registration-compensation.journal') {
+        Copy-Evidence "$($transaction.FullName)\$file" "transactions\$($transaction.Name)\$file"
     }
 }
 
 # Selected product keys only; preserve the value types and raw binary marker bytes.
 $clsid = '{5D7C4291-2B34-4CE8-8A11-39627105C42E}'
-$keys = @("Software\Classes\CLSID\$clsid", "Software\Classes\CLSID\$clsid\InprocServer32",
+$keys = "Software\Classes\CLSID\$clsid", "Software\Classes\CLSID\$clsid\InprocServer32",
     "Software\Microsoft\CTF\TIP\$clsid\LanguageProfile\0x00000404\{7254A21F-6EB1-4217-A42C-C27301175D90}",
     "Software\LiuKai\Installer\$clsid\Profile", "Software\LiuKai\Installer\$clsid\KeyboardCategory",
-    "Software\LiuKai\Installer\$clsid\SystemTrayCategory", "Software\LiuKai\Installer\$clsid\UIElementCategory")
-$registry = @()
-foreach ($hive in @([Microsoft.Win32.RegistryHive]::CurrentUser, [Microsoft.Win32.RegistryHive]::LocalMachine)) {
-    foreach ($view in @([Microsoft.Win32.RegistryView]::Registry64, [Microsoft.Win32.RegistryView]::Registry32)) {
-        $base = $null
-        try {
-            $base = [Microsoft.Win32.RegistryKey]::OpenBaseKey($hive, $view)
-            foreach ($keyPath in $keys) {
-                $key = $null
-                try {
-                    $key = $base.OpenSubKey($keyPath, $false)
-                    $values = @()
-                    if ($key) {
-                        foreach ($valueName in $key.GetValueNames()) {
-                            $value = $key.GetValue($valueName, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
-                            if ($value -is [byte[]]) { $value = [Convert]::ToBase64String($value) }
-                            $values += [pscustomobject]@{name=$valueName; kind=$key.GetValueKind($valueName).ToString(); value=$value}
-                        }
-                    }
-                    $registry += [pscustomobject]@{hive=$hive.ToString(); view=$view.ToString(); path=$keyPath; present=($null -ne $key); values=$values}
-                } catch { $issues.Add("Registry $hive/$view/$keyPath : $($_.Exception.Message)") }
-                finally { if ($key) { $key.Dispose() } }
+    "Software\LiuKai\Installer\$clsid\SystemTrayCategory", "Software\LiuKai\Installer\$clsid\UIElementCategory"
+function Read-RegistryKey([string]$Hive, [string]$View, [string]$Path) {
+    try {
+        $key = [Microsoft.Win32.RegistryKey]::OpenBaseKey($Hive, $View).OpenSubKey($Path, $false)
+        $values = @(if ($key) {
+            foreach ($name in $key.GetValueNames()) {
+                $value = $key.GetValue($name, $null, 'DoNotExpandEnvironmentNames')
+                if ($value -is [byte[]]) { $value = [Convert]::ToBase64String($value) }
+                [pscustomobject]@{name=$name; kind=$key.GetValueKind($name).ToString(); value=$value}
             }
-        } catch { $issues.Add("Registry $hive/$view : $($_.Exception.Message)") }
-        finally { if ($base) { $base.Dispose() } }
-    }
+        })
+        [pscustomobject]@{hive=$Hive; view=$View; path=$Path; present=($null -ne $key); values=$values}
+    } catch { $issues.Add("Registry $Hive/$View/$Path : $($_.Exception.Message)") }
 }
-Write-Json @($registry) 'registry.json'
+$registry = @(foreach ($hive in 'CurrentUser', 'LocalMachine') {
+    foreach ($view in 'Registry64', 'Registry32') {
+        foreach ($path in $keys) { Read-RegistryKey $hive $view $path }
+    }
+})
+Write-Json $registry 'registry.json'
 
 # Relevant Defender detection/action events only. Lack of events is not a malware verdict.
 try {
     $eventErrors = @()
     $events = @(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Windows Defender/Operational';
-        Id=1116,1117; StartTime=(Get-Date).AddDays(-2)} -MaxEvents 200 -ErrorAction SilentlyContinue -ErrorVariable eventErrors |
-        Where-Object { $_.Message -match '(?i)WuGai|LiuKai|BoshiamyTsf' } |
-        ForEach-Object { [pscustomobject]@{time_utc=$_.TimeCreated.ToUniversalTime().ToString('o'); id=$_.Id; message=$_.Message} })
-    foreach ($eventError in $eventErrors) {
-        if ($eventError.FullyQualifiedErrorId -notmatch '^NoMatchingEventsFound') { $issues.Add("Defender events: $eventError") }
+        Id=1116,1117; StartTime=(Get-Date).AddDays(-2)} -MaxEvents 200 -ErrorAction SilentlyContinue `
+        -ErrorVariable eventErrors | Where-Object { $_.Message -match 'WuGai|LiuKai|BoshiamyTsf' } | ForEach-Object {
+            [pscustomobject]@{time_utc=$_.TimeCreated.ToUniversalTime().ToString('o'); id=$_.Id; message=$_.Message}
+        })
+    foreach ($eventError in $eventErrors | Where-Object FullyQualifiedErrorId -notmatch '^NoMatchingEventsFound') {
+        $issues.Add("Defender events: $eventError")
     }
-    Write-Json @($events) 'defender-events.json'
+    Write-Json $events 'defender-events.json'
 } catch { $issues.Add("Defender events: $($_.Exception.Message)") }
-Write-Json ($inventory.ToArray()) 'evidence-files.json'
+Write-Json $inventory 'evidence-files.json'
 # Summarize observed lifecycle results without claiming an unproven root cause.
 function Format-HResult($Value) {
     if ($null -eq $Value) { return $null }
     try { return ('0x{0:X8}' -f [uint32]([int64]$Value -band [int64]4294967295)) } catch { return $null }
 }
-$observations = New-Object 'System.Collections.Generic.List[object]'
-$copiedLogs = Join-Path $report 'logs'
-if (Test-Path -LiteralPath $copiedLogs -PathType Container) {
-    foreach ($file in @(Get-ChildItem -LiteralPath $copiedLogs -File -Filter '*.log' | Sort-Object Name)) {
-        foreach ($line in @(Get-Content -LiteralPath $file.FullName -Encoding UTF8 -ErrorAction Stop)) {
-            if (-not $line.TrimStart().StartsWith('{')) { continue }
-            try { $entry = $line | ConvertFrom-Json -ErrorAction Stop } catch { continue }
-            if ($entry.kind -cne 'windows-installer-lifecycle') { continue }
-            $observations.Add([pscustomobject]@{ log=$file.Name; scope=$entry.scope;
-                operation=$entry.operation; cleanup=$entry.cleanup; readback=$entry.readback;
-                operation_hex=(Format-HResult $entry.operation); cleanup_hex=(Format-HResult $entry.cleanup) })
-        }
+$observations = @(foreach ($file in Get-Newest "$report\logs" '\.log$' 99 | Sort-Object Name) {
+    foreach ($line in Get-Content -LiteralPath $file.FullName -Encoding UTF8) {
+        if (-not $line.TrimStart().StartsWith('{')) { continue }
+        try { $entry = $line | ConvertFrom-Json } catch { continue }
+        if ($entry.kind -cne 'windows-installer-lifecycle') { continue }
+        [pscustomobject]@{log=$file.Name; scope=$entry.scope; operation=$entry.operation; cleanup=$entry.cleanup;
+            readback=$entry.readback; operation_hex=(Format-HResult $entry.operation);
+            cleanup_hex=(Format-HResult $entry.cleanup)}
     }
-}
-$wixObservations = New-Object 'System.Collections.Generic.List[object]'
-$wixActionFailures = New-Object 'System.Collections.Generic.List[object]'
+})
+$registrationFailures = [Collections.Generic.List[object]]::new()
+$actionFailures = [Collections.Generic.List[object]]::new()
 if ($FailureStage -or $FailureHResult) {
-    if ($FailureStage -cnotmatch '^[A-Za-z0-9-]+$' -or $FailureHResult -cnotmatch '^[0-9]{1,10}$') { $issues.Add('Invalid explicit failure information.') }
-    else { $wixObservations.Add([pscustomobject]@{stage=$FailureStage; hresult=(Format-HResult $FailureHResult)}) }
+    if ($FailureStage -cnotmatch '^[A-Za-z0-9-]+$' -or $FailureHResult -cnotmatch '^[0-9]{1,10}$') {
+        $issues.Add('Invalid explicit failure information.')
+    } else {
+        $registrationFailures.Add([pscustomobject]@{stage=$FailureStage; hresult=(Format-HResult $FailureHResult)})
+    }
 }
-$wixLog = Join-Path $report 'logs\wix-msi.log'
-if (Test-Path -LiteralPath $wixLog -PathType Leaf) {
-    foreach ($line in @(Get-Content -LiteralPath $wixLog -ErrorAction Stop)) {
-        if ($line -match 'LiuKai registration: ([A-Za-z0-9-]+) HRESULT=([0-9]+)') {
-            $wixObservations.Add([pscustomobject]@{stage=$Matches[1]; hresult=(Format-HResult $Matches[2])})
+if (Test-Path -LiteralPath "$report\logs\wix-msi.log" -PathType Leaf) {
+    switch -Regex (Get-Content -LiteralPath "$report\logs\wix-msi.log") {
+        'LiuKai registration: ([A-Za-z0-9-]+) HRESULT=([0-9]+)' {
+            $registrationFailures.Add([pscustomobject]@{stage=$Matches[1]; hresult=(Format-HResult $Matches[2])})
         }
-        if ($line -match 'CustomAction ([A-Za-z0-9_]+) returned actual error code ([0-9]+)') {
-            $wixActionFailures.Add([pscustomobject]@{action=$Matches[1]; error_code=[uint32]$Matches[2]})
+        'CustomAction ([A-Za-z0-9_]+) returned actual error code ([0-9]+)' {
+            $actionFailures.Add([pscustomobject]@{action=$Matches[1]; error_code=[uint32]$Matches[2]})
         }
     }
 }
-$transactionCopies = @($inventory | Where-Object { $_.copy -match '^transactions\\' }).Count
-Write-Json ($issues.ToArray()) 'collection-issues.json'
-Write-Json ([ordered]@{format='wugai-diagnostics-summary-v1'; lifecycle_observations=$observations.ToArray();
-    transaction_evidence_files=$transactionCopies; wix_registration_failures=$wixObservations.ToArray(); wix_action_failures=$wixActionFailures.ToArray(); collection_issue_count=$issues.Count;
+Write-Json $issues 'collection-issues.json'
+Write-Json ([ordered]@{format='wugai-diagnostics-summary-v1'; lifecycle_observations=$observations;
+    transaction_evidence_files=@($inventory | Where-Object copy -match '^transactions\\').Count;
+    wix_registration_failures=$registrationFailures; wix_action_failures=$actionFailures;
+    collection_issue_count=$issues.Count;
     note='Observed results only; absent evidence or an error code does not establish a root cause.'}) 'diagnosis.json'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-$archive = $report + '.zip'
-[IO.Compression.ZipFile]::CreateFromDirectory($report, $archive, [IO.Compression.CompressionLevel]::Optimal, $false)
+$archive = "$report.zip"
+[IO.Compression.ZipFile]::CreateFromDirectory($report, $archive, 'Optimal', $false)
 Write-Output "Diagnostic archive: $archive"
 Write-Output 'Upload the ZIP from the computer where installation failed. Keep the original transaction files in place.'
 if ($issues.Count -gt 0) { Write-Output "Collection notes: $($issues.Count). See collection-issues.json in the ZIP." }
