@@ -1077,7 +1077,8 @@ inline DoctorHostClientResult request(
     const auto deadline = GetTickCount64() + timeout_ms;
     const bool maintenance = maintenance_host_command(request.command);
     if (!encode_wire_request(request, &wire) ||
-        !exchange(options, kDoctorEndpoint, wire, deadline, auto_start_if_absent, maintenance, &server, &bytes, &result))
+        !exchange(options, kDoctorEndpoint, wire, deadline, auto_start_if_absent, maintenance, &server, &bytes,
+                  &result))
         return result;
     const auto &reply = result.reply;
     if (!decode_reply_wire(bytes.data(), bytes.size(), &result.reply)) {
