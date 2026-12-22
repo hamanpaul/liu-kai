@@ -61,8 +61,15 @@ inline HRESULT first_failure(std::initializer_list<HRESULT> results) noexcept {
     return S_OK;
 }
 
-/** 只實作一個介面的 COM 物件。 */
-template <typename Interface, const IID& Id> class ComObject : public Interface {
+/** 一個公開的介面與可以查到它的 IID。 */
+template <typename T, const IID&... Ids> struct Exposed {
+    using Interface = T;
+    static bool matches(REFIID id) { return (IsEqualIID(id, Ids) || ...); }
+};
+
+/** 實作一或多個介面的 COM 物件；第一個介面也代表 IUnknown。 */
+template <typename First, typename... Rest>
+class ComObject : public First::Interface, public Rest::Interface... {
     std::atomic<ULONG> refs_{1};
 
 protected:
@@ -71,13 +78,15 @@ protected:
 public:
     STDMETHODIMP QueryInterface(REFIID id, void** out) override {
         if (!out) return E_POINTER;
-        const bool known = IsEqualIID(id, IID_IUnknown) || IsEqualIID(id, Id);
-        *out = known ? static_cast<Interface*>(this) : nullptr;
-        if (known) AddRef();
-        return known ? S_OK : E_NOINTERFACE;
+        const bool primary = IsEqualIID(id, IID_IUnknown) || First::matches(id);
+        *out = primary ? static_cast<typename First::Interface*>(this) : nullptr;
+        ((Rest::matches(id) ? void(*out = static_cast<typename Rest::Interface*>(this)) : void()), ...);
+        if (!*out) return E_NOINTERFACE;
+        AddRef();
+        return S_OK;
     }
-    ULONG STDMETHODCALLTYPE AddRef() override { return ++refs_; }
-    ULONG STDMETHODCALLTYPE Release() override {
+    STDMETHODIMP_(ULONG) AddRef() override { return ++refs_; }
+    STDMETHODIMP_(ULONG) Release() override {
         const ULONG left = --refs_;
         if (!left) delete this;
         return left;
@@ -85,7 +94,7 @@ public:
 };
 
 /** 以可呼叫物件表示的 edit session；它需要的參考都存在擷取裡。 */
-template <typename Body> class EditSession final : public ComObject<ITfEditSession, IID_ITfEditSession> {
+template <typename Body> class EditSession final : public ComObject<Exposed<ITfEditSession, IID_ITfEditSession>> {
     Body body_;
 
 public:

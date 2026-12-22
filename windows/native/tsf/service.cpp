@@ -137,13 +137,17 @@ struct PendingOperation {
     }
 };
 
-class Service final : public ITfTextInputProcessorEx, public ITfKeyEventSink, public ITfTextLayoutSink,
-                      public ITfThreadMgrEventSink, public ITfTextEditSink {
+class Service final
+    : public ComObject<Exposed<ITfTextInputProcessorEx, tsf_activation::kTextInputProcessorExIid,
+                               IID_ITfTextInputProcessor>,
+                       Exposed<ITfKeyEventSink, IID_ITfKeyEventSink>, Exposed<ITfTextLayoutSink, layout_sink_iid>,
+                       Exposed<ITfThreadMgrEventSink, IID_ITfThreadMgrEventSink>,
+                       Exposed<ITfTextEditSink, IID_ITfTextEditSink>> {
     /** 交給主機的回呼只認得這個物件；元件結束時清掉 owner，之後的呼叫就不會碰到服務。 */
     struct Target {
         Service* owner;
     };
-    class CompositionSink final : public ComObject<ITfCompositionSink, IID_ITfCompositionSink> {
+    class CompositionSink final : public ComObject<Exposed<ITfCompositionSink, IID_ITfCompositionSink>> {
         const ComPtr<Service> owner;
 
     public:
@@ -170,7 +174,6 @@ class Service final : public ITfTextInputProcessorEx, public ITfKeyEventSink, pu
 
     // 最先宣告、最後釋放：其他成員釋放期間 DLL 不可被卸載。主機留住的物件也各持有一份。
     const std::shared_ptr<void> module_pin = std::make_shared<ModuleObjectLifetime>();
-    std::atomic<ULONG> refs{1};
     const AnalysisServiceTestHooks test_hooks;
     const ToolLauncher launch_tool;
     const DoctorLauncher launch_doctor_tool;
@@ -725,10 +728,10 @@ class Service final : public ITfTextInputProcessorEx, public ITfKeyEventSink, pu
         const auto place = candidate_placement;
         if (!IsWindow(place.owner)) return hide_candidate();
         const auto out = engine->snapshot();
-        const bool hint = learning_hint(out);
-        const bool missing = hint ? reading.missing() : candidates.missing();
-        if (!displayable(out) || (hint ? reading.suppressed() : candidates.suppressed()) ||
-            (ui_elements_only && missing))
+        const auto host_draws = [this](const auto& element) {
+            return element.suppressed() || (ui_elements_only && element.missing());
+        };
+        if (!displayable(out) || (learning_hint(out) ? host_draws(reading) : host_draws(candidates)))
             return hide_candidate();
         if (!candidate_window || !candidate_window->hwnd() || candidate_window->owner() != place.owner)
             candidate_window = std::make_unique<CandidateWindow>(place.owner);
@@ -844,7 +847,10 @@ class Service final : public ITfTextInputProcessorEx, public ITfKeyEventSink, pu
         try {
             hr = publish_elements(context);
         } catch (...) {
-            end_candidates();
+            // 位置仍然有效，下一次發布可以直接重畫。
+            hide_candidate();
+            end_candidate_ui();
+            end_reading_ui();
         }
         trace_key(Event::CandidatePublish, context, operation, hr, started, hr == S_OK);
     }
@@ -1165,8 +1171,11 @@ class Service final : public ITfTextInputProcessorEx, public ITfKeyEventSink, pu
         trace_key(Event::EditRequest, context, operation, hr, started, SUCCEEDED(hr));
         return hr;
     }
-    /** 立即套用並回報主機的結果，供預覽鍵與主機的選字要求使用。 */
-    HRESULT adopt_now(ITfContext* ctx, Engine&& trial, const Outcome& out, OperationId operation) {
+    /**
+     * 立即套用並回報主機的結果，供預覽鍵與主機的選字要求使用。
+     * 主機的要求直接傳入 candidate_context：組字結束後它會變空，發布要看當時的值。
+     */
+    HRESULT adopt_now(const ComPtr<ITfContext>& ctx, Engine&& trial, const Outcome& out, OperationId operation) {
         doctor_composing = !out.composition.empty();
         const auto edit = edit_request(ctx, out, std::move(trial), operation);
         if (!edit) return E_OUTOFMEMORY;
@@ -1242,7 +1251,7 @@ class Service final : public ITfTextInputProcessorEx, public ITfKeyEventSink, pu
         Engine trial = *engine;
         const auto out = preserve ? trial.commit_query_preview() : trial.key(Key::Escape);
         trace_key(Event::EngineAction, ctx, operation, S_OK, started);
-        return adopt_now(ctx, std::move(trial), out, operation);
+        return adopt_now(share(ctx), std::move(trial), out, operation);
     }
     template <typename Body> HRESULT traced_key_down(Event event, ITfContext* ctx, BOOL* eaten, Body body) {
         cold_recorder.callback();
@@ -1251,7 +1260,7 @@ class Service final : public ITfTextInputProcessorEx, public ITfKeyEventSink, pu
         const auto pin = share(this);
         const auto started = monotonic_nanoseconds();
         OperationId operation = 0;
-        const HRESULT hr = body(operation);
+        const HRESULT hr = key_available(ctx) ? body(operation) : S_OK;
         trace_key(event, ctx, operation, FAILED(hr) ? hr : S_FALSE, started, *eaten);
         if (event == Event::TestDown && *eaten) pending_test = {operation, ctx};
         return hr;
@@ -1272,6 +1281,20 @@ class Service final : public ITfTextInputProcessorEx, public ITfKeyEventSink, pu
             return true;
         }
         return composing() && !modified && (w == VK_SPACE || w == VK_BACK);
+    }
+    /** 主機的兩種放開通知；只有 Shift 會記錄 Doctor 事件，測試階段的作業留給真正的放開接續。 */
+    HRESULT route_key_up(Event event, ITfContext* ctx, WPARAM w, LPARAM flags, BOOL* eaten) {
+        if (!eaten) return E_POINTER;
+        const bool testing = event == Event::ShiftTestUp, observed = is_shift(w) && key_up_available(ctx);
+        const auto started = monotonic_nanoseconds();
+        OperationId operation = 0;
+        if (observed) operation = testing ? begin_operation(ctx) : continue_operation(ctx, pending_release);
+        const bool control = pressed(VK_CONTROL), alt = pressed(VK_MENU);
+        const HRESULT hr = testing ? test_key_up_for_state(ctx, w, flags, control, alt, eaten)
+                                   : key_up_for_state(ctx, w, flags, control, alt, eaten, operation);
+        trace_key(event, ctx, operation, FAILED(hr) ? hr : S_FALSE, started, *eaten);
+        if (testing && observed && *eaten) pending_release = {operation, ctx};
+        return hr;
     }
     HRESULT ignore_key_up() {
         pending_release = {};
@@ -1429,33 +1452,6 @@ public:
         trace_lifecycle(Event::Created);
     }
 
-    STDMETHODIMP QueryInterface(REFIID id, void** out) override {
-        if (!out) return E_POINTER;
-        *out = nullptr;
-        const struct {
-            const IID& id;
-            void* value;
-        } interfaces[] = {
-            {IID_IUnknown, static_cast<ITfTextInputProcessor*>(this)},
-            {IID_ITfTextInputProcessor, static_cast<ITfTextInputProcessor*>(this)},
-            {tsf_activation::kTextInputProcessorExIid, static_cast<ITfTextInputProcessorEx*>(this)},
-            {IID_ITfKeyEventSink, static_cast<ITfKeyEventSink*>(this)},
-            {IID_ITfThreadMgrEventSink, static_cast<ITfThreadMgrEventSink*>(this)},
-            {IID_ITfTextEditSink, static_cast<ITfTextEditSink*>(this)},
-            {layout_sink_iid, static_cast<ITfTextLayoutSink*>(this)},
-        };
-        for (const auto& entry : interfaces)
-            if (IsEqualIID(id, entry.id)) *out = entry.value;
-        if (!*out) return E_NOINTERFACE;
-        AddRef();
-        return S_OK;
-    }
-    STDMETHODIMP_(ULONG) AddRef() override { return ++refs; }
-    STDMETHODIMP_(ULONG) Release() override {
-        const ULONG left = --refs;
-        if (!left) delete this;
-        return left;
-    }
     STDMETHODIMP Activate(ITfThreadMgr* manager, TfClientId id) override {
         return activate_from(manager, id, 1, 0);
     }
@@ -1579,7 +1575,6 @@ public:
     HRESULT test_key_down_for_state(ITfContext* ctx, WPARAM w, LPARAM flags, bool shift, bool control, bool alt,
                                     BOOL* eaten) {
         return traced_key_down(Event::TestDown, ctx, eaten, [&](OperationId& operation) {
-            if (!key_available(ctx)) return S_OK;
             const bool modified = control || alt;
             operation = begin_operation(ctx);
             apply_pending_open();
@@ -1605,7 +1600,6 @@ public:
     HRESULT key_down_for_state(ITfContext* ctx, WPARAM w, bool shift, bool control, bool alt, BOOL* eaten,
                                bool caps = false, LPARAM flags = 0, bool independent_operation = false) {
         return traced_key_down(Event::KeyDown, ctx, eaten, [&](OperationId& operation) {
-            if (!key_available(ctx)) return S_OK;
             const bool modified = control || alt;
             if (key_has_new_focused_document(ctx)) {
                 // The focus event may arrive after this key.  Reset now when TSF already
@@ -1742,23 +1736,10 @@ public:
                                   (GetKeyState(VK_CAPITAL) & 1) != 0, flags);
     }
     STDMETHODIMP OnTestKeyUp(ITfContext* ctx, WPARAM w, LPARAM flags, BOOL* eaten) override {
-        if (!eaten) return E_POINTER;
-        const bool observed = is_shift(w) && key_up_available(ctx);
-        const auto started = monotonic_nanoseconds();
-        const auto operation = observed ? begin_operation(ctx) : 0;
-        const HRESULT hr = test_key_up_for_state(ctx, w, flags, pressed(VK_CONTROL), pressed(VK_MENU), eaten);
-        trace_key(Event::ShiftTestUp, ctx, operation, S_FALSE, started, *eaten);
-        if (observed && *eaten) pending_release = {operation, ctx};
-        return hr;
+        return route_key_up(Event::ShiftTestUp, ctx, w, flags, eaten);
     }
     STDMETHODIMP OnKeyUp(ITfContext* ctx, WPARAM w, LPARAM flags, BOOL* eaten) override {
-        if (!eaten) return E_POINTER;
-        const bool observed = is_shift(w) && key_up_available(ctx);
-        const auto started = monotonic_nanoseconds();
-        const auto operation = observed ? continue_operation(ctx, pending_release) : 0;
-        const HRESULT hr = key_up_for_state(ctx, w, flags, pressed(VK_CONTROL), pressed(VK_MENU), eaten, operation);
-        trace_key(Event::ShiftUp, ctx, operation, FAILED(hr) ? hr : S_FALSE, started, *eaten);
-        return hr;
+        return route_key_up(Event::ShiftUp, ctx, w, flags, eaten);
     }
     STDMETHODIMP OnPreservedKey(ITfContext* context, REFGUID command, BOOL* eaten) override {
         if (!eaten) return E_POINTER;
@@ -1770,7 +1751,7 @@ public:
     }
 };
 
-class Factory final : public ComObject<IClassFactory, IID_IClassFactory> {
+class Factory final : public ComObject<Exposed<IClassFactory, IID_IClassFactory>> {
     const ModuleObjectLifetime module_pin;
 
 public:
