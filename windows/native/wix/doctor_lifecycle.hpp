@@ -17,11 +17,7 @@
 
 namespace boshiamy::doctor::installer {
 
-enum class DoctorLifecycleAction : std::uint32_t {
-    StopForUpgrade = 1,
-    StopForRemoval = 2,
-    ResumeAfterUpgrade = 3,
-};
+using DoctorLifecycleAction = DoctorHostMaintenanceAction;
 
 enum class DoctorLifecycleDisposition : std::uint32_t {
     Failed = 0,

@@ -87,20 +87,28 @@ enum class DoctorIoOperation : std::uint32_t {
     SaveExport,
 };
 
-struct DoctorIoFault {
-    DoctorStoreFailure failure = DoctorStoreFailure::IoError;
+/** 測試注入的檔案操作失敗；Failure 是各儲存庫自己的失敗代碼。 */
+template <class Failure>
+struct IoFault {
+    Failure failure = Failure::IoError;
     std::int32_t platform_result_code = 0;
 };
 
-struct DoctorIoFaults {
-    virtual ~DoctorIoFaults() = default;
-    virtual std::optional<DoctorIoFault> before(
-        DoctorIoOperation operation) = 0;
+template <class Operation, class Failure>
+struct IoFaults {
+    virtual ~IoFaults() = default;
+    virtual std::optional<IoFault<Failure>> before(Operation operation) = 0;
 };
 
-struct DoctorClock {
-    virtual ~DoctorClock() = default;
+using DoctorIoFault = IoFault<DoctorStoreFailure>;
+using DoctorIoFaults = IoFaults<DoctorIoOperation, DoctorStoreFailure>;
+
+struct WallClock {
+    virtual ~WallClock() = default;
     virtual std::int64_t wall_utc_ms() const = 0;
+};
+
+struct DoctorClock : WallClock {
     virtual std::int64_t monotonic_ns() const = 0;
 };
 
@@ -177,17 +185,13 @@ inline constexpr DoctorStoreActionResult kEpochMismatch{DoctorStoreFailure::Epoc
 inline constexpr DoctorStoreActionResult kInvalidArgument{DoctorStoreFailure::IoError, E_INVALIDARG};
 inline constexpr DoctorStoreActionResult kAccessDenied{DoctorStoreFailure::PermissionDenied, E_ACCESSDENIED};
 
-inline std::int32_t hresult_from_win32(DWORD error) noexcept {
-    return error == ERROR_SUCCESS ? S_OK : HRESULT_FROM_WIN32(error);
-}
-
 /** 一律是失敗；error 為 0 時仍回報 IoError。 */
 inline DoctorStoreActionResult win32_failure(DWORD error) noexcept {
     auto failure = DoctorStoreFailure::IoError;
     if (error == ERROR_DISK_FULL || error == ERROR_HANDLE_DISK_FULL) failure = DoctorStoreFailure::DiskFull;
     if (error == ERROR_ACCESS_DENIED || error == ERROR_SHARING_VIOLATION || error == ERROR_LOCK_VIOLATION)
         failure = DoctorStoreFailure::PermissionDenied;
-    return {failure, hresult_from_win32(error)};
+    return {failure, HRESULT_FROM_WIN32(error)};
 }
 
 inline std::uint32_t crc32(std::string_view bytes) noexcept {
@@ -282,7 +286,7 @@ inline DoctorStoreActionResult replace_file_atomic(
     if (fixed_owned_stage) stage = path.native() + L".tmp";
     if (present(stage)) {
         if (!fixed_owned_stage)
-            return {DoctorStoreFailure::PermissionDenied, hresult_from_win32(ERROR_FILE_EXISTS)};
+            return {DoctorStoreFailure::PermissionDenied, HRESULT_FROM_WIN32(ERROR_FILE_EXISTS)};
         if (is_link(stage)) return kAccessDenied;
         if (!DeleteFileW(stage.c_str())) return win32_failure(GetLastError());
     }
@@ -329,7 +333,7 @@ inline DoctorStoreActionResult append_file(
     if ((error != ERROR_SUCCESS &&
          (!SetFilePointerEx(file.get(), original, nullptr, FILE_BEGIN) || !SetEndOfFile(file.get()))) ||
         !CloseHandle(file.release()))
-        return {DoctorStoreFailure::TornTail, hresult_from_win32(GetLastError())};
+        return {DoctorStoreFailure::TornTail, HRESULT_FROM_WIN32(GetLastError())};
     return error == ERROR_SUCCESS ? DoctorStoreActionResult{} : win32_failure(error);
 }
 
@@ -1094,7 +1098,7 @@ private:
         if (error) {
             files.failure = DoctorStoreFailure::IoError;
             files.platform_result_code = error.category() == std::system_category()
-                ? hresult_from_win32(static_cast<DWORD>(error.value())) : std::int32_t{E_FAIL};
+                ? HRESULT_FROM_WIN32(static_cast<DWORD>(error.value())) : std::int32_t{E_FAIL};
         }
         return files;
     }

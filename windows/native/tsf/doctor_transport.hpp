@@ -174,7 +174,71 @@ namespace detail {
 inline constexpr std::uint64_t kStorageReady = 0x524f43444f435631ULL;
 inline constexpr std::uint64_t kStorageInitializing = 0x494e49544f435631ULL;
 
-inline std::uint64_t read_i64(volatile LONG64 *value) noexcept { return InterlockedCompareExchange64(value, 0, 0); }
+/**
+ * 建在共享記憶體上的多生產者有界佇列共用的原子操作；Control 與 Slot 的版面由各個佇列自己決定。
+ * 寫入循序一致：先前寫好的內容一定先被其他程序看到，之後的讀取也不會提前。
+ */
+struct QueueAccess {
+    static std::uint64_t load(volatile LONG64 &value) noexcept { return __atomic_load_n(&value, __ATOMIC_ACQUIRE); }
+    static std::uint32_t load(volatile LONG &value) noexcept { return __atomic_load_n(&value, __ATOMIC_ACQUIRE); }
+    static void store(volatile LONG64 &target, std::uint64_t value) noexcept {
+        __atomic_store_n(&target, value, __ATOMIC_SEQ_CST);
+    }
+    static void store(volatile LONG &target, std::uint32_t value) noexcept {
+        __atomic_store_n(&target, value, __ATOMIC_SEQ_CST);
+    }
+    static std::uint64_t increment(volatile LONG64 &target) noexcept { return InterlockedIncrement64(&target); }
+
+    /** 目前值等於 expected 才換成 desired；回傳是否由這次呼叫換掉。 */
+    static bool replace(volatile LONG64 &target, std::uint64_t expected, std::uint64_t desired) noexcept {
+        return static_cast<std::uint64_t>(InterlockedCompareExchange64(&target, desired, expected)) == expected;
+    }
+
+    /** 寫入端佔用下一個位置；已滿或連續搶輸 16 次時回傳空指標。 */
+    template <typename Control, typename Slot, std::size_t Capacity>
+    static Slot *claim_write(Control &control, std::array<Slot, Capacity> &slots, std::uint64_t *position) noexcept {
+        for (std::size_t attempt = 0; attempt < 16; ++attempt) {
+            *position = load(control.write_index);
+            if (*position - load(control.read_index) >= Capacity) break;
+            Slot &slot = slots[*position % Capacity];
+            const auto ahead = static_cast<std::int64_t>(load(slot.sequence) - *position);
+            if (ahead < 0) break;
+            if (!ahead && replace(control.write_index, *position, *position + 1)) return &slot;
+        }
+        return nullptr;
+    }
+
+    /** 讀取端佔用下一個寫好的位置；佇列已空或 attempts 用完時回傳空指標。 */
+    template <typename Control, typename Slot, std::size_t Capacity>
+    static Slot *claim_read(Control &control, std::array<Slot, Capacity> &slots, std::uint64_t *position,
+                            std::size_t *attempts) noexcept {
+        while (*attempts) {
+            --*attempts;
+            const auto write_position = load(control.write_index);
+            *position = load(control.read_index);
+            Slot &slot = slots[*position % Capacity];
+            if (*position >= write_position || load(slot.sequence) != *position + 1) break;
+            if (replace(control.read_index, *position, *position + 1)) return &slot;
+        }
+        return nullptr;
+    }
+
+    template <typename Control>
+    static std::uint64_t queued_count(Control &control) noexcept {
+        const auto write = load(control.write_index);
+        const auto read = load(control.read_index);
+        return write >= read ? write - read : 0;
+    }
+
+    /** 收集端在期限內更新過心跳；now 早於心跳時不採信。 */
+    template <typename Control>
+    static bool collector_alive(Control &control, std::uint64_t now_ms) noexcept {
+        const auto heartbeat = load(control.heartbeat_ms);
+        return heartbeat && now_ms >= heartbeat && now_ms - heartbeat <= kCollectorHeartbeatTimeoutMs;
+    }
+};
+
+inline std::uint64_t read_i64(volatile LONG64 *value) noexcept { return QueueAccess::load(*value); }
 
 inline HRESULT hresult_from_last_error() noexcept { return HRESULT_FROM_WIN32(GetLastError()); }
 
@@ -298,6 +362,48 @@ inline bool own_app_container_sid(std::wstring *text) {
 
 inline bool own_user_sid(std::wstring *text) { return token_user_sid(process_token().get(), text); }
 
+struct TokenContext {
+    std::wstring user_sid;
+    DWORD session_id = 0;
+    bool elevated = true;
+    std::uint32_t integrity_rid = 0;
+    bool app_container = true;
+    HRESULT result = E_UNEXPECTED;
+};
+
+/** 一次讀出判斷程序身分所需的權杖內容；任何一項讀不到就是失敗。 */
+inline TokenContext token_context(HANDLE token) {
+    TokenContext context;
+    TOKEN_ELEVATION elevation{};
+    const auto identity = token_identity(token);
+    context.result = identity.result_hr;
+    if (SUCCEEDED(context.result)) context.result = token_value(token, TokenSessionId, &context.session_id);
+    if (SUCCEEDED(context.result)) context.result = token_value(token, TokenElevation, &elevation);
+    if (SUCCEEDED(context.result) && !token_user_sid(token, &context.user_sid)) context.result = E_ACCESSDENIED;
+    if (FAILED(context.result)) return context;
+    context.elevated = elevation.TokenIsElevated;
+    context.integrity_rid = identity.integrity_rid;
+    context.app_container = identity.app_container;
+    return context;
+}
+
+/** 互動工作階段裡沒有提升權限的同一位使用者。 */
+template <typename Identity>
+bool ordinary_same_user(const Identity &identity, const std::wstring &expected_sid, DWORD expected_session) noexcept {
+    return !identity.user_sid.empty() && identity.user_sid == expected_sid && identity.session_id &&
+        identity.session_id == expected_session && !identity.elevated && !identity.app_container &&
+        identity.integrity_rid == SECURITY_MANDATORY_MEDIUM_RID;
+}
+
+inline bool normal_same_user(const TokenContext &context, const std::wstring &expected_sid, DWORD expected_session) {
+    return SUCCEEDED(context.result) && ordinary_same_user(context, expected_sid, expected_session);
+}
+
+/** SYSTEM、LocalService 或 NetworkService。 */
+inline bool service_account(const std::wstring &user_sid) noexcept {
+    return user_sid == L"S-1-5-18" || user_sid == L"S-1-5-19" || user_sid == L"S-1-5-20";
+}
+
 inline std::vector<unsigned char> sid_bytes(PSID sid) {
     const auto *bytes = static_cast<const unsigned char *>(sid);
     return {bytes, bytes + GetLengthSid(sid)};
@@ -392,21 +498,10 @@ inline HRESULT process_target_mapping(DWORD pid, std::uint64_t expected_creation
     return S_OK;
 }
 
-/** 核心物件的安全描述元；失敗時為空，錯誤碼在 GetLastError。 */
-inline std::vector<unsigned char> object_security(HANDLE object, SECURITY_INFORMATION kind) {
-    DWORD size = 0;
-    GetKernelObjectSecurity(object, kind, nullptr, 0, &size);
-    std::vector<unsigned char> descriptor(size);
-    if (!size || !GetKernelObjectSecurity(object, kind, descriptor.data(), size, &size)) descriptor.clear();
-    return descriptor;
-}
-
 inline HRESULT kernel_object_owner_sid(HANDLE object, std::vector<unsigned char> *sid_copy) {
-    auto descriptor = object_security(object, OWNER_SECURITY_INFORMATION);
-    PSID owner = nullptr;
-    BOOL defaulted = FALSE;
-    if (descriptor.empty() || !GetSecurityDescriptorOwner(descriptor.data(), &owner, &defaulted) || !owner)
-        return win32::last_hresult();
+    auto descriptor = win32::object_security(object, OWNER_SECURITY_INFORMATION);
+    const PSID owner = descriptor.empty() ? nullptr : win32::SecurityParts(descriptor.data()).owner;
+    if (!owner) return win32::last_hresult();
     *sid_copy = sid_bytes(owner);
     return S_OK;
 }
@@ -418,12 +513,33 @@ inline HRESULT require_owner(HANDLE object, const std::vector<unsigned char> &ex
     return FAILED(result) || owner == expected ? result : E_ACCESSDENIED;
 }
 
+inline HRESULT open_mapping(const std::wstring &name, win32::Handle *mapping) noexcept {
+    mapping->reset(OpenFileMappingW(FILE_MAP_READ | FILE_MAP_WRITE | READ_CONTROL, FALSE, name.c_str()));
+    return *mapping ? S_OK : hresult_from_last_error();
+}
+
+inline win32::View map_view(HANDLE mapping, std::size_t size) noexcept {
+    return win32::View(MapViewOfFile(mapping, FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, size));
+}
+
+/** 建立具名共享記憶體；同一程序已經建好同名的區段時改為開啟它，existing 說明是哪一種。 */
+inline HRESULT create_mapping(const std::wstring &name, SECURITY_ATTRIBUTES *security, std::size_t size,
+                              win32::Handle *mapping, bool *existing) noexcept {
+    mapping->reset();
+    SetLastError(ERROR_SUCCESS);
+    mapping->reset(CreateFileMappingW(INVALID_HANDLE_VALUE, security, PAGE_READWRITE, 0, static_cast<DWORD>(size),
+                                      name.c_str()));
+    const DWORD error = GetLastError();
+    *existing = error == ERROR_ALREADY_EXISTS || (!*mapping && error == ERROR_ACCESS_DENIED);
+    if (!*existing) return *mapping ? S_OK : HRESULT_FROM_WIN32(error);
+    mapping->reset();
+    return open_mapping(name, mapping);
+}
+
 } // namespace detail
 
-struct UserSecurity {
-    SECURITY_ATTRIBUTES attributes{sizeof(SECURITY_ATTRIBUTES), nullptr, FALSE};
-    PSECURITY_DESCRIPTOR descriptor = nullptr;
-    HRESULT result;
+struct UserSecurity : win32::Security {
+    using Security::Security;
 
     static UserSecurity create_mapping() {
         const auto token = detail::process_token();
@@ -445,22 +561,10 @@ struct UserSecurity {
         if (!detail::token_user_sid(token.get(), &user_sid)) return UserSecurity(E_ACCESSDENIED);
         return UserSecurity(L"O:" + user_sid + L"D:P(A;;0x1f0001;;;" + user_sid + L")");
     }
-
-    explicit UserSecurity(const std::wstring &sddl) {
-        result = ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            sddl.c_str(), SDDL_REVISION_1, &descriptor, nullptr) ? S_OK : detail::hresult_from_last_error();
-        attributes.lpSecurityDescriptor = descriptor;
-        owned_.reset(descriptor);
-    }
-
-    explicit UserSecurity(HRESULT failure = E_UNEXPECTED) : result(failure) {}
-
-private:
-    win32::Local<void> owned_;
 };
 
 template<std::size_t Capacity = kQueueCapacity, std::uint32_t Protocol = kProtocolVersion>
-class SharedQueue {
+class SharedQueue : detail::QueueAccess {
 public:
     struct Slot {
         volatile LONG64 sequence = 0;
@@ -547,7 +651,10 @@ public:
     }
 
     bool can_write() const noexcept {
-        return valid() && load(control_->enabled) && collector_alive() && queued() < Capacity;
+        if (!valid() || !load(control_->enabled) || !collector_alive(*control_, GetTickCount64())) return false;
+        // 讀取位置超過寫入位置（毀損）時相減會繞回成很大的數，因此也算已滿。
+        const auto write = load(control_->write_index);
+        return write - load(control_->read_index) < Capacity;
     }
 
     std::uint64_t begin_operation() noexcept {
@@ -560,58 +667,42 @@ public:
         if (!valid()) return WriteResult::Invalid;
         const auto captured_epoch = load(control_->epoch);
         if (!load(control_->enabled)) return WriteResult::Disabled;
-        if (!collector_alive()) {
+        if (!collector_alive(*control_, GetTickCount64())) {
             store(control_->enabled, 0);
             return WriteResult::Disabled;
         }
 
-        auto position = load(control_->write_index);
-        for (std::size_t attempt = 0; attempt < 16; ++attempt) {
-            if (position - load(control_->read_index) >= Capacity) break;
-            Slot &slot = slot_at(position);
-            const auto ahead = static_cast<std::int64_t>(load(slot.sequence) - position);
-            if (ahead < 0) break;
-            if (ahead > 0 || !replace(control_->write_index, position, position + 1)) {
-                position = load(control_->write_index);
-                continue;
-            }
-
-            slot.record = record;
-            slot.record.sequence = position + 1;
-            const bool still_current = load(control_->epoch) == captured_epoch && load(control_->enabled);
-            store(slot.epoch, captured_epoch);
-            store(slot.accepted, still_current);
-            MemoryBarrier();
-            store(slot.sequence, position + 1);
-            increment(still_current ? control_->events_written : control_->dropped);
-            return still_current ? WriteResult::Written : WriteResult::Disabled;
+        std::uint64_t position = 0;
+        Slot *slot = claim_write(*control_, storage_->slots, &position);
+        if (!slot) {
+            increment(control_->dropped);
+            return WriteResult::Full;
         }
-        increment(control_->dropped);
-        return WriteResult::Full;
+        slot->record = record;
+        slot->record.sequence = position + 1;
+        const bool still_current = load(control_->epoch) == captured_epoch && load(control_->enabled);
+        store(slot->epoch, captured_epoch);
+        store(slot->accepted, still_current);
+        store(slot->sequence, position + 1);
+        increment(still_current ? control_->events_written : control_->dropped);
+        return still_current ? WriteResult::Written : WriteResult::Disabled;
     }
 
     ReadResult try_read(EventRecord *record, std::uint64_t *event_epoch = nullptr) noexcept {
         if (!valid()) return ReadResult::Invalid;
-        for (std::size_t attempt = 0; attempt < Capacity; ++attempt) {
-            const auto write_position = load(control_->write_index);
-            const auto position = load(control_->read_index);
-            if (position >= write_position) return ReadResult::Empty;
-            Slot &slot = slot_at(position);
-            if (load(slot.sequence) != position + 1) return ReadResult::Empty;
-            if (!replace(control_->read_index, position, position + 1)) continue;
-
-            const auto slot_epoch = load(slot.epoch);
-            const bool accepted = load(slot.accepted);
-            MemoryBarrier();
+        std::uint64_t position = 0;
+        std::size_t attempts = Capacity;
+        while (Slot *slot = claim_read(*control_, storage_->slots, &position, &attempts)) {
+            const auto slot_epoch = load(slot->epoch);
+            const bool accepted = load(slot->accepted);
             const bool current = slot_epoch == load(control_->epoch);
             if (accepted && current) {
-                *record = slot.record;
+                *record = slot->record;
                 if (event_epoch) *event_epoch = slot_epoch;
-                MemoryBarrier();
             } else if (accepted) {
                 increment(control_->dropped);
             }
-            store(slot.sequence, position + Capacity);
+            store(slot->sequence, position + Capacity);
             if (accepted && current) return ReadResult::Read;
         }
         return ReadResult::Empty;
@@ -671,9 +762,7 @@ public:
             std::memcpy(static_cast<ScopeSummary *>(&result), words, sizeof(words));
             result.events_written = load(control_->events_written);
             result.dropped = load(control_->dropped);
-            const auto write = load(control_->write_index);
-            const auto read = load(control_->read_index);
-            result.queued = write >= read ? write - read : 0;
+            result.queued = queued_count(*control_);
             result.valid = before == load(control_->scope_generation);
             if (result.valid) break;
         }
@@ -681,30 +770,7 @@ public:
     }
 
 private:
-    static std::uint64_t load(volatile LONG64 &value) noexcept { return detail::read_i64(&value); }
-    static std::uint32_t load(volatile LONG &value) noexcept { return InterlockedCompareExchange(&value, 0, 0); }
-    static void store(volatile LONG64 &target, std::uint64_t value) noexcept { InterlockedExchange64(&target, value); }
-    static void store(volatile LONG &target, std::uint32_t value) noexcept { InterlockedExchange(&target, value); }
-    static std::uint64_t increment(volatile LONG64 &target) noexcept { return InterlockedIncrement64(&target); }
-
-    /** 目前值等於 expected 才換成 desired；回傳是否由這次呼叫換掉。 */
-    static bool replace(volatile LONG64 &target, std::uint64_t expected, std::uint64_t desired) noexcept {
-        return static_cast<std::uint64_t>(InterlockedCompareExchange64(&target, desired, expected)) == expected;
-    }
-
     Slot &slot_at(std::uint64_t position) const noexcept { return storage_->slots[position % Capacity]; }
-
-    bool collector_alive() const noexcept {
-        const auto now = GetTickCount64();
-        const auto heartbeat = load(control_->heartbeat_ms);
-        return heartbeat && now >= heartbeat && now - heartbeat <= kCollectorHeartbeatTimeoutMs;
-    }
-
-    /** 讀取位置超過寫入位置（毀損）時相減會繞回成很大的數，因此也算已滿。 */
-    std::uint64_t queued() const noexcept {
-        const auto write = load(control_->write_index);
-        return write - load(control_->read_index);
-    }
 
     void store_scope(const ScopeSummary &summary) noexcept {
         std::uint32_t words[kScopeWords];
@@ -790,7 +856,7 @@ protected:
     }
 
     bool map_view() noexcept {
-        view_.reset(MapViewOfFile(mapping_.get(), FILE_MAP_READ | FILE_MAP_WRITE, 0, 0, Queue::storage_bytes()));
+        view_ = detail::map_view(mapping_.get(), Queue::storage_bytes());
         return view_ != nullptr;
     }
 
@@ -801,12 +867,8 @@ protected:
 
     Queue queue() const noexcept { return Queue(view_.get()); }
 
-    struct ViewUnmapper {
-        void operator()(void *view) const noexcept { UnmapViewOfFile(view); }
-    };
-
     win32::Handle mapping_;
-    std::unique_ptr<void, ViewUnmapper> view_;
+    win32::View view_;
     HRESULT last_hr_ = E_UNEXPECTED;
 };
 
@@ -850,18 +912,10 @@ private:
         auto security = UserSecurity::create_mapping();
         if (FAILED(security.result)) return fail(security.result);
 
-        SetLastError(ERROR_SUCCESS);
-        mapping_.reset(CreateFileMappingW(INVALID_HANDLE_VALUE, &security.attributes, PAGE_READWRITE, 0,
-                                          static_cast<DWORD>(Queue::storage_bytes()), name.c_str()));
-        const DWORD created = GetLastError();
-        const bool existing = !mapping_ || created == ERROR_ALREADY_EXISTS;
-        if (existing) {
-            if (created != ERROR_ALREADY_EXISTS && created != ERROR_ACCESS_DENIED)
-                return fail(HRESULT_FROM_WIN32(created));
-            mapping_.reset();
-            mapping_.reset(OpenFileMappingW(0x20006, FALSE, name.c_str()));
-            if (!mapping_) return fail(detail::hresult_from_last_error());
-        }
+        bool existing = false;
+        const HRESULT created = detail::create_mapping(
+            name, &security.attributes, Queue::storage_bytes(), &mapping_, &existing);
+        if (FAILED(created)) return fail(created);
 
         std::vector<unsigned char> own_sid;
         DWORD own_session = 0;
@@ -901,9 +955,8 @@ public:
         target_hr_ = detail::process_target_mapping(
             process_id_, process_creation_, require_same_user_session_, &identity);
         if (FAILED(target_hr_)) return fail(target_hr_);
-        mapping_.reset(OpenFileMappingW(FILE_MAP_READ | FILE_MAP_WRITE | READ_CONTROL, FALSE, identity.name.c_str()));
-        mapping_open_hr_ = mapping_ ? S_OK : detail::hresult_from_last_error();
-        if (!mapping_) return fail(mapping_open_hr_);
+        mapping_open_hr_ = detail::open_mapping(identity.name, &mapping_);
+        if (FAILED(mapping_open_hr_)) return fail(mapping_open_hr_);
         if (!map_view()) return fail(detail::hresult_from_last_error());
         owner_hr_ = detail::require_owner(mapping_.get(), identity.owner_sid);
         if (FAILED(owner_hr_)) return fail(owner_hr_);
