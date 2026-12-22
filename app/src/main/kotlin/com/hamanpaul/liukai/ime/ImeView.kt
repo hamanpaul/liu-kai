@@ -153,7 +153,8 @@ class ImeView internal constructor(
     private val candidateScroll = HorizontalScrollView(context)
     private val contextKey = text("", 15f, bold = true)
     private val voiceKey = icon(R.drawable.liukai_ic_mic, pal.mic, ImageView.ScaleType.CENTER)
-    private val doctorStatus = text("Doctor 關閉", 10f)
+    /** 沿用輸入法系統主題的字色，不隨鍵盤主題改變。 */
+    private val doctorStatus = TextView(context)
     private val keyboard = FrameLayout(context)
     private val rowsView = LinearLayout(context)
     /** 彈出鍵盤顯示時蓋住整個鍵盤區：點彈出區以外只收起彈出鍵盤。 */
@@ -201,7 +202,8 @@ class ImeView internal constructor(
         voiceKey.background = pressedBackground()
         bar.addView(voiceKey.onClick("key:voice") { actions.onVoice() }, dp(44f), MATCH_PARENT)
         doctorStatus.apply {
-            gravity = Gravity.NO_GRAVITY
+            text = "Doctor 關閉"
+            textSize = 10f
             isSingleLine = true
             contentDescription = "doctor_status"
             setOnClickListener {

@@ -54,19 +54,22 @@ object TableStore {
 
     private fun file(context: Context, name: String) = File(context.filesDir, name)
 
+    /** 字表檔編譯後的索引；可隨時刪除。 */
+    private fun image(context: Context) = File(context.cacheDir, "table.image")
+
     /** 依匯入的來源檔建立字表並以原子搬移存檔，回傳匯入報告。失敗時丟出 TableImportException。 */
     fun import(context: Context, files: List<NamedBytes>): ImportResult {
         val result = TableImporter.import(files)
         writeAtomically(file(context, TABLE), ByteArrayOutputStream().also(result.bundle::write).toByteArray())
         file(context, BUNDLED_FLAG).delete()
-        invalidate()
+        invalidate(context)
         return result
     }
 
     /** 清除匯入的字表；下次載入時改回內建字表。 */
     fun clear(context: Context) {
         listOf(TABLE, SEEDED_MARKER, BUNDLED_FLAG).forEach { file(context, it).delete() }
-        invalidate()
+        invalidate(context)
     }
 
     /** 還沒有字表、也還沒套用過內建字表時，把 APK 內建的字表複製為目前字表。 */
@@ -94,7 +97,7 @@ object TableStore {
         cached?.let { if (it.stamp == stamp) return it }
         // 編譯結果存在快取目錄，下次啟動直接對應到記憶體；app 更新（APK 檔變更）後重新編譯
         val imageStamp = stamp * 31 + File(context.packageCodePath).lastModified()
-        val image = TableImage.open(File(context.cacheDir, "table.image"), imageStamp) {
+        val image = TableImage.open(image(context), imageStamp) {
             val bundle = TableBundle.read(table.readBytes().inputStream())
             TableImage.compile(bundle, UserPhraseStore.load(context), Readings.loadBundled())
         }
@@ -102,7 +105,8 @@ object TableStore {
     }
 
     @Synchronized
-    private fun invalidate() {
+    private fun invalidate(context: Context) {
         cached = null
+        image(context).delete()
     }
 }

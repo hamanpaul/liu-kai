@@ -51,7 +51,7 @@ class TableImageTest {
     }
 
     @Test
-    fun `戳記不同、識別碼不同或檔案不完整時重新編譯`() {
+    fun `戳記不同、識別碼不同、內容損壞或檔案不完整時重新編譯`() {
         open()
         open(stamp = 8)
         assertEquals(2, compiled)
@@ -66,6 +66,14 @@ class TableImageTest {
             assertComplete(open(stamp = 8))
         }
         assertEquals(7, compiled)
+
+        val damaged = whole.copyOf()
+        damaged[whole.size / 2] = (damaged[whole.size / 2] + 1).toByte()
+        file.writeBytes(damaged)
+        assertComplete(open(stamp = 8))
+        assertEquals(8, compiled)
+        assertComplete(open(stamp = 8))
+        assertEquals(8, compiled)
     }
 
     @Test
