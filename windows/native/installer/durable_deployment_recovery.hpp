@@ -25,22 +25,39 @@ struct Report {
     ResourceStates pre_state{};
     files::DeploymentSnapshot current_files;
 
-    Report& conclude(Classification value, HRESULT result, std::initializer_list<const char*> reasons) {
+    struct Stopped {};
+    /** 分類到此為止；reason 說明原因。 */
+    void conclude(Classification value, HRESULT result, const char* reason) {
         classification = value;
         status = result;
-        evidence.insert(evidence.end(), reasons.begin(), reasons.end());
-        return *this;
+        evidence.emplace_back(reason);
     }
-    Report& ambiguous(HRESULT result, const char* reason) {
-        return conclude(Classification::incomplete_or_ambiguous, result, {reason});
+    void expect(HRESULT result, const char* reason,
+                Classification otherwise = Classification::incomplete_or_ambiguous) {
+        if (result == S_OK) return;
+        conclude(otherwise, result, reason);
+        throw Stopped{};
     }
-    Report& unknown(HRESULT result, const char* reason) {
-        return conclude(Classification::unreadable, result, {reason});
-    }
+    void expect(bool holds, const char* reason) { expect(holds ? S_OK : kConflict, reason); }
 };
 
 namespace detail {
 using snapshot::detail::full_state_fingerprint;
+
+/** inspect 逐項確認，任何一項不符就結束分類；其他例外是沒有預期到的失敗。 */
+template <class Inspect> Report classify(const journal::Identity& identity, const char* unexpected, Inspect&& inspect) {
+    Report report;
+    try {
+        const bool known = journal::detail::valid_identity(identity) && identity.schema_version >= 2;
+        report.expect(known ? S_OK : E_INVALIDARG, "durable transaction identity is invalid",
+                      Classification::unreadable);
+        inspect(report);
+    } catch (const Report::Stopped&) {
+    } catch (...) {
+        report.conclude(Classification::unreadable, E_FAIL, unexpected);
+    }
+    return report;
+}
 
 /** 安裝目錄中的交易暫存目錄必須屬於這個身分，而且只有已知的內容。 */
 inline bool transaction_directory_valid(const journal::Identity& identity, bool required) {
@@ -136,107 +153,76 @@ inline bool committed_machine_resources_valid(const journal::Identity& identity,
 } // namespace detail
 
 inline Report inspect_file_published_before_tsf(const journal::Identity& identity, Backend& backend) {
-    Report report;
-    try {
-        if (!journal::detail::valid_identity(identity) || identity.schema_version < 2)
-            return report.unknown(E_INVALIDARG, "durable transaction identity is invalid");
+    return detail::classify(identity, "unexpected read-only durable recovery inspection failure", [&](Report& report) {
         journal::Document document;
-        HRESULT status = snapshot::read_journal(identity, &document);
-        if (FAILED(status)) return report.ambiguous(status, "journal cannot be reopened with the supplied identity");
         std::string prestate;
-        status = snapshot::read_snapshot(identity, &report.pre_state, &prestate);
-        if (FAILED(status)) return report.ambiguous(status, "exact resource pre-state snapshot is unavailable");
-        if (document.events.size() != 4 || !marker::files_published(document, prestate))
-            return report.ambiguous(storage::conflict,
-                                    "journal is not exactly at the successful file-published, pre-TSF boundary");
         ResourceStates current{};
-        status = installer::detail::read_all(backend, current);
-        if (status != S_OK) return report.unknown(status, "one or more COM/TSF resources could not be read");
-        if (current != report.pre_state)
-            return report.ambiguous(storage::conflict, "live COM/TSF state differs from the exact pre-file snapshot");
         const files::DeploymentSnapshot& files = report.current_files;
-        status = files::FileDeployment::inspect(identity.install_root, identity.owner, &report.current_files);
-        if (FAILED(status)) return report.ambiguous(status, "published package files fail owner or hash validation");
-        if ((journal::detail::machine_com_scope(identity) && files.has_x86) ||
-            files.version != identity.package_version || files.manifest_sha256 != identity.package_manifest_sha256)
-            return report.ambiguous(storage::conflict,
-                                    "published package version or manifest differs from the transaction identity");
-        std::string published;
-        if (!marker::file_fingerprint(identity, true, &files, nullptr, &published) ||
-            published != document.events[3].observation.observed_fingerprint)
-            return report.ambiguous(storage::conflict,
-                                    "published file snapshot differs from the durable file observation");
-        if (!detail::transaction_directory_valid(identity, true))
-            return report.ambiguous(storage::conflict,
-                                    "file transaction journal does not match the durable owner/token identity");
-        return report.conclude(
-            Classification::file_published_tsf_unchanged, S_OK,
-            {"file publication is observed and live COM/TSF still matches the exact pre-state",
-             "classification only; no automatic resume, rollback, or cleanup was performed"});
-    } catch (...) {
-        return report.unknown(E_FAIL, "unexpected read-only durable recovery inspection failure");
-    }
+        report.expect(snapshot::read_journal(identity, &document),
+                      "journal cannot be reopened with the supplied identity");
+        report.expect(snapshot::read_snapshot(identity, &report.pre_state, &prestate),
+                      "exact resource pre-state snapshot is unavailable");
+        report.expect(document.events.size() == 4 && marker::files_published(document, prestate),
+                      "journal is not exactly at the successful file-published, pre-TSF boundary");
+        report.expect(installer::detail::read_all(backend, current),
+                      "one or more COM/TSF resources could not be read", Classification::unreadable);
+        report.expect(current == report.pre_state, "live COM/TSF state differs from the exact pre-file snapshot");
+        report.expect(files::FileDeployment::inspect(identity.install_root, identity.owner, &report.current_files),
+                      "published package files fail owner or hash validation");
+        report.expect(!(journal::detail::machine_com_scope(identity) && files.has_x86) &&
+                          files.version == identity.package_version &&
+                          files.manifest_sha256 == identity.package_manifest_sha256,
+                      "published package version or manifest differs from the transaction identity");
+        report.expect(marker::file_fingerprint(identity, &files) == document.events[3].observation.observed_fingerprint,
+                      "published file snapshot differs from the durable file observation");
+        report.expect(detail::transaction_directory_valid(identity, true),
+                      "file transaction journal does not match the durable owner/token identity");
+        report.conclude(Classification::file_published_tsf_unchanged, S_OK,
+                        "file publication is observed and live COM/TSF still matches the exact pre-state");
+        report.evidence.emplace_back("classification only; no automatic resume, rollback, or cleanup was performed");
+    });
 }
 
 // 已完整提交的 x64 套件。只有目前的 COM32 與快照完全相同才接受，絕不推論它屬於本套件。
 inline Report inspect_committed_x64_singleton(const journal::Identity& identity, Backend& backend) {
-    Report report;
-    try {
-        if (!journal::detail::valid_identity(identity) || identity.schema_version < 2)
-            return report.unknown(E_INVALIDARG, "durable transaction identity is invalid");
+    const char* const unexpected = "unexpected read-only committed singleton inspection failure";
+    return detail::classify(identity, unexpected, [&](Report& report) {
         const bool machine_scope = journal::detail::machine_com_scope(identity);
         journal::Document document;
-        HRESULT status = snapshot::read_journal(identity, &document);
-        if (status != S_OK)
-            return report.ambiguous(status,
-                                    "journal cannot be reopened with the supplied identity and exact S_OK status");
         std::string prestate;
-        status = snapshot::read_snapshot(identity, &report.pre_state, &prestate);
-        if (status != S_OK)
-            return report.ambiguous(status, "exact resource pre-state snapshot is unavailable with exact S_OK status");
-        if (!detail::committed_singleton_events_valid(document, prestate, machine_scope))
-            return report.ambiguous(storage::conflict,
-                                    "journal is not a complete successful x64-only install/repair commit");
-        const files::DeploymentSnapshot& files = report.current_files;
-        status = files::FileDeployment::inspect(identity.install_root, identity.owner, &report.current_files);
-        if (status != S_OK)
-            return report.ambiguous(status,
-                                    "published package files fail owner or hash validation or exact S_OK status");
-        if (!durable_cli::detail::x64_package_of(identity, files))
-            return report.ambiguous(storage::conflict,
-                                    "installed package is not the exact x64-only manifest bound to the transaction");
         std::string fingerprint;
-        if (!marker::file_fingerprint(identity, true, &files, nullptr, &fingerprint) ||
-            fingerprint != document.events[3].observation.observed_fingerprint)
-            return report.ambiguous(storage::conflict,
-                                    "installed file state differs from the durable publication observation");
-        if (!detail::transaction_directory_valid(identity, false))
-            return report.ambiguous(
-                storage::conflict,
-                "file transaction artifacts are duplicated or do not match the durable owner/token");
         ResourceStates current{};
-        status = installer::detail::read_all(backend, current);
-        if (status != S_OK) return report.unknown(status, "one or more COM/TSF resources did not return exact S_OK");
-        if (!detail::committed_singleton_state_contract(identity, files, report.pre_state, current))
-            return report.ambiguous(
-                storage::conflict,
-                "live COM64/shared state violates the package contract or COM32 differs from prestate");
-        if (machine_scope &&
-            !detail::committed_machine_resources_valid(identity, document, report.pre_state, current, backend))
-            return report.ambiguous(storage::conflict, "machine resource apply fingerprints or untouched resource "
-                                                       "states differ from the durable contract");
-        if (!detail::full_state_fingerprint(identity, current, &fingerprint) ||
-            fingerprint != document.events.back().commit_fingerprint)
-            return report.ambiguous(storage::conflict,
-                                    "live COM/TSF state differs from the exact durable commit fingerprint");
-        status = backend.verify_install_health();
-        if (status != S_OK) return report.ambiguous(status, "read-only install health did not return exact S_OK");
-        return report.conclude(
-            Classification::committed_x64_singleton_coherent, S_OK,
-            {"x64-only package, token-bound journal, exact prestate, and live commit fingerprint agree",
-             "COM32 is byte-for-byte unchanged from prestate; classification only, no automatic action"});
-    } catch (...) {
-        return report.unknown(E_FAIL, "unexpected read-only committed singleton inspection failure");
-    }
+        const files::DeploymentSnapshot& files = report.current_files;
+        report.expect(snapshot::read_journal(identity, &document),
+                      "journal cannot be reopened with the supplied identity and exact S_OK status");
+        report.expect(snapshot::read_snapshot(identity, &report.pre_state, &prestate),
+                      "exact resource pre-state snapshot is unavailable with exact S_OK status");
+        report.expect(detail::committed_singleton_events_valid(document, prestate, machine_scope),
+                      "journal is not a complete successful x64-only install/repair commit");
+        report.expect(files::FileDeployment::inspect(identity.install_root, identity.owner, &report.current_files),
+                      "published package files fail owner or hash validation or exact S_OK status");
+        report.expect(durable_cli::detail::x64_package_of(identity, files),
+                      "installed package is not the exact x64-only manifest bound to the transaction");
+        report.expect(marker::file_fingerprint(identity, &files) == document.events[3].observation.observed_fingerprint,
+                      "installed file state differs from the durable publication observation");
+        report.expect(detail::transaction_directory_valid(identity, false),
+                      "file transaction artifacts are duplicated or do not match the durable owner/token");
+        report.expect(installer::detail::read_all(backend, current),
+                      "one or more COM/TSF resources did not return exact S_OK", Classification::unreadable);
+        report.expect(detail::committed_singleton_state_contract(identity, files, report.pre_state, current),
+                      "live COM64/shared state violates the package contract or COM32 differs from prestate");
+        report.expect(!machine_scope || detail::committed_machine_resources_valid(identity, document, report.pre_state,
+                                                                                  current, backend),
+                      "machine resource apply fingerprints or untouched resource states differ from the durable "
+                      "contract");
+        report.expect(detail::full_state_fingerprint(identity, current, &fingerprint) &&
+                          fingerprint == document.events.back().commit_fingerprint,
+                      "live COM/TSF state differs from the exact durable commit fingerprint");
+        report.expect(backend.verify_install_health(), "read-only install health did not return exact S_OK");
+        report.conclude(Classification::committed_x64_singleton_coherent, S_OK,
+                        "x64-only package, token-bound journal, exact prestate, and live commit fingerprint agree");
+        report.evidence.emplace_back(
+            "COM32 is byte-for-byte unchanged from prestate; classification only, no automatic action");
+    });
 }
 } // namespace boshiamy::installer::durable_recovery

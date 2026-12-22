@@ -224,7 +224,7 @@ HRESULT status_report(Backend& backend, TsfSharedApi& api, HRESULT operation, HR
         "profile_caps", when(tray.profile_caps_status == S_OK, tray.profile_caps),
         "system_tray_category_result", tray.category_status,
         "system_tray_category_present", when(category_known, tray.category_present),
-        "system_tray_supported", [&] { std::cout << support_state_json(tray.support); });
+        "system_tray_supported", tray.supported);
     if (categories) {
         package_categories::Categories present_categories;
         const HRESULT category_result = categories->read(&present_categories);

@@ -5,8 +5,6 @@
 
 namespace boshiamy::installer {
 
-enum class SupportState { unknown, unsupported, supported };
-
 struct SystemTrayObservation {
     HRESULT profile_status = E_UNEXPECTED;
     bool profile_present = false;
@@ -14,7 +12,7 @@ struct SystemTrayObservation {
     DWORD profile_caps = 0;
     HRESULT category_status = E_UNEXPECTED;
     bool category_present = false;
-    SupportState support = SupportState::unknown;
+    std::optional<bool> supported;
 };
 
 inline SystemTrayObservation observe_system_tray(TsfSharedApi& api) {
@@ -26,15 +24,10 @@ inline SystemTrayObservation observe_system_tray(TsfSharedApi& api) {
     result.profile_caps_status = result.profile_present ? api.profile_capabilities(&result.profile_caps) : S_FALSE;
     const bool known = !result.profile_present ||
         (result.profile_caps_status == S_OK && result.category_status == S_OK);
-    const bool supported = result.profile_present && result.category_present &&
-        (result.profile_caps & kInstallerProfileCapsSysTraySupport);
-    if (known) result.support = supported ? SupportState::supported : SupportState::unsupported;
+    if (known)
+        result.supported = result.profile_present && result.category_present &&
+            (result.profile_caps & kInstallerProfileCapsSysTraySupport);
     return result;
-}
-
-inline const char* support_state_json(SupportState state) {
-    if (state == SupportState::unknown) return "null";
-    return state == SupportState::supported ? "true" : "false";
 }
 } // namespace boshiamy::installer
 #endif

@@ -19,33 +19,30 @@ inline dev_host_migration_rollback::ExpectedInputPins input_pins(const Installer
 inline HRESULT load_identity(const InstallerCommand& command, durable_journal::Identity* output,
                              InstallerAction allowed_action = InstallerAction::rollback_dev_host_migration) {
     *output = {};
-    try {
+    return attempt(kUncertain, [&] {
         const fs::path root = command.deployment.install_root;
         const fs::path ledger = command.rollback_ledger_dir;
         const fs::path forward = ledger / "transaction.journal";
         const fs::path original = ledger / "transaction.snapshot";
         const std::string& token = command.rollback_token;
         const auto pins = input_pins(command);
-        if (command.action != allowed_action || command.deployment.owner != "LiuKai-TSF-v1" || !root.is_absolute() ||
-            !ledger.is_absolute() || token.size() != 32 ||
-            token.find_first_not_of("0123456789abcdef") != token.npos || !pins.valid() || ledger.filename() != token ||
-            !storage::same_path(ledger, dev_host_migration_history::ledger_base(root) / token))
-            return E_INVALIDARG;
+        demand_that(command.action == allowed_action && command.deployment.owner == "LiuKai-TSF-v1" &&
+                        root.is_absolute() && ledger.is_absolute() && storage::lowercase_hex(token, 32) &&
+                        pins.valid() && ledger.filename() == token &&
+                        storage::same_path(ledger, dev_host_migration_history::ledger_base(root) / token),
+                    E_INVALIDARG);
         for (const fs::path& path : {root, ledger, forward, original})
-            if (!files::detail::absolute_no_reparse(path, true)) return E_ACCESSDENIED;
+            demand_that(files::detail::absolute_no_reparse(path, true), E_ACCESSDENIED);
         std::string image;
         durable_journal::Identity identity;
-        if (!durable_journal::detail::read_file(forward, &image)) return win32::last_hresult();
-        if (storage::sha256_bytes(image) != pins.forward_journal_sha256 ||
-            storage::sha256_file(original) != pins.original_snapshot_sha256 ||
-            !dev_host_migration_history::read_identity(image, ledger, &identity) || identity.token != token ||
-            !storage::same_path(identity.install_root, root))
-            return storage::conflict;
+        demand_api(durable_journal::detail::read_file(forward, &image));
+        demand_that(storage::sha256_bytes(image) == pins.forward_journal_sha256 &&
+                        storage::sha256_file(original) == pins.original_snapshot_sha256 &&
+                        dev_host_migration_history::read_identity(image, ledger, &identity) &&
+                        identity.token == token && storage::same_path(identity.install_root, root),
+                    kConflict);
         *output = std::move(identity);
-        return S_OK;
-    } catch (...) {
-        return storage::uncertain;
-    }
+    });
 }
 
 inline Result execute(const InstallerCommand& command, Backend& backend) {
