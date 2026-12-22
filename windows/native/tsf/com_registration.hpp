@@ -1,184 +1,148 @@
 #ifndef LIUKAI_COM_REGISTRATION_HPP
 #define LIUKAI_COM_REGISTRATION_HPP
-#include <windows.h>
-#include <objbase.h>
-#include <filesystem>
-#include <cstring>
-#include <string>
-#include <vector>
+#include "registration_support.hpp"
+
 namespace boshiamy {
-  class RegistryValueOperations {
-    public:
-    virtual ~RegistryValueOperations()=default;
-    virtual LONG query(HKEY key,const wchar_t* name,DWORD* type,BYTE* data,DWORD* bytes)=0;
-    virtual LONG set(HKEY key,const wchar_t* name,DWORD type,const BYTE* data,DWORD bytes)=0;
-  };
-  class WindowsRegistryValueOperations final:public RegistryValueOperations {
-    public:
-    LONG query(HKEY key,const wchar_t* name,DWORD* type,BYTE* data,DWORD* bytes)override{return RegQueryValueExW(key,name,nullptr,type,data,bytes);
+namespace setup {
+
+/** 升級時讀寫 DLL 路徑的入口；測試覆寫它來模擬中途失敗。 */
+class RegistryValueOperations {
+public:
+    virtual ~RegistryValueOperations() = default;
+    virtual LONG query(HKEY key, const wchar_t* name, DWORD* type, BYTE* data, DWORD* bytes) {
+        return RegQueryValueExW(key, name, nullptr, type, data, bytes);
     }
-    LONG set(HKEY key,const wchar_t* name,DWORD type,const BYTE* data,DWORD bytes)override{return RegSetValueExW(key,name,0,type,data,bytes);
+    virtual LONG set(HKEY key, const wchar_t* name, DWORD type, const BYTE* data, DWORD bytes) {
+        return RegSetValueExW(key, name, 0, type, data, bytes);
     }
-  };
-  class RegistryKey {
-    HKEY key_=nullptr;
-    public:
-    RegistryKey()=default;
-    RegistryKey(const RegistryKey&)=delete;
-    RegistryKey& operator=(const RegistryKey&)=delete;
-    ~RegistryKey(){if(key_)RegCloseKey(key_);
-    }
-    HKEY get()const{return key_;
-    }HKEY* put(){return &key_;
-    }
-  };
-  class ComServerRegistration {
+};
+
+class ComServerRegistration {
+    using RawValue = std::pair<DWORD, std::vector<BYTE>>;
     HKEY root_;
-    CLSID clsid_;
-    std::wstring dll_,path_;
-    static constexpr const wchar_t* owner_=L"LiuKai-TSF-v1";
-    static LONG write(HKEY key,const wchar_t* name,const std::wstring& value){return RegSetValueExW(key,name,0,REG_SZ,reinterpret_cast<const BYTE*>(value.c_str()),static_cast<DWORD>((value.size()+1)*sizeof(wchar_t)));
+    std::wstring dll_, path_;
+
+    static bool same_path(const std::wstring& a, const std::wstring& b) {
+        return a.size() == b.size() && _wcsicmp(a.c_str(), b.c_str()) == 0;
     }
-    static bool equal(HKEY key,const wchar_t* name,const std::wstring& expected,bool ignore_case=false){
-      DWORD type=0,bytes=0;
-      if(RegQueryValueExW(key,name,nullptr,&type,nullptr,&bytes)!=ERROR_SUCCESS||type!=REG_SZ||bytes<sizeof(wchar_t)||bytes>65536||bytes%sizeof(wchar_t))return false;
-      std::vector<wchar_t> value(bytes/sizeof(wchar_t));
-      if(RegQueryValueExW(key,name,nullptr,&type,reinterpret_cast<BYTE*>(value.data()),&bytes)!=ERROR_SUCCESS||type!=REG_SZ||bytes/sizeof(wchar_t)!=value.size()||value.back()!=L'\0')return false;
-      std::wstring actual(value.data(),value.size()-1);
-      return ignore_case?_wcsicmp(actual.c_str(),expected.c_str())==0&&actual.size()==expected.size():actual==expected;
+    static std::wstring text(HKEY key, const wchar_t* name) {
+        std::wstring value;
+        read_string(key, name, &value);
+        return value;
     }
-    struct RawValue{DWORD type=0;
-      std::vector<BYTE> bytes;
+    static bool absolute(const std::wstring& path) {
+        return absolute_path(path, MAXDWORD / sizeof(wchar_t) - 1);
+    }
+    bool matches_key(HKEY key) const {
+        RegistryKey server;
+        return text(key, L"LiuKaiOwner") == kLifecycleOwner &&
+            open_key(key, L"InprocServer32", KEY_READ, &server) == ERROR_SUCCESS &&
+            same_path(text(server.get(), nullptr), dll_) && text(server.get(), L"ThreadingModel") == L"Apartment";
+    }
+    static RawValue read_raw(HKEY key, RegistryValueOperations& operations) {
+        RawValue value;
+        DWORD bytes = 0;
+        demand_win32(operations.query(key, nullptr, &value.first, nullptr, &bytes));
+        demand_that(bytes && bytes <= 65536, kInvalidData);
+        value.second.resize(bytes);
+        demand_win32(operations.query(key, nullptr, &value.first, value.second.data(), &bytes));
+        value.second.resize(bytes);
+        return value;
+    }
+    /** 寫入後立即讀回；是否符合由呼叫端判斷。 */
+    static RawValue write_raw(HKEY key, const RawValue& value, RegistryValueOperations& operations) {
+        demand_win32(operations.set(key, nullptr, value.first, value.second.data(),
+            static_cast<DWORD>(value.second.size())));
+        return read_raw(key, operations);
+    }
+    static bool names(const RawValue& value, const std::wstring& dll) {
+        std::wstring path;
+        return decode_string(value.first, value.second, &path) && same_path(path, dll);
+    }
+public:
+    struct UpgradeResult {
+        HRESULT operation = S_OK;
+        HRESULT cleanup = S_OK;
     };
-    static LONG read_raw(HKEY key,RawValue& value,RegistryValueOperations& operations){
-      DWORD type=0,bytes=0;
-      LONG status=operations.query(key,nullptr,&type,nullptr,&bytes);
-      if(status!=ERROR_SUCCESS)return status;
-      if(bytes==0||bytes>65536)return ERROR_INVALID_DATA;
-      value.bytes.resize(bytes);
-      status=operations.query(key,nullptr,&type,value.bytes.data(),&bytes);
-      if(status!=ERROR_SUCCESS)return status;
-      value.type=type;
-      value.bytes.resize(bytes);
-      return ERROR_SUCCESS;
-    }
-    static bool raw_string_equals(const RawValue& value,const std::wstring& expected,bool ignore_case){
-      if(value.type!=REG_SZ||value.bytes.size()<sizeof(wchar_t)||value.bytes.size()%sizeof(wchar_t))return false;
-      std::wstring actual(value.bytes.size()/sizeof(wchar_t),L'\0');
-      std::memcpy(actual.data(),value.bytes.data(),value.bytes.size());
-      if(actual.back()!=L'\0')return false;
-      actual.pop_back();
-      return ignore_case?_wcsicmp(actual.c_str(),expected.c_str())==0&&actual.size()==expected.size():actual==expected;
-    }
-    static HRESULT restore_raw(HKEY key,const RawValue& value,RegistryValueOperations& operations){
-      LONG status=operations.set(key,nullptr,value.type,value.bytes.data(),static_cast<DWORD>(value.bytes.size()));
-      if(status!=ERROR_SUCCESS)return HRESULT_FROM_WIN32(status);
-      RawValue check;
-      status=read_raw(key,check,operations);
-      if(status!=ERROR_SUCCESS)return HRESULT_FROM_WIN32(status);
-      return check.type==value.type&&check.bytes==value.bytes?S_OK:HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
-    }
-    static bool absolute_path(const std::wstring& path){
-      if(path.empty()||path.size()>=static_cast<size_t>(MAXDWORD/sizeof(wchar_t))||path.find(L'\0')!=std::wstring::npos)return false;
-      try{return std::filesystem::path(path).is_absolute();
-      }catch(...){return false;
-      }
-    }
-    bool matches_key(HKEY key)const{
-      if(!equal(key,L"LiuKaiOwner",owner_))return false;
-      RegistryKey server;
-      if(RegOpenKeyExW(key,L"InprocServer32",0,KEY_READ,server.put())!=ERROR_SUCCESS)return false;
-      return equal(server.get(),nullptr,dll_,true)&&equal(server.get(),L"ThreadingModel",L"Apartment");
-    }
-    public:
-    struct UpgradeResult{HRESULT operation=S_OK;
-      HRESULT cleanup=S_OK;
-    };
-    ComServerRegistration(HKEY root,REFCLSID clsid,std::wstring dll):root_(root),clsid_(clsid),dll_(std::move(dll)){
-      wchar_t id[40]{};
-      if(!StringFromGUID2(clsid_,id,40))return;
-      path_=L"Software\\Classes\\CLSID\\";
-      path_+=id;
-    }
-    const std::wstring& key_path()const{return path_;
-    }
-    HRESULT matches()const{
-      if(path_.empty()||dll_.empty())return E_INVALIDARG;
-      RegistryKey key;
-      LONG status=RegOpenKeyExW(root_,path_.c_str(),0,KEY_READ,key.put());
-      if(status==ERROR_FILE_NOT_FOUND||status==ERROR_PATH_NOT_FOUND)return S_FALSE;
-      if(status!=ERROR_SUCCESS)return HRESULT_FROM_WIN32(status);
-      return matches_key(key.get())?S_OK:HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS);
+    ComServerRegistration(HKEY root, REFCLSID clsid, std::wstring dll)
+        : root_(root), dll_(std::move(dll)), path_(L"Software\\Classes\\CLSID\\" + guid_text(clsid)) {}
+    const std::wstring& key_path() const { return path_; }
+
+    HRESULT matches() const {
+        if (dll_.empty()) return E_INVALIDARG;
+        RegistryKey key;
+        const LSTATUS status = open_key(root_, path_, KEY_READ, &key);
+        if (missing(status)) return S_FALSE;
+        if (status != ERROR_SUCCESS) return HRESULT_FROM_WIN32(status);
+        return matches_key(key.get()) ? S_OK : kForeignOwner;
     }
     // Machine COM is a separate lifecycle resource. An independent reader must
     // bind its ownership to the installing SID and exact managed root as well as
     // the usual class owner, DLL and Apartment values.
-    HRESULT matches_machine_identity(const std::wstring& sid,const std::wstring& managed_root)const{
-      if(sid.empty()||sid.find(L'\0')!=std::wstring::npos||!absolute_path(managed_root))return E_INVALIDARG;
-      HRESULT status=matches();
-      if(status!=S_OK)return status;
-      RegistryKey key;
-      LONG opened=RegOpenKeyExW(root_,path_.c_str(),0,KEY_READ,key.put());
-      if(opened!=ERROR_SUCCESS)return HRESULT_FROM_WIN32(opened);
-      return equal(key.get(),L"LiuKaiInstallSid",sid)&&equal(key.get(),L"LiuKaiInstallRoot",managed_root,true)
-      ?S_OK:HRESULT_FROM_WIN32(ERROR_INVALID_DATA);
+    HRESULT matches_machine_identity(const std::wstring& sid, const std::wstring& managed_root) const {
+        return outcome([&] {
+            demand_that(!sid.empty() && sid.find(L'\0') == std::wstring::npos && absolute(managed_root), E_INVALIDARG);
+            demand(matches());
+            RegistryKey key;
+            demand_win32(open_key(root_, path_, KEY_READ, &key));
+            demand_that(text(key.get(), L"LiuKaiInstallSid") == sid &&
+                same_path(text(key.get(), L"LiuKaiInstallRoot"), managed_root), kInvalidData);
+        });
     }
-    HRESULT add(){
-      if(path_.empty()||dll_.empty())return E_INVALIDARG;
-      DWORD disposition=0;
-      LONG status;
-      {RegistryKey key;
-        status=RegCreateKeyExW(root_,path_.c_str(),0,nullptr,0,KEY_READ|KEY_WRITE,nullptr,key.put(),&disposition);
-        if(status!=ERROR_SUCCESS)return HRESULT_FROM_WIN32(status);
-        if(disposition!=REG_CREATED_NEW_KEY)return matches_key(key.get())?S_FALSE:HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS);
-        status=write(key.get(),L"LiuKaiOwner",owner_);
-        if(status==ERROR_SUCCESS)status=write(key.get(),nullptr,L"嘸．改");
-        RegistryKey server;
-        if(status==ERROR_SUCCESS)status=RegCreateKeyExW(key.get(),L"InprocServer32",0,nullptr,0,KEY_WRITE,nullptr,server.put(),nullptr);
-        if(status==ERROR_SUCCESS)status=write(server.get(),nullptr,dll_);
-        if(status==ERROR_SUCCESS)status=write(server.get(),L"ThreadingModel",L"Apartment");
-      }
-      if(status!=ERROR_SUCCESS){RegDeleteTreeW(root_,path_.c_str());
-        return HRESULT_FROM_WIN32(status);
-      }return S_OK;
+    HRESULT add() {
+        if (dll_.empty()) return E_INVALIDARG;
+        bool created = false;
+        const HRESULT status = outcome([&] {
+            RegistryKey key, server;
+            DWORD disposition = 0;
+            demand_win32(create_key(root_, path_, &key, &disposition));
+            created = disposition == REG_CREATED_NEW_KEY;
+            if (!created) demand(matches_key(key.get()) ? S_FALSE : kForeignOwner);
+            demand_win32(write_string(key.get(), L"LiuKaiOwner", kLifecycleOwner));
+            demand_win32(write_string(key.get(), nullptr, kDisplayDescription));
+            demand_win32(create_key(key.get(), L"InprocServer32", &server));
+            demand_win32(write_string(server.get(), nullptr, dll_));
+            demand_win32(write_string(server.get(), L"ThreadingModel", L"Apartment"));
+        });
+        if (created && status != S_OK) RegDeleteTreeW(root_, path_.c_str());
+        return status;
     }
-    HRESULT remove(){
-      HRESULT status=matches();
-      if(status!=S_OK)return status;
-      LONG result=RegDeleteTreeW(root_,path_.c_str());
-      return result==ERROR_SUCCESS?S_OK:HRESULT_FROM_WIN32(result);
+    HRESULT remove() {
+        const HRESULT status = matches();
+        return status != S_OK ? status : from_win32(RegDeleteTreeW(root_, path_.c_str()));
     }
-    UpgradeResult upgrade_to(const std::wstring& new_dll)const{WindowsRegistryValueOperations operations;
-      return upgrade_to(new_dll,operations);
+    UpgradeResult upgrade_to(const std::wstring& new_dll) const {
+        RegistryValueOperations operations;
+        return upgrade_to(new_dll, operations);
     }
-    UpgradeResult upgrade_to(const std::wstring& new_dll,RegistryValueOperations& operations)const{
-      UpgradeResult result{};
-      if(path_.empty()||dll_.empty()||!absolute_path(new_dll))return {E_INVALIDARG,S_OK};
-      RegistryKey class_key;
-      LONG status=RegOpenKeyExW(root_,path_.c_str(),0,KEY_READ|KEY_WRITE,class_key.put());
-      if(status!=ERROR_SUCCESS)return {HRESULT_FROM_WIN32(status),S_OK};
-      if(!matches_key(class_key.get()))return {HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS),S_OK};
-      RegistryKey server;
-      status=RegOpenKeyExW(class_key.get(),L"InprocServer32",0,KEY_QUERY_VALUE|KEY_SET_VALUE,server.put());
-      if(status!=ERROR_SUCCESS)return {HRESULT_FROM_WIN32(status),S_OK};
-      RawValue original;
-      status=read_raw(server.get(),original,operations);
-      if(status!=ERROR_SUCCESS)return {HRESULT_FROM_WIN32(status),S_OK};
-      if(!raw_string_equals(original,dll_,true))return {HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS),S_OK};
-      if(raw_string_equals(original,new_dll,true))return {S_FALSE,S_OK};
+    UpgradeResult upgrade_to(const std::wstring& new_dll, RegistryValueOperations& operations) const {
+        RegistryKey key, server;
+        RawValue original;
+        HRESULT status = outcome([&] {
+            demand_that(!dll_.empty() && absolute(new_dll), E_INVALIDARG);
+            demand_win32(open_key(root_, path_, KEY_READ | KEY_WRITE, &key));
+            demand_that(matches_key(key.get()), kForeignOwner);
+            demand_win32(open_key(key.get(), L"InprocServer32", KEY_QUERY_VALUE | KEY_SET_VALUE, &server));
+            original = read_raw(server.get(), operations);
+            demand_that(names(original, dll_), kForeignOwner);
+            demand_that(!names(original, new_dll), S_FALSE);
+        });
+        if (status != S_OK) return {status, S_OK};
+        const RawValue replacement{REG_SZ, string_bytes(new_dll)};
+        status = outcome([&] {
+            demand_that(names(write_raw(server.get(), replacement, operations), new_dll), kInvalidData);
+        });
+        if (status == S_OK) return {S_OK, S_OK};
+        return {status, outcome([&] {
+            demand_that(write_raw(server.get(), original, operations) == original, kInvalidData);
+        })};
+    }
+};
 
-      status=operations.set(server.get(),nullptr,REG_SZ,reinterpret_cast<const BYTE*>(new_dll.c_str()),static_cast<DWORD>((new_dll.size()+1)*sizeof(wchar_t)));
-      if(status!=ERROR_SUCCESS){result.operation=HRESULT_FROM_WIN32(status);
-        result.cleanup=restore_raw(server.get(),original,operations);
-        return result;
-      }
-      RawValue written;
-      status=read_raw(server.get(),written,operations);
-      if(status==ERROR_SUCCESS&&raw_string_equals(written,new_dll,true))return {S_OK,S_OK};
-      result.operation=status==ERROR_SUCCESS?HRESULT_FROM_WIN32(ERROR_INVALID_DATA):HRESULT_FROM_WIN32(status);
-      result.cleanup=restore_raw(server.get(),original,operations);
-      return result;
-    }
-  };
-}
+} // namespace setup
+
+using setup::ComServerRegistration;
+using setup::RegistryValueOperations;
+
+} // namespace boshiamy
 #endif
