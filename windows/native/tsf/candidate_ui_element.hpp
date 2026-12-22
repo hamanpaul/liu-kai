@@ -208,11 +208,6 @@ private:
         bool explicitly = false;
     };
 
-    void* find_interface(REFIID iid) noexcept override {
-        const bool found = iid == IID_IUnknown || iid == IID_ITfUIElement || Element::supports(iid);
-        return found ? static_cast<Interface*>(this) : nullptr;
-    }
-
     std::shared_ptr<void> module_pin_;
 
 protected:
@@ -226,7 +221,10 @@ protected:
 };
 
 class CandidateUiElement final
-    : public UiElement<CandidateUiElement, CandidateListUiElementBehavior, Snapshot> {
+    : public UiElement<CandidateUiElement,
+                       com::Exposed<CandidateListUiElementBehavior, IID_ITfUIElement, iid_candidate_list_ui_element,
+                                    iid_candidate_list_ui_element_behavior>,
+                       Snapshot> {
     /** 主機要求的變更：先在鎖內以 check 驗證，引擎接受後才以 apply 更新自己的資料。 */
     template <class Action, class Argument, class Check, class Apply>
     HRESULT change(HRESULT on_exception, Action Callbacks::*action, const Argument& argument, Check check,
@@ -255,9 +253,6 @@ public:
     static constexpr bool update_after_begin = false;
 
     using UiElement::UiElement;
-    static bool supports(REFIID iid) noexcept {
-        return iid == iid_candidate_list_ui_element || iid == iid_candidate_list_ui_element_behavior;
-    }
     /** End 通知期間主機仍可讀最後的資料，但不能再觸發動作。 */
     void before_end() noexcept {
         const Lock lock(mutex_);
@@ -334,13 +329,15 @@ public:
     HRESULT STDMETHODCALLTYPE Abort() override { return forward(E_UNEXPECTED, E_FAIL, &Callbacks::abort); }
 };
 
-class ReadingUiElement final : public UiElement<ReadingUiElement, ReadingInformationUiElement, ReadingSnapshot> {
+class ReadingUiElement final
+    : public UiElement<ReadingUiElement,
+                       com::Exposed<ReadingInformationUiElement, IID_ITfUIElement, iid_reading_information_ui_element>,
+                       ReadingSnapshot> {
 public:
     static constexpr HRESULT getter_after_end = S_FALSE;
     static constexpr bool update_after_begin = true;
 
     using UiElement::UiElement;
-    static bool supports(REFIID iid) noexcept { return iid == iid_reading_information_ui_element; }
     void before_end() noexcept { end_snapshot(); }
 
     HRESULT STDMETHODCALLTYPE GetContext(ITfContext** out) override { return give_site(data_.context, out); }
@@ -414,8 +411,7 @@ public:
     HRESULT begin(const Data& snapshot, std::weak_ptr<Callbacks> callbacks) noexcept {
         const auto self = this->weak_from_this().lock();
         if (!self) return E_UNEXPECTED;
-        com::Ref<Element> element;
-        *element.put() = Element::Create(snapshot, callbacks, module_pin_);
+        const auto element = com::adopt(Element::Create(snapshot, callbacks, module_pin_));
         if (!element) return E_OUTOFMEMORY;
         {
             const Lock lock(mutex_);

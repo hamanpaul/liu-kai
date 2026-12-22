@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <memory>
 
 namespace boshiamy::mode_icon {
 
@@ -136,8 +137,10 @@ inline HICON create(State state, int width = 0, int height = 0) noexcept {
     BITMAPINFO info{};
     info.bmiHeader = {sizeof(info.bmiHeader), width, -height, 1, 32, BI_RGB};
     void* bits = nullptr;
-    const HBITMAP color = CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
-    if (!color) return nullptr;
+    using Bitmap = std::unique_ptr<HBITMAP__, BOOL(WINAPI*)(HGDIOBJ)>;
+    const Bitmap color(CreateDIBSection(nullptr, &info, DIB_RGB_COLORS, &bits, nullptr, 0), DeleteObject);
+    // 記憶體不足時可能沒有點陣圖，也可能沒有像素。
+    if (!color || !bits) return nullptr;
 
     constexpr int samples_per_axis = 8;
     constexpr unsigned sample_count = samples_per_axis * samples_per_axis;
@@ -161,11 +164,10 @@ inline HICON create(State state, int width = 0, int height = 0) noexcept {
         *pixel++ = {channel, channel, channel, static_cast<BYTE>(alpha)};
         if (alpha == 0) mask_bits[y * mask_stride + x / 8] |= 0x80 >> x % 8;
     }
-    ICONINFO parts{TRUE, 0, 0, CreateBitmap(width, height, 1, 1, mask_bits.data()), color};
-    const HICON icon = CreateIconIndirect(&parts);
-    DeleteObject(parts.hbmMask);
-    DeleteObject(color);
-    return icon;
+    const Bitmap mask(CreateBitmap(width, height, 1, 1, mask_bits.data()), DeleteObject);
+    if (!mask) return nullptr;
+    ICONINFO parts{TRUE, 0, 0, mask.get(), color.get()};
+    return CreateIconIndirect(&parts);
 }
 
 } // namespace boshiamy::mode_icon

@@ -92,12 +92,19 @@ inline constexpr HRESULT kConnectNoConnection = static_cast<HRESULT>(0x80040200L
 inline constexpr const wchar_t* kModeNames[] = {
     L"繁體 / Traditional", L"簡體 / Simplified", L"打繁出簡 / Traditional input, Simplified output",
     L"日文 / Japanese", L"快打 / Fast"};
+/** 只適用於前五項選單命令。 */
+inline Mode mode_of(MenuCommand command) noexcept {
+    return static_cast<Mode>(static_cast<UINT>(command) - static_cast<UINT>(MenuCommand::Traditional));
+}
 } // namespace language_bar_detail
 
 static_assert(std::is_base_of<ITfLangBarItem, ITfLangBarItemButton>::value,
               "ITfLangBarItemButton must preserve the ITfLangBarItem vtable");
 
-class LanguageBarItem final : public com::Object<ITfLangBarItemButton, ITfSource> {
+class LanguageBarItem final
+    : public com::Object<com::Exposed<ITfLangBarItemButton, IID_ITfLangBarItem,
+                                      language_bar_detail::kIidLangBarItemButton>,
+                         com::Exposed<ITfSource, IID_ITfSource>> {
 public:
     using MenuAction = std::function<HRESULT(MenuCommand)>;
     using MenuPresenter = std::function<UINT(HMENU, POINT, const RECT*)>;
@@ -170,7 +177,7 @@ public:
         if (!cookie) return E_INVALIDARG;
         *cookie = 0;
         com::Ref<ITfLangBarItemSink> sink;
-        if (!unknown || iid != IID_ITfLangBarItemSink || FAILED(sink.query(unknown, iid)))
+        if (!unknown || iid != IID_ITfLangBarItemSink || FAILED(com::query(unknown, iid, sink)))
             return language_bar_detail::kConnectCannotConnect;
         return com::guarded(E_OUTOFMEMORY, [&] {
             sinks_.push_back({next_cookie_, sink});
@@ -223,12 +230,6 @@ private:
     std::wstring doctor_directory_;
     std::function<bool()> doctor_status_reader_;
 
-    void* find_interface(REFIID iid) noexcept override {
-        if (iid == IID_ITfSource) return static_cast<ITfSource*>(this);
-        const bool found =
-            iid == IID_IUnknown || iid == IID_ITfLangBarItem || iid == language_bar_detail::kIidLangBarItemButton;
-        return found ? static_cast<ITfLangBarItemButton*>(this) : nullptr;
-    }
     mode_icon::State icon_state() const noexcept {
         return display_.english ? mode_icon::State::English : mode_icon::State::Chinese;
     }

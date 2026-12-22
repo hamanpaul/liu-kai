@@ -1,7 +1,7 @@
 #ifndef LIUKAI_TSF_EDIT_STEPS_HPP
 #define LIUKAI_TSF_EDIT_STEPS_HPP
 #include "../win32.hpp"
-#include "service_com.hpp"
+#include "com_support.hpp"
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -56,10 +56,10 @@ inline HRESULT write_text(ITfRange* range, TfEditCookie cookie, const std::wstri
 }
 
 inline HRESULT read_selection(ITfContext* context, TfEditCookie cookie, TF_SELECTION& selection,
-                              ComPtr<ITfRange>& range) {
+                              com::Ref<ITfRange>& range) {
     ULONG fetched = 0;
     const HRESULT hr = context->GetSelection(cookie, TF_DEFAULT_SELECTION, 1, &selection, &fetched);
-    range = ComPtr<ITfRange>(selection.range);
+    range = com::adopt(selection.range);
     return FAILED(hr) || (fetched && range) ? hr : E_FAIL;
 }
 
@@ -90,15 +90,15 @@ public:
     void observe_owner(ITfThreadMgr* manager, ITfRange* range) {
         if constexpr (kTraceEditStages) {
             const auto identity = [](IUnknown* left, IUnknown* right) {
-                return !left || !right ? 0 : same_object(left, right) ? 1 : 2;
+                return !left || !right ? 0 : com::same_object(left, right) ? 1 : 2;
             };
             const auto relation = [identity](IUnknown* focus, IUnknown* old, IUnknown* next) {
                 if (!focus || identity(old, next) != 2) return 0;
-                return same_object(focus, old) ? 1 : same_object(focus, next) ? 2 : 3;
+                return com::same_object(focus, old) ? 1 : com::same_object(focus, next) ? 2 : 3;
             };
-            ComPtr<ITfContext> actual, focus_top;
-            ComPtr<ITfDocumentMgr> focus, old_document, new_document;
-            ComPtr<ITfContextView> old_view, new_view;
+            com::Ref<ITfContext> actual, focus_top;
+            com::Ref<ITfDocumentMgr> focus, old_document, new_document;
+            com::Ref<ITfContextView> old_view, new_view;
             HWND old_window = nullptr, new_window = nullptr;
             observe("range_context_hr", range->GetContext(actual.out()));
             observe("range_identity", identity(context, actual));
@@ -144,7 +144,7 @@ public:
         if (FAILED(hr)) observe("stage", static_cast<std::uint64_t>(stage));
         return SUCCEEDED(hr);
     }
-    bool get_selection(TF_SELECTION& selection, ComPtr<ITfRange>& range) {
+    bool get_selection(TF_SELECTION& selection, com::Ref<ITfRange>& range) {
         return ok(EditStage::get_selection, read_selection(context, cookie, selection, range));
     }
     bool set_text(ITfRange* range, const std::wstring& text) {
@@ -158,7 +158,7 @@ public:
     }
     /** 游標移到範圍結尾，範圍本身不變。 */
     bool place_caret_after(ITfRange* range) {
-        ComPtr<ITfRange> caret;
+        com::Ref<ITfRange> caret;
         return ok(EditStage::clone_range, range->Clone(caret.out())) && select_end(caret);
     }
 };

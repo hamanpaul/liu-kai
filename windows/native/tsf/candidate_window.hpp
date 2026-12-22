@@ -29,8 +29,12 @@ public:
         hwnd_ = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST, class_name, L"嘸蝦米候選視窗",
                                 WS_POPUP | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, 1, 1, owner_, nullptr,
                                 instance_, this);
+        if (!hwnd_) {
+            destroy();
+            return;
+        }
         SetWindowLongPtrW(hwnd_, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(owner_));
-        // 上層沒有建立成功時，子視窗也會建立失敗。
+        // viewport 沒有建立成功時，裡面的各列也會建立失敗。
         composition_label_ = create_child(hwnd_, SS_LEFT);
         viewport_ = create_child(hwnd_, WS_CLIPCHILDREN, viewport_control_id);
         bool complete = composition_label_ && subclass(viewport_);
@@ -198,7 +202,8 @@ private:
     int measure(std::wstring_view text, int width = 0) const {
         const int length = static_cast<int>(text.size());
         const HDC dc = GetDC(hwnd_);
-        const HGDIOBJ previous = SelectObject(dc, font_);
+        if (!dc) return width ? px(18) : 0;
+        const HGDIOBJ previous = font_ ? SelectObject(dc, font_) : nullptr;
         SIZE size{};
         RECT wrapped{0, 0, width, 0};
         TEXTMETRICW metrics{px(18)};
@@ -208,7 +213,7 @@ private:
         } else {
             GetTextExtentPoint32W(dc, text.data(), length, &size);
         }
-        SelectObject(dc, previous);
+        if (previous) SelectObject(dc, previous);
         ReleaseDC(hwnd_, dc);
         return width ? std::max(wrapped.bottom, metrics.tmHeight) : size.cx;
     }
@@ -284,12 +289,12 @@ private:
 
     void paint_row(HWND window, HDC dc, std::size_t index) const {
         RECT bounds{};
-        GetClientRect(window, &bounds);
+        if (!dc || !GetClientRect(window, &bounds)) return;
         FillRect(dc, &bounds, GetSysColorBrush(COLOR_WINDOW));
         const std::wstring& row = rows_[index];
         if (row.empty()) return;
         const int saved = SaveDC(dc);
-        SelectObject(dc, font_);
+        if (font_) SelectObject(dc, font_);
         SetBkMode(dc, TRANSPARENT);
         const bool selected = index == selected_;
         // 文字與選取底色都比列高少一點，對齊原廠畫面。
@@ -389,7 +394,8 @@ private:
         case WM_ERASEBKGND:
             if (label) return 1;
         }
-        return CallWindowProcW(self->static_proc_, window, message, wparam, lparam);
+        const WNDPROC next = self->static_proc_ ? self->static_proc_ : DefWindowProcW;
+        return CallWindowProcW(next, window, message, wparam, lparam);
     }
 
     HWND create_child(HWND parent, DWORD style, INT_PTR id = 0) const {
