@@ -16,10 +16,8 @@ import android.view.inputmethod.EditorInfo
 import android.widget.*
 import com.hamanpaul.liukai.analysis.AnalysisRuntime
 import com.hamanpaul.liukai.analysis.AndroidAnalysisController
-import com.hamanpaul.liukai.analysis.AndroidAnalysisController.Failure
 import com.hamanpaul.liukai.analysis.AndroidAnalysisController.Reply
 import com.hamanpaul.liukai.core.analysis.*
-import com.hamanpaul.liukai.core.engine.Language
 import java.io.IOException
 import java.lang.ref.WeakReference
 import java.text.DateFormat
@@ -67,9 +65,7 @@ class AnalysisActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         controller = AnalysisRuntime.get(this)
-        val page = column()
-        val pad = dp(16)
-        page.setPadding(pad, pad, pad, pad)
+        val page = page()
         fun announced() = page.label().apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
         page.label("輸入分析", 22f).isAccessibilityHeading = true
         savedStatus = page.label()
@@ -94,12 +90,10 @@ class AnalysisActivity : Activity() {
         list.itemsCanFocus = true
         list.addHeaderView(page, null, false)
         list.adapter = rows
-        val frame = FrameLayout(this)
-        frame.isFocusableInTouchMode = true
-        frame.addView(list)
-        frame.padWithInsets()
-        setContentView(frame)
-        frame.requestFocus()
+        with(showInFrame(list)) {
+            isFocusableInTouchMode = true
+            requestFocus()
+        }
     }
 
     override fun onStart() {
@@ -142,7 +136,7 @@ class AnalysisActivity : Activity() {
         val categories = PairCategory.entries
         dialog = AlertDialog.Builder(this)
             .setTitle("編輯分類")
-            .setItems(categories.map(categoryNames::getValue).toTypedArray()) { _, choice ->
+            .setItems(categories.map { it.label }.toTypedArray()) { _, choice ->
                 save({ controller.editCategory(pair.key, categories[choice], it) }, "已儲存分類。")
             }
             .setNegativeButton("取消", null)
@@ -266,7 +260,7 @@ class AnalysisActivity : Activity() {
         crossinline finish: AnalysisActivity.(R) -> Unit,
     ) {
         command(whenOpen { reply ->
-            if (reply is Reply.NotSaved) feedback = failureText(reply.reason) else finish(reply as R)
+            if (reply is Reply.NotSaved) feedback = reply.reason.message else finish(reply as R)
         })
         renderControls()
     }
@@ -282,7 +276,7 @@ class AnalysisActivity : Activity() {
     }
 
     private fun showRecords(snapshot: AnalysisSnapshot) {
-        rows.update(items = listRecords(snapshot))
+        rows.update(listRecords(snapshot))
         with(snapshot.control) {
             recordStatus.text = "捨棄：$dropped　修剪：$pruned　時鐘回撥：$clockRollback"
         }
@@ -296,7 +290,7 @@ class AnalysisActivity : Activity() {
             null -> if (state.ready) "尚未儲存設定（預設關閉）" else "尚未讀取已儲存的設定"
         }
         captureStatus.text = if (state.captureEnabled) "目前收集：開啟" else "目前收集：已停止"
-        val warning = state.lastNotSaved?.let(::failureText) ?: if (state.pending) "正在處理…" else ""
+        val warning = state.lastNotSaved?.message ?: if (state.pending) "正在處理…" else ""
         hint.text = warning
         feedbackView.text = if (feedback == warning) "" else feedback
         val canManage = state.ready && !state.pending
@@ -313,60 +307,44 @@ class AnalysisActivity : Activity() {
         // Stop and clear remain available while the controller can revoke capture before replying BUSY.
     }
 
-    private fun failureText(failure: Failure): String = when (failure) {
-        Failure.BUSY -> "操作未儲存。處理完成後請重試。"
-        Failure.INVALID_CONSENT -> "同意設定未儲存。請重新檢閱同意書。"
-        Failure.NOT_READY -> "操作未儲存。請先重試讀取。"
-        Failure.GENERATION_LIMIT -> "已達設定更新上限，無法儲存此操作。"
-        Failure.NOT_ENABLED -> "操作未儲存。輸入分析目前已停止。"
-        Failure.INVALID_COMMAND -> "操作未儲存。請確認兩欄均有文字、沒有控制字元，且各不超過 64 個 Unicode 字元。"
-        else -> "讀寫失敗，操作未儲存。請重試操作。"
-    }
-
-    private fun LinearLayout.privateEditor(label: String) = EditText(context).also {
+    private fun LinearLayout.privateEditor(label: String) = editor(label).also {
         it.hint = label
-        it.contentDescription = label
         it.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         it.imeOptions = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
         it.isSaveEnabled = false
         it.importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
-        addView(it)
     }
 
     /** 紀錄清單：文字為分區標題，其餘為可管理的紀錄。 */
-    private inner class AnalysisRows : BaseAdapter() {
-        private var items = listRecords(AnalysisSnapshot())
+    private inner class AnalysisRows(
+        private val items: MutableList<Any> = listRecords(AnalysisSnapshot()).toMutableList(),
+    ) : ArrayAdapter<Any>(this@AnalysisActivity, 0, items) {
         private var canManage = false
         private val dates = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM)
 
-        fun update(items: List<Any> = this.items, canManage: Boolean = this.canManage) {
-            if (this.items == items && this.canManage == canManage) return
-            this.items = items
+        fun update(records: List<Any> = items.toList(), canManage: Boolean = this.canManage) {
+            if (items == records && this.canManage == canManage) return
+            items.clear()
+            items.addAll(records)
             this.canManage = canManage
             notifyDataSetChanged()
         }
-
-        override fun getCount(): Int = items.size
-
-        override fun getItem(position: Int): Any = items[position]
-
-        override fun getItemId(position: Int): Long = position.toLong()
 
         override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
             val row = convertView as? RecordView ?: RecordView(parent.context)
             when (val item = items[position]) {
                 is ConfirmedPair -> row.show(
                     "錯誤：${displayField(item.key.wrong)}\n正確：${displayField(item.key.correct)}\n" +
-                        "分類：${categoryNames[item.category]}　${recent(item.count, item.lastSeenUtcMs)}",
+                        "分類：${item.category.label}　${recent(item.count, item.lastSeenUtcMs)}",
                     canManage,
                     "編輯分類" to { editCategory(item) },
                     "刪除此配對" to { save({ controller.deletePair(item.key, it) }, "已刪除錯字配對。") },
                 )
                 is EngineObservation -> with(item.key) {
-                    val code = codeSnapshot?.let(::displayField) ?: unavailableNames[unavailableReason]
+                    val code = codeSnapshot?.let(::displayField) ?: unavailableReason!!.label
                     row.show(
-                        "${kindNames[kind]}：${reasonNames[reason]}\n" +
-                            "${codeNames[codeKind]}／${languageNames[language]}　輸入碼：$code\n" +
+                        "${kind.label}：${reason.label}\n" +
+                            "${codeKind.label}／${language.label}　輸入碼：$code\n" +
                             recent(item.count, item.lastSeenUtcMs),
                         canManage,
                         delete = "刪除此觀察" to {
@@ -423,32 +401,6 @@ class AnalysisActivity : Activity() {
 
     private companion object {
         const val EXPORT_REQUEST = 1
-        val categoryNames = mapOf(
-            PairCategory.UNKNOWN to "未分類", PairCategory.TYPO to "錯字",
-            PairCategory.CANDIDATE_SELECTION to "選錯候選", PairCategory.MISSED_INPUT to "漏打",
-        )
-        val kindNames = mapOf(ObservationKind.REJECTED to "引擎拒絕", ObservationKind.NO_MATCH to "查無匹配")
-        val reasonNames = mapOf(
-            ObservationReason.UNKNOWN to "未辨識原因", ObservationReason.SHIFT_UPPERCASE to "Shift 大寫字元",
-            ObservationReason.UNEXPECTED_CANDIDATE_KEY to "不適用的候選鍵",
-            ObservationReason.INVALID_CODE_KEY to "無效字根鍵", ObservationReason.MAX_CODE_LENGTH to "超出最長碼",
-            ObservationReason.INVALID_CANDIDATE_DIGIT to "無效候選數字",
-            ObservationReason.INVALID_ZHUYIN_KEY to "無效注音鍵",
-            ObservationReason.NO_MATCH_AT_CONFIRMATION to "確認時無匹配",
-            ObservationReason.ZHUYIN_NO_MATCH to "注音查無匹配",
-        )
-        val codeNames = mapOf(
-            CodeKind.LIU to "嘸蝦米", CodeKind.WILDCARD to "萬用字元",
-            CodeKind.HOMOPHONE to "同音", CodeKind.ZHUYIN to "注音",
-        )
-        val languageNames = mapOf(
-            Language.TRADITIONAL to "繁體", Language.SIMPLIFIED to "簡體",
-            Language.TW_SIMPLIFIED to "台灣簡體", Language.JAPANESE to "日文",
-        )
-        val unavailableNames = mapOf(
-            CodeUnavailableReason.EMPTY to "空碼", CodeUnavailableReason.TOO_LONG to "過長",
-            CodeUnavailableReason.INVALID_TEXT to "字元不可用",
-        )
 
         fun listRecords(snapshot: AnalysisSnapshot): List<Any> = with(snapshot) {
             listOf("已確認錯字配對（${pairs.size}）") + pairs + "引擎觀察（${observations.size}）" + observations

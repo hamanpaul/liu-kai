@@ -4,6 +4,8 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
+import android.provider.DocumentsContract
 import android.view.Gravity
 import android.view.View
 import android.view.WindowInsets
@@ -14,6 +16,12 @@ internal fun Context.dp(value: Int): Int = (value * resources.displayMetrics.den
 
 /** 直向排列的容器。 */
 internal fun Context.column() = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+/** 四邊留白的設定頁內容。 */
+internal fun Context.page() = column().apply {
+    val pad = dp(16)
+    setPadding(pad, pad, pad, pad)
+}
 
 /** 加入一段文字；沒有指定 [size]（sp）時用主題的字級。 */
 internal fun LinearLayout.label(text: String = "", size: Float? = null): TextView = TextView(context).also {
@@ -28,6 +36,12 @@ internal fun LinearLayout.button(label: String, action: () -> Unit): Button = Bu
     addView(it)
 }
 
+/** 加入一個輸入欄；[description] 供無障礙服務與端對端測試辨識。 */
+internal fun LinearLayout.editor(description: String): EditText = EditText(context).also {
+    it.contentDescription = description
+    addView(it)
+}
+
 /** 依系統列（以及輸入法）的 inset 補 padding。 */
 internal fun View.padWithInsets(types: Int = WindowInsets.Type.systemBars() or WindowInsets.Type.ime()) =
     setOnApplyWindowInsetsListener { view, insets ->
@@ -35,6 +49,17 @@ internal fun View.padWithInsets(types: Int = WindowInsets.Type.systemBars() or W
         view.setPadding(bars.left, bars.top, bars.right, bars.bottom)
         insets
     }
+
+/**
+ * 顯示整頁內容。targetSdk 35 強制 edge-to-edge：以系統列與輸入法的 insets 補 padding。padding 加在外框而不是可捲動的
+ * [content]：ScrollView 判斷焦點欄位與游標是否可見時不扣自己的 padding，鍵盤較高時試打區會被蓋住也不捲動；
+ * 讓它實際縮小，才會把焦點欄位捲到鍵盤上方。
+ */
+internal fun Activity.showInFrame(content: View): FrameLayout = FrameLayout(this).also {
+    it.addView(content)
+    it.padWithInsets()
+    setContentView(it)
+}
 
 /** 確定與取消兩個按鈕的對話框；[cancel] 在按 [negative] 或返回關閉時執行。 */
 internal fun Activity.dialog(
@@ -57,12 +82,26 @@ internal fun Activity.dialog(
 internal fun documentIntent(action: String, type: String): Intent =
     Intent(action).addCategory(Intent.CATEGORY_OPENABLE).setType(type)
 
-/** 請使用者選擇新檔案的儲存位置；結果由 onActivityResult 以 [request] 收到。 */
-internal fun Activity.createDocument(name: String, request: Int, type: String = "application/zip") =
-    startActivityForResult(
-        documentIntent(Intent.ACTION_CREATE_DOCUMENT, type).putExtra(Intent.EXTRA_TITLE, name),
-        request,
-    )
+/** 內部儲存的 Download 資料夾：字表檔通常下載到這裡，選檔時直接從那裡開始。 */
+internal val DOWNLOAD_FOLDER: Uri =
+    DocumentsContract.buildDocumentUri("com.android.externalstorage.documents", "primary:Download")
+
+/** 請使用者從下載資料夾開始選擇要開啟的檔案；結果由 onActivityResult 以 [request] 收到。 */
+internal fun Activity.openDocument(request: Int, multiple: Boolean = false) = startActivityForResult(
+    documentIntent(Intent.ACTION_OPEN_DOCUMENT, "*/*")
+        .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple)
+        .putExtra(DocumentsContract.EXTRA_INITIAL_URI, DOWNLOAD_FOLDER),
+    request,
+)
+
+/** 請使用者選擇新檔案的儲存位置（可指定從 [folder] 開始）；結果由 onActivityResult 以 [request] 收到。 */
+internal fun Activity.createDocument(
+    name: String, request: Int, type: String = "application/zip", folder: Uri? = null,
+) {
+    val document = documentIntent(Intent.ACTION_CREATE_DOCUMENT, type).putExtra(Intent.EXTRA_TITLE, name)
+    if (folder != null) document.putExtra(DocumentsContract.EXTRA_INITIAL_URI, folder)
+    startActivityForResult(document, request)
+}
 
 /**
  * 設定頁的共用元件（照官方「嘸蝦米鍵盤設定」的樣式：分區標題、標題＋說明＋右側勾選框、單選對話框）。

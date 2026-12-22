@@ -3,9 +3,7 @@ package com.hamanpaul.liukai.settings
 import android.app.Activity
 import android.content.Intent
 import android.os.Bundle
-import android.provider.DocumentsContract
 import android.text.InputType
-import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Toast
@@ -46,11 +44,8 @@ class UserPhrasesActivity : Activity() {
         tool("刪除") { withSelection { update(phrases.filterIndexed { i, _ -> i != it }, -1) } }
         tool("上移") { withSelection { update(UserPhrases.moveUp(phrases, it), maxOf(0, it - 1)) } }
         tool("下移") { withSelection { update(UserPhrases.moveDown(phrases, it), minOf(phrases.size - 1, it + 1)) } }
-        tool("匯入") { chooseDocument(IMPORT, documentIntent(Intent.ACTION_OPEN_DOCUMENT, "*/*")) }
-        tool("匯出") {
-            val document = documentIntent(Intent.ACTION_CREATE_DOCUMENT, "text/tab-separated-values")
-            chooseDocument(EXPORT, document.putExtra(Intent.EXTRA_TITLE, "liu-kai-phrases.tsv"))
-        }
+        tool("匯入") { openDocument(IMPORT) }
+        tool("匯出") { createDocument("liu-kai-phrases.tsv", EXPORT, "text/tab-separated-values", DOWNLOAD_FOLDER) }
         root.addView(bar)
         list = column()
         root.addView(ScrollView(this).apply { addView(list) })
@@ -58,10 +53,6 @@ class UserPhrasesActivity : Activity() {
         setContentView(root)
         refresh()
     }
-
-    /** 匯入、匯出都從內部儲存的「下載」資料夾開始。 */
-    private fun chooseDocument(request: Int, document: Intent) =
-        startActivityForResult(document.putExtra(DocumentsContract.EXTRA_INITIAL_URI, DOWNLOAD_FOLDER), request)
 
     private fun toast(message: String, duration: Int = Toast.LENGTH_SHORT) =
         Toast.makeText(this, message, duration).show()
@@ -91,17 +82,12 @@ class UserPhrasesActivity : Activity() {
     private fun edit(index: Int?) {
         val form = column()
         form.setPadding(48, 16, 48, 0)
-        fun field(label: String, description: String): EditText {
-            form.label(label)
-            return EditText(this).apply {
-                contentDescription = description
-                form.addView(this)
-            }
-        }
-        val codeField = field("拆碼", "phrase_code")
+        form.label("拆碼")
+        val codeField = form.editor("phrase_code")
         // 拆碼只有英數與 , .：以「可見密碼」類型讓輸入法直接輸入英數（liu-kai 不在此欄組字）
         codeField.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-        val textField = field("字詞", "phrase_text")
+        form.label("字詞")
+        val textField = form.editor("phrase_text")
         if (index != null) {
             codeField.setText(phrases[index].code)
             textField.setText(phrases[index].text)
