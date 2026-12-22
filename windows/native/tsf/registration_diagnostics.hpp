@@ -3,24 +3,26 @@
 #include <windows.h>
 #include <string>
 #include <vector>
+
 namespace boshiamy {
-struct RegistrationEvent { std::string stage; HRESULT status; };
+
+/** 依序記下每次 TSF／COM 呼叫的結果，供 register 工具輸出成 JSON。 */
 class RegistrationDiagnostics {
-    std::vector<RegistrationEvent> events_;
+    struct Event {
+        std::string stage;
+        HRESULT status;
+    };
+    std::vector<Event> events_;
     std::string failure_stage_;
-    HRESULT failure_result_ = S_OK;
 public:
-    HRESULT record(const char* stage, HRESULT status) {
+    HRESULT record(const std::string& stage, HRESULT status) {
         events_.push_back({stage, status});
-        if (FAILED(status) && failure_stage_.empty()) {
-            failure_stage_ = stage;
-            failure_result_ = status;
-        }
+        if (FAILED(status) && failure_stage_.empty()) failure_stage_ = stage;
         return status;
     }
-    const std::vector<RegistrationEvent>& events() const { return events_; }
+    const std::vector<Event>& events() const { return events_; }
     const std::string& failure_stage() const { return failure_stage_; }
-    HRESULT failure_result() const { return failure_result_; }
 };
-}
+
+} // namespace boshiamy
 #endif
