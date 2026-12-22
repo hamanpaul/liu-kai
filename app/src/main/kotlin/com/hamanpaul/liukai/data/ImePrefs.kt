@@ -52,7 +52,6 @@ data class KeyboardSettings(
 
 /** 輸入法的使用者偏好（app 私有 SharedPreferences，值一律存成字串）。 */
 object ImePrefs {
-    private const val FILE = "liukai"
     const val LANGUAGE = "language"
     const val VIBRATE = "vibrate"
     const val SOUND = "sound"
@@ -70,13 +69,16 @@ object ImePrefs {
     const val SHOW_KEYS = "show_keys"
     const val IDLE_STRIP = "idle_strip"
 
-    private fun prefs(context: Context) = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+    private fun prefs(context: Context) = context.getSharedPreferences("liukai", Context.MODE_PRIVATE)
 
     private fun get(context: Context, key: String, default: Any): String =
         prefs(context).getString(key, default.toString())!!
 
+    private inline fun <reified E : Enum<E>> choice(context: Context, key: String, default: E): E =
+        enumValueOf(get(context, key, default))
+
     /** 語言模式（中文模式左右滑動空白鍵選的 嘸／无／台／日），預設繁中。 */
-    fun language(context: Context): Language = Language.valueOf(get(context, LANGUAGE, Language.TRADITIONAL))
+    fun language(context: Context): Language = choice(context, LANGUAGE, Language.TRADITIONAL)
 
     fun setLanguage(context: Context, language: Language) = set(context, LANGUAGE, language.name)
 
@@ -84,21 +86,21 @@ object ImePrefs {
         val d = KeyboardSettings()
         fun bool(key: String, default: Boolean) = get(context, key, default).toBoolean()
         return KeyboardSettings(
-            vibrate = bool(VIBRATE, d.vibrate),
-            sound = bool(SOUND, d.sound),
-            keyPreview = bool(KEY_PREVIEW, d.keyPreview),
-            autoReturn = bool(AUTO_RETURN, d.autoReturn),
-            doneKey = bool(DONE_KEY, d.doneKey),
-            autoCap = bool(AUTO_CAP, d.autoCap),
-            smartKeyboard = bool(SMART_KEYBOARD, d.smartKeyboard),
-            voice = VoiceMode.valueOf(get(context, VOICE, d.voice)),
-            portraitHeight = KeyHeight.valueOf(get(context, PORTRAIT_HEIGHT, d.portraitHeight)),
-            portraitFont = FontSize.valueOf(get(context, PORTRAIT_FONT, d.portraitFont)),
-            landscapeHeight = KeyHeight.valueOf(get(context, LANDSCAPE_HEIGHT, d.landscapeHeight)),
-            landscapeFont = FontSize.valueOf(get(context, LANDSCAPE_FONT, d.landscapeFont)),
-            theme = KeyboardTheme.valueOf(get(context, THEME, d.theme)),
-            showKeys = bool(SHOW_KEYS, d.showKeys),
-            idleStrip = bool(IDLE_STRIP, d.idleStrip),
+            bool(VIBRATE, d.vibrate),
+            bool(SOUND, d.sound),
+            bool(KEY_PREVIEW, d.keyPreview),
+            bool(AUTO_RETURN, d.autoReturn),
+            bool(DONE_KEY, d.doneKey),
+            bool(AUTO_CAP, d.autoCap),
+            bool(SMART_KEYBOARD, d.smartKeyboard),
+            choice(context, VOICE, d.voice),
+            choice(context, PORTRAIT_HEIGHT, d.portraitHeight),
+            choice(context, PORTRAIT_FONT, d.portraitFont),
+            choice(context, LANDSCAPE_HEIGHT, d.landscapeHeight),
+            choice(context, LANDSCAPE_FONT, d.landscapeFont),
+            choice(context, THEME, d.theme),
+            bool(SHOW_KEYS, d.showKeys),
+            bool(IDLE_STRIP, d.idleStrip),
         )
     }
 
