@@ -42,8 +42,10 @@ inline HRESULT verify(const profile_display_state::DisplaySnapshot& snapshot, co
             LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE));
         if (!resources.get()) demand(win32::last_hresult());
         wchar_t text[512]{};
-        LoadStringW(resources.get(), profile_display_plan::kDisplayNameResourceId, text, 64);
-        demand_that(text == std::wstring(kDisplayDescription), HRESULT_FROM_WIN32(ERROR_RESOURCE_NAME_NOT_FOUND));
+        const int length = LoadStringW(resources.get(), profile_display_plan::kDisplayNameResourceId, text, 64);
+        // 依長度比對；資源字串可以夾帶 NUL，只看到第一個 NUL 會漏掉後面的內容。
+        demand_that(std::wstring(text, length) == kDisplayDescription,
+            HRESULT_FROM_WIN32(ERROR_RESOURCE_NAME_NOT_FOUND));
         demand(SHLoadIndirectString(profile_display_plan::display_binding(stable_module).c_str(), text,
             static_cast<UINT>(std::size(text)), nullptr));
         demand_that(text == std::wstring(kDisplayDescription), kConflict);
