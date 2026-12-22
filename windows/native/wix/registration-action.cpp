@@ -23,7 +23,6 @@ namespace retired_files = liukai::retired_files;
 namespace legacy = liukai::wix_legacy_recovery;
 namespace modern = msi_modern_categories;
 using liukai::retired_files::existing;
-using liukai::retired_files::missing;
 using msi_registration::Identity;
 
 static const std::wstring kRuntimeVersion = widen_ascii(kWixRuntimeVersion);
@@ -242,10 +241,10 @@ static HRESULT reverse_modern_categories(const Context& context, const std::wstr
     const auto identity = modern_ledger(context);
     const fs::path directory(identity.install_root);
     HRESULT hr = existing(directory);
-    if (was_add && hr != S_OK) return allow_missing && missing(hr) ? S_OK : hr;
+    if (was_add && hr != S_OK) return allow_missing && retired_files::missing(hr) ? S_OK : hr;
     if (!absolute_no_reparse(directory, true)) return E_ACCESSDENIED;
     hr = existing(directory / forward_name);
-    if (hr != S_OK) return allow_missing && missing(hr) ? S_OK : hr;
+    if (hr != S_OK) return allow_missing && retired_files::missing(hr) ? S_OK : hr;
     package_categories::WindowsStore categories;
     durable_journal::Store forward(directory / forward_name, identity), reverse(directory / reverse_name, identity);
     modern::DurableObserver observer(reverse, identity);
@@ -374,7 +373,7 @@ extern "C" __declspec(dllexport) UINT __stdcall PrepareFreshRegistration(MSIHAND
     HRESULT hr = open_installed_metadata(&raw);
     const win32::Key existing_product(raw);
     if (hr == S_OK) hr = HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS);
-    if (!missing(hr)) return failed(install, L"existing-msi-metadata", hr);
+    if (!retired_files::missing(hr)) return failed(install, L"existing-msi-metadata", hr);
     std::wstring root, version, sid;
     std::string token, undo;
     if (!property(install, L"INSTALLROOT", root) || !property(install, L"LIUKAIRUNTIMEVERSION", version) ||
@@ -463,7 +462,7 @@ static UINT remove_owned_registration(MSIHANDLE install, bool allow_missing) {
         const auto installed = context.ledger(3), compensation = context.ledger(4);
         const fs::path ledger(installed.storage_root);
         const HRESULT found = existing(ledger);
-        if (allow_missing && missing(found)) return;
+        if (allow_missing && retired_files::missing(found)) return;
         action.check(found, L"ledger");
         action.require(absolute_no_reparse(ledger, true), L"ledger-path", E_ACCESSDENIED);
         const auto exists = [&](const wchar_t* name, const wchar_t* stage) {
@@ -504,7 +503,7 @@ extern "C" __declspec(dllexport) UINT __stdcall UndoRemoval(MSIHANDLE install) {
         action.check(lock.acquire(), L"lock");
         const auto installed = context.ledger(3), removed = context.ledger(4), restoration = context.ledger(5);
         const HRESULT found = existing(removed.storage_root);
-        action.require(found == S_OK || missing(found), L"ledger", found);
+        action.require(found == S_OK || retired_files::missing(found), L"ledger", found);
         action.require(found != S_OK || absolute_no_reparse(removed.storage_root, true), L"ledger-path",
                        E_ACCESSDENIED);
         Session session(action, context.root);
