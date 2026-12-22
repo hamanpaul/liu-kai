@@ -26,6 +26,6 @@ class ShiftTapDetector {
         const val KEYCODE_SHIFT_LEFT = 59
         const val KEYCODE_SHIFT_RIGHT = 60
 
-        fun isShift(keyCode: Int): Boolean = keyCode == KEYCODE_SHIFT_LEFT || keyCode == KEYCODE_SHIFT_RIGHT
+        fun isShift(keyCode: Int): Boolean = keyCode in KEYCODE_SHIFT_LEFT..KEYCODE_SHIFT_RIGHT
     }
 }

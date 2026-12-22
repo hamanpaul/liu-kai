@@ -12,9 +12,6 @@ object HardwareKeys {
     const val KEYCODE_ESCAPE = 111
     const val KEYCODE_NUMPAD_ENTER = 160
 
-    /** KeyCharacterMap.COMBINING_ACCENT：dead key 的 unicode 旗標。 */
-    private const val COMBINING_ACCENT = 0x80000000.toInt()
-
     private val FUNCTION_KEYS = mapOf(
         KEYCODE_SPACE to ImeEvent.Space,
         KEYCODE_ENTER to ImeEvent.Enter,
@@ -25,10 +22,14 @@ object HardwareKeys {
         KEYCODE_PAGE_UP to ImeEvent.PageUp,
     )
 
-    fun translate(keyCode: Int, unicodeChar: Int, ctrl: Boolean, alt: Boolean, meta: Boolean): KeyAction = when {
-        ctrl || alt || meta -> KeyAction.PassThrough
-        keyCode in FUNCTION_KEYS -> KeyAction.Engine(FUNCTION_KEYS.getValue(keyCode))
-        unicodeChar == 0 || unicodeChar and COMBINING_ACCENT != 0 -> KeyAction.PassThrough
-        else -> KeyAction.Engine(ImeEvent.Key(unicodeChar.toChar()))
+    fun translate(keyCode: Int, unicodeChar: Int, ctrl: Boolean, alt: Boolean, meta: Boolean): KeyAction {
+        val function = FUNCTION_KEYS[keyCode]
+        return when {
+            ctrl || alt || meta -> KeyAction.PassThrough
+            function != null -> KeyAction.Engine(function)
+            // dead key 的旗標（KeyCharacterMap.COMBINING_ACCENT）是最高位元，所以是負數
+            unicodeChar <= 0 -> KeyAction.PassThrough
+            else -> KeyAction.Engine(ImeEvent.Key(unicodeChar.toChar()))
+        }
     }
 }

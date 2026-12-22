@@ -95,7 +95,7 @@ class CompiledTable internal constructor(internal val data: ByteBuffer) {
         return out
     }
 
-    fun containsText(text: String): Boolean = codesOf(text).isNotEmpty()
+    fun containsText(text: String): Boolean = codesOf(text).any()
 
     fun freqOf(text: String): Long {
         var most = 0L
@@ -113,7 +113,7 @@ class CompiledTable internal constructor(internal val data: ByteBuffer) {
     fun wildcard(pattern: String, limit: Int, many: Char = '*'): List<Pair<String, String>> {
         val prefix = pattern.substringBefore(many)
         val out = LinkedHashMap<String, String>()
-        for (length in pattern.count { it != many }..maxCodeLength) {
+        (pattern.count { it != many }..maxCodeLength).forEach { length ->
             eachRow(length, prefix) {
                 if (matches(it, length, pattern, many)) out.putIfAbsent(text(it), code(it))
                 if (out.size >= limit) return out.toList()
@@ -127,13 +127,14 @@ class CompiledTable internal constructor(internal val data: ByteBuffer) {
         val at = starts[row] + 1
         var i = 0
         var p = 0
-        var star = -1
-        var eaten = 0
+        var star = 0
+        // 還沒遇到萬用字元前不能退回重試
+        var eaten = length
         while (i < length || p < pattern.length) {
             when {
                 p < pattern.length && pattern[p] == many -> { star = ++p; eaten = i }
                 i < length && p < pattern.length && chars[at + i] == pattern[p] -> { i++; p++ }
-                star < 0 || eaten >= length -> return false
+                eaten >= length -> return false
                 else -> { p = star; i = ++eaten }
             }
         }

@@ -3,10 +3,12 @@ package com.hamanpaul.liukai.cli
 import com.hamanpaul.liukai.core.reading.PinyinZhuyin
 import com.hamanpaul.liukai.core.table.ImportResult
 import com.hamanpaul.liukai.core.table.NamedBytes
+import com.hamanpaul.liukai.core.table.TableBundle
 import com.hamanpaul.liukai.core.table.TableImportException
 import com.hamanpaul.liukai.core.table.TableImporter
 import java.io.File
 import java.io.FileOutputStream
+import java.io.OutputStream
 import java.io.PrintStream
 
 private const val USAGE = """liu-kai-cli <command> [options]
@@ -30,23 +32,29 @@ fun main(args: Array<String>) {
 }
 
 fun run(args: List<String>, out: PrintStream, err: PrintStream): Int {
-    val command = args.firstOrNull() ?: run { err.print(USAGE); return 2 }
+    val command = args.firstOrNull().orEmpty()
     val rest = args.drop(1)
-    return try {
+    try {
         when (command) {
-            "stats" -> { printStats(importFiles(positional(rest)), out); 0 }
-            "convert" -> convert(rest, out)
-            "bundle" -> bundle(rest, out)
+            "stats" -> printStats(importFiles(rest), out)
+            "convert" -> export(command, rest, out) { bundle, target ->
+                target.write(TableImporter.writeNeutral(bundle.sections).toByteArray())
+            }
+            "bundle" -> export(command, rest, out, TableBundle::write)
             "gen-readings" -> genReadings(rest, out)
-            "-h", "--help", "help" -> { out.print(USAGE); 0 }
-            else -> { err.print(USAGE); 2 }
+            "-h", "--help", "help" -> out.print(USAGE)
+            else -> {
+                err.print(USAGE)
+                return 2
+            }
         }
+        return 0
     } catch (e: TableImportException) {
         err.println("匯入失敗：${e.message}")
-        1
+        return 1
     } catch (e: IllegalArgumentException) {
         err.println("參數錯誤：${e.message}")
-        2
+        return 2
     }
 }
 
@@ -55,18 +63,15 @@ private fun option(args: List<String>, name: String): String? {
     return if (i >= 0) requireNotNull(args.getOrNull(i + 1)) { "$name 需要值" } else null
 }
 
-private fun positional(args: List<String>): List<String> {
-    val out = ArrayList<String>()
-    var i = 0
-    while (i < args.size) {
-        if (args[i].startsWith("--")) i += 2 else out += args[i++]
-    }
-    require(out.isNotEmpty()) { "需要至少一個字表檔" }
-    return out
-}
+private fun requiredFile(command: String, args: List<String>, name: String): File =
+    File(requireNotNull(option(args, name)) { "$command 需要 $name" })
 
-private fun importFiles(paths: List<String>): ImportResult =
-    TableImporter.import(paths.map { File(it).let { f -> NamedBytes(f.name, f.readBytes()) } })
+/** 匯入選項以外的參數（選項都帶一個值）所指的字表檔。 */
+private fun importFiles(args: List<String>): ImportResult {
+    val files = args.filterIndexed { i, arg -> !arg.startsWith("--") && args.getOrNull(i - 1)?.startsWith("--") != true }
+    require(files.isNotEmpty()) { "需要至少一個字表檔" }
+    return TableImporter.import(files.map { NamedBytes(File(it).name, File(it).readBytes()) })
+}
 
 private fun printStats(result: ImportResult, out: PrintStream) {
     out.println("sources:")
@@ -80,72 +85,42 @@ private fun printStats(result: ImportResult, out: PrintStream) {
     }
 }
 
-private fun convert(args: List<String>, out: PrintStream): Int {
-    val target = File(requireNotNull(option(args, "--out")) { "convert 需要 --out" })
-    val result = importFiles(positional(args))
-    target.absoluteFile.parentFile.mkdirs()
-    target.writeText(TableImporter.writeNeutral(result.bundle.sections))
-    printStats(result, out)
-    out.println("wrote ${target.path}")
-    return 0
-}
-
-private fun bundle(args: List<String>, out: PrintStream): Int {
-    val target = File(requireNotNull(option(args, "--out")) { "bundle 需要 --out" })
-    val result = importFiles(positional(args))
+private fun export(command: String, args: List<String>, out: PrintStream, write: (TableBundle, OutputStream) -> Unit) {
+    val target = requiredFile(command, args, "--out")
+    val result = importFiles(args)
     target.absoluteFile.parentFile.mkdirs()
     val stream = FileOutputStream(target)
-    result.bundle.write(stream)
+    write(result.bundle, stream)
     stream.close()
     printStats(result, out)
     out.println("wrote ${target.path}")
-    return 0
 }
 
-/**
- * Unihan_Readings.txt 的 kMandarin 行：`U+4E2D<TAB>kMandarin<TAB>zhōng`（兩個值時第二個為台灣讀音）。
- * 輸出以台灣讀音為主要讀音。
- */
-private fun genReadings(args: List<String>, out: PrintStream): Int {
-    val source = File(requireNotNull(option(args, "--unihan")) { "gen-readings 需要 --unihan" })
-    val target = File(requireNotNull(option(args, "--out")) { "gen-readings 需要 --out" })
-    val grades = HashMap<String, String>()
-    option(args, "--grades")?.let { path ->
-        File(path).useLines { seq ->
-            for (line in seq) {
-                val cols = line.split('\t')
-                if (cols.size >= 3 && cols[1] == "kGradeLevel") {
-                    grades[String(Character.toChars(cols[0].removePrefix("U+").toInt(16)))] = cols[2].trim()
-                }
-            }
-        }
-    }
-    val lines = ArrayList<String>()
-    var skipped = 0
-    source.useLines { seq ->
-        for (line in seq) {
-            val cols = line.split('\t')
-            if (cols.size < 3 || cols[1] != "kMandarin") continue
-            val ch = String(Character.toChars(cols[0].removePrefix("U+").toInt(16)))
-            val unihan = cols[2].trim().split(' ').filter { it.isNotEmpty() }.reversed()
-            // 教育部《重編國語辭典》「勒」先列 lè，再列 lēi（dictView.jsp?ID=3203）。
-            val values = if (ch == "勒") listOf("lè") + unihan else unihan
-            val zhuyin = values.mapNotNull { PinyinZhuyin.convert(it) }.distinct()
-            if (zhuyin.isEmpty()) {
-                skipped++
-            } else {
-                lines += "$ch\t${zhuyin.joinToString(" ")}" + (grades[ch]?.let { "\t$it" } ?: "")
-            }
-        }
+/** Unihan 檔（`U+4E2D<TAB>欄位<TAB>值`）中某個欄位的「字、值」。 */
+private fun unihan(file: File, field: String): List<Pair<String, String>> = file.useLines { lines ->
+    lines.map { it.split('\t') }.filter { it.size >= 3 && it[1] == field }
+        .map { (code, _, value) -> String(Character.toChars(code.removePrefix("U+").toInt(16))) to value.trim() }
+        .toList()
+}
+
+/** kMandarin 有兩個值時第二個為台灣讀音；輸出以台灣讀音為主要讀音。 */
+private fun genReadings(args: List<String>, out: PrintStream) {
+    val source = requiredFile("gen-readings", args, "--unihan")
+    val target = requiredFile("gen-readings", args, "--out")
+    val grades = option(args, "--grades")?.let { unihan(File(it), "kGradeLevel").toMap() }.orEmpty()
+    val characters = unihan(source, "kMandarin")
+    val lines = characters.mapNotNull { (ch, mandarin) ->
+        val values = mandarin.split(' ').reversed()
+        // 教育部《重編國語辭典》「勒」先列 lè，再列 lēi（dictView.jsp?ID=3203）。
+        val zhuyin = (if (ch == "勒") listOf("lè") + values else values).mapNotNull(PinyinZhuyin::convert).distinct()
+        if (zhuyin.isEmpty()) null else listOfNotNull(ch, zhuyin.joinToString(" "), grades[ch]).joinToString("\t")
     }
     target.absoluteFile.parentFile.mkdirs()
     target.writeText(
-        buildString {
-            append("# 由 liu-kai-cli gen-readings 自 Unicode Unihan kMandarin／kGradeLevel 產生（Unicode License v3，見 THIRD_PARTY_NOTICES.md）\n")
-            append("# 欄位：字<TAB>注音讀音（第一個為主要讀音，台灣讀音優先）[<TAB>kGradeLevel]\n")
-            lines.forEach { append(it).append('\n') }
-        },
+        "# 由 liu-kai-cli gen-readings 自 Unicode Unihan kMandarin／kGradeLevel 產生（Unicode License v3，見 THIRD_PARTY_NOTICES.md）\n" +
+            "# 欄位：字<TAB>注音讀音（第一個為主要讀音，台灣讀音優先）[<TAB>kGradeLevel]\n" +
+            lines.joinToString("") { "$it\n" },
     )
-    out.println("readings=${lines.size} skipped=$skipped graded=${lines.count { it.count { c -> c == '\t' } == 2 }} wrote ${target.path}")
-    return 0
+    val graded = lines.count { line -> line.count { it == '\t' } == 2 }
+    out.println("readings=${lines.size} skipped=${characters.size - lines.size} graded=$graded wrote ${target.path}")
 }

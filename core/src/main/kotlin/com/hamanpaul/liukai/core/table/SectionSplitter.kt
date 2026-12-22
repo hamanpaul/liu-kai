@@ -14,32 +14,25 @@ class SectionMismatchException(message: String) : IllegalArgumentException(messa
 object SectionSplitter {
     fun split(ibus: List<TableEntry>, sections: List<CinSection>): List<TableSection> {
         val dataTotal = sections.sumOf { it.entries.size }
-        val withKeynames = sections.sumOf { it.entries.size + it.keynames.size }
-        val includesKeynames = when (ibus.size) {
-            dataTotal -> false
-            withKeynames -> true
-            else -> throw SectionMismatchException(
+        val withKeynames = dataTotal + sections.sumOf { it.keynames.size }
+        if (ibus.size != dataTotal && ibus.size != withKeynames) {
+            throw SectionMismatchException(
                 "區段筆數合計 $dataTotal（含 keyname $withKeynames）與 IBus 筆數 ${ibus.size} 不符",
             )
         }
-        val out = ArrayList<TableSection>(sections.size)
-        var cursor = 0
+        val rows = ibus.iterator().withIndex()
         fun take(cin: TableEntry): TableEntry {
-            val ib = ibus[cursor]
-            if (!cin.code.equals(ib.code, ignoreCase = true) || cin.text != ib.text) {
-                throw SectionMismatchException(
-                    "第 ${cursor + 1} 筆不一致：CIN(${cin.code},${cin.text}) vs IBus(${ib.code},${ib.text})",
-                )
-            }
-            cursor++
-            return ib
+            val (index, ib) = rows.next()
+            if (cin.code.equals(ib.code, ignoreCase = true) && cin.text == ib.text) return ib
+            throw SectionMismatchException(
+                "第 ${index + 1} 筆不一致：CIN(${cin.code},${cin.text}) vs IBus(${ib.code},${ib.text})",
+            )
         }
-        sections.forEachIndexed { index, section ->
-            if (includesKeynames) section.keynames.forEach { take(it) }
-            val merged = section.entries.map { take(it) }
-            out += TableSection(guessKind(index, section.cname, section.ename, merged), section.cname, merged)
+        return sections.mapIndexed { index, section ->
+            if (ibus.size != dataTotal) section.keynames.forEach(::take)
+            val merged = section.entries.map(::take)
+            TableSection(guessKind(index, section.cname, section.ename, merged), section.cname, merged)
         }
-        return out
     }
 
     /**
@@ -49,15 +42,16 @@ object SectionSplitter {
      */
     fun guessKind(index: Int, cname: String?, ename: String?, entries: List<TableEntry>): SectionKind {
         val names = listOfNotNull(cname, ename).joinToString(" ").lowercase()
-        if ("日" in names || "jp" in names || "japan" in names) return SectionKind.JAPANESE
-        if ("台簡" in names) return SectionKind.TW_SIMPLIFIED
-        if ("簡" in names) return SectionKind.SIMPLIFIED
-        if (index > 0 && cname == "蝦") return SectionKind.TW_SIMPLIFIED
-        if (entries.isNotEmpty()) {
-            val kana = entries.count { e -> e.text.any { Kana.isKana(it) } }
-            if (kana * 3 >= entries.size) return SectionKind.JAPANESE
+        val kana = entries.count { it.text.any(Kana::isKana) }
+        return when {
+            "日" in names || "jp" in names || "japan" in names -> SectionKind.JAPANESE
+            "台簡" in names -> SectionKind.TW_SIMPLIFIED
+            "簡" in names -> SectionKind.SIMPLIFIED
+            index > 0 && cname == "蝦" -> SectionKind.TW_SIMPLIFIED
+            entries.isNotEmpty() && kana * 3 >= entries.size -> SectionKind.JAPANESE
+            index == 0 -> SectionKind.TRADITIONAL
+            else -> SectionKind.OTHER
         }
-        return if (index == 0) SectionKind.TRADITIONAL else SectionKind.OTHER
     }
 }
 
@@ -83,13 +77,7 @@ object TableNormalizer {
     }
 
     /** section 須為已正規化的區段；rawRows 為正規化前的原始列數。 */
-    fun stats(section: TableSection, rawRows: Int): SectionStats {
-        val norm = section.entries
-        return SectionStats(
-            section.kind, section.name, rawRows,
-            uniquePairs = norm.size,
-            uniqueCodes = norm.mapTo(HashSet()) { it.code }.size,
-            uniqueTexts = norm.mapTo(HashSet()) { it.text }.size,
-        )
+    fun stats(section: TableSection, rawRows: Int): SectionStats = with(section) {
+        SectionStats(kind, name, rawRows, entries.size, entries.distinctBy { it.code }.size, entries.distinctBy { it.text }.size)
     }
 }
