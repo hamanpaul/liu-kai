@@ -9,7 +9,10 @@ namespace journal = durable_journal;
 namespace snapshot = durable_snapshot;
 using ApplyProjection = durable_observer::ApplyProjection;
 
-/** 檔案階段的指紋；files 是 nullptr 代表沒有安裝。資料不一致或算不出來時是空字串。 */
+/**
+ * 檔案階段的指紋；files 是 nullptr 代表沒有安裝。資料不一致或算不出來時是空字串。
+ * 獨立於 Session，讓歷史檢查不必引入 CLI 就能驗證終結紀錄。
+ */
 inline std::string file_fingerprint(const journal::Identity& identity, const files::DeploymentSnapshot* files) {
     journal::detail::Codec io("LiuKai-FilePhase-v1");
     bool present = files;
