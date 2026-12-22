@@ -146,12 +146,11 @@ public:
                             package.has_x86 == paths.has_x86,
                         kConflict);
             demand_that(!package.has_x86 || (!migrating && !request.include_machine_com_x64), E_INVALIDARG);
-            files::DeploymentPaths expected;
-            files::detail::locate(request.install_root, package.version, package.has_x86, &expected);
+            const auto expected = files::detail::locate(request.install_root, package, package);
             for (const auto path : {&files::DeploymentPaths::x64_dll, &files::DeploymentPaths::x86_dll,
                                     &files::DeploymentPaths::branding_dll, &files::DeploymentPaths::installer_cli})
                 demand_that(detail::same_path(paths.*path, expected.*path), kConflict);
-            demand_that(detail::same_path(paths.version_root, request.install_root / "versions" / package.version) &&
+            demand_that(detail::same_path(paths.version_root, expected.version_root) &&
                             storage::sha256_file(request.package_root / "manifest.json") == paths.manifest_sha256,
                         kConflict);
             journal::Identity identity;

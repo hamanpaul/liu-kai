@@ -48,6 +48,8 @@ struct InstallRequest {
     bool include_x86 = true;
     // 明確指定才同時管理 HKCU64 與 HKLM64，且只限 x64。
     bool include_machine_com_x64 = false;
+    // 空的 expected 路徑代表 COM 登錄必須還不存在；沒有設定時接受同一個擁有者的任何舊路徑。
+    bool refuse_unexpected_com = false;
 };
 
 struct LifecycleResult {
@@ -146,6 +148,14 @@ inline void demand_ownership(const ResourceState& state, const std::wstring& own
         same_path(state.path, desired_path);
     const bool owned = state.owner == owner && known_path && state.threading_model == L"Apartment";
     demand_that(!state.present || owned, kForeignOwner);
+}
+/** 沒有指定舊路徑時，只接受不存在，或重試時已經指向同一個目標的登錄；絕不換掉另一個既有的 DLL。 */
+inline void demand_expected_com(const InstallRequest& request, Resource resource, const ResourceState& current) {
+    const bool x86 = resource == Resource::com_x86;
+    const std::wstring& expected = x86 ? request.expected_x86_path : request.expected_x64_path;
+    const std::wstring& desired = x86 ? request.x86_binary_path : request.x64_binary_path;
+    const bool ours = current.owner == request.owner && same_path(current.path, desired);
+    demand_that(!current.present || !expected.empty() || ours, kConflict);
 }
 inline void demand_machine_com_policy(const InstallRequest& request) {
     const bool valid = !request.include_x86 &&
@@ -321,6 +331,8 @@ inline LifecycleResult install_or_repair(Backend& backend, const InstallRequest&
         demand_success(backend.validate_install(request));
         ResourceStates before{};
         demand(read_all(backend, before));
+        for (const Resource resource : {Resource::com_x64, Resource::com_x86})
+            if (request.refuse_unexpected_com) demand_expected_com(request, resource, before[index(resource)]);
         demand_machine_com_prestate(request, before);
         demand_ownership(before[index(Resource::com_x64)], request.owner, request.expected_x64_path,
                          request.x64_binary_path);

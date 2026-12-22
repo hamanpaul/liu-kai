@@ -220,45 +220,6 @@ inline HRESULT validate_package_absence(Backend& backend, bool include_x86 = tru
     });
 }
 
-/** 每次讀 COM 登錄都重新比對命令列給的舊路徑，其餘照轉。 */
-class ExpectedBackend final : public Backend {
-    Backend& inner_;
-    const InstallerCommand& command_;
-public:
-    ExpectedBackend(Backend& inner, const InstallerCommand& command) : inner_(inner), command_(command) {}
-    // '-' allows absence or an idempotent retry at this exact product-owned target.
-    // It never authorizes replacing a different existing DLL path.
-    HRESULT read(Resource resource, ResourceState* state) override {
-        const HRESULT result = inner_.read(resource, state);
-        const bool x86 = resource == Resource::com_x86;
-        if (result != S_OK || !state->present || (!x86 && resource != Resource::com_x64) ||
-            (x86 && command_.action == InstallerAction::uninstall_x64)) return result;
-        const auto& request = command_.request;
-        const auto& expected = x86 ? request.expected_x86_path : request.expected_x64_path;
-        const auto& desired = x86 ? request.x86_binary_path : request.x64_binary_path;
-        const bool ours = state->owner == request.owner && detail::same_path(state->path, desired);
-        return expected.empty() && !ours ? kConflict : result;
-    }
-    HRESULT apply(Resource resource, const ResourceState& state) override { return inner_.apply(resource, state); }
-    HRESULT restore(Resource resource, const ResourceState& state) override { return inner_.restore(resource, state); }
-    HRESULT validate_install(const InstallRequest& request) override { return inner_.validate_install(request); }
-    HRESULT prepare_apply_targets(TransactionOperation operation, const InstallRequest& request,
-                                  const ResourceStates& before, ResourceStates* desired) override {
-        return inner_.prepare_apply_targets(operation, request, before, desired);
-    }
-    HRESULT verify_applied(Resource resource, const ResourceState& desired,
-                           const ResourceState& observed) const override {
-        return inner_.verify_applied(resource, desired, observed);
-    }
-    HRESULT project_apply_state(Resource resource, const ResourceState& state, ResourceState* out) const override {
-        return inner_.project_apply_state(resource, state, out);
-    }
-    HRESULT verify_install_health() override { return inner_.verify_install_health(); }
-    bool failure_may_have_mutated(Resource resource, HRESULT status) const override {
-        return inner_.failure_may_have_mutated(resource, status);
-    }
-};
-
 inline LifecycleResult execute_installer_command(Backend& backend, const InstallerCommand& command,
                                                  package_uninstall::Report* removal_report = nullptr,
                                                  package_categories::Store* categories = nullptr) {
@@ -304,16 +265,18 @@ inline LifecycleResult execute_installer_command(Backend& backend, const Install
         case InstallerAction::uninstall:
         case InstallerAction::uninstall_x64: {
             const bool x64_only = command.action == InstallerAction::uninstall_x64;
-            ExpectedBackend guarded(backend, command);
-            ResourceState com64;
-            ResourceState com32;
-            demand(guarded.read(Resource::com_x64, &com64));
-            if (!x64_only) demand(guarded.read(Resource::com_x86, &com32));
-            if (x64_only && command.request.include_machine_com_x64)
-                return durable_cli::uninstall_recorded(guarded, command.request, deployment.install_root);
-            return x64_only || command.action == InstallerAction::uninstall ?
-                uninstall(guarded, command.request) :
-                install_or_repair(guarded, command.request);
+            InstallRequest request = command.request;
+            request.refuse_unexpected_com = true;
+            for (const Resource resource : {Resource::com_x64, Resource::com_x86}) {
+                if (x64_only && resource == Resource::com_x86) break;
+                ResourceState current;
+                demand(backend.read(resource, &current));
+                detail::demand_expected_com(request, resource, current);
+            }
+            if (x64_only && request.include_machine_com_x64)
+                return durable_cli::uninstall_recorded(backend, request, deployment.install_root);
+            return x64_only || command.action == InstallerAction::uninstall ? uninstall(backend, request) :
+                                                                              install_or_repair(backend, request);
         }
         default:
             return {E_INVALIDARG};

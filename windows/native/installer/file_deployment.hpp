@@ -292,11 +292,27 @@ struct Row {
     std::string hash;
     uint64_t bytes = 0;
 };
-struct Package {
+/** 安裝狀態檔的內容；預設值代表尚未安裝。 */
+struct InstallState {
     std::string version;
-    std::map<std::string, Row> files;
     std::string cli_hash;
     std::string branding_hash;
+
+    bool expected_by(const DeploymentRequest& request) const {
+        return version == request.expected_old_version && cli_hash == request.expected_old_cli_sha256 &&
+            branding_hash == request.expected_old_branding_sha256;
+    }
+    /** 已安裝的程式與圖示資源仍是狀態檔記錄的內容。 */
+    bool matches_files(const fs::path& root) const {
+        const fs::path cli = root / "LiuKaiInstaller.exe";
+        const fs::path branding = root / "shared" / "branding.dll";
+        return sha256_file(cli) == cli_hash && architecture(cli, true, false) &&
+            sha256_file(branding) == branding_hash && resource_only_branding(branding);
+    }
+};
+/** 套件的內容；安裝後的狀態檔記錄其中的 InstallState。 */
+struct Package : InstallState {
+    std::map<std::string, Row> files;
     std::string manifest_sha256;
     bool has_x86 = true;
     bool legacy = false;
@@ -440,24 +456,6 @@ inline bool known_installation(const fs::path& root, const std::string& owner, c
     return !error && current_seen;
 }
 
-/** 安裝狀態檔的內容；預設值代表尚未安裝。 */
-struct InstallState {
-    std::string version;
-    std::string cli_hash;
-    std::string branding_hash;
-
-    bool expected_by(const DeploymentRequest& request) const {
-        return version == request.expected_old_version && cli_hash == request.expected_old_cli_sha256 &&
-            branding_hash == request.expected_old_branding_sha256;
-    }
-    /** 已安裝的程式與圖示資源仍是狀態檔記錄的內容。 */
-    bool matches_files(const fs::path& root) const {
-        const fs::path cli = root / "LiuKaiInstaller.exe";
-        const fs::path branding = root / "shared" / "branding.dll";
-        return sha256_file(cli) == cli_hash && architecture(cli, true, false) &&
-            sha256_file(branding) == branding_hash && resource_only_branding(branding);
-    }
-};
 inline bool parse_state(const std::string& text, const std::string& owner, InstallState* state) {
     std::istringstream in(text);
     std::string line;
@@ -550,14 +548,20 @@ inline bool remove_path(const fs::path& path) {
     fs::remove(path, error);
     return !error;
 }
-inline void locate(const fs::path& root, const std::string& version, bool has_x86, DeploymentSnapshot* out) {
-    const fs::path version_root = root / "versions" / version;
-    out->version = version;
-    out->has_x86 = has_x86;
-    out->x64_dll = version_root / "x64" / "BoshiamyTsf.dll";
-    if (has_x86) out->x86_dll = version_root / "x86" / "BoshiamyTsf.dll";
-    out->branding_dll = root / "shared" / "branding.dll";
-    out->installer_cli = root / "LiuKaiInstaller.exe";
+/** 這個狀態與版本安裝在 root 時的檔案位置與雜湊。 */
+inline DeploymentPaths locate(const fs::path& root, const InstallState& state, const Package& package) {
+    DeploymentPaths paths;
+    paths.version = state.version;
+    paths.manifest_sha256 = package.manifest_sha256;
+    paths.installer_cli_sha256 = state.cli_hash;
+    paths.branding_sha256 = state.branding_hash;
+    paths.has_x86 = package.has_x86;
+    paths.version_root = root / "versions" / state.version;
+    paths.x64_dll = paths.version_root / "x64" / "BoshiamyTsf.dll";
+    if (package.has_x86) paths.x86_dll = paths.version_root / "x86" / "BoshiamyTsf.dll";
+    paths.branding_dll = root / "shared" / "branding.dll";
+    paths.installer_cli = root / "LiuKaiInstaller.exe";
+    return paths;
 }
 } // namespace detail
 
@@ -619,18 +623,13 @@ class PreparedDeployment {
     bool owner_created_ = false;
 
     PreparedDeployment(const DeploymentRequest& request, detail::Package package)
-        : request_(request), package_(std::move(package)) {
-        const fs::path& root = request_.install_root;
-        detail::locate(root, package_.version, package_.has_x86, &paths_);
-        paths_.manifest_sha256 = package_.manifest_sha256;
-        paths_.installer_cli_sha256 = package_.cli_hash;
-        paths_.branding_sha256 = package_.branding_hash;
-        paths_.version_root = root / "versions" / package_.version;
+        : request_(request), package_(std::move(package)),
+          paths_(detail::locate(request_.install_root, package_, package_)) {
         cli_.live = paths_.installer_cli;
         cli_.new_hash = package_.cli_hash;
         branding_.live = paths_.branding_dll;
         branding_.new_hash = package_.branding_hash;
-        state_.live = root / ".liukai-install-state";
+        state_.live = request_.install_root / ".liukai-install-state";
         state_.new_hash = detail::sha256_bytes(new_state());
     }
     std::string new_state() const {
@@ -679,11 +678,10 @@ class PreparedDeployment {
         std::unique_ptr<PreparedDeployment> rechecked;
         demand(FileDeployment::prepare(request_, &rechecked));
         demand_that(rechecked->package_.manifest_sha256 == package_.manifest_sha256, kConflict);
-        const detail::InstallState target{package_.version, package_.cli_hash, package_.branding_hash};
         fresh_ = !fs::exists(root);
         // 呼叫端指定的舊狀態就是目前安裝的內容，而且版本目錄與套件完全相同：視為重試，不建立暫存目錄也不重新發布，
         // 但仍讓外層記錄一次沒有改動的 TSF 交易與提交。
-        no_op_ = !fresh_ && target.expected_by(request_) &&
+        no_op_ = !fresh_ && package_.expected_by(request_) &&
             detail::sha256_file(paths_.version_root / "package-manifest.json") == package_.manifest_sha256 &&
             detail::validate_installed_version(paths_.version_root, request_.owner, package_.version);
         if (no_op_) return;
@@ -862,12 +860,9 @@ inline HRESULT FileDeployment::inspect(const fs::path& root, const std::string& 
         demand_that(state.matches_files(root) &&
                         detail::validate_installed_version(version_root, owner, state.version, &package),
                     kConflict);
-        const std::string manifest = detail::sha256_file(version_root / "package-manifest.json");
-        demand_that(!manifest.empty(), kInvalidData);
-        detail::locate(root, state.version, package.has_x86, out);
-        out->manifest_sha256 = manifest;
-        out->installer_cli_sha256 = state.cli_hash;
-        out->branding_sha256 = state.branding_hash;
+        package.manifest_sha256 = detail::sha256_file(version_root / "package-manifest.json");
+        demand_that(!package.manifest_sha256.empty(), kInvalidData);
+        *out = detail::locate(root, state, package);
     });
 }
 } // namespace boshiamy::installer::files
