@@ -1,48 +1,250 @@
 #ifndef BOSHIAMY_LOOKUP_WINDOW_HPP
 #define BOSHIAMY_LOOKUP_WINDOW_HPP
-#include <windows.h>
+#include "../lookup.hpp"
+#include "../recommended_codes.hpp"
+#include "root_chart_window.hpp"
+
 #include <algorithm>
-#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
-#include "../lookup.hpp"
-#include "root_chart_window.hpp"
-#include <memory>
+
 namespace boshiamy {
-class LookupWindow {
+/** 查碼視窗：輸入字查碼、輸入碼查字；關閉後結束程式。 */
+class LookupWindow : public WindowBase {
 public:
- using ClipboardProvider=std::function<std::wstring()>; using RecommendedCodeProvider=std::function<std::string(const std::string&,Mode)>; using CloseCallback=std::function<void()>;
- static constexpr int query_command_id=1001,language_command_id=1002,topmost_command_id=1003,language_first_command_id=1101,root_chart_command_id=1201;
- LookupWindow(HINSTANCE h,const Dictionary& d,ClipboardProvider c={},RecommendedCodeProvider r={},CloseCallback close={}):instance_(h),dictionary_(d),lookup_(d),clipboard_(std::move(c)),recommended_(std::move(r)),on_close_(std::move(close)){if(!clipboard_)clipboard_=[] {return clipboard();};}
- LookupWindow(const LookupWindow&)=delete; LookupWindow& operator=(const LookupWindow&)=delete;
- ~LookupWindow(){if(window_&&IsWindow(window_))DestroyWindow(window_);if(icon_)DestroyIcon(icon_);if(uses_class_&&class_refs_&&--class_refs_==0&&class_owned_){UnregisterClassW(cls(),instance_);class_owned_=false;}}
- bool create(){if(window_)return true;WNDCLASSEXW wc{};wc.cbSize=sizeof(wc);wc.lpfnWndProc=wndproc;wc.hInstance=instance_;wc.hCursor=LoadCursorW(nullptr,IDC_ARROW);wc.hbrBackground=(HBRUSH)(COLOR_BTNFACE+1);wc.lpszClassName=cls();BOOL registered=RegisterClassExW(&wc);if(!registered&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)return false;if(!uses_class_&&(registered||class_owned_)){if(registered)class_owned_=true;++class_refs_;uses_class_=true;}window_=CreateWindowExW(WS_EX_TOOLWINDOW|WS_EX_TOPMOST,cls(),L"嘸蝦米查碼",WS_OVERLAPPEDWINDOW|WS_CLIPCHILDREN,CW_USEDEFAULT,CW_USEDEFAULT,520,420,nullptr,nullptr,instance_,this);if(!window_)return false;controls();if(!query_||!button_||!language_||!results_||!status_)return false;old_edit_=(WNDPROC)SetWindowLongPtrW(query_,GWLP_WNDPROC,(LONG_PTR)editproc);old_list_=(WNDPROC)SetWindowLongPtrW(results_,GWLP_WNDPROC,(LONG_PTR)listproc);set_topmost(true);auto q=clipboard_();if(!q.empty()){SetWindowTextW(query_,q.c_str());search(q,false);}return true;}
- void show(int cmd=SW_SHOWNORMAL){if(window_){ShowWindow(window_,cmd);UpdateWindow(window_);}}
- HWND hwnd()const{return window_;} HWND root_chart_hwnd()const{return chart_?chart_->hwnd():nullptr;} HWND query_hwnd()const{return query_;} HWND search_button_hwnd()const{return button_;} HWND language_hwnd()const{return language_;} HWND results_hwnd()const{return results_;} bool is_topmost()const{return topmost_;}
+    LookupWindow(HINSTANCE instance, const Dictionary& dictionary, RecommendedCodes recommended)
+        : WindowBase(instance), lookup_(dictionary), recommended_(std::move(recommended)), chart_(instance) {}
+    ~LookupWindow() { destroy(); }
+
+    bool create() {
+        if (!open(L"BoshiamyLookupWindowClass", L"嘸蝦米查碼", WS_EX_TOOLWINDOW | WS_EX_TOPMOST,
+                  WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, 520, 420))
+            return false;
+        constexpr DWORD list_style = WS_TABSTOP | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT;
+        // 位置由 layout() 決定；加上選單後的 WM_SIZE 會先排一次。
+        query_ = add_child(L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, 0, 0, 0, 0, kQuery, WS_EX_CLIENTEDGE);
+        button_ = add_child(L"BUTTON", L"查詢", WS_TABSTOP, 0, 0, 0, 0, kQuery);
+        language_ = add_child(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST, 0, 0, 0, 0, kLanguage);
+        results_ = add_child(L"LISTBOX", L"", list_style, 0, 0, 0, 0, kResults, WS_EX_CLIENTEDGE);
+        status_ = add_child(L"STATIC", L"", 0, 0, 0, 0, 0, kStatus);
+        if (!query_ || !button_ || !language_ || !results_ || !status_) return false;
+        for (const HWND control : {query_, results_}) {
+            const auto replacement = reinterpret_cast<LONG_PTR>(key_procedure);
+            SetWindowLongPtrW(control, GWLP_USERDATA, SetWindowLongPtrW(control, GWLP_WNDPROC, replacement));
+        }
+
+        const HMENU menu = CreateMenu(), options = CreatePopupMenu(), modes = CreatePopupMenu();
+        AppendMenuW(options, MF_CHECKED, kTopmost, L"保持最上層");
+        AppendMenuW(options, MF_SEPARATOR, 0, nullptr);
+        AppendMenuW(options, MF_STRING, kRootChart, L"嘸蝦米字根表");
+        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(options), L"功能");
+        const wchar_t* const names[][2] = {
+            {L"繁體中文", L"繁體中文"},
+            {L"簡體中文", L"簡體中文"},
+            {L"繁轉簡", L"打繁出簡"},
+            {L"日本語", L"日文"},
+        };
+        int command = kFirstMode;
+        for (const auto& [option, item] : names) {
+            SendMessageW(language_, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(option));
+            AppendMenuW(modes, command == kFirstMode ? MF_CHECKED : MF_STRING, command, item);
+            ++command;
+        }
+        SendMessageW(language_, CB_SETCURSEL, 0, 0);
+        AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(modes), L"輸入模式");
+        SetMenu(hwnd(), menu);
+        query_clipboard();
+        return true;
+    }
+
 private:
- struct Row{bool selectable;LookupResult value;}; HINSTANCE instance_;const Dictionary& dictionary_;Lookup lookup_;ClipboardProvider clipboard_;RecommendedCodeProvider recommended_;CloseCallback on_close_;HICON icon_=nullptr;bool uses_class_=false;inline static unsigned class_refs_=0;inline static bool class_owned_=false;HWND window_=nullptr,query_=nullptr,button_=nullptr,language_=nullptr,results_=nullptr,status_=nullptr;WNDPROC old_edit_=nullptr,old_list_=nullptr;std::vector<Row> rows_;bool topmost_=true;std::unique_ptr<RootChartWindow> chart_;
- static const wchar_t* cls(){return L"BoshiamyLookupWindowClass";} static LookupWindow* self(HWND w){return (LookupWindow*)GetWindowLongPtrW(w,GWLP_USERDATA);}
- static std::wstring text(HWND w){int n=GetWindowTextLengthW(w);std::wstring s(n+1,L'\0');if(n)GetWindowTextW(w,s.data(),n+1);s.resize(n);return s;}
- static std::string utf8(const std::wstring&s){if(s.empty())return {};int n=WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,s.data(),(int)s.size(),nullptr,0,nullptr,nullptr);if(!n)return {};std::string r(n,'\0');WideCharToMultiByte(CP_UTF8,WC_ERR_INVALID_CHARS,s.data(),(int)s.size(),r.data(),n,nullptr,nullptr);return r;}
- static std::wstring wide(const std::string&s){if(s.empty())return {};int n=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,s.data(),(int)s.size(),nullptr,0);if(!n)return L"�";std::wstring r(n,L'\0');MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,s.data(),(int)s.size(),r.data(),n);return r;}
- static bool iscode(const std::wstring&s){if(s.empty())return false;for(size_t i=0;i<s.size();++i){wchar_t c=s[i];bool root=(c>=L'a'&&c<=L'z')||(c>=L'A'&&c<=L'Z')||c==L','||c==L'.'||c==L'\''||c==L'['||c==L']';bool aux=i>0&&((c>=L'0'&&c<=L'9')||c==L';'||c==L'/'||c==L'-');if(!root&&!aux&&c!=L'?'&&c!=L'*')return false;}return true;}
- static std::wstring clipboard(){if(!OpenClipboard(nullptr))return {};std::wstring s;HANDLE h=GetClipboardData(CF_UNICODETEXT);if(h){auto p=(wchar_t*)GlobalLock(h);if(p){s=p;GlobalUnlock(h);}}CloseClipboard();return s;}
- void controls(){query_=CreateWindowExW(WS_EX_CLIENTEDGE,L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|ES_AUTOHSCROLL,12,12,330,27,window_,(HMENU)(INT_PTR)query_command_id,instance_,nullptr);button_=CreateWindowW(L"BUTTON",L"查詢",WS_CHILD|WS_VISIBLE|WS_TABSTOP,350,12,72,27,window_,(HMENU)(INT_PTR)query_command_id,instance_,nullptr);language_=CreateWindowW(L"COMBOBOX",L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|CBS_DROPDOWNLIST,430,12,150,150,window_,(HMENU)(INT_PTR)language_command_id,instance_,nullptr);for(auto s:{L"繁體中文",L"簡體中文",L"繁轉簡",L"日本語"})SendMessageW(language_,CB_ADDSTRING,0,(LPARAM)s);SendMessageW(language_,CB_SETCURSEL,0,0);results_=CreateWindowExW(WS_EX_CLIENTEDGE,L"LISTBOX",L"",WS_CHILD|WS_VISIBLE|WS_TABSTOP|WS_VSCROLL|LBS_NOTIFY|LBS_NOINTEGRALHEIGHT,12,50,480,290,window_,(HMENU)1004,instance_,nullptr);status_=CreateWindowW(L"STATIC",L"",WS_CHILD|WS_VISIBLE,12,350,480,22,window_,(HMENU)1005,instance_,nullptr);HMENU m=CreateMenu(),o=CreatePopupMenu();AppendMenuW(o,MF_STRING|MF_CHECKED,topmost_command_id,L"保持最上層");AppendMenuW(o,MF_SEPARATOR,0,nullptr);AppendMenuW(o,MF_STRING,root_chart_command_id,L"嘸蝦米字根表");AppendMenuW(m,MF_POPUP,(UINT_PTR)o,L"功能");HMENU languages=CreatePopupMenu();int language=0;for(auto label:{L"繁體中文",L"簡體中文",L"打繁出簡",L"日文"}){AppendMenuW(languages,MF_STRING|(language==0?MF_CHECKED:0),language_first_command_id+language,label);++language;}AppendMenuW(m,MF_POPUP,(UINT_PTR)languages,L"輸入模式");SetMenu(window_,m);icon_=(HICON)LoadImageW(instance_,MAKEINTRESOURCEW(101),IMAGE_ICON,0,0,LR_DEFAULTSIZE);if(icon_){SendMessageW(window_,WM_SETICON,ICON_SMALL,(LPARAM)icon_);SendMessageW(window_,WM_SETICON,ICON_BIG,(LPARAM)icon_);}}
- static LRESULT CALLBACK wndproc(HWND w,UINT m,WPARAM a,LPARAM b){auto p=self(w);if(m==WM_NCCREATE){p=(LookupWindow*)((CREATESTRUCTW*)b)->lpCreateParams;SetWindowLongPtrW(w,GWLP_USERDATA,(LONG_PTR)p);p->window_=w;}if(!p)return DefWindowProcW(w,m,a,b);if(m==WM_COMMAND){int id=LOWORD(a),c=HIWORD(a);if(id==query_command_id&&c==BN_CLICKED)p->submit();else if(id==query_command_id&&c==EN_CHANGE)p->live();else if(id==language_command_id&&c==CBN_SELCHANGE){p->sync_language_menu();p->live();}else if(id>=language_first_command_id&&id<language_first_command_id+4){SendMessageW(p->language_,CB_SETCURSEL,id-language_first_command_id,0);p->sync_language_menu();p->live();}else if(id==topmost_command_id)p->set_topmost(!p->topmost_);else if(id==root_chart_command_id)p->show_root_chart();else if(id==1004&&(c==LBN_SELCHANGE||c==LBN_DBLCLK))p->activate();return 0;}if(m==WM_SIZE){p->layout(LOWORD(b),HIWORD(b));return 0;}if(m==WM_DESTROY){if(p->icon_){DestroyIcon(p->icon_);p->icon_=nullptr;}if(p->on_close_)p->on_close_();return 0;}if(m==WM_NCDESTROY){p->window_=nullptr;SetWindowLongPtrW(w,GWLP_USERDATA,0);return DefWindowProcW(w,m,a,b);}return DefWindowProcW(w,m,a,b);}
- static LRESULT CALLBACK editproc(HWND w,UINT m,WPARAM a,LPARAM b){auto p=self(GetParent(w));if(p&&m==WM_KEYDOWN){if(a==VK_RETURN||a==VK_SPACE){p->submit();return 0;}if(a==VK_UP||a==VK_DOWN||a==VK_PRIOR||a==VK_NEXT){SetFocus(p->results_);SendMessageW(p->results_,m,a,b);return 0;}}if(m==WM_CHAR&&(a==L' '||a==L'\r'||a==L'\n'))return 0;return p&&p->old_edit_?CallWindowProcW(p->old_edit_,w,m,a,b):DefWindowProcW(w,m,a,b);}
- static LRESULT CALLBACK listproc(HWND w,UINT m,WPARAM a,LPARAM b){auto p=self(GetParent(w));if(p&&m==WM_KEYDOWN){if(a==VK_RETURN){p->activate();return 0;}if(a==VK_UP||a==VK_DOWN||a==VK_PRIOR||a==VK_NEXT){int i=(int)SendMessageW(w,LB_GETCURSEL,0,0);if(i<0)i=0;int d=(a==VK_NEXT?10:a==VK_PRIOR?-10:a==VK_DOWN?1:-1);p->select(i+d,d<0);return 0;}}if(p&&m==WM_LBUTTONDBLCLK)return CallWindowProcW(p->old_list_,w,m,a,b);return p&&p->old_list_?CallWindowProcW(p->old_list_,w,m,a,b):DefWindowProcW(w,m,a,b);}
- void show_root_chart(){if(!chart_)chart_=std::make_unique<RootChartWindow>(instance_);if(chart_->create(window_))chart_->show();}
- void sync_language_menu(){auto menu=window_?GetSubMenu(GetMenu(window_),1):nullptr;if(menu){int selected=static_cast<int>(SendMessageW(language_,CB_GETCURSEL,0,0));CheckMenuRadioItem(menu,language_first_command_id,language_first_command_id+3,language_first_command_id+selected,MF_BYCOMMAND);}}
- void set_topmost(bool b){topmost_=b;if(window_)SetWindowPos(window_,b?HWND_TOPMOST:HWND_NOTOPMOST,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_NOACTIVATE);HMENU m=window_?GetSubMenu(GetMenu(window_),0):nullptr;if(m)CheckMenuItem(m,topmost_command_id,MF_BYCOMMAND|(b?MF_CHECKED:MF_UNCHECKED));}
- void layout(int w,int h){if(!query_)return;MoveWindow(query_,12,12,w-272,27,TRUE);MoveWindow(button_,w-210,12,72,27,TRUE);MoveWindow(language_,w-130,12,118,150,TRUE);MoveWindow(results_,12,50,w-24,h-80,TRUE);MoveWindow(status_,12,h-24,w-24,18,TRUE);}
- Mode mode()const{switch(SendMessageW(language_,CB_GETCURSEL,0,0)){case 1:return Mode::Simplified;case 2:return Mode::TradToSimplified;case 3:return Mode::Japanese;default:return Mode::Traditional;}}
- void clear(){rows_.clear();SendMessageW(results_,LB_RESETCONTENT,0,0);}size_t count()const{size_t n=0;for(auto&r:rows_)if(r.selectable)++n;return n;}
- void add(LookupResult r,bool derived,bool recommended=false,bool reverse_text=false){std::wstring code=wide(r.code);for(auto&c:code)if(c>=L'a'&&c<=L'z')c-=L'a'-L'A';std::wstring label;if(reverse_text){if(derived)label=L"  ";label+=wide(r.text)+L"    "+code;if(recommended&&!derived)label+=L" ＊";}else{if(recommended&&!derived)label=L"＊ ";if(derived)label+=L"  ";label+=code+L"    "+wide(r.text);}rows_.push_back({true,std::move(r)});SendMessageW(results_,LB_ADDSTRING,0,(LPARAM)label.c_str());}
- void select(int i,bool back){if(rows_.empty())return;i=std::max(0,std::min(i,(int)rows_.size()-1));if(!rows_[i].selectable){int d=back?-1:1,j=i;while(j>=0&&j<(int)rows_.size()&&!rows_[j].selectable)j+=d;if(j<0||j>=(int)rows_.size()){d=-d;j=i;while(j>=0&&j<(int)rows_.size()&&!rows_[j].selectable)j+=d;}if(j<0||j>=(int)rows_.size())return;i=j;}SendMessageW(results_,LB_SETCURSEL,i,0);}
- void search(const std::wstring&q,bool liveq){clear();if(q.empty()){SetWindowTextW(status_,L"請輸入文字或字根");return;}bool code=iscode(q);std::wstring norm=q;if(code)for(auto&c:norm)if(c>=L'A'&&c<=L'Z')c+=32;auto v=utf8(norm);if(v.empty()){SetWindowTextW(status_,L"無法讀取輸入文字");return;}std::vector<LookupResult> found;auto m=mode();if(code){if(v.find_first_of("?*")!=std::string::npos)found=lookup_.match(v,m);else if(liveq)found=lookup_.match(v+"*",m);else{found=lookup_.lookup_code(v,m);if(found.empty())found=lookup_.match(v+"*",m);}for(auto&r:found)add(std::move(r),false);}else{auto codes=lookup_.text(v,m);auto derived=lookup_.derived_text(v,m);std::string suggested=recommended_?recommended_(v,m):std::string{};for(auto&c:codes)add({c,v},false,!suggested.empty()&&c==suggested,true);if(!codes.empty()&&!derived.empty()){rows_.push_back({false,{}});SendMessageW(results_,LB_ADDSTRING,0,(LPARAM)L"── 輔助選字衍生碼 ──");}for(auto&r:derived)add(std::move(r),true);}if(rows_.empty())SetWindowTextW(status_,L"查無資料");else{auto s=std::to_wstring(count())+L" 筆結果";SetWindowTextW(status_,s.c_str());select(0,false);}}
- void live(){if(!query_)return;auto q=text(query_);if(q.empty())clear();else search(q,true);}void submit(){auto q=text(query_);if(q.empty()){q=clipboard_();if(!q.empty())SetWindowTextW(query_,q.c_str());}search(q,false);}
- void activate(){int i=(int)SendMessageW(results_,LB_GETCURSEL,0,0);if(i<0||i>=(int)rows_.size()||!rows_[i].selectable)return;auto q=wide(rows_[i].value.text);SetWindowTextW(query_,q.c_str());search(q,false);SetFocus(query_);SendMessageW(query_,EM_SETSEL,0,-1);}
+    enum {
+        kQuery = 1001, // 輸入框與查詢按鈕共用，以通知碼區分。
+        kLanguage,
+        kTopmost,
+        kResults,
+        kStatus,
+        kFirstMode = 1101,
+        kLastMode = 1104,
+        kRootChart = 1201,
+    };
+
+    Lookup lookup_;
+    RecommendedCodes recommended_;
+    RootChartWindow chart_;
+    HWND query_ = nullptr, button_ = nullptr, language_ = nullptr, results_ = nullptr, status_ = nullptr;
+    std::vector<std::wstring> rows_; // 各列的文字；分隔列是空字串。
+    bool topmost_ = true;
+
+    LRESULT handle(UINT message, WPARAM wparam, LPARAM lparam) override {
+        if (message == WM_COMMAND) command(LOWORD(wparam), HIWORD(wparam));
+        else if (message == WM_SIZE) layout(LOWORD(lparam), HIWORD(lparam));
+        else return default_handle(message, wparam, lparam);
+        return 0;
+    }
+    void closed() override { PostQuitMessage(0); }
+
+    void command(int id, int notification) {
+        if (id == kQuery && notification == BN_CLICKED) submit();
+        else if (id == kQuery && notification == EN_CHANGE) search_live();
+        else if (id == kLanguage && notification == CBN_SELCHANGE) select_mode(mode());
+        else if (id >= kFirstMode && id <= kLastMode) select_mode(id - kFirstMode);
+        else if (id == kTopmost) toggle_topmost();
+        else if (id == kRootChart && chart_.create(hwnd())) chart_.show();
+        else if (id == kResults && (notification == LBN_SELCHANGE || notification == LBN_DBLCLK)) activate();
+    }
+
+    void layout(int width, int height) {
+        MoveWindow(query_, 12, 12, width - 272, 27, TRUE);
+        MoveWindow(button_, width - 210, 12, 72, 27, TRUE);
+        MoveWindow(language_, width - 130, 12, 118, 150, TRUE);
+        MoveWindow(results_, 12, 50, width - 24, height - 80, TRUE);
+        MoveWindow(status_, 12, height - 24, width - 24, 18, TRUE);
+    }
+
+    /** 輸入框與結果清單的按鍵：Enter 執行，方向鍵都用來選結果。原本的程序存在控制項的 USERDATA。 */
+    static LRESULT CALLBACK key_procedure(HWND control, UINT message, WPARAM wparam, LPARAM lparam) {
+        auto& self = static_cast<LookupWindow&>(*from(GetParent(control)));
+        const bool in_query = control == self.query_;
+        if (message == WM_KEYDOWN) {
+            if (wparam == VK_RETURN || (in_query && wparam == VK_SPACE)) {
+                in_query ? self.submit() : self.activate();
+                return 0;
+            }
+            const int step = wparam == VK_DOWN ? 1
+                : wparam == VK_UP              ? -1
+                : wparam == VK_NEXT            ? 10
+                : wparam == VK_PRIOR           ? -10
+                                               : 0;
+            if (step) {
+                if (in_query) SetFocus(self.results_);
+                self.select(std::max(0, self.selected()) + step, step);
+                return 0;
+            }
+        }
+        if (in_query && message == WM_CHAR && (wparam == L' ' || wparam == L'\r' || wparam == L'\n')) return 0;
+        const auto original = reinterpret_cast<WNDPROC>(GetWindowLongPtrW(control, GWLP_USERDATA));
+        return CallWindowProcW(original, control, message, wparam, lparam);
+    }
+
+    void toggle_topmost() {
+        topmost_ = !topmost_;
+        SetWindowPos(hwnd(), topmost_ ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+        CheckMenuItem(GetMenu(hwnd()), kTopmost, topmost_ ? MF_CHECKED : MF_UNCHECKED);
+    }
+    int mode() const { return static_cast<int>(SendMessageW(language_, CB_GETCURSEL, 0, 0)); }
+    void select_mode(int mode) {
+        SendMessageW(language_, CB_SETCURSEL, mode, 0);
+        CheckMenuRadioItem(GetSubMenu(GetMenu(hwnd()), 1), kFirstMode, kLastMode, kFirstMode + mode, MF_BYCOMMAND);
+        search_live();
+    }
+
+    int selected() const { return static_cast<int>(SendMessageW(results_, LB_GETCURSEL, 0, 0)); }
+    /** 選到分隔列時往 step 的方向多走一格；分隔列前後一定有結果。 */
+    void select(int row, int step) {
+        if (rows_.empty()) return;
+        row = std::clamp(row, 0, static_cast<int>(rows_.size()) - 1);
+        if (rows_[row].empty()) row += step < 0 ? -1 : 1;
+        SendMessageW(results_, LB_SETCURSEL, row, 0);
+    }
+    /** 改查選取的文字。 */
+    void activate() {
+        const int row = selected();
+        if (row < 0 || rows_[row].empty()) return;
+        const std::wstring text = rows_[row];
+        SetWindowTextW(query_, text.c_str());
+        search(text, false);
+        SetFocus(query_);
+        SendMessageW(query_, EM_SETSEL, 0, -1);
+    }
+
+    void submit() {
+        const std::wstring query = window_text(query_);
+        if (!query.empty() || !query_clipboard()) search(query, false);
+    }
+    /** 剪貼簿有文字就拿來查。 */
+    bool query_clipboard() {
+        std::wstring text;
+        if (!OpenClipboard(nullptr)) return false;
+        const HANDLE data = GetClipboardData(CF_UNICODETEXT);
+        if (const auto* locked = static_cast<const wchar_t*>(GlobalLock(data))) {
+            text = locked;
+            GlobalUnlock(data);
+        }
+        CloseClipboard();
+        if (text.empty()) return false;
+        SetWindowTextW(query_, text.c_str());
+        search(text, false);
+        return true;
+    }
+    void search_live() {
+        const std::wstring query = window_text(query_);
+        if (query.empty()) clear();
+        else search(query, true);
+    }
+
+    void clear() {
+        rows_.clear();
+        SendMessageW(results_, LB_RESETCONTENT, 0, 0);
+    }
+    void add(std::wstring text, const std::wstring& label) {
+        rows_.push_back(std::move(text));
+        SendMessageW(results_, LB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label.c_str()));
+    }
+    static std::wstring upper(const std::string& code) {
+        std::wstring text = win32::to_wide(code);
+        for (wchar_t& character : text)
+            if (character >= L'a' && character <= L'z') character -= L'a' - L'A';
+        return text;
+    }
+    static bool is_code(const std::wstring& query) {
+        constexpr std::wstring_view characters =
+            L"0123456789;/-abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ,.'[]?*";
+        // 數字與 ; / - 只會出現在第一個字根之後。
+        const auto first = characters.find(query[0]);
+        return first != characters.npos && first >= 13 && query.find_first_not_of(characters) == query.npos;
+    }
+    void search(const std::wstring& query, bool live) {
+        clear();
+        if (query.empty()) {
+            SetWindowTextW(status_, L"請輸入文字或字根");
+            return;
+        }
+        std::string text = win32::to_utf8(query);
+        if (text.empty()) {
+            SetWindowTextW(status_, L"無法讀取輸入文字");
+            return;
+        }
+        const auto mode = static_cast<Mode>(this->mode());
+        if (is_code(query)) search_code(std::move(text), mode, live);
+        else search_text(text, query, mode);
+        const auto count = rows_.size() - std::count(rows_.begin(), rows_.end(), L"");
+        SetWindowTextW(status_, count ? (std::to_wstring(count) + L" 筆結果").c_str() : L"查無資料");
+        select(0, 1);
+    }
+    void search_code(std::string code, Mode mode, bool live) {
+        for (char& character : code)
+            if (character >= 'A' && character <= 'Z') character += 'a' - 'A';
+        const bool pattern = code.find_first_of("?*") != code.npos;
+        std::vector<LookupResult> found;
+        if (!pattern && !live) found = lookup_.lookup_code(code, mode);
+        if (found.empty()) found = lookup_.match(pattern ? code : code + "*", mode);
+        for (const LookupResult& result : found) {
+            const std::wstring text = win32::to_wide(result.text);
+            add(text, upper(result.code) + L"    " + text);
+        }
+    }
+    void search_text(const std::string& value, const std::wstring& text, Mode mode) {
+        const auto codes = lookup_.text(value, mode);
+        const auto derived = lookup_.derived_text(value, mode);
+        const std::string recommended = recommended_.get(value, mode);
+        for (const std::string& code : codes)
+            add(text, text + L"    " + upper(code) + (code == recommended ? L" ＊" : L""));
+        if (!codes.empty() && !derived.empty()) add(L"", L"── 輔助選字衍生碼 ──");
+        for (const LookupResult& result : derived) add(text, L"  " + upper(result.code) + L"    " + text);
+    }
 };
-}
+} // namespace boshiamy
 #endif
