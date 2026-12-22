@@ -58,7 +58,9 @@ foreach ($architecture in $roots.Keys) {
 foreach ($source in $sources.Values) { $hashes[$source] = Get-Sha256 $source }
 if (-not $X64Only) {
     foreach ($name in $packageAssets) {
-        $x64Hash, $x86Hash = 'x64', 'x86' | ForEach-Object { $hashes[$sources["versions\$Version\$_\$name"]] }
+        $x64Hash, $x86Hash = 'x64', 'x86' | ForEach-Object {
+            $hashes[$sources["versions\$Version\$_\$name"]].ToUpperInvariant()
+        }
         Assert-Build ($x64Hash -eq $x86Hash) "Architecture data mismatch for $name (x64=$x64Hash, x86=$x86Hash)"
     }
 }
