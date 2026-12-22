@@ -144,7 +144,6 @@ public:
     }
     HRESULT project_apply_state(Resource resource, const ResourceState& state, ResourceState* out) const override {
         if (resource != Resource::profile) return inner_.project_apply_state(resource, state, out);
-        if (!out) return E_POINTER;
         *out = {};
         return outcome([&] {
             ResourceState base, projected;

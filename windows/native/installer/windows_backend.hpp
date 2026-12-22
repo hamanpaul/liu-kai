@@ -160,19 +160,8 @@ class WindowsInstallerBackend final : public Backend {
         const bool below_clsid = resource == Resource::machine_com_x64 && machine_root_is_clsid_;
         return below_clsid ? clsid_name_ : L"CLSID\\" + clsid_name_;
     }
-    static bool canonical_root(const std::wstring& value) {
-        try {
-            const std::filesystem::path path(value);
-            if (!setup::absolute_path(value, SIZE_MAX) || path != path.lexically_normal()) return false;
-            for (const auto& part : path)
-                if (part == L"." || part == L"..") return false;
-            return !path.filename().empty();
-        } catch (...) {
-            return false;
-        }
-    }
     static bool path_below_root(const std::wstring& path_value, const std::wstring& root_value) {
-        if (!canonical_root(root_value) || !canonical_root(path_value)) return false;
+        if (!canonical_path(root_value) || !canonical_path(path_value)) return false;
         const std::filesystem::path path(path_value), root(root_value);
         auto file = path.begin();
         for (const auto& parent : root) {
@@ -183,7 +172,7 @@ class WindowsInstallerBackend final : public Backend {
     }
     bool machine_request_valid(const InstallRequest& request) const {
         return !request.include_machine_com_x64 || (machine64_.classes.get() && machine_writable_ &&
-            deployment_access::canonical_sid(machine_sid_) && canonical_root(machine_install_root_) &&
+            deployment_access::canonical_sid(machine_sid_) && canonical_path(machine_install_root_) &&
             !request.include_x86 && path_below_root(request.x64_binary_path, machine_install_root_) &&
             (request.expected_x64_path.empty() || path_below_root(request.expected_x64_path, machine_install_root_)));
     }
@@ -350,7 +339,8 @@ class WindowsInstallerBackend final : public Backend {
 public:
     /** 接手三個機碼的所有權。 */
     WindowsInstallerBackend(HKEY classes64, HKEY classes32, REFCLSID clsid, std::wstring owner,
-                            SharedResourceStore& shared, std::function<LONG(HKEY, const std::wstring&)> delete_owned_tree = {},
+                            SharedResourceStore& shared,
+                            std::function<LONG(HKEY, const std::wstring&)> delete_owned_tree = {},
                             HKEY machine_classes64 = nullptr, std::wstring machine_sid = {},
                             std::wstring machine_install_root = {}, bool machine_writable = false,
                             bool machine_root_is_clsid = false)
@@ -395,7 +385,7 @@ public:
             demand_win32(deployment_access::WindowsApi().process_user_sid(&sid));
             const bool machine_writable = machine_policy && (access & (KEY_SET_VALUE | KEY_CREATE_SUB_KEY | DELETE));
             if (machine_writable) {
-                demand_that(canonical_root(install_root), E_INVALIDARG);
+                demand_that(canonical_path(install_root), E_INVALIDARG);
                 Owned<HANDLE> token;
                 TOKEN_ELEVATION elevation{};
                 DWORD size = 0;
@@ -421,14 +411,13 @@ public:
 
     HRESULT project_apply_state(Resource resource, const ResourceState& state, ResourceState* out) const override {
         if (is_shared(resource)) return shared_.project_apply_state(resource, state, out);
-        if (!out) return E_POINTER;
         *out = state.present ? state : ResourceState{};
         if (!state.present || resource != Resource::machine_com_x64) return S_OK;
         return outcome([&] {
             out->private_data.clear();
             std::wstring sid = machine_sid_, root = machine_install_root_;
             if (!state.private_data.empty()) root = machine_root(RegistryTree::decode(state.private_data), state);
-            demand_that(canonical_root(root) && deployment_access::canonical_sid(sid) &&
+            demand_that(canonical_path(root) && deployment_access::canonical_sid(sid) &&
                 path_below_root(state.path, root), E_INVALIDARG);
             for (wchar_t& unit : root) unit = static_cast<wchar_t>(std::towlower(unit));
             WireCodec codec(out->private_data, false);
@@ -465,7 +454,6 @@ public:
     }
     HRESULT read(Resource resource, ResourceState* state) override {
         if (FAILED(ready())) return ready();
-        if (!state) return E_POINTER;
         if (is_shared(resource)) return shared_.read(resource, state);
         return outcome([&] {
             const Capture current = capture(resource);

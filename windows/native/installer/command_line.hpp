@@ -1,5 +1,6 @@
 #ifndef LIUKAI_INSTALLER_COMMAND_LINE_HPP
 #define LIUKAI_INSTALLER_COMMAND_LINE_HPP
+#include "../tsf/registration_support.hpp"
 #include "deployment_coordinator.hpp"
 #include "durable_cli_session.hpp"
 #include "dev_host_package_migration.hpp"
@@ -61,12 +62,6 @@ inline std::string ascii_token(const std::wstring& value) {
     const bool printable = std::all_of(value.begin(), value.end(), [](wchar_t c) { return c >= 0x20 && c <= 0x7e; });
     return printable ? std::string(value.begin(), value.end()) : std::string();
 }
-inline bool canonical_rollback_path(const std::wstring& value) {
-    if (!detail::absolute_path(value) || value.find(L'\0') != std::wstring::npos) return false;
-    const std::filesystem::path path(value);
-    return !path.filename().empty() && path == path.lexically_normal() &&
-        std::none_of(path.begin(), path.end(), [](const auto& part) { return part == L"." || part == L".."; });
-}
 inline int lifecycle_exit_code(HRESULT operation, HRESULT cleanup, HRESULT observed) {
     return operation == S_OK && cleanup == S_OK && observed == S_OK ? 0 : 1;
 }
@@ -117,7 +112,7 @@ inline InstallerCommand parse_installer_command(std::vector<std::wstring> args) 
         break;
     case InstallerAction::plan_uninstall_package:
     case InstallerAction::uninstall_package_registration:
-        require(canonical_rollback_path(args[1]), "Package uninstall requires a canonical absolute root");
+        require(setup::canonical_path(args[1]), "Package uninstall requires a canonical absolute root");
         deployment.install_root = args[1];
         request.include_machine_com_x64 = deployment.include_machine_com_x64 = true;
         request.include_x86 = false;
@@ -133,7 +128,7 @@ inline InstallerCommand parse_installer_command(std::vector<std::wstring> args) 
         break;
     case InstallerAction::rollback_dev_host_migration:
     case InstallerAction::inspect_dev_host_migration:
-        require(canonical_rollback_path(args[1]) && canonical_rollback_path(args[2]),
+        require(setup::canonical_path(args[1]) && setup::canonical_path(args[2]),
             "Rollback managed root and ledger must be absolute paths");
         command.rollback_token = ascii_token(args[3]);
         require(command.rollback_token.size() == 32 &&
@@ -158,7 +153,7 @@ inline InstallerCommand parse_installer_command(std::vector<std::wstring> args) 
         request.include_x86 = false;
         request.x64_binary_path = request.expected_x64_path = args[1];
         if (!request.include_machine_com_x64) break;
-        require(canonical_rollback_path(args[1]), "Machine uninstall requires a canonical installed DLL path");
+        require(setup::canonical_path(args[1]), "Machine uninstall requires a canonical installed DLL path");
         const std::filesystem::path dll(args[1]), architecture = dll.parent_path();
         const std::filesystem::path version = architecture.parent_path();
         const auto named_as = [](const std::filesystem::path& path, const wchar_t* name) {

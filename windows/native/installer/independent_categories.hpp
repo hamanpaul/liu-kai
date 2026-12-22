@@ -31,14 +31,12 @@ struct ScopedHelperExecutable {
 };
 
 inline HRESULT read_profile_present_local(bool* present) {
-    if (!present) return E_POINTER;
     *present = false;
     ComPtr<ITfInputProcessorProfileMgr> manager;
     const HRESULT status = create_instance(CLSID_TF_InputProcessorProfiles, &manager);
     return status != S_OK ? status : find_profile(manager, present);
 }
 inline HRESULT read_profile_caps_local(DWORD* caps) {
-    if (!caps) return E_POINTER;
     *caps = 0;
     ComPtr<ITfInputProcessorProfileMgr> manager;
     bool present = false;
@@ -57,7 +55,6 @@ inline HRESULT read_profile_caps_local(DWORD* caps) {
 // Called only in a fresh child process, before it has observed or modified a
 // category. TSF may retain an older category catalog inside a writer process.
 inline HRESULT read_local(std::vector<GUID>* out) {
-    if (!out) return E_POINTER;
     out->clear();
     ComPtr<ITfCategoryMgr> manager;
     const HRESULT status = create_instance(CLSID_TF_CategoryMgr, &manager);
@@ -69,13 +66,18 @@ struct ChildReply {
     HRESULT status;
     DWORD value;
 };
+struct Apartment {
+    HRESULT status = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    ~Apartment() {
+        if (SUCCEEDED(status)) CoUninitialize();
+    }
+};
 /** 子行程端：把回覆寫到標準輸出；空的回覆代表查詢失敗。結束碼是協定的一部分。 */
 template <class Query> int answer_parent(Query query) {
-    if (FAILED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED))) return 2;
+    const Apartment apartment;
+    if (FAILED(apartment.status)) return 2;
     const std::string reply = query();
-    const bool sent = !reply.empty() && win32::write_all(GetStdHandle(STD_OUTPUT_HANDLE), reply) == ERROR_SUCCESS;
-    CoUninitialize();
-    return sent ? 0 : 1;
+    return !reply.empty() && win32::write_all(GetStdHandle(STD_OUTPUT_HANDLE), reply) == ERROR_SUCCESS ? 0 : 1;
 }
 template <class Value> std::string wire_bytes(const Value* values, size_t count) {
     return {reinterpret_cast<const char*>(values), count * sizeof(Value)};
@@ -161,7 +163,6 @@ inline HRESULT read_child_data(const wchar_t* argument, std::vector<BYTE>* outpu
     return S_OK;
 }
 inline HRESULT read_fresh(std::vector<GUID>* out) {
-    if (!out) return E_POINTER;
     out->clear();
     std::vector<BYTE> bytes;
     const HRESULT status = read_child_data(child_argument, &bytes);
@@ -183,7 +184,6 @@ inline HRESULT read_child_reply(const wchar_t* argument, ChildReply* reply) {
     return S_OK;
 }
 inline HRESULT read_profile_present_fresh(bool* present) {
-    if (!present) return E_POINTER;
     *present = false;
     ChildReply reply{};
     HRESULT status = read_child_reply(profile_argument, &reply);
@@ -223,7 +223,6 @@ HRESULT retry_profile_caps(Query query, Delay delay, DWORD required, unsigned at
     }
 }
 inline HRESULT read_profile_caps_fresh(DWORD* caps, bool retry_missing = false, DWORD required = 0) {
-    if (!caps) return E_POINTER;
     const auto query = [](DWORD* observed) {
         ChildReply reply{};
         const HRESULT status = read_child_reply(caps_argument, &reply);

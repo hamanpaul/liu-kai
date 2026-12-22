@@ -126,7 +126,6 @@ public:
         return result;
     }
     HRESULT user_enabled_status(BOOL* enabled) {
-        if (!enabled) return E_POINTER;
         *enabled = FALSE;
         if (FAILED(ready_)) return ready_;
         ComPtr<ITfInputProcessorProfiles> manager;
@@ -162,7 +161,6 @@ public:
         return listed<TF_INPUTPROCESSORPROFILE>(rows, "profile", [](const auto& row) { return own_profile(row); });
     }
     HRESULT profile_caps(DWORD* caps) {
-        if (!caps) return E_POINTER;
         *caps = 0;
         if (FAILED(ready_)) return ready_;
         TF_INPUTPROCESSORPROFILE profile{};
@@ -176,7 +174,6 @@ public:
     HRESULT immersive_category_status() { return status_of(kImmersive); }
     HRESULT input_mode_category_status() { return status_of(kInputMode); }
     HRESULT system_tray_supported(BOOL* supported) {
-        if (!supported) return E_POINTER;
         *supported = FALSE;
         DWORD caps = 0;
         HRESULT status = profile_caps(&caps);

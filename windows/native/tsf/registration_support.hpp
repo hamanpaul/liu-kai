@@ -3,6 +3,7 @@
 #include "../win32.hpp"
 #include <msctf.h>
 #include <objbase.h>
+#include <algorithm>
 #include <cstring>
 #include <cwchar>
 #include <filesystem>
@@ -16,9 +17,11 @@ inline const GUID kProfileGuid = {0x7254a21f, 0x6eb1, 0x4217, {0xa4, 0x2c, 0xc2,
 // MinGW's bundled msctf.h omits this SDK symbol. Microsoft documents the
 // symbolic category and declares it in Msctf.h; this GUID value is mirrored
 // from Mozc's TSF registrar compatibility definition.
-inline const GUID kTipCapabilitySysTray = {0x25504fb4, 0x7bab, 0x4bc1, {0x9c, 0x69, 0xcf, 0x81, 0x89, 0x0f, 0x0e, 0xf5}};
+inline const GUID kTipCapabilitySysTray =
+    {0x25504fb4, 0x7bab, 0x4bc1, {0x9c, 0x69, 0xcf, 0x81, 0x89, 0x0f, 0x0e, 0xf5}};
 // Microsoft SDK GUID_TFCAT_TIPCAP_UIELEMENTENABLED; absent from bundled MinGW.
-inline const GUID kTipCapabilityUiElement = {0x49d2f9cf, 0x1f5e, 0x11d7, {0xa6, 0xd3, 0x00, 0x06, 0x5b, 0x84, 0x43, 0x5c}};
+inline const GUID kTipCapabilityUiElement =
+    {0x49d2f9cf, 0x1f5e, 0x11d7, {0xa6, 0xd3, 0x00, 0x06, 0x5b, 0x84, 0x43, 0x5c}};
 // TF_IPP_CAPS_SYSTRAYSUPPORT is omitted from the bundled MinGW msctf.h.
 inline constexpr DWORD kProfileCapsSysTraySupport = 0x00020000;
 inline constexpr DWORD kProfileCapsUiElementEnabled = 0x00000004;
@@ -111,6 +114,13 @@ inline bool absolute_path(const std::wstring& path, size_t limit) {
     } catch (...) {
         return false;
     }
+}
+/** 絕對、已正規化而且不是磁碟機根目錄的路徑。 */
+inline bool canonical_path(const std::wstring& value) {
+    if (!absolute_path(value, SIZE_MAX)) return false;
+    const std::filesystem::path path(value);
+    return !path.filename().empty() && path == path.lexically_normal() &&
+        std::none_of(path.begin(), path.end(), [](const auto& part) { return part == L"." || part == L".."; });
 }
 inline bool exact_path_equal(const std::wstring& a, const std::wstring& b) {
     return !a.empty() && !b.empty() && CompareStringOrdinal(a.c_str(), -1, b.c_str(), -1, TRUE) == CSTR_EQUAL;

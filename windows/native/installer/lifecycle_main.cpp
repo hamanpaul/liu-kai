@@ -11,13 +11,6 @@
 namespace {
 using namespace boshiamy::installer;
 
-struct Apartment {
-    HRESULT status = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-    ~Apartment() {
-        if (SUCCEEDED(status)) CoUninitialize();
-    }
-};
-
 void json_string(const std::wstring& value) {
     std::cout << '"';
     for (wchar_t unit : value) {
@@ -401,7 +394,7 @@ int wmain(int argc, wchar_t** argv) {
     try {
         const auto command = parse_installer_command(args);
         if (command.action == InstallerAction::check_deployment_access) return deployment_access_command(command);
-        Apartment apartment;
+        const independent_categories::Apartment apartment;
         if (FAILED(apartment.status)) return refuse("COM initialization failed");
         if (command.action == InstallerAction::plan_display || command.action == InstallerAction::repair_display)
             return display_command(command);
