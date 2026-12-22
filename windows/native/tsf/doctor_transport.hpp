@@ -652,9 +652,9 @@ public:
 
     bool can_write() const noexcept {
         if (!valid() || !load(control_->enabled) || !collector_alive(*control_, GetTickCount64())) return false;
-        // 讀取位置超過寫入位置（毀損）時相減會繞回成很大的數，因此也算已滿。
         const auto write = load(control_->write_index);
-        return write - load(control_->read_index) < Capacity;
+        const auto read = load(control_->read_index);
+        return write >= read && write - read < Capacity;
     }
 
     std::uint64_t begin_operation() noexcept {

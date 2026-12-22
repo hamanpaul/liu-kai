@@ -374,17 +374,26 @@ inline std::wstring test_writer_scope(const HostOptions &options) {
     return text;
 }
 
-/** 不認得的動作對應到 Status；呼叫端把它當成無效要求。 */
-inline DoctorHostCommand maintenance_command(DoctorHostMaintenanceAction action) {
-    switch (action) {
-    case DoctorHostMaintenanceAction::StopForUpgrade:
-        return DoctorHostCommand::StopForUpgrade;
-    case DoctorHostMaintenanceAction::StopForRemoval:
-        return DoctorHostCommand::StopForRemoval;
-    case DoctorHostMaintenanceAction::ResumeAfterUpgrade:
-        return DoctorHostCommand::ResumeForUpgrade;
-    }
-    return DoctorHostCommand::Status;
+/** 安裝程式的維護動作：設定程式的啟動參數與送給主機的命令。 */
+struct MaintenanceRoute {
+    DoctorHostMaintenanceAction action;
+    DoctorHostCommand command;
+    const wchar_t *argument;
+};
+inline constexpr MaintenanceRoute kMaintenanceRoutes[] = {
+    {DoctorHostMaintenanceAction::StopForUpgrade, DoctorHostCommand::StopForUpgrade,
+     kDoctorMaintenanceStopUpgradeArgument},
+    {DoctorHostMaintenanceAction::StopForRemoval, DoctorHostCommand::StopForRemoval,
+     kDoctorMaintenanceStopRemovalArgument},
+    {DoctorHostMaintenanceAction::ResumeAfterUpgrade, DoctorHostCommand::ResumeForUpgrade,
+     kDoctorMaintenanceResumeArgument},
+};
+
+/** 不認得的動作沒有參數，命令是 Status；呼叫端把它當成無效要求。 */
+inline MaintenanceRoute maintenance_route(DoctorHostMaintenanceAction action) {
+    for (const auto &route : kMaintenanceRoutes)
+        if (route.action == action) return route;
+    return {action, DoctorHostCommand::Status, nullptr};
 }
 
 inline bool maintenance_process_token_valid() {
@@ -1114,7 +1123,7 @@ inline int run_maintenance(const HostOptions &options, DoctorHostMaintenanceActi
     bool succeeded = false;
     try {
         DoctorHostRequest message;
-        message.command = maintenance_command(action);
+        message.command = maintenance_route(action).command;
         if (maintenance_process_token_valid() && maintenance_host_command(message.command)) {
             const auto result = request(options, message, timeout_ms, true);
             succeeded = result.failure == DoctorHostClientFailure::None &&
@@ -1185,7 +1194,7 @@ inline int run_maintenance_from_environment(DoctorHostMaintenanceAction action) 
 inline DoctorHostClientResult maintenance_request(
     const Options &options, DoctorHostMaintenanceAction action, DWORD timeout_ms) {
     DoctorHostRequest message;
-    message.command = maintenance_command(action);
+    message.command = maintenance_route(action).command;
     return request(options, message, timeout_ms, true);
 }
 

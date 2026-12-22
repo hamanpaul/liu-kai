@@ -196,18 +196,6 @@ inline HRESULT stop_preflight(
     return absent && !writer ? S_OK : S_FALSE;
 }
 
-inline const wchar_t *action_argument(DoctorLifecycleAction action) {
-    switch (action) {
-    case DoctorLifecycleAction::StopForUpgrade:
-        return kDoctorMaintenanceStopUpgradeArgument;
-    case DoctorLifecycleAction::StopForRemoval:
-        return kDoctorMaintenanceStopRemovalArgument;
-    case DoctorLifecycleAction::ResumeAfterUpgrade:
-        return kDoctorMaintenanceResumeArgument;
-    }
-    return nullptr;
-}
-
 /** 位置正確（正式安裝另外要求版本目錄與雜湊相符）的設定程式；任何一項不符時回傳空路徑。 */
 inline std::filesystem::path verified_settings_exe(const DoctorLifecycleTarget &target, bool verify_hash) {
     if (!files::absolute_no_reparse(target.product_root, true) ||
@@ -236,7 +224,7 @@ inline DoctorLifecycleResult launch_impl(
         return result;
     };
     const auto &expected_sid = target.expected_user_sid;
-    const wchar_t *argument = action_argument(action);
+    const wchar_t *argument = maintenance_route(action).argument;
     if (!argument || expected_sid.empty() || !target.timeout_ms) return fail(E_INVALIDARG);
     const auto settings_exe = verified_settings_exe(target, verify_hash);
     if (settings_exe.empty()) return fail(HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH));

@@ -421,8 +421,10 @@ public:
         encoded.publisher_index = context.publisher.slot_index;
 
         auto& control = storage_->control;
-        std::uint64_t position = 0;
-        Slot* slot = claim_write(control, storage_->slots, &position);
+        // 讀取位置超過寫入位置代表區段已毀損，不再寫入。
+        std::uint64_t position = load(control.write_index);
+        const bool damaged = position < load(control.read_index);
+        Slot* slot = damaged ? nullptr : claim_write(control, storage_->slots, &position);
         if (!slot) {
             increment(control.dropped);
             return AnalysisWriteResult::Full;
