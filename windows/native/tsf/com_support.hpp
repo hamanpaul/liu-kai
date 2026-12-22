@@ -6,7 +6,7 @@
 #include <oleauto.h>
 
 #include <atomic>
-#include <string>
+#include <string_view>
 #include <utility>
 
 /** TSF 元件共用的 COM 樣板：參考持有、IUnknown 實作、BSTR 與 compartment 的整數值。 */
@@ -79,7 +79,7 @@ HRESULT require(HRESULT hr, const Ref<T>& object) noexcept {
     return hr == S_OK && !object ? E_UNEXPECTED : hr;
 }
 
-inline HRESULT copy_bstr(const std::wstring& text, BSTR* out) noexcept {
+inline HRESULT copy_bstr(std::wstring_view text, BSTR* out) noexcept {
     if (!out) return E_POINTER;
     *out = SysAllocStringLen(text.data(), static_cast<UINT>(text.size()));
     return *out ? S_OK : E_OUTOFMEMORY;

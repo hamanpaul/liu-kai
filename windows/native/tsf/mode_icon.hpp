@@ -22,56 +22,54 @@ inline const wchar_t* glyph(State state) noexcept {
 }
 
 namespace detail {
-struct Point { double x, y; };
-struct Bar { double left, top, right, bottom; };
-struct Segment { Point from, to; double half_width; };
+/** 一筆：half_width 為 0 時是以兩點為對角的實心矩形（右、下緣不含），否則是兩點間的斜筆。 */
+struct Stroke {
+    double x0, y0, x1, y1, half_width;
+    unsigned alpha;
 
-/** 落在橫直筆畫內（右、下緣不含）時為負值，其餘為到筆畫的距離。 */
-inline double distance(const Bar& bar, Point p) noexcept {
-    if (p.x >= bar.left && p.x < bar.right && p.y >= bar.top && p.y < bar.bottom) return -1.0;
-    const double dx = std::max({bar.left - p.x, p.x - bar.right, 0.0});
-    const double dy = std::max({bar.top - p.y, p.y - bar.bottom, 0.0});
-    return std::sqrt(dx * dx + dy * dy);
-}
+    /** 落在筆畫內為負值，其餘為到筆畫的距離。 */
+    double distance(double x, double y) const noexcept {
+        double dx = std::max({x0 - x, x - x1, 0.0}), dy = std::max({y0 - y, y - y1, 0.0});
+        if (half_width == 0.0 && x >= x0 && x < x1 && y >= y0 && y < y1) return -1.0;
+        if (half_width != 0.0) {
+            const double run = x1 - x0, rise = y1 - y0;
+            const double along = ((x - x0) * run + (y - y0) * rise) / (run * run + rise * rise);
+            const double t = std::clamp(along, 0.0, 1.0);
+            dx = x - (x0 + t * run);
+            dy = y - (y0 + t * rise);
+        }
+        const double outside = std::sqrt(dx * dx + dy * dy) - half_width;
+        return half_width != 0.0 && outside <= 0.0 ? -1.0 : outside;
+    }
+};
 
-/** 落在斜筆內時為零或負值。 */
-inline double distance(const Segment& segment, Point p) noexcept {
-    const double dx = segment.to.x - segment.from.x, dy = segment.to.y - segment.from.y;
-    const double along = ((p.x - segment.from.x) * dx + (p.y - segment.from.y) * dy) / (dx * dx + dy * dy);
-    const double t = std::clamp(along, 0.0, 1.0);
-    const double ex = p.x - (segment.from.x + t * dx), ey = p.y - (segment.from.y + t * dy);
-    return std::sqrt(ex * ex + ey * ey) - segment.half_width;
-}
-
-/** 16×16 邏輯座標下的筆畫，畫圖前換算成像素座標。 */
+/** 16×16 邏輯座標下的筆畫，建立時就換算成像素座標。 */
 class Glyph {
     static constexpr int leg_steps = 16;
-    std::array<Bar, 8> bars_;
-    std::size_t bar_count_ = 0;
-    // 第一筆是「英」左側的鉤，後面是兩隻腳；「中」沒有斜筆。
-    std::array<Segment, 1 + 2 * leg_steps> strokes_;
-    std::size_t stroke_count_ = 0;
+    std::array<Stroke, 8 + 1 + 2 * leg_steps> strokes_;
+    std::size_t count_ = 0;
     double unit_, origin_x_, origin_y_;
 
-    Point at(double x, double y) const noexcept { return {origin_x_ + x * unit_, origin_y_ + y * unit_}; }
-    void bar(double left, double top, double right, double bottom) noexcept {
-        const Point from = at(left, top), to = at(right, bottom);
-        bars_[bar_count_++] = {from.x, from.y, to.x, to.y};
+    void line(double x0, double y0, double x1, double y1, double half_width = 0.0) noexcept {
+        strokes_[count_++] = {origin_x_ + x0 * unit_, origin_y_ + y0 * unit_, origin_x_ + x1 * unit_,
+                              origin_y_ + y1 * unit_, half_width * unit_, 255};
     }
     /** 沿二次曲線由「央」的中心往外撇；half_width 由 0.45 漸變到 end_width。 */
-    void leg(Point control, Point end, double end_width) noexcept {
-        const Point start = at(8, 11);
-        const double width = 0.45 * unit_;
-        end_width *= unit_;
-        Point previous = start;
-        for (int i = 1; i <= leg_steps; ++i) {
-            const double t = static_cast<double>(i) / leg_steps, u = 1.0 - t;
-            const double mt = (i - 0.5) / leg_steps, mu = 1.0 - mt;
-            const Point next{u * u * start.x + 2.0 * u * t * control.x + t * t * end.x,
-                             u * u * start.y + 2.0 * u * t * control.y + t * t * end.y};
-            strokes_[stroke_count_++] = {previous, next,
-                                         mu * mu * width + 2.0 * mu * mt * width + mt * mt * end_width};
-            previous = next;
+    void leg(double control_x, double end_x, double end_width) noexcept {
+        const auto curve = [](double t, double start, double control, double end) {
+            const double u = 1.0 - t;
+            return u * u * start + 2.0 * u * t * control + t * t * end;
+        };
+        const auto x = [&](double t) {
+            return curve(t, origin_x_ + 8 * unit_, origin_x_ + control_x * unit_, origin_x_ + end_x * unit_);
+        };
+        const auto y = [&](double t) {
+            return curve(t, origin_y_ + 11 * unit_, origin_y_ + 13 * unit_, origin_y_ + 14.4 * unit_);
+        };
+        for (double step = 0; step < leg_steps; ++step) {
+            const double from = step / leg_steps, to = (step + 1) / leg_steps;
+            const double width = curve((step + 0.5) / leg_steps, 0.45 * unit_, 0.45 * unit_, end_width * unit_);
+            strokes_[count_++] = {x(from), y(from), x(to), y(to), width, 250};
         }
     }
 
@@ -83,52 +81,44 @@ public:
         // center stem crossing a rectangular frame. This keeps the product
         // implementation independent of the oracle's captured pixel array.
         if (state == State::Chinese) {
-            bar(8, 1, 9, 15);
-            bar(3, 4, 14, 5);
-            bar(3, 9, 14, 10);
-            bar(3, 5, 4, 9);
-            bar(13, 5, 14, 9);
+            line(8, 1, 9, 15);
+            line(3, 4, 14, 5);
+            line(3, 9, 14, 10);
+            line(3, 5, 4, 9);
+            line(13, 5, 14, 9);
             return;
         }
         // Source-derived strokes for the observed closed-mode glyph 英: the 艹 top
         // radical, its paired short stems, the central 央 body, and its two lower
         // diagonals. Keep these as scalable paths rather than a copied 16x16 raster.
-        bar(2, 3, 15, 4);
-        bar(6, 2, 7, 5);
-        bar(10, 2, 11, 5);
-        bar(4, 6, 13, 7);
-        bar(4, 7, 5, 10);
-        bar(8, 5, 9, 11);
-        bar(12, 7, 13, 10);
-        bar(2, 10, 15, 11);
+        line(2, 3, 15, 4);
+        line(6, 2, 7, 5);
+        line(10, 2, 11, 5);
+        line(4, 6, 13, 7);
+        line(4, 7, 5, 10);
+        line(8, 5, 9, 11);
+        line(12, 7, 13, 10);
+        line(2, 10, 15, 11);
         // The left hooked stroke joins the center stem in the lower body.
-        strokes_[stroke_count_++] = {at(5.15, 7.15), at(5.45, 8.7), 0.20 * unit_};
+        line(5.15, 7.15, 5.45, 8.7, 0.20);
         // Reconstructed from the captured closed-mode symbol's lower stroke
         // silhouette: the two feet spread from the shared body to either side.
-        leg(at(7.5, 13.0), at(2.3, 14.4), 0.40);
-        leg(at(8.7, 13.0), at(14.2, 14.4), 0.45);
+        leg(7.5, 2.3, 0.40);
+        leg(8.7, 14.2, 0.45);
     }
 
     /** 累計一個取樣點：白色字形或外框各以 255 為滿分，斜腳略淡。 */
     // The white path is geometry; the black outline is a one-logical-pixel
     // distance expansion with antialiased coverage.
-    void sample(Point p, unsigned& glyph, unsigned& outline) const noexcept {
+    void sample(double x, double y, unsigned& glyph, unsigned& outline) const noexcept {
         double nearest = unit_ + 1.0;
-        for (std::size_t i = 0; i < bar_count_; ++i) {
-            const double here = distance(bars_[i], p);
-            if (here < 0.0) {
-                glyph += 255;
+        for (std::size_t i = 0; i < count_; ++i) {
+            const double distance = strokes_[i].distance(x, y);
+            if (distance < 0.0) {
+                glyph += strokes_[i].alpha;
                 return;
             }
-            nearest = std::min(nearest, here);
-        }
-        for (std::size_t i = 0; i < stroke_count_; ++i) {
-            const double here = distance(strokes_[i], p);
-            if (here <= 0.0) {
-                glyph += i == 0 ? 255 : 250;
-                return;
-            }
-            nearest = std::min(nearest, here);
+            nearest = std::min(nearest, distance);
         }
         if (nearest <= unit_) outline += 255;
     }
@@ -157,7 +147,7 @@ inline HICON create(State state, int width = 0, int height = 0) noexcept {
     for (int y = 0; y < height; ++y) for (int x = 0; x < width; ++x) {
         unsigned glyph = 0, outline = 0;
         for (int sy = 0; sy < samples_per_axis; ++sy) for (int sx = 0; sx < samples_per_axis; ++sx)
-            shape.sample({x + (sx + 0.5) / samples_per_axis, y + (sy + 0.5) / samples_per_axis}, glyph, outline);
+            shape.sample(x + (sx + 0.5) / samples_per_axis, y + (sy + 0.5) / samples_per_axis, glyph, outline);
         const unsigned glyph_alpha = (glyph + sample_count / 2) / sample_count;
         const unsigned coverage = (outline + sample_count / 2) / sample_count;
         // Microsoft describes a half-alpha outline. Preserve a soft AA corner

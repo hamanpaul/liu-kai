@@ -42,26 +42,16 @@ enum class WriteResult { Written, Disabled, LimitReached, IoError };
 struct Record {
     Event event = Event::Created;
     HostKind host_kind = HostKind::Other;
-    std::uint32_t activation_flags = 0;
-    // Last activation call: 0=none, 1=legacy Activate, 2=ActivateEx.
+    // entry_point is the last activation call: 0=none, 1=legacy Activate, 2=ActivateEx.
     // Keep the callback argument separate from GetActiveFlags observations.
-    std::uint32_t activation_entry_point = 0;
-    std::uint32_t activation_argument_flags = 0;
-    std::uint32_t context_dynamic_flags = 0;
-    std::uint32_t context_static_flags = 0;
-    std::uint32_t has_focus = 0;
-    std::int32_t keyboard_disabled = -1;
-    std::int32_t empty_context = -1;
-    std::int32_t result_hr = E_PENDING;
+    std::uint32_t activation_flags = 0, activation_entry_point = 0, activation_argument_flags = 0;
+    std::uint32_t context_dynamic_flags = 0, context_static_flags = 0, has_focus = 0;
+    std::int32_t keyboard_disabled = -1, empty_context = -1;
     // For EditRequest, result_hr/session_hr preserve the outer request and
     // edit-session callback results. Context observations stay separate.
-    std::int32_t session_hr = E_PENDING;
-    std::int32_t context_status_hr = E_PENDING;
-    std::int32_t active_flags_hr = E_PENDING;
-    std::uint32_t engine_loaded = 0;
-    std::uint32_t mode_english = 0;
-    std::uint32_t composing = 0;
-    std::uint32_t eaten = 0;
+    std::int32_t result_hr = E_PENDING, session_hr = E_PENDING;
+    std::int32_t context_status_hr = E_PENDING, active_flags_hr = E_PENDING;
+    std::uint32_t engine_loaded = 0, mode_english = 0, composing = 0, eaten = 0;
 };
 
 namespace detail {

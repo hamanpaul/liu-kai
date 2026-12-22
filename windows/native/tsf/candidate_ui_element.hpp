@@ -8,6 +8,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <vector>
 
 namespace boshiamy::candidate_ui {
@@ -66,6 +67,8 @@ struct Snapshot {
     Snapshot take() { return std::exchange(*this, {std::move(description), guid}); }
 };
 struct ReadingSnapshot {
+    static constexpr std::wstring_view description = L"嘸．改讀音提示";
+    static constexpr GUID guid{0x8a38b065,0xf809,0x4bf4,{0x9a,0xf3,0x17,0x54,0xd9,0x4c,0x43,0x10}};
     com::Ref<ITfContext> context;
     std::wstring text;
     DWORD updated_flags = 0x1f;
@@ -92,13 +95,13 @@ public:
     static Element* Create(const Data& snapshot, std::weak_ptr<Callbacks> callbacks,
                            std::shared_ptr<void> module_pin) noexcept {
         try {
-            return new Element(snapshot, std::move(callbacks), std::move(module_pin));
+            return new Element(snapshot, callbacks, module_pin);
         } catch (...) {
             return nullptr;
         }
     }
-    UiElement(const Data& snapshot, std::weak_ptr<Callbacks> callbacks, std::shared_ptr<void> module_pin)
-        : module_pin_(std::move(module_pin)), data_(snapshot), callbacks_(std::move(callbacks)) {}
+    UiElement(const Data& snapshot, const std::weak_ptr<Callbacks>& callbacks, const std::shared_ptr<void>& module_pin)
+        : module_pin_(module_pin), data_(snapshot), callbacks_(callbacks) {}
 
     HRESULT replace(const Data& next, bool preserve_flags = false) noexcept {
         return com::guarded(E_OUTOFMEMORY, [&]() -> HRESULT {
@@ -130,6 +133,19 @@ public:
         return visibility_.requested;
     }
 
+    HRESULT STDMETHODCALLTYPE GetDescription(BSTR* out) override {
+        const Lock lock(mutex_);
+        return com::copy_bstr(data_.description, out);
+    }
+    HRESULT STDMETHODCALLTYPE GetGUID(GUID* out) override {
+        if (!out) return E_POINTER;
+        const Lock lock(mutex_);
+        *out = data_.guid;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetUpdatedFlags(DWORD* out) override {
+        return give(out, [&] { return data_.updated_flags; });
+    }
     HRESULT STDMETHODCALLTYPE Show(BOOL requested) override {
         Visibility previous;
         std::uint64_t serial;
@@ -248,16 +264,6 @@ public:
         callbacks_.reset();
     }
 
-    HRESULT STDMETHODCALLTYPE GetDescription(BSTR* out) override {
-        const Lock lock(mutex_);
-        return com::copy_bstr(data_.description, out);
-    }
-    HRESULT STDMETHODCALLTYPE GetGUID(GUID* out) override {
-        return give(out, [&] { return data_.guid; });
-    }
-    HRESULT STDMETHODCALLTYPE GetUpdatedFlags(DWORD* out) override {
-        return give(out, [&] { return data_.updated_flags; });
-    }
     HRESULT STDMETHODCALLTYPE GetDocumentMgr(ITfDocumentMgr** out) override { return give_site(data_.document, out); }
     HRESULT STDMETHODCALLTYPE GetCount(UINT* out) override {
         return give(out, [&] { return static_cast<UINT>(data_.strings.size()); });
@@ -337,16 +343,6 @@ public:
     static bool supports(REFIID iid) noexcept { return iid == iid_reading_information_ui_element; }
     void before_end() noexcept { end_snapshot(); }
 
-    HRESULT STDMETHODCALLTYPE GetDescription(BSTR* out) override { return com::copy_bstr(L"嘸．改讀音提示", out); }
-    HRESULT STDMETHODCALLTYPE GetGUID(GUID* out) override {
-        static constexpr GUID guid{0x8a38b065,0xf809,0x4bf4,{0x9a,0xf3,0x17,0x54,0xd9,0x4c,0x43,0x10}};
-        if (!out) return E_POINTER;
-        *out = guid;
-        return S_OK;
-    }
-    HRESULT STDMETHODCALLTYPE GetUpdatedFlags(DWORD* out) override {
-        return give(out, [&] { return data_.updated_flags; });
-    }
     HRESULT STDMETHODCALLTYPE GetContext(ITfContext** out) override { return give_site(data_.context, out); }
     HRESULT STDMETHODCALLTYPE GetString(BSTR* out) override {
         if (!out) return E_POINTER;
@@ -419,7 +415,7 @@ public:
         const auto self = this->weak_from_this().lock();
         if (!self) return E_UNEXPECTED;
         com::Ref<Element> element;
-        *element.put() = Element::Create(snapshot, std::move(callbacks), module_pin_);
+        *element.put() = Element::Create(snapshot, callbacks, module_pin_);
         if (!element) return E_OUTOFMEMORY;
         {
             const Lock lock(mutex_);

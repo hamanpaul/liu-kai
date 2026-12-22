@@ -57,23 +57,13 @@ public:
         const bool hint = outcome.composition.empty();
         const int work_width = work.right - work.left;
         const int work_height = work.bottom - work.top;
-        if ((hint && outcome.hint.empty()) || dpi == 0 || anchor.right < anchor.left ||
-            anchor.bottom <= anchor.top || work_width <= 0 || work_height <= 0) {
-            hide();
-            return;
-        }
-        official_ = !hint;
         std::wstring text = win32::to_wide(composition_display(hint ? outcome.hint : outcome.composition));
-        if (hint && text.empty()) {
-            hide();
-            return;
-        }
-        if (hint) {
-            const HintKind kind = outcome.hint_kind;
-            text = (kind == HintKind::Recommended ? L"建議碼："
-                    : kind == HintKind::All       ? L"所有拆碼："
-                                                  : L"最簡碼：") + text;
-        }
+        if ((hint && text.empty()) || dpi == 0 || anchor.right < anchor.left || anchor.bottom <= anchor.top ||
+            work_width <= 0 || work_height <= 0) return hide();
+        official_ = !hint;
+        // 依 HintKind 的順序。
+        static constexpr const wchar_t* hint_labels[] = {L"最簡碼：", L"建議碼：", L"所有拆碼："};
+        if (hint) text = hint_labels[static_cast<int>(outcome.hint_kind)] + text;
         dpi_ = static_cast<int>(dpi);
         update_font();
         SetWindowTextW(hwnd_, ((hint ? L"嘸蝦米拆碼提示：" : L"嘸蝦米組字：") + text).c_str());
@@ -85,67 +75,54 @@ public:
         selected_ = outcome.candidate_selection -
             (outcome.page < page_starts.size() ? page_starts[outcome.page] : outcome.page * 10);
         if (selected_ >= count) selected_ = 0;
-        // 內容完全相同才保留捲動位置。
-        bool same = outcome.page == page_ && text == composition_;
-        for (std::size_t i = 0; i < labels_.size(); ++i) {
-            std::wstring row;
-            if (i < count) row = std::to_wstring(i) + L" " + display_text(outcome.candidates[i]);
-            same = same && row == rows_[i];
-            rows_[i] = std::move(row);
-            SetWindowTextW(labels_[i], rows_[i].c_str());
+        std::array<std::wstring, 10> rows;
+        for (std::size_t i = 0; i < rows.size(); ++i) {
+            if (i < count) rows[i] = std::to_wstring(i) + L" " + display_text(outcome.candidates[i]);
+            SetWindowTextW(labels_[i], rows[i].c_str());
             if (i >= count) ShowWindow(labels_[i], SW_HIDE);
         }
+        // 內容完全相同才保留捲動位置。
+        if (outcome.page != page_ || text != text_ || rows != rows_) scroll_offset_ = 0;
+        page_ = outcome.page;
+        text_ = std::move(text);
+        rows_ = std::move(rows);
 
         // Candidate frame, or one physical pixel at every monitor scale for a hint.
         const int pad = hint ? px(6) + 1 : px(3);
-        int header = 0, width, height, bar = 0;
-        if (hint) {
-            const Ruler ruler(*this);
-            const int widest = std::min(px(320), work_width);
-            width = std::min(widest, std::max(px(72), ruler.width(text) + pad * 2));
-            header = ruler.height(text, width - pad * 2) + px(3) * 2;
-            height = std::min(std::max(px(48), pad * 2 + header), work_height);
-            heights_.fill(0);
-        } else {
-            const Ruler ruler(*this);
-            int widest = 0;
+        int natural = hint ? measure(text_) + pad * 2 : px(72);
+        if (!hint)
             for (const Candidate& entry : outcome.layout_candidates ? *outcome.layout_candidates : outcome.candidates)
-                widest = std::max(widest, ruler.width(display_text(entry)));
-            const bool fast_code_preview =
-                outcome.mode == Mode::Fast && outcome.query_preview && outcome.query == QueryStage::None;
-            const int slots = std::max(outcome.page > 0 ? 10 : 5, static_cast<int>(count));
-            width = std::min(work_width, std::max(px(fast_code_preview ? 72 : 91), std::min(px(320), px(72) + widest)));
-            int total = measure_rows(ruler, width - pad * 2);
-            height = std::min(work_height, pad * 2 + std::max(slots * px(24), total) - 1);
-            if (width <= pad * 2 || height <= pad * 2) {
-                hide();
-                return;
-            }
-            // The final one-pixel row tail is blank padding under the official
-            // three-pixel frame, so it must not create a scrollbar for ten rows.
-            if (total > height - pad * 2 + 1) {
-                bar = scrollbar_width();
-                total = measure_rows(ruler, width - pad * 2 - bar);
-            }
-            total_height_ = total;
-        }
-        composition_ = std::move(text);
-        page_ = outcome.page;
-        if (!same) scroll_offset_ = 0;
-        row_width_ = std::max(1, width - pad * 2 - bar);
+                natural = std::max(natural, px(72) + measure(display_text(entry)));
+        const bool fast_code_preview =
+            outcome.mode == Mode::Fast && outcome.query_preview && outcome.query == QueryStage::None;
+        const int minimum = px(hint || fast_code_preview ? 72 : 91);
+        const int width = std::min(work_width, std::max(minimum, std::min(px(320), natural)));
+        row_width_ = std::max(1, width - pad * 2);
+        const int header = hint ? measure(text_, row_width_) + px(3) * 2 : 0;
+        const int slots = std::max(outcome.page > 0 ? 10 : 5, static_cast<int>(count));
+        int total = measure_rows();
+        const int content = hint ? std::max(px(48), pad * 2 + header) : pad * 2 + std::max(slots * px(24), total) - 1;
+        const int height = std::min(work_height, content);
+        if (!hint && (width <= pad * 2 || height <= pad * 2)) return hide();
         viewport_height_ = std::max(0, height - pad * 2 - header);
-        scroll_max_ = bar ? total_height_ - viewport_height_ - 1 : 0;
+        // The final one-pixel row tail is blank padding under the official
+        // three-pixel frame, so it must not create a scrollbar for ten rows.
+        const bool scrollable = total > viewport_height_ + 1;
+        if (scrollable) {
+            row_width_ = std::max(1, row_width_ - scrollbar_width());
+            total = measure_rows();
+        }
+        scroll_max_ = scrollable ? total - viewport_height_ - 1 : 0;
         scroll_offset_ = std::min(scroll_offset_, scroll_max_);
 
         const LONG_PTR style = GetWindowLongPtrW(hwnd_, GWL_STYLE);
-        const LONG_PTR wanted = bar ? style | WS_VSCROLL : style & ~static_cast<LONG_PTR>(WS_VSCROLL);
-        if (style != wanted) {
-            SetWindowLongPtrW(hwnd_, GWL_STYLE, wanted);
+        if (scrollable != ((style & WS_VSCROLL) != 0)) {
+            SetWindowLongPtrW(hwnd_, GWL_STYLE, style ^ WS_VSCROLL);
             SetWindowPos(hwnd_, nullptr, 0, 0, 0, 0,
                          SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
         }
-        const SCROLLINFO scroll{sizeof(scroll), SIF_RANGE | SIF_PAGE | SIF_POS, 0, bar ? total_height_ - 1 : 0,
-                                static_cast<UINT>(bar ? viewport_height_ : 0), scroll_offset_};
+        const SCROLLINFO scroll{sizeof(scroll), SIF_RANGE | SIF_PAGE | SIF_POS, 0, scrollable ? total - 1 : 0,
+                                static_cast<UINT>(scrollable ? viewport_height_ : 0), scroll_offset_};
         SetScrollInfo(hwnd_, SB_VERT, &scroll, TRUE);
 
         const LONG x = anchor.left + (hint ? 0 : px(5));
@@ -166,15 +143,12 @@ public:
         // Selection can change while the labels keep identical text and size;
         // invalidating only the parent does not repaint their custom highlights.
         for (std::size_t i = 0; i < count; ++i) InvalidateRect(labels_[i], nullptr, TRUE);
-        if (hint)
-            SetWindowPos(composition_label_, HWND_TOP, 0, 0, 0, 0,
-                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
         InvalidateRect(hwnd_, nullptr, TRUE);
         if (!was_visible) ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
         if (!visible()) return;
         GetWindowRect(hwnd_, &after);
         if (!std::exchange(ime_visible_, true)) notify(candidate_ime_show_event, hwnd_);
-        else if (was_visible && !EqualRect(&before, &after)) notify(candidate_ime_change_event, hwnd_);
+        else if (!EqualRect(&before, &after)) notify(candidate_ime_change_event, hwnd_);
     }
 
     void hide() {
@@ -197,38 +171,13 @@ public:
         }
         forget_windows();
         if (font_) DeleteObject(std::exchange(font_, nullptr));
-        if (std::exchange(instance_, nullptr)) release_class();
+        const std::lock_guard<std::mutex> lock(class_mutex_);
+        if (instance_ && --class_references_ == 0) UnregisterClassW(class_name, instance_);
+        instance_ = nullptr;
     }
 
 private:
     static constexpr const wchar_t* class_name = L"BoshiamyCandidateWindow";
-
-    /** 量測文字用的 DC，期間選用目前的字型。 */
-    struct Ruler {
-        const CandidateWindow& owner;
-        HDC dc = GetDC(owner.hwnd_);
-        HGDIOBJ previous = SelectObject(dc, owner.font_);
-
-        explicit Ruler(const CandidateWindow& window) : owner(window) {}
-        Ruler(const Ruler&) = delete;
-        ~Ruler() {
-            SelectObject(dc, previous);
-            ReleaseDC(owner.hwnd_, dc);
-        }
-        int width(std::wstring_view text) const {
-            SIZE size{};
-            GetTextExtentPoint32W(dc, text.data(), static_cast<int>(text.size()), &size);
-            return size.cx;
-        }
-        int height(std::wstring_view text, int width) const {
-            RECT measured{0, 0, std::max(1, width), 0};
-            TEXTMETRICW metrics{owner.px(18)};
-            DrawTextW(dc, text.data(), static_cast<int>(text.size()), &measured,
-                      DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
-            GetTextMetricsW(dc, &metrics);
-            return std::max(measured.bottom, metrics.tmHeight);
-        }
-    };
 
     static std::wstring display_text(const Candidate& candidate) {
         return win32::to_wide(candidate_display_text(candidate));
@@ -245,15 +194,34 @@ private:
         return metric ? std::max(1, metric(SM_CXVSCROLL, dpi_)) : px(GetSystemMetrics(SM_CXVSCROLL));
     }
 
+    /** 以目前的字型量單行寬度；給了 width 則改量在該寬度內換行後的高度。 */
+    int measure(std::wstring_view text, int width = 0) const {
+        const int length = static_cast<int>(text.size());
+        const HDC dc = GetDC(hwnd_);
+        const HGDIOBJ previous = SelectObject(dc, font_);
+        SIZE size{};
+        RECT wrapped{0, 0, width, 0};
+        TEXTMETRICW metrics{px(18)};
+        if (width) {
+            DrawTextW(dc, text.data(), length, &wrapped, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX);
+            GetTextMetricsW(dc, &metrics);
+        } else {
+            GetTextExtentPoint32W(dc, text.data(), length, &size);
+        }
+        SelectObject(dc, previous);
+        ReleaseDC(hwnd_, dc);
+        return width ? std::max(wrapped.bottom, metrics.tmHeight) : size.cx;
+    }
+
     /** 重算每列高度並回傳總高；一行放不下的候選才換行。 */
-    int measure_rows(const Ruler& ruler, int available) {
-        const int text_width = std::max(1, available - px(34) - px(1));
+    int measure_rows() {
+        const int text_width = std::max(1, row_width_ - px(34) - px(1));
         int total = 0;
-        for (std::size_t i = 0; i < rows_.size(); ++i) {
-            const auto text = std::wstring_view(rows_[i]).substr(rows_[i].empty() ? 0 : 2);
-            heights_[i] = rows_[i].empty() ? 0 : px(24);
-            if (ruler.width(text) > text_width)
-                heights_[i] = std::max(heights_[i], ruler.height(text, text_width) + px(2));
+        heights_.fill(0);
+        for (std::size_t i = 0; i < rows_.size() && !rows_[i].empty(); ++i) {
+            const auto text = std::wstring_view(rows_[i]).substr(2);
+            heights_[i] = px(24);
+            if (measure(text) > text_width) heights_[i] = std::max(px(24), measure(text, text_width) + px(2));
             total += heights_[i];
         }
         return total;
@@ -286,18 +254,20 @@ private:
         scroll_to(scroll_offset_ - notches * px(48));
     }
     void scroll_by_bar(WORD request) {
+        int next = scroll_offset_;
         SCROLLINFO info{sizeof(info), SIF_TRACKPOS};
         switch (request) {
-        case SB_LINEUP: return scroll_to(scroll_offset_ - px(20));
-        case SB_LINEDOWN: return scroll_to(scroll_offset_ + px(20));
-        case SB_PAGEUP: return scroll_to(scroll_offset_ - viewport_height_);
-        case SB_PAGEDOWN: return scroll_to(scroll_offset_ + viewport_height_);
-        case SB_TOP: return scroll_to(0);
-        case SB_BOTTOM: return scroll_to(scroll_max_);
+        case SB_LINEUP: next -= px(20); break;
+        case SB_LINEDOWN: next += px(20); break;
+        case SB_PAGEUP: next -= viewport_height_; break;
+        case SB_PAGEDOWN: next += viewport_height_; break;
+        case SB_TOP: next = 0; break;
+        case SB_BOTTOM: next = scroll_max_; break;
         case SB_THUMBPOSITION:
         case SB_THUMBTRACK:
-            if (GetScrollInfo(hwnd_, SB_VERT, &info)) scroll_to(info.nTrackPos);
+            if (GetScrollInfo(hwnd_, SB_VERT, &info)) next = info.nTrackPos;
         }
+        scroll_to(next);
     }
 
     void paint_background(HWND window, HDC dc) const {
@@ -314,7 +284,7 @@ private:
 
     void paint_row(HWND window, HDC dc, std::size_t index) const {
         RECT bounds{};
-        if (!dc || !GetClientRect(window, &bounds)) return;
+        GetClientRect(window, &bounds);
         FillRect(dc, &bounds, GetSysColorBrush(COLOR_WINDOW));
         const std::wstring& row = rows_[index];
         if (row.empty()) return;
@@ -324,7 +294,7 @@ private:
         const bool selected = index == selected_;
         // 文字與選取底色都比列高少一點，對齊原廠畫面。
         const LONG bottom = bounds.bottom - px(2);
-        const RECT highlight{px(34), 0, bounds.right, std::max(0L, bottom)};
+        const RECT highlight{px(34), 0, bounds.right, bottom};
         if (selected) {
             SetDCBrushColor(dc, RGB(0, 109, 199));
             FillRect(dc, &highlight, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
@@ -339,10 +309,15 @@ private:
         RestoreDC(dc, saved);
     }
 
-    /** 回答 WM_CTLCOLORSTATIC。 */
-    static LRESULT control_colors(WPARAM dc, int text, int background) {
-        SetTextColor(reinterpret_cast<HDC>(dc), GetSysColor(text));
-        SetBkColor(reinterpret_cast<HDC>(dc), GetSysColor(background));
+    /**
+     * 回答 WM_CTLCOLORSTATIC。STATIC 改文字或字型時會立刻自己畫一次，那一次的第一列要用反白色，
+     * 和重繪前後的畫面一致。
+     */
+    LRESULT control_colors(HDC dc, HWND control) const {
+        const bool highlight = control == labels_[0] && IsWindowVisible(control);
+        const int background = highlight ? COLOR_HIGHLIGHT : COLOR_WINDOW;
+        SetTextColor(dc, GetSysColor(highlight ? COLOR_HIGHLIGHTTEXT : COLOR_WINDOWTEXT));
+        SetBkColor(dc, GetSysColor(background));
         return reinterpret_cast<LRESULT>(GetSysColorBrush(background));
     }
 
@@ -366,7 +341,7 @@ private:
             self->scroll_by_bar(LOWORD(wparam));
             return 0;
         case WM_CTLCOLORSTATIC:
-            return control_colors(wparam, COLOR_WINDOWTEXT, COLOR_WINDOW);
+            return self->control_colors(reinterpret_cast<HDC>(wparam), reinterpret_cast<HWND>(lparam));
         case WM_ACTIVATE:
             if (LOWORD(wparam) != WA_INACTIVE) break;
             self->hide();
@@ -392,27 +367,27 @@ private:
         const HWND root = GetAncestor(window, GA_ROOT);
         CandidateWindow* const self = from(root);
         if (!self) return DefWindowProcW(window, message, wparam, lparam);
-        if (message == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
-        if (message == WM_MOUSEWHEEL) return SendMessageW(root, message, wparam, lparam);
-        const auto& labels = self->labels_;
-        const std::size_t index = std::find(labels.begin(), labels.end(), window) - labels.begin();
-        if (index == labels.size()) {
-            // STATIC 改文字或字型時會立刻自己畫一次，底色要和第一列原本的樣子一致。
-            const HWND control = reinterpret_cast<HWND>(lparam);
-            if (message == WM_CTLCOLORSTATIC)
-                return control == labels[0] && IsWindowVisible(control)
-                    ? control_colors(wparam, COLOR_HIGHLIGHTTEXT, COLOR_HIGHLIGHT)
-                    : control_colors(wparam, COLOR_WINDOWTEXT, COLOR_WINDOW);
-        } else if (message == WM_PAINT) {
-            PAINTSTRUCT paint{};
+        const std::size_t index = std::find(self->labels_.begin(), self->labels_.end(), window) - self->labels_.begin();
+        const bool label = index < self->labels_.size();
+        PAINTSTRUCT paint{};
+        switch (message) {
+        case WM_MOUSEACTIVATE:
+            return MA_NOACTIVATE;
+        case WM_MOUSEWHEEL:
+        case WM_CTLCOLORSTATIC:
+            return SendMessageW(root, message, wparam, lparam);
+        case WM_PAINT:
+            if (!label) break;
             self->paint_row(window, BeginPaint(window, &paint), index);
             EndPaint(window, &paint);
             return 0;
-        } else if (message == WM_PRINTCLIENT || message == WM_PRINT) {
+        case WM_PRINT:
+        case WM_PRINTCLIENT:
+            if (!label) break;
             self->paint_row(window, reinterpret_cast<HDC>(wparam), index);
             return 0;
-        } else if (message == WM_ERASEBKGND) {
-            return 1;
+        case WM_ERASEBKGND:
+            if (label) return 1;
         }
         return CallWindowProcW(self->static_proc_, window, message, wparam, lparam);
     }
@@ -445,43 +420,28 @@ private:
         font_key_ = key;
     }
 
-    /** 視窗類別由所有候選視窗共用，最後一個釋放時才取消註冊，DLL 才能安全卸載。 */
-    struct Registration {
-        std::mutex mutex;
-        HINSTANCE instance = nullptr;
-        std::size_t references = 0;
-    };
-    static Registration& registration() {
-        static Registration shared;
-        return shared;
-    }
+    // 視窗類別由所有候選視窗共用，最後一個釋放時才取消註冊，DLL 才能安全卸載。
+    static inline std::mutex class_mutex_;
+    static inline std::size_t class_references_ = 0;
+
+    /** 回傳本程式所在的模組；無法註冊時為空。 */
     static HINSTANCE acquire_class() {
-        Registration& shared = registration();
-        const std::lock_guard<std::mutex> lock(shared.mutex);
-        if (shared.references == 0) {
-            HMODULE module = nullptr;
-            if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
-                                        GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                                    reinterpret_cast<LPCWSTR>(&window_proc), &module)) return nullptr;
-            WNDCLASSEXW cls{sizeof(cls)}, existing{sizeof(existing)};
-            cls.lpfnWndProc = window_proc;
-            cls.hInstance = module;
-            cls.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512));
-            cls.hbrBackground = GetSysColorBrush(COLOR_WINDOW);
-            cls.lpszClassName = class_name;
+        const std::lock_guard<std::mutex> lock(class_mutex_);
+        HMODULE module = nullptr;
+        if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                reinterpret_cast<LPCWSTR>(&window_proc), &module)) return nullptr;
+        if (class_references_ == 0) {
+            WNDCLASSEXW cls{sizeof(cls), 0, window_proc, 0, 0, module, nullptr,
+                            LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)), GetSysColorBrush(COLOR_WINDOW), nullptr,
+                            class_name};
+            WNDCLASSEXW existing{sizeof(existing)};
             // 同名類別已存在時，確定是同一份程式註冊的才沿用。
             if (!RegisterClassExW(&cls) &&
                 (GetLastError() != ERROR_CLASS_ALREADY_EXISTS || !GetClassInfoExW(module, class_name, &existing) ||
                  existing.lpfnWndProc != window_proc || existing.hInstance != module)) return nullptr;
-            shared.instance = module;
         }
-        ++shared.references;
-        return shared.instance;
-    }
-    static void release_class() {
-        Registration& shared = registration();
-        const std::lock_guard<std::mutex> lock(shared.mutex);
-        if (--shared.references == 0) UnregisterClassW(class_name, shared.instance);
+        ++class_references_;
+        return module;
     }
 
     HWND owner_;
@@ -499,14 +459,13 @@ private:
     bool ime_visible_ = false;
 
     // 目前顯示的內容；每列是「編號 候選」，沒有用到的列為空字串、高度 0。
-    std::wstring composition_;
+    std::wstring text_;
     std::size_t page_ = 0;
     std::array<std::wstring, 10> rows_;
     std::array<int, 10> heights_{};
     std::size_t selected_ = 0;
     int row_width_ = 0;
     int viewport_height_ = 0;
-    int total_height_ = 0;
     int scroll_max_ = 0;
     int scroll_offset_ = 0;
     int wheel_remainder_ = 0;

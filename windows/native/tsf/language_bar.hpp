@@ -66,7 +66,8 @@ using LanguageBarMode = Mode;
 enum class MenuCommand : UINT {
     Traditional = 0x5101, Simplified, TradToSimplified, Japanese, Fast,
     English, Chinese, Fullwidth, Halfwidth, Lookup, Settings = 0x5120,
-    DoctorSettings, DoctorFolder
+    DoctorSettings, DoctorFolder,
+    Version  // 只供閱讀，不是可以執行的命令。
 };
 
 struct LanguageBarDisplay {
@@ -87,6 +88,7 @@ inline const GUID kGuidLbiInputMode =
     {0x2c77a81e, 0x41cc, 0x4178, {0xa3, 0xa7, 0x5f, 0x8a, 0x98, 0x75, 0x68, 0xe6}};
 inline constexpr HRESULT kConnectCannotConnect = static_cast<HRESULT>(0x80040202L);
 inline constexpr HRESULT kConnectNoConnection = static_cast<HRESULT>(0x80040200L);
+// 依 Mode 的順序。
 inline constexpr const wchar_t* kModeNames[] = {
     L"繁體 / Traditional", L"簡體 / Simplified", L"打繁出簡 / Traditional input, Simplified output",
     L"日文 / Japanese", L"快打 / Fast"};
@@ -141,9 +143,12 @@ public:
     }
     HRESULT STDMETHODCALLTYPE InitMenu(ITfMenu* menu) override {
         if (!menu) return E_INVALIDARG;
-        return build_menu([menu](UINT id, DWORD flags, const std::wstring& text) {
-            return menu->AddMenuItem(id, flags, nullptr, nullptr, text.c_str(), static_cast<ULONG>(text.size()), nullptr);
-        });
+        for (const MenuItem& item : menu_items()) {
+            const HRESULT hr = menu->AddMenuItem(static_cast<UINT>(item.command), item.flags, nullptr, nullptr,
+                                                 item.text.c_str(), static_cast<ULONG>(item.text.size()), nullptr);
+            if (FAILED(hr)) return hr;
+        }
+        return S_OK;
     }
     HRESULT STDMETHODCALLTYPE OnMenuSelect(UINT id) override {
         const auto command = static_cast<MenuCommand>(id);
@@ -230,50 +235,47 @@ private:
         return action_ ? com::guarded(E_FAIL, [&] { return action_(command); }) : E_UNEXPECTED;
     }
 
-    /** 依序交出每個選單項目；add 失敗就停止並回傳它的錯誤。 */
-    template <class Add>
-    HRESULT build_menu(Add add) const {
-        HRESULT hr = S_OK;
-        const auto item = [&](MenuCommand command, const std::wstring& text, DWORD flags = 0) {
-            if (SUCCEEDED(hr)) hr = add(static_cast<UINT>(command), flags, text);
+    struct MenuItem {
+        MenuCommand command;
+        std::wstring text;
+        DWORD flags = 0;
+    };
+    std::vector<MenuItem> menu_items() const {
+        const auto checked = [](bool on, DWORD mark = TF_LBMENUF_CHECKED) { return on ? mark : 0; };
+        const auto radio = [&](Mode mode) { return checked(display_.mode == mode, TF_LBMENUF_RADIOCHECKED); };
+        std::vector<MenuItem> items = {
+            {MenuCommand::Traditional, L"繁體 / Traditional", radio(Mode::Traditional)},
+            {MenuCommand::Simplified, L"簡體 / Simplified", radio(Mode::Simplified)},
+            {MenuCommand::TradToSimplified, L"打繁出簡 / Traditional to Simplified", radio(Mode::TradToSimplified)},
+            {MenuCommand::Japanese, L"日文 / Japanese", radio(Mode::Japanese)},
+            {MenuCommand::Fast, L"快打 / Fast", radio(Mode::Fast)},
+            {MenuCommand::English, L"English input", checked(display_.english)},
+            {MenuCommand::Chinese, L"中文輸入 / Chinese input", checked(!display_.english)},
+            {MenuCommand::Fullwidth, L"全形 / Full-width", checked(display_.fullwidth)},
+            {MenuCommand::Halfwidth, L"半形 / Half-width", checked(!display_.fullwidth)},
+            {MenuCommand::Lookup, L"查碼程式"},
+            {MenuCommand::Settings, L"設定"},
         };
-        const auto toggle = [&](MenuCommand command, const wchar_t* text, bool checked) {
-            item(command, text, checked ? TF_LBMENUF_CHECKED : 0);
-        };
-        for (UINT mode = 0; mode < std::size(language_bar_detail::kModeNames); ++mode) {
-            const auto command = static_cast<MenuCommand>(static_cast<UINT>(MenuCommand::Traditional) + mode);
-            item(command, command == MenuCommand::TradToSimplified ? L"打繁出簡 / Traditional to Simplified"
-                                                                   : language_bar_detail::kModeNames[mode],
-                 mode == static_cast<UINT>(display_.mode) ? TF_LBMENUF_RADIOCHECKED : 0);
-        }
-        toggle(MenuCommand::English, L"English input", display_.english);
-        toggle(MenuCommand::Chinese, L"中文輸入 / Chinese input", !display_.english);
-        toggle(MenuCommand::Fullwidth, L"全形 / Full-width", display_.fullwidth);
-        toggle(MenuCommand::Halfwidth, L"半形 / Half-width", !display_.fullwidth);
-        item(MenuCommand::Lookup, L"查碼程式");
-        item(MenuCommand::Settings, L"設定");
         if (doctor_metadata_available_) {
-            // 版本只供閱讀，不是可以執行的命令。
-            item(static_cast<MenuCommand>(0x5123), L"版本：" + doctor_version_, TF_LBMENUF_GRAYED);
-            item(MenuCommand::DoctorFolder, L"Doctor 記錄：" + doctor_directory_);
-            item(MenuCommand::DoctorSettings, std::wstring(L"Doctor 設定（") + doctor_status_text() + L"）");
+            items.push_back({MenuCommand::Version, L"版本：" + doctor_version_, TF_LBMENUF_GRAYED});
+            items.push_back({MenuCommand::DoctorFolder, L"Doctor 記錄：" + doctor_directory_});
+            items.push_back({MenuCommand::DoctorSettings, std::wstring(L"Doctor 設定（") + doctor_status_text() + L"）"});
         }
-        return FAILED(hr) ? hr : S_OK;
+        return items;
     }
 
     HRESULT show_popup(POINT point, const RECT* area) {
         const std::unique_ptr<HMENU__, BOOL(WINAPI*)(HMENU)> menu(CreatePopupMenu(), DestroyMenu);
         if (!menu) return E_OUTOFMEMORY;
-        const HRESULT built = build_menu([&](UINT id, DWORD flags, std::wstring text) {
+        for (MenuItem& item : menu_items()) {
             MENUITEMINFOW info{sizeof(info), MIIM_ID | MIIM_STATE | MIIM_FTYPE | MIIM_STRING};
-            info.wID = id;
-            info.fType = flags & TF_LBMENUF_RADIOCHECKED ? MFT_RADIOCHECK : MFT_STRING;
-            info.fState = flags & TF_LBMENUF_GRAYED ? MFS_DISABLED : flags ? MFS_CHECKED : MFS_ENABLED;
-            info.dwTypeData = text.data();
-            return InsertMenuItemW(menu.get(), GetMenuItemCount(menu.get()), TRUE, &info)
-                ? S_OK : HRESULT_FROM_WIN32(GetLastError());
-        });
-        if (FAILED(built)) return built;
+            info.wID = static_cast<UINT>(item.command);
+            info.fType = item.flags == TF_LBMENUF_RADIOCHECKED ? MFT_RADIOCHECK : MFT_STRING;
+            info.fState = item.flags == TF_LBMENUF_GRAYED ? MFS_DISABLED : item.flags ? MFS_CHECKED : MFS_ENABLED;
+            info.dwTypeData = item.text.data();
+            if (!InsertMenuItemW(menu.get(), GetMenuItemCount(menu.get()), TRUE, &info))
+                return HRESULT_FROM_WIN32(GetLastError());
+        }
         UINT chosen = 0;
         if (menu_presenter_) {
             chosen = menu_presenter_(menu.get(), point, area);

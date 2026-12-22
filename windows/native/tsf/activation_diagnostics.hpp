@@ -106,43 +106,22 @@ inline constexpr wchar_t kSummaryFileStem[] = L"tsf-cold-start-summary-v1";
 enum class CallbackDisposition : std::uint32_t { None, Gate, English, Unhandled };
 
 struct Summary {
-    std::uint32_t activation_entry_point = 0;
-    std::uint32_t activation_argument_flags = 0;
-    std::int32_t activation_end_hresult = kUnobservedHresult;
-    std::int32_t key_sink_advice_hresult = kUnobservedHresult;
-    std::int32_t inherited_open_hresult = kUnobservedHresult;
-    std::int32_t inherited_open_value = -1;
-    std::int32_t inherited_conversion_hresult = kUnobservedHresult;
-    std::int32_t inherited_conversion_value = -1;
-    std::int32_t mode_english_initial = -1;
-    std::int32_t mode_english_current = -1;
-    std::int32_t mode_fullwidth_initial = -1;
-    std::int32_t mode_fullwidth_current = -1;
-    std::uint32_t mode_english_transition_total = 0;
-    std::uint32_t mode_fullwidth_transition_total = 0;
-    std::uint32_t callback_total = 0;
-    std::uint32_t gate_total = 0;
-    std::uint32_t english_total = 0;
-    std::uint32_t unhandled_total = 0;
-    std::uint32_t edit_requested_total = 0;
-    std::uint32_t edit_applied_total = 0;
-    std::uint32_t edit_failure_total = 0;
-    std::int32_t first_edit_outer_hresult = kUnobservedHresult;
-    std::int32_t first_edit_inner_hresult = kUnobservedHresult;
-    std::uint32_t activation_begin_order = 0;
-    std::uint32_t activation_end_order = 0;
-    std::uint32_t key_sink_advice_order = 0;
-    std::uint32_t inherited_open_order = 0;
-    std::uint32_t inherited_conversion_order = 0;
-    std::uint32_t mode_english_transition_order = 0;
-    std::uint32_t mode_fullwidth_transition_order = 0;
-    std::uint32_t callback_order = 0;
-    std::uint32_t gate_order = 0;
-    std::uint32_t english_order = 0;
-    std::uint32_t unhandled_order = 0;
-    std::uint32_t edit_requested_order = 0;
-    std::uint32_t edit_applied_order = 0;
-    std::uint32_t edit_failure_order = 0;
+    std::uint32_t activation_entry_point = 0, activation_argument_flags = 0;
+    std::int32_t activation_end_hresult = kUnobservedHresult, key_sink_advice_hresult = kUnobservedHresult,
+                 inherited_open_hresult = kUnobservedHresult, inherited_open_value = -1,
+                 inherited_conversion_hresult = kUnobservedHresult, inherited_conversion_value = -1,
+                 mode_english_initial = -1, mode_english_current = -1,
+                 mode_fullwidth_initial = -1, mode_fullwidth_current = -1;
+    std::uint32_t mode_english_transition_total = 0, mode_fullwidth_transition_total = 0,
+                  callback_total = 0, gate_total = 0, english_total = 0, unhandled_total = 0,
+                  edit_requested_total = 0, edit_applied_total = 0, edit_failure_total = 0;
+    std::int32_t first_edit_outer_hresult = kUnobservedHresult, first_edit_inner_hresult = kUnobservedHresult;
+    // 各事件第一次發生的先後順序，由 1 起算；0 表示沒有發生過。
+    std::uint32_t activation_begin_order = 0, activation_end_order = 0, key_sink_advice_order = 0,
+                  inherited_open_order = 0, inherited_conversion_order = 0,
+                  mode_english_transition_order = 0, mode_fullwidth_transition_order = 0,
+                  callback_order = 0, gate_order = 0, english_order = 0, unhandled_order = 0,
+                  edit_requested_order = 0, edit_applied_order = 0, edit_failure_order = 0;
 };
 
 using SummarySink = bool (*)(const Summary&, void*) noexcept;
@@ -161,22 +140,17 @@ inline std::uint32_t advance_order(std::uint32_t* next) noexcept {
 
 } // namespace detail
 
-/** 關閉診斷的建置裡每個紀錄函式都不做事，也不會呼叫 sink。 */
+/** 關閉診斷的建置裡 snapshot() 永遠是空的，也不會呼叫 sink。 */
 class Recorder final {
+    using Lock = std::lock_guard<std::mutex>;
+
     SummarySink sink_;
     void* sink_context_;
     mutable std::mutex mutex_;
     Summary summary_;
     std::uint32_t next_order_ = 1;
 
-    template <class Edit>
-    void record(Edit edit) noexcept {
-        if constexpr (kEnabled) {
-            const std::lock_guard<std::mutex> lock(mutex_);
-            edit();
-        }
-    }
-    /** 順序只在第一次發生時編號；回傳是否為第一次。 */
+    /** 第一次發生時編上順序並回傳 true。呼叫者已持有鎖。 */
     bool first(std::uint32_t& order) noexcept {
         if (order != 0) return false;
         order = detail::advance_order(&next_order_);
@@ -199,80 +173,74 @@ public:
         : sink_(sink), sink_context_(sink_context) {}
 
     Summary snapshot() const noexcept {
-        const std::lock_guard<std::mutex> lock(mutex_);
-        return summary_;
+        const Lock lock(mutex_);
+        return kEnabled ? summary_ : Summary{};
     }
     void reset() noexcept {
-        record([&] {
-            summary_ = {};
-            next_order_ = 1;
-        });
+        const Lock lock(mutex_);
+        summary_ = {};
+        next_order_ = 1;
     }
     void activation_begin(std::uint32_t entry, std::uint32_t flags) noexcept {
-        record([&] {
-            if (!first(summary_.activation_begin_order)) return;
-            summary_.activation_entry_point = entry;
-            summary_.activation_argument_flags = flags;
-        });
+        const Lock lock(mutex_);
+        if (!first(summary_.activation_begin_order)) return;
+        summary_.activation_entry_point = entry;
+        summary_.activation_argument_flags = flags;
     }
     void activation_end(HRESULT result) noexcept {
-        record([&] {
-            if (first(summary_.activation_end_order)) summary_.activation_end_hresult = result;
-        });
+        const Lock lock(mutex_);
+        if (first(summary_.activation_end_order)) summary_.activation_end_hresult = result;
     }
     void key_sink_advice(HRESULT result) noexcept {
-        record([&] {
-            if (first(summary_.key_sink_advice_order)) summary_.key_sink_advice_hresult = result;
-        });
+        const Lock lock(mutex_);
+        if (first(summary_.key_sink_advice_order)) summary_.key_sink_advice_hresult = result;
     }
     void inherited_open(HRESULT result, std::int32_t value) noexcept {
-        record([&] {
-            if (!first(summary_.inherited_open_order)) return;
-            summary_.inherited_open_hresult = result;
-            summary_.inherited_open_value = tri_state(value);
-        });
+        const Lock lock(mutex_);
+        if (!first(summary_.inherited_open_order)) return;
+        summary_.inherited_open_hresult = result;
+        summary_.inherited_open_value = tri_state(value);
     }
     void inherited_conversion(HRESULT result, std::int32_t value) noexcept {
-        record([&] {
-            if (!first(summary_.inherited_conversion_order)) return;
-            summary_.inherited_conversion_hresult = result;
-            summary_.inherited_conversion_value = tri_state(value);
-        });
+        const Lock lock(mutex_);
+        if (!first(summary_.inherited_conversion_order)) return;
+        summary_.inherited_conversion_hresult = result;
+        summary_.inherited_conversion_value = tri_state(value);
     }
     void mode_state(bool english, bool fullwidth) noexcept {
-        record([&] {
-            auto& s = summary_;
-            observe_mode(english, s.mode_english_initial, s.mode_english_current,
-                         s.mode_english_transition_total, s.mode_english_transition_order);
-            observe_mode(fullwidth, s.mode_fullwidth_initial, s.mode_fullwidth_current,
-                         s.mode_fullwidth_transition_total, s.mode_fullwidth_transition_order);
-        });
+        const Lock lock(mutex_);
+        observe_mode(english, summary_.mode_english_initial, summary_.mode_english_current,
+                     summary_.mode_english_transition_total, summary_.mode_english_transition_order);
+        observe_mode(fullwidth, summary_.mode_fullwidth_initial, summary_.mode_fullwidth_current,
+                     summary_.mode_fullwidth_transition_total, summary_.mode_fullwidth_transition_order);
     }
     void callback_disposition(CallbackDisposition disposition) noexcept {
-        record([&] {
-            if (disposition == CallbackDisposition::Gate) count(summary_.gate_total, summary_.gate_order);
-            if (disposition == CallbackDisposition::English) count(summary_.english_total, summary_.english_order);
-            if (disposition == CallbackDisposition::Unhandled)
-                count(summary_.unhandled_total, summary_.unhandled_order);
-        });
+        const Lock lock(mutex_);
+        if (disposition == CallbackDisposition::Gate) count(summary_.gate_total, summary_.gate_order);
+        if (disposition == CallbackDisposition::English) count(summary_.english_total, summary_.english_order);
+        if (disposition == CallbackDisposition::Unhandled) count(summary_.unhandled_total, summary_.unhandled_order);
     }
     void callback(CallbackDisposition disposition = CallbackDisposition::None) noexcept {
         if (disposition > CallbackDisposition::Unhandled) return;
-        record([&] { count(summary_.callback_total, summary_.callback_order); });
+        {
+            const Lock lock(mutex_);
+            count(summary_.callback_total, summary_.callback_order);
+        }
         callback_disposition(disposition);
     }
     void edit_requested() noexcept {
-        record([&] { count(summary_.edit_requested_total, summary_.edit_requested_order); });
+        const Lock lock(mutex_);
+        count(summary_.edit_requested_total, summary_.edit_requested_order);
     }
     void edit_applied() noexcept {
-        record([&] { count(summary_.edit_applied_total, summary_.edit_applied_order); });
+        const Lock lock(mutex_);
+        count(summary_.edit_applied_total, summary_.edit_applied_order);
     }
     void edit_failed(HRESULT outer, HRESULT inner) noexcept {
-        record([&] {
-            if (!count(summary_.edit_failure_total, summary_.edit_failure_order)) return;
-            summary_.first_edit_outer_hresult = outer;
-            summary_.first_edit_inner_hresult = inner;
-        });
+        const Lock lock(mutex_);
+        if (!count(summary_.edit_failure_total, summary_.edit_failure_order)) return;
+        summary_.first_edit_outer_hresult = outer;
+        summary_.first_edit_inner_hresult = inner;
     }
     bool publish() noexcept { return kEnabled && sink_ && sink_(snapshot(), sink_context_); }
 };
