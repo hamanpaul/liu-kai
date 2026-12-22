@@ -1,87 +1,85 @@
 #pragma once
-#include "durable_transaction_observer.hpp"
-#include "file_deployment.hpp"
-#include "durable_compensation_marker.hpp"
+
+#include "durable_cli_session.hpp"
 
 namespace boshiamy::installer::dev_host_migration_history {
 namespace fs = std::filesystem;
+using Lock = durable_cli::detail::MachineScopeLock;
+
 inline fs::path ledger_base(const fs::path& root) {
-    return root.lexically_normal().parent_path() / L".liukai-installer-ledger" / L"LiuKai-TSF-v1";
+    return root.lexically_normal().parent_path() / durable_cli::ledger_namespace(false) / "LiuKai-TSF-v1";
 }
-struct Lock {
-    HANDLE handle = nullptr;
-    bool owned = false;
-    ~Lock() { if (owned) ReleaseMutex(handle); if (handle) CloseHandle(handle); }
-    HRESULT acquire() {
-        handle = CreateMutexW(nullptr, FALSE, L"Global\\LiuKai-7254A21F-ProfileDisplayMetadata");
-        if (!handle) return HRESULT_FROM_WIN32(GetLastError());
-        const DWORD result = WaitForSingleObject(handle, 0);
-        if (result == WAIT_ABANDONED) { owned = true; return HRESULT_FROM_WIN32(ERROR_INVALID_STATE); }
-        if (result == WAIT_OBJECT_0) { owned = true; return S_OK; }
-        return result == WAIT_TIMEOUT ? HRESULT_FROM_WIN32(ERROR_BUSY) : HRESULT_FROM_WIN32(GetLastError());
+/** 附屬檔案是否存在；查詢失敗或是連結時回傳 false。 */
+inline bool sidecar_presence(const fs::path& path, bool* present) {
+    std::error_code error;
+    const auto status = fs::symlink_status(path, error);
+    *present = fs::exists(status);
+    return (!error || error == std::errc::no_such_file_or_directory) && !fs::is_symlink(status) &&
+        !(*present && files::detail::reparse(path));
+}
+/** 日誌標頭的身分屬於使用者範圍的本程式，而且綁定這個 ledger 目錄。 */
+inline bool read_identity(const std::string& image, const fs::path& ledger, durable_journal::Identity* identity) {
+    durable_journal::detail::Digest chain{};
+    size_t at = 0;
+    return durable_journal::detail::parse_header(image, &at, identity, &chain) && identity->schema_version == 2 &&
+        identity->owner == "LiuKai-TSF-v1" && storage::same_path(identity->storage_root, ledger);
+}
+/** 對每個 ledger 目錄呼叫 visit，直到它回傳失敗；目錄本身有疑問時回傳 uncertain。 */
+template <typename Visit> HRESULT each_ledger(const fs::path& root, const Visit& visit) {
+    const fs::path base = ledger_base(root);
+    std::error_code error;
+    if (!fs::exists(base, error)) return error ? storage::uncertain : S_OK;
+    if (!files::detail::absolute_no_reparse(base, true) || !fs::is_directory(base)) return storage::uncertain;
+    size_t count = 0;
+    for (const auto& entry : fs::directory_iterator(base)) {
+        if (++count > 1024 || !files::detail::absolute_no_reparse(entry.path(), true) || !entry.is_directory())
+            return storage::uncertain;
+        const HRESULT status = visit(entry.path());
+        if (status != S_OK) return status;
     }
-};
-// The installation root may already have been rolled back while its external
-// journal still owns uncertain COM recovery. Never infer absence from root alone.
+    return S_OK;
+}
+
+/** ledger 是完整提交的安裝或遷移，或帶有終結證明的失敗部署。 */
+inline bool settled(const fs::path& ledger, const fs::path& root) {
+    bool journal = false;
+    bool snapshot = false;
+    bool terminal = false;
+    // 已反轉或進行中的遷移不能被之後的部署默默沿用；它的補償只由遷移復原檢查分類。
+    if (!sidecar_presence(ledger / "rollback.journal", &journal) || journal ||
+        !sidecar_presence(ledger / "rollback.snapshot", &snapshot) || snapshot ||
+        !sidecar_presence(ledger / "terminal-compensation.journal", &terminal))
+        return false;
+    std::string image;
+    durable_journal::Identity identity;
+    durable_journal::Document document;
+    if (!durable_journal::detail::read_file(ledger / "transaction.journal", &image) ||
+        !read_identity(image, ledger, &identity) ||
+        durable_snapshot::read_journal(identity, &document) != S_OK)
+        return false;
+    if (terminal)
+        return storage::same_path(identity.install_root, root) && !document.committed &&
+            durable_compensation_marker::inspect(identity, root) == S_OK;
+    ResourceStates original{};
+    std::string prestate;
+    const auto captured = [&](const char* action) {
+        return durable_compensation_marker::prestate_captured(document, action, prestate);
+    };
+    const auto failed = [](const durable_journal::Event& event) {
+        return event.kind == durable_journal::Event::Kind::observation && event.observation.operation_status != S_OK;
+    };
+    return document.committed && std::none_of(document.events.begin(), document.events.end(), failed) &&
+        durable_snapshot::read_snapshot(identity, &original, &prestate) == S_OK &&
+        (captured("capture-x64-dev-host-migration") || captured("capture-install-or-repair"));
+}
+// 安裝目錄可能已回復，但外部日誌仍保有不明的 COM 復原狀態；不能只憑安裝目錄不存在就認定沒有紀錄。
 inline HRESULT inspect(const fs::path& root) {
     try {
-        const HRESULT uncertain = HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
-        const auto base = ledger_base(root);
-        std::error_code error;
-        if (!fs::exists(base, error)) return error ? uncertain : S_OK;
-        if (error || !files::detail::absolute_no_reparse(base, true) || !fs::is_directory(base)) return uncertain;
-        size_t count = 0;
-        for (const auto& entry : fs::directory_iterator(base)) {
-            if (++count > 1024 || !files::detail::absolute_no_reparse(entry.path(), true) || !entry.is_directory()) return uncertain;
-            // A reversed or pending migration cannot be silently reused by a
-            // later forward deployment. Its linked compensation is classified
-            // only by the exact migration recovery inspector.
-            std::error_code rollback_error;
-            const auto journal_status = fs::symlink_status(entry.path() / L"rollback.journal", rollback_error);
-            if (rollback_error && rollback_error != std::errc::no_such_file_or_directory) return uncertain;
-            rollback_error.clear();
-            const auto snapshot_status = fs::symlink_status(entry.path() / L"rollback.snapshot", rollback_error);
-            if (rollback_error && rollback_error != std::errc::no_such_file_or_directory) return uncertain;
-            if (fs::exists(journal_status) || fs::exists(snapshot_status) ||
-                fs::is_symlink(journal_status) || fs::is_symlink(snapshot_status)) return uncertain;
-            std::string image;
-            if (!durable_journal::detail::read_file(entry.path() / L"transaction.journal", &image)) return uncertain;
-            size_t at = 0;
-            durable_journal::Identity identity;
-            durable_journal::detail::Digest chain{};
-            if (!durable_journal::detail::parse_header(image, &at, &identity, &chain) ||
-                identity.schema_version != 2 || identity.owner != "LiuKai-TSF-v1" ||
-                !durable_journal::detail::same_path(identity.storage_root, entry.path().wstring())) return uncertain;
-            durable_journal::Store journal(entry.path() / L"transaction.journal", identity, entry.path());
-            durable_journal::Document document;
-            rollback_error.clear();
-            const fs::path terminal_path=entry.path() / L"terminal-compensation.journal";
-            const auto terminal_status=fs::symlink_status(terminal_path,rollback_error);
-            if (rollback_error && rollback_error!=std::errc::no_such_file_or_directory) return uncertain;
-            if (fs::is_symlink(terminal_status) ||
-                (fs::exists(terminal_status) && files::detail::reparse(terminal_path))) return uncertain;
-            const bool terminal_present=fs::exists(terminal_status);
-            if (terminal_present) {
-                if (!durable_journal::detail::same_path(identity.install_root,root.wstring()) ||
-                    journal.read(identity,&document)!=S_OK || document.committed ||
-                    durable_compensation_marker::inspect(identity,root)!=S_OK) return uncertain;
-                continue;
-            }
-            if (journal.read(identity, &document) != S_OK || !document.committed || !document.all_operations_succeeded ||
-                document.events.size() < 3 || document.events.front().kind != durable_journal::Event::Kind::intent ||
-                document.events.front().intent.resource != "prestate" ||
-                document.events.front().intent.expected_before_fingerprint != std::string(64, '0') ||
-                (document.events.front().intent.action != "capture-x64-dev-host-migration" &&
-                 document.events.front().intent.action != "capture-install-or-repair")) return uncertain;
-            for (const auto& event : document.events)
-                if (event.kind == durable_journal::Event::Kind::observation && event.observation.operation_status != S_OK)
-                    return uncertain;
-            durable_snapshot::Store snapshot(entry.path() / L"transaction.snapshot", identity, entry.path());
-            ResourceStates original{}; std::string fingerprint;
-            if (snapshot.read(identity, &original, &fingerprint) != S_OK ||
-                fingerprint != document.events.front().intent.desired_fingerprint) return uncertain;
-        }
-        return S_OK;
-    } catch (...) { return HRESULT_FROM_WIN32(ERROR_INVALID_STATE); }
+        return each_ledger(root, [&](const fs::path& ledger) {
+            return settled(ledger, root) ? S_OK : storage::uncertain;
+        });
+    } catch (...) {
+        return storage::uncertain;
+    }
 }
-}
+} // namespace boshiamy::installer::dev_host_migration_history
