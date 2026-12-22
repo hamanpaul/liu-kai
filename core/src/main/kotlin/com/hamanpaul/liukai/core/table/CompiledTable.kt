@@ -122,18 +122,18 @@ class CompiledTable internal constructor(internal val data: ByteBuffer) {
         return out.toList()
     }
 
-    /** 字碼是否整個符合 pattern；遇到不符時讓最近一個萬用字元多吃一個字根再試。 */
+    /** 字碼是否整個符合 pattern（萬用字元之前的部分已由 eachRow 比對過）；遇到不符時讓最近一個萬用字元多吃一個字根再試。 */
     private fun matches(row: Int, length: Int, pattern: String, many: Char): Boolean {
         val at = starts[row] + 1
         var i = 0
         var p = 0
-        var star = -1
+        var star = 0
         var eaten = 0
         while (i < length || p < pattern.length) {
             when {
                 p < pattern.length && pattern[p] == many -> { star = ++p; eaten = i }
                 i < length && p < pattern.length && chars[at + i] == pattern[p] -> { i++; p++ }
-                star < 0 || eaten >= length -> return false
+                eaten >= length -> return false
                 else -> { p = star; i = ++eaten }
             }
         }
