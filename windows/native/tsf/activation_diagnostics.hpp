@@ -1,11 +1,11 @@
 #ifndef BOSHIAMY_TSF_ACTIVATION_DIAGNOSTICS_HPP
 #define BOSHIAMY_TSF_ACTIVATION_DIAGNOSTICS_HPP
 
-#include <windows.h>
-#include <msctf.h>
-#include <oleauto.h>
+#include "com_support.hpp"
+
 #include <cstdint>
 #include <limits>
+#include <mutex>
 
 #ifndef LIUKAI_TSF_COLD_START_DIAGNOSTICS
 #define LIUKAI_TSF_COLD_START_DIAGNOSTICS 0
@@ -32,51 +32,6 @@ inline constexpr IID kTextInputProcessorExIid = {
     0x6e4e2102, 0xf9cd, 0x433d, {0xb4, 0x96, 0x30, 0x3c, 0xe0, 0x3a, 0x65, 0x07}
 };
 
-enum class EntryPoint { LegacyActivate, ActivateEx };
-
-// ITfTextInputProcessorEx derives from ITfTextInputProcessor in the Windows
-// SDK IDL. This helper shares the legacy and extended activation work while
-// preserving the entry point and flags received from the host.
-// Owner must implement:
-//   HRESULT activate_common(ITfThreadMgr*, TfClientId, EntryPoint, DWORD);
-//   HRESULT deactivate_common();
-// It deliberately forwards exactly the host's flags and invents no capability.
-template<class Owner>
-class ActivationDispatch {
-    Owner *owner_;
-public:
-    explicit ActivationDispatch(Owner *owner) noexcept : owner_(owner) {}
-    HRESULT legacy_activate(ITfThreadMgr *manager, TfClientId client) const {
-        return owner_ ? owner_->activate_common(manager, client, EntryPoint::LegacyActivate, 0) : E_UNEXPECTED;
-    }
-    HRESULT extended_activate(ITfThreadMgr *manager, TfClientId client, DWORD flags) const {
-        return owner_ ? owner_->activate_common(manager, client, EntryPoint::ActivateEx, flags) : E_UNEXPECTED;
-    }
-    HRESULT deactivate() const {
-        return owner_ ? owner_->deactivate_common() : E_UNEXPECTED;
-    }
-};
-
-struct ActiveFlags {
-    HRESULT query_result = E_UNEXPECTED;
-    HRESULT read_result = E_UNEXPECTED;
-    DWORD value = 0;
-    bool has_value = false;
-};
-
-inline ActiveFlags read_active_flags(ITfThreadMgr *manager) noexcept {
-    ActiveFlags result;
-    if (!manager) { result.query_result = E_INVALIDARG; return result; }
-    ITfThreadMgrEx *extended = nullptr;
-    result.query_result = manager->QueryInterface(IID_ITfThreadMgrEx,
-        reinterpret_cast<void **>(&extended));
-    if (FAILED(result.query_result)) return result;
-    result.read_result = extended->GetActiveFlags(&result.value);
-    result.has_value = SUCCEEDED(result.read_result);
-    extended->Release();
-    return result;
-}
-
 struct ContextFlag {
     HRESULT enumerate_result = E_UNEXPECTED;
     HRESULT value_result = E_UNEXPECTED;
@@ -92,87 +47,52 @@ struct ContextGates {
     ContextFlag empty_context;
 };
 
-inline ContextFlag read_existing_context_flag(ITfCompartmentMgr *manager,
-    IEnumGUID *enumerator, REFGUID id) noexcept {
+inline ContextFlag read_existing_context_flag(ITfCompartmentMgr* manager, IEnumGUID* enumerator, REFGUID id) noexcept {
     ContextFlag result;
-    if (!manager || !enumerator) { result.enumerate_result = E_INVALIDARG; return result; }
-    HRESULT hr = enumerator->Reset();
-    if (hr != S_OK) { result.enumerate_result = hr; return result; }
-    for (;;) {
-        GUID current{};
-        ULONG fetched = 0;
-        hr = enumerator->Next(1, &current, &fetched);
-        if (hr == S_FALSE && fetched == 0) { result.enumerate_result = S_FALSE; return result; }
-        if (hr != S_OK || fetched != 1) {
-            result.enumerate_result = hr == S_OK ? E_UNEXPECTED : hr;
-            return result;
-        }
-        if (IsEqualGUID(current, id)) { result.present = true; result.enumerate_result = S_OK; break; }
-    }
-
     // GetCompartment creates a compartment when it does not exist. Enumerating
     // first makes this a read-only diagnostic for an absent host signal.
-    ITfCompartment *compartment = nullptr;
-    hr = manager->GetCompartment(id, &compartment);
-    if (hr != S_OK || !compartment) {
-        result.value_result = hr == S_OK ? E_UNEXPECTED : hr;
-        if (compartment) compartment->Release();
-        return result;
+    HRESULT hr = enumerator->Reset();
+    for (GUID current{}; hr == S_OK;) {
+        ULONG fetched = 0;
+        hr = enumerator->Next(1, &current, &fetched);
+        if (hr == S_OK && fetched != 1) hr = E_UNEXPECTED;
+        if (hr == S_OK && current == id) break;
     }
-    VARIANT value;
-    VariantInit(&value);
-    result.value_result = compartment->GetValue(&value);
-    if (result.value_result == S_OK) {
-        if (value.vt == VT_I4) {
-            result.known = true;
-            result.value = value.lVal != 0;
-        } else if (value.vt == VT_EMPTY) {
-            result.value_result = S_FALSE;
-        } else {
-            result.value_result = DISP_E_TYPEMISMATCH;
-        }
-    }
-    VariantClear(&value);
-    compartment->Release();
+    result.enumerate_result = hr;
+    if (hr != S_OK) return result;
+    result.present = true;
+
+    com::Ref<ITfCompartment> compartment;
+    LONG value = 0;
+    hr = com::require(manager->GetCompartment(id, compartment.put()), compartment);
+    if (hr == S_OK) hr = com::read_long(compartment, value);
+    result.value_result = hr;
+    result.known = hr == S_OK;
+    result.value = value != 0;
     return result;
 }
 
-inline ContextGates read_context_gates(ITfContext *context) noexcept {
+inline ContextGates read_context_gates(ITfContext* context) noexcept {
     ContextGates result;
-    if (!context) { result.manager_query_result = E_INVALIDARG; return result; }
-    ITfCompartmentMgr *manager = nullptr;
-    result.manager_query_result = context->QueryInterface(IID_ITfCompartmentMgr,
-        reinterpret_cast<void **>(&manager));
-    if (result.manager_query_result != S_OK || !manager) {
-        if (result.manager_query_result == S_OK) result.manager_query_result = E_UNEXPECTED;
-        if (manager) manager->Release();
-        return result;
-    }
-    IEnumGUID *enumerator = nullptr;
-    result.enumeration_result = manager->EnumCompartments(&enumerator);
-    if (result.enumeration_result == S_OK && enumerator) {
-        result.keyboard_disabled = read_existing_context_flag(manager, enumerator,
-            GUID_COMPARTMENT_KEYBOARD_DISABLED);
-        result.empty_context = read_existing_context_flag(manager, enumerator,
-            GUID_COMPARTMENT_EMPTYCONTEXT);
-        enumerator->Release();
-    } else {
-        if (result.enumeration_result == S_OK) result.enumeration_result = E_UNEXPECTED;
-        if (enumerator) enumerator->Release();
-    }
-    manager->Release();
+    com::Ref<ITfCompartmentMgr> manager;
+    com::Ref<IEnumGUID> enumerator;
+    result.manager_query_result =
+        context ? com::require(manager.query(context, IID_ITfCompartmentMgr), manager) : E_INVALIDARG;
+    if (result.manager_query_result != S_OK) return result;
+    result.enumeration_result = com::require(manager->EnumCompartments(enumerator.put()), enumerator);
+    if (result.enumeration_result != S_OK) return result;
+    result.keyboard_disabled = read_existing_context_flag(manager, enumerator, GUID_COMPARTMENT_KEYBOARD_DISABLED);
+    result.empty_context = read_existing_context_flag(manager, enumerator, GUID_COMPARTMENT_EMPTYCONTEXT);
     return result;
 }
 
 enum class ContextDisposition { Blocked, Clear, Unknown };
 
-inline ContextDisposition classify_context(const ContextGates &gates) noexcept {
-    if ((gates.keyboard_disabled.known && gates.keyboard_disabled.value) ||
-        (gates.empty_context.known && gates.empty_context.value))
-        return ContextDisposition::Blocked;
-    if (gates.keyboard_disabled.known && gates.empty_context.known)
-        return ContextDisposition::Clear;
-    return ContextDisposition::Unknown;
+inline ContextDisposition classify_context(const ContextGates& gates) noexcept {
+    const ContextFlag& disabled = gates.keyboard_disabled;
+    const ContextFlag& empty = gates.empty_context;
+    if ((disabled.known && disabled.value) || (empty.known && empty.value)) return ContextDisposition::Blocked;
+    return disabled.known && empty.known ? ContextDisposition::Clear : ContextDisposition::Unknown;
 }
 
 } // namespace boshiamy::tsf_activation
@@ -180,299 +100,150 @@ inline ContextDisposition classify_context(const ContextGates &gates) noexcept {
 namespace boshiamy::tsf_activation::cold_start {
 
 inline constexpr bool kEnabled = LIUKAI_TSF_COLD_START_DIAGNOSTICS != 0;
-inline constexpr std::int32_t kUnobservedHresult =
-    std::numeric_limits<std::int32_t>::max();
-inline constexpr wchar_t kSummaryFileStem[] =
-    L"tsf-cold-start-summary-v1";
+inline constexpr std::int32_t kUnobservedHresult = std::numeric_limits<std::int32_t>::max();
+inline constexpr wchar_t kSummaryFileStem[] = L"tsf-cold-start-summary-v1";
 
-enum class CallbackDisposition : std::uint32_t {
-    None = 0,
-    Gate = 1,
-    English = 2,
-    Unhandled = 3,
-};
+enum class CallbackDisposition : std::uint32_t { None, Gate, English, Unhandled };
 
 struct Summary {
-    std::uint32_t activation_entry_point = 0;
-    std::uint32_t activation_argument_flags = 0;
-    std::int32_t activation_end_hresult = kUnobservedHresult;
-    std::int32_t key_sink_advice_hresult = kUnobservedHresult;
-    std::int32_t inherited_open_hresult = kUnobservedHresult;
-    std::int32_t inherited_open_value = -1;
-    std::int32_t inherited_conversion_hresult = kUnobservedHresult;
-    std::int32_t inherited_conversion_value = -1;
-    std::int32_t mode_english_initial = -1;
-    std::int32_t mode_english_current = -1;
-    std::int32_t mode_fullwidth_initial = -1;
-    std::int32_t mode_fullwidth_current = -1;
-    std::uint32_t mode_english_transition_total = 0;
-    std::uint32_t mode_fullwidth_transition_total = 0;
-    std::uint32_t callback_total = 0;
-    std::uint32_t gate_total = 0;
-    std::uint32_t english_total = 0;
-    std::uint32_t unhandled_total = 0;
-    std::uint32_t edit_requested_total = 0;
-    std::uint32_t edit_applied_total = 0;
-    std::uint32_t edit_failure_total = 0;
-    std::int32_t first_edit_outer_hresult = kUnobservedHresult;
-    std::int32_t first_edit_inner_hresult = kUnobservedHresult;
-    std::uint32_t activation_begin_order = 0;
-    std::uint32_t activation_end_order = 0;
-    std::uint32_t key_sink_advice_order = 0;
-    std::uint32_t inherited_open_order = 0;
-    std::uint32_t inherited_conversion_order = 0;
-    std::uint32_t mode_english_transition_order = 0;
-    std::uint32_t mode_fullwidth_transition_order = 0;
-    std::uint32_t callback_order = 0;
-    std::uint32_t gate_order = 0;
-    std::uint32_t english_order = 0;
-    std::uint32_t unhandled_order = 0;
-    std::uint32_t edit_requested_order = 0;
-    std::uint32_t edit_applied_order = 0;
-    std::uint32_t edit_failure_order = 0;
+    std::uint32_t activation_entry_point = 0, activation_argument_flags = 0;
+    std::int32_t activation_end_hresult = kUnobservedHresult, key_sink_advice_hresult = kUnobservedHresult,
+                 inherited_open_hresult = kUnobservedHresult, inherited_open_value = -1,
+                 inherited_conversion_hresult = kUnobservedHresult, inherited_conversion_value = -1,
+                 mode_english_initial = -1, mode_english_current = -1,
+                 mode_fullwidth_initial = -1, mode_fullwidth_current = -1;
+    std::uint32_t mode_english_transition_total = 0, mode_fullwidth_transition_total = 0,
+                  callback_total = 0, gate_total = 0, english_total = 0, unhandled_total = 0,
+                  edit_requested_total = 0, edit_applied_total = 0, edit_failure_total = 0;
+    std::int32_t first_edit_outer_hresult = kUnobservedHresult, first_edit_inner_hresult = kUnobservedHresult;
+    // 各事件第一次發生的先後順序，由 1 起算；0 表示沒有發生過。
+    std::uint32_t activation_begin_order = 0, activation_end_order = 0, key_sink_advice_order = 0,
+                  inherited_open_order = 0, inherited_conversion_order = 0,
+                  mode_english_transition_order = 0, mode_fullwidth_transition_order = 0,
+                  callback_order = 0, gate_order = 0, english_order = 0, unhandled_order = 0,
+                  edit_requested_order = 0, edit_applied_order = 0, edit_failure_order = 0;
 };
 
-using SummarySink = bool (*)(const Summary &, void *) noexcept;
+using SummarySink = bool (*)(const Summary&, void*) noexcept;
 
 namespace detail {
 
-inline void increment_bounded(std::uint32_t *counter) noexcept {
-    if (counter && *counter != std::numeric_limits<std::uint32_t>::max())
-        ++*counter;
+inline void increment_bounded(std::uint32_t* counter) noexcept {
+    if (*counter != std::numeric_limits<std::uint32_t>::max()) ++*counter;
 }
 
-inline std::uint32_t advance_order(std::uint32_t *next) noexcept {
-    if (!next) return 0;
+inline std::uint32_t advance_order(std::uint32_t* next) noexcept {
     const auto current = *next;
-    if (current != std::numeric_limits<std::uint32_t>::max()) ++*next;
+    increment_bounded(next);
     return current;
 }
 
-class ExclusiveLock final {
-    SRWLOCK *lock_;
-public:
-    explicit ExclusiveLock(SRWLOCK &lock) noexcept : lock_(&lock) {
-        AcquireSRWLockExclusive(lock_);
-    }
-    ~ExclusiveLock() { ReleaseSRWLockExclusive(lock_); }
-};
-
 } // namespace detail
 
-#if LIUKAI_TSF_COLD_START_DIAGNOSTICS
-
+/** 關閉診斷的建置裡 snapshot() 永遠是空的，也不會呼叫 sink。 */
 class Recorder final {
+    using Lock = std::lock_guard<std::mutex>;
+
     SummarySink sink_;
-    void *sink_context_;
-    mutable SRWLOCK lock_ = SRWLOCK_INIT;
-    Summary summary_{};
+    void* sink_context_;
+    mutable std::mutex mutex_;
+    Summary summary_;
     std::uint32_t next_order_ = 1;
 
-    std::uint32_t take_order_locked(std::uint32_t &target) noexcept {
-        if (target == 0)
-            target = detail::advance_order(&next_order_);
-        return target;
+    /** 第一次發生時編上順序並回傳 true。呼叫者已持有鎖。 */
+    bool first(std::uint32_t& order) noexcept {
+        if (order != 0) return false;
+        order = detail::advance_order(&next_order_);
+        return true;
     }
+    bool count(std::uint32_t& total, std::uint32_t& order) noexcept {
+        detail::increment_bounded(&total);
+        return first(order);
+    }
+    void observe_mode(bool next, std::int32_t& initial, std::int32_t& current, std::uint32_t& total,
+                      std::uint32_t& order) noexcept {
+        if (initial == -1) initial = next;
+        else if (current != next) count(total, order);
+        current = next;
+    }
+    static std::int32_t tri_state(std::int32_t value) noexcept { return value < 0 ? -1 : value != 0; }
 
 public:
-    explicit Recorder(SummarySink sink = nullptr,
-        void *sink_context = nullptr) noexcept :
-        sink_(sink), sink_context_(sink_context) {}
+    explicit Recorder(SummarySink sink = nullptr, void* sink_context = nullptr) noexcept
+        : sink_(sink), sink_context_(sink_context) {}
 
     Summary snapshot() const noexcept {
-        detail::ExclusiveLock lock(lock_);
-        return summary_;
+        const Lock lock(mutex_);
+        return kEnabled ? summary_ : Summary{};
     }
-
     void reset() noexcept {
-        detail::ExclusiveLock lock(lock_);
-        summary_ = Summary{};
+        const Lock lock(mutex_);
+        summary_ = {};
         next_order_ = 1;
     }
-
     void activation_begin(std::uint32_t entry, std::uint32_t flags) noexcept {
-        detail::ExclusiveLock lock(lock_);
-        if (summary_.activation_begin_order == 0) {
-            summary_.activation_entry_point = entry;
-            summary_.activation_argument_flags = flags;
-            take_order_locked(summary_.activation_begin_order);
-        }
+        const Lock lock(mutex_);
+        if (!first(summary_.activation_begin_order)) return;
+        summary_.activation_entry_point = entry;
+        summary_.activation_argument_flags = flags;
     }
-
     void activation_end(HRESULT result) noexcept {
-        detail::ExclusiveLock lock(lock_);
-        if (summary_.activation_end_order == 0) {
-            summary_.activation_end_hresult =
-                static_cast<std::int32_t>(result);
-            take_order_locked(summary_.activation_end_order);
-        }
+        const Lock lock(mutex_);
+        if (first(summary_.activation_end_order)) summary_.activation_end_hresult = result;
     }
-
     void key_sink_advice(HRESULT result) noexcept {
-        detail::ExclusiveLock lock(lock_);
-        if (summary_.key_sink_advice_order == 0) {
-            summary_.key_sink_advice_hresult =
-                static_cast<std::int32_t>(result);
-            take_order_locked(summary_.key_sink_advice_order);
-        }
+        const Lock lock(mutex_);
+        if (first(summary_.key_sink_advice_order)) summary_.key_sink_advice_hresult = result;
     }
-
     void inherited_open(HRESULT result, std::int32_t value) noexcept {
-        detail::ExclusiveLock lock(lock_);
-        if (summary_.inherited_open_order == 0) {
-            summary_.inherited_open_hresult =
-                static_cast<std::int32_t>(result);
-            summary_.inherited_open_value =
-                value < 0 ? -1 : (value == 0 ? 0 : 1);
-            take_order_locked(summary_.inherited_open_order);
-        }
+        const Lock lock(mutex_);
+        if (!first(summary_.inherited_open_order)) return;
+        summary_.inherited_open_hresult = result;
+        summary_.inherited_open_value = tri_state(value);
     }
-
     void inherited_conversion(HRESULT result, std::int32_t value) noexcept {
-        detail::ExclusiveLock lock(lock_);
-        if (summary_.inherited_conversion_order == 0) {
-            summary_.inherited_conversion_hresult =
-                static_cast<std::int32_t>(result);
-            summary_.inherited_conversion_value =
-                value < 0 ? -1 : (value == 0 ? 0 : 1);
-            take_order_locked(summary_.inherited_conversion_order);
-        }
+        const Lock lock(mutex_);
+        if (!first(summary_.inherited_conversion_order)) return;
+        summary_.inherited_conversion_hresult = result;
+        summary_.inherited_conversion_value = tri_state(value);
     }
-
     void mode_state(bool english, bool fullwidth) noexcept {
-        detail::ExclusiveLock lock(lock_);
-        const std::int32_t next_english = english ? 1 : 0;
-        const std::int32_t next_fullwidth = fullwidth ? 1 : 0;
-        if (summary_.mode_english_initial == -1) {
-            summary_.mode_english_initial = next_english;
-            summary_.mode_english_current = next_english;
-        } else if (summary_.mode_english_current != next_english) {
-            detail::increment_bounded(
-                &summary_.mode_english_transition_total);
-            take_order_locked(summary_.mode_english_transition_order);
-            summary_.mode_english_current = next_english;
-        }
-        if (summary_.mode_fullwidth_initial == -1) {
-            summary_.mode_fullwidth_initial = next_fullwidth;
-            summary_.mode_fullwidth_current = next_fullwidth;
-        } else if (summary_.mode_fullwidth_current != next_fullwidth) {
-            detail::increment_bounded(
-                &summary_.mode_fullwidth_transition_total);
-            take_order_locked(summary_.mode_fullwidth_transition_order);
-            summary_.mode_fullwidth_current = next_fullwidth;
-        }
+        const Lock lock(mutex_);
+        observe_mode(english, summary_.mode_english_initial, summary_.mode_english_current,
+                     summary_.mode_english_transition_total, summary_.mode_english_transition_order);
+        observe_mode(fullwidth, summary_.mode_fullwidth_initial, summary_.mode_fullwidth_current,
+                     summary_.mode_fullwidth_transition_total, summary_.mode_fullwidth_transition_order);
     }
-
     void callback_disposition(CallbackDisposition disposition) noexcept {
-        if (disposition <= CallbackDisposition::None ||
-            disposition > CallbackDisposition::Unhandled)
-            return;
-        detail::ExclusiveLock lock(lock_);
-        std::uint32_t *counter = nullptr;
-        std::uint32_t *order = nullptr;
-        switch (disposition) {
-        case CallbackDisposition::Gate:
-            counter = &summary_.gate_total;
-            order = &summary_.gate_order;
-            break;
-        case CallbackDisposition::English:
-            counter = &summary_.english_total;
-            order = &summary_.english_order;
-            break;
-        case CallbackDisposition::Unhandled:
-            counter = &summary_.unhandled_total;
-            order = &summary_.unhandled_order;
-            break;
-        default:
-            return;
-        }
-        detail::increment_bounded(counter);
-        take_order_locked(*order);
+        const Lock lock(mutex_);
+        if (disposition == CallbackDisposition::Gate) count(summary_.gate_total, summary_.gate_order);
+        if (disposition == CallbackDisposition::English) count(summary_.english_total, summary_.english_order);
+        if (disposition == CallbackDisposition::Unhandled) count(summary_.unhandled_total, summary_.unhandled_order);
     }
-
-    void callback(CallbackDisposition disposition =
-        CallbackDisposition::None) noexcept {
-        if (disposition < CallbackDisposition::None ||
-            disposition > CallbackDisposition::Unhandled)
-            return;
+    void callback(CallbackDisposition disposition = CallbackDisposition::None) noexcept {
+        if (disposition > CallbackDisposition::Unhandled) return;
         {
-            detail::ExclusiveLock lock(lock_);
-            detail::increment_bounded(&summary_.callback_total);
-            take_order_locked(summary_.callback_order);
+            const Lock lock(mutex_);
+            count(summary_.callback_total, summary_.callback_order);
         }
-        if (disposition != CallbackDisposition::None)
-            callback_disposition(disposition);
+        callback_disposition(disposition);
     }
-
     void edit_requested() noexcept {
-        detail::ExclusiveLock lock(lock_);
-        detail::increment_bounded(&summary_.edit_requested_total);
-        take_order_locked(summary_.edit_requested_order);
+        const Lock lock(mutex_);
+        count(summary_.edit_requested_total, summary_.edit_requested_order);
     }
-
     void edit_applied() noexcept {
-        detail::ExclusiveLock lock(lock_);
-        detail::increment_bounded(&summary_.edit_applied_total);
-        take_order_locked(summary_.edit_applied_order);
+        const Lock lock(mutex_);
+        count(summary_.edit_applied_total, summary_.edit_applied_order);
     }
-
     void edit_failed(HRESULT outer, HRESULT inner) noexcept {
-        detail::ExclusiveLock lock(lock_);
-        detail::increment_bounded(&summary_.edit_failure_total);
-        if (summary_.edit_failure_order == 0) {
-            summary_.first_edit_outer_hresult =
-                static_cast<std::int32_t>(outer);
-            summary_.first_edit_inner_hresult =
-                static_cast<std::int32_t>(inner);
-            take_order_locked(summary_.edit_failure_order);
-        }
+        const Lock lock(mutex_);
+        if (!count(summary_.edit_failure_total, summary_.edit_failure_order)) return;
+        summary_.first_edit_outer_hresult = outer;
+        summary_.first_edit_inner_hresult = inner;
     }
-
-    bool publish() noexcept {
-        Summary summary;
-        SummarySink sink = nullptr;
-        void *context = nullptr;
-        {
-            detail::ExclusiveLock lock(lock_);
-            summary = summary_;
-            sink = sink_;
-            context = sink_context_;
-        }
-        bool written = false;
-        if (sink) {
-            try {
-                written = sink(summary, context);
-            } catch (...) {
-                written = false;
-            }
-        }
-        return written;
-    }
+    bool publish() noexcept { return kEnabled && sink_ && sink_(snapshot(), sink_context_); }
 };
-
-#else
-
-class Recorder final {
-public:
-    explicit Recorder(SummarySink = nullptr, void * = nullptr) noexcept {}
-    Summary snapshot() const noexcept { return {}; }
-    void reset() noexcept {}
-    void activation_begin(std::uint32_t, std::uint32_t) noexcept {}
-    void activation_end(HRESULT) noexcept {}
-    void key_sink_advice(HRESULT) noexcept {}
-    void inherited_open(HRESULT, std::int32_t) noexcept {}
-    void inherited_conversion(HRESULT, std::int32_t) noexcept {}
-    void mode_state(bool, bool) noexcept {}
-    void callback_disposition(CallbackDisposition) noexcept {}
-    void callback(CallbackDisposition =
-        CallbackDisposition::None) noexcept {}
-    void edit_requested() noexcept {}
-    void edit_applied() noexcept {}
-    void edit_failed(HRESULT, HRESULT) noexcept {}
-    bool publish() noexcept { return false; }
-};
-
-#endif
 
 } // namespace boshiamy::tsf_activation::cold_start
 
