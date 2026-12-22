@@ -1,33 +1,12 @@
 #ifndef LIUKAI_WINDOWS_ANALYSIS_CONTROLLER_HPP
 #define LIUKAI_WINDOWS_ANALYSIS_CONTROLLER_HPP
 
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-#include <windows.h>
-#include <bcrypt.h>
-
 #include "analysis_store.hpp"
 #include "analysis_transport.hpp"
 
-#include <algorithm>
-#include <cstdint>
-#include <filesystem>
-#include <limits>
-#include <memory>
-#include <new>
-#include <optional>
-#include <string>
-#include <utility>
-#include <vector>
-
 namespace boshiamy::analysis {
 
-enum class AnalysisControlOutcome : std::uint32_t {
-    Ack = 1,
-    Busy = 2,
-    Failure = 3,
-};
+enum class AnalysisControlOutcome : std::uint32_t { Ack = 1, Busy = 2, Failure = 3 };
 
 enum class AnalysisControllerCommand : std::uint32_t {
     Status = 1,
@@ -56,8 +35,7 @@ struct AnalysisControllerStatus : AnalysisStoreStatus {
 };
 
 struct AnalysisControllerRequest {
-    AnalysisControllerCommand command =
-        AnalysisControllerCommand::Status;
+    AnalysisControllerCommand command = AnalysisControllerCommand::Status;
     std::int64_t generation = 0;
     PairKey pair{};
     PairCategory category = PairCategory::UNKNOWN;
@@ -66,12 +44,8 @@ struct AnalysisControllerRequest {
     std::filesystem::path destination;
 };
 
-struct AnalysisControllerReply {
-    AnalysisControlOutcome outcome =
-        AnalysisControlOutcome::Failure;
-    AnalysisStoreFailure failure =
-        AnalysisStoreFailure::None;
-    std::int32_t platform_result_code = 0;
+struct AnalysisControllerReply : AnalysisStoreActionResult {
+    AnalysisControlOutcome outcome = AnalysisControlOutcome::Failure;
     AnalysisControllerStatus status{};
     AnalysisControllerSnapshot snapshot{};
     ClearResult clear_result = ClearResult::CLEARED;
@@ -79,940 +53,348 @@ struct AnalysisControllerReply {
     std::uint64_t preview_pair_count = 0;
     std::uint64_t preview_observation_count = 0;
 
-    bool acked() const noexcept {
-        return outcome == AnalysisControlOutcome::Ack &&
-            failure == AnalysisStoreFailure::None;
-    }
+    bool acked() const noexcept { return outcome == AnalysisControlOutcome::Ack && ok(); }
 };
 
+/** 收集端對一個輸入法程序的連線；測試以覆寫代替真正的共享記憶體。 */
 class AnalysisQueueAttachment {
 public:
+    explicit AnalysisQueueAttachment(DWORD process_id = 0, std::uint64_t process_creation = 0) noexcept
+        : process_id_(process_id), process_creation_(process_creation), view_(process_id, process_creation) {}
     virtual ~AnalysisQueueAttachment() = default;
-    virtual DWORD process_id() const noexcept = 0;
-    virtual std::uint64_t process_creation() const noexcept = 0;
-    virtual bool alive() const noexcept = 0;
-    virtual bool publish_permit(
-        std::int64_t generation,
-        bool enabled,
-        std::uint64_t heartbeat_ms) noexcept = 0;
-    virtual bool refresh_heartbeat(
-        std::uint64_t heartbeat_ms) noexcept = 0;
-    virtual bool disable() noexcept = 0;
-    virtual AnalysisReadResult read(
-        AnalysisQueuedObservation* output,
-        std::uint64_t now_ms) noexcept = 0;
-    virtual std::uint64_t dropped() const noexcept = 0;
-    virtual std::uint64_t queued() const noexcept = 0;
-    virtual bool discard_all() noexcept = 0;
-};
 
-class SystemAnalysisQueueAttachment
-    final : public AnalysisQueueAttachment {
-public:
-    static std::unique_ptr<SystemAnalysisQueueAttachment> open(
-        DWORD process_id,
-        std::uint64_t process_creation) {
-        try {
-            std::unique_ptr<SystemAnalysisQueueAttachment> result(
-                new SystemAnalysisQueueAttachment(
-                    process_id, process_creation));
-            if (!result->view_.open()) return nullptr;
-            result->process_ = OpenProcess(
-                SYNCHRONIZE,
-                FALSE,
-                process_id);
-            if (!result->process_) return nullptr;
-            return result;
-        } catch (const std::bad_alloc&) {
-            return nullptr;
-        }
+    bool open() noexcept {
+        if (view_.open()) process_.reset(OpenProcess(SYNCHRONIZE, FALSE, process_id_));
+        return process_ != nullptr;
     }
 
-    ~SystemAnalysisQueueAttachment() override {
-        if (process_) CloseHandle(process_);
+    virtual DWORD process_id() const noexcept { return process_id_; }
+    virtual std::uint64_t process_creation() const noexcept { return process_creation_; }
+    virtual bool alive() const noexcept { return WaitForSingleObject(process_.get(), 0) == WAIT_TIMEOUT; }
+    virtual bool publish_permit(std::int64_t generation, bool enabled, std::uint64_t heartbeat_ms) noexcept {
+        return view_.publish_permit(generation, enabled, heartbeat_ms);
     }
-
-    DWORD process_id() const noexcept override {
-        return process_id_;
-    }
-
-    std::uint64_t process_creation() const noexcept override {
-        return creation_;
-    }
-
-    bool alive() const noexcept override {
-        return process_ &&
-            WaitForSingleObject(
-                process_, 0) == WAIT_TIMEOUT;
-    }
-
-    bool publish_permit(
-        std::int64_t generation,
-        bool enabled,
-        std::uint64_t heartbeat_ms) noexcept override {
-        return view_.publish_permit(
-            generation, enabled, heartbeat_ms);
-    }
-
-    bool refresh_heartbeat(
-        std::uint64_t heartbeat_ms) noexcept override {
+    virtual bool refresh_heartbeat(std::uint64_t heartbeat_ms) noexcept {
         return view_.refresh_heartbeat(heartbeat_ms);
     }
-
-    bool disable() noexcept override {
-        return view_.disable();
-    }
-
-    AnalysisReadResult read(
-        AnalysisQueuedObservation* output,
-        std::uint64_t now_ms) noexcept override {
+    virtual bool disable() noexcept { return view_.disable(); }
+    virtual AnalysisReadResult read(AnalysisQueuedObservation* output, std::uint64_t now_ms) noexcept {
         return view_.read(output, now_ms);
     }
-
-    std::uint64_t dropped() const noexcept override {
-        return view_.dropped();
-    }
-
-    std::uint64_t queued() const noexcept override {
-        return view_.queued();
-    }
-
-    bool discard_all() noexcept override {
-        return view_.discard_all();
-    }
+    virtual std::uint64_t dropped() const noexcept { return view_.dropped(); }
+    virtual std::uint64_t queued() const noexcept { return view_.queued(); }
+    virtual bool discard_all() noexcept { return view_.discard_all(); }
 
 private:
-    SystemAnalysisQueueAttachment(
-        DWORD process_id,
-        std::uint64_t process_creation)
-        : process_id_(process_id),
-          creation_(process_creation),
-          view_(process_id, process_creation) {}
-
-    DWORD process_id_ = 0;
-    std::uint64_t creation_ = 0;
+    DWORD process_id_;
+    std::uint64_t process_creation_;
     AnalysisCollectorView view_;
-    HANDLE process_ = nullptr;
+    win32::Handle process_;
 };
 
+/** 收集端：依序讀取各程序的佇列寫進儲存區，並處理設定視窗的命令。任何異常都先關掉所有佇列再回報。 */
 class AnalysisController {
 public:
     static constexpr std::size_t kMaximumAttachments = 64;
 
     AnalysisController(const AnalysisController&) = delete;
-    AnalysisController& operator=(
-        const AnalysisController&) = delete;
-
-    ~AnalysisController() {
-        revoke_all();
-    }
+    AnalysisController& operator=(const AnalysisController&) = delete;
+    ~AnalysisController() { revoke_all(); }
 
     static std::unique_ptr<AnalysisController> open(
-        const std::filesystem::path& root,
-        const AnalysisClock& clock,
-        AnalysisIoFaults* io_faults = nullptr) {
+        const std::filesystem::path& root, const AnalysisClock& clock, AnalysisIoFaults* io_faults = nullptr) {
         try {
-            std::unique_ptr<AnalysisStore> store =
-                AnalysisStore::open(root, clock, io_faults);
-            return store
-                ? std::unique_ptr<AnalysisController>(
-                    new AnalysisController(
-                        std::move(store), clock))
-                : nullptr;
+            return std::unique_ptr<AnalysisController>(
+                new AnalysisController(AnalysisStore::open(root, clock, io_faults), clock));
         } catch (const std::bad_alloc&) {
             return nullptr;
         }
     }
 
     AnalysisControllerStatus status() const {
-        AnalysisControllerStatus result{};
-        const auto state = store_->status();
-        static_cast<AnalysisStoreStatus&>(result) = state;
-        if (runtime_failure_ !=
-                AnalysisStoreFailure::None) {
-            result.failure = runtime_failure_;
-            result.platform_result_code =
-                runtime_platform_result_;
+        AnalysisControllerStatus result{store_->status()};
+        if (!runtime_failure_.ok()) {
+            static_cast<AnalysisStoreActionResult&>(result) = runtime_failure_;
             result.collecting = false;
         }
         result.attachment_count = attachments_.size();
         for (const auto& attachment : attachments_) {
-            result.queued += attachment.attachment->queued();
-            result.dropped +=
-                attachment.attachment->dropped();
+            result.queued += attachment.queue->queued();
+            result.dropped += attachment.queue->dropped();
         }
         return result;
     }
 
-    AnalysisSnapshot snapshot() const {
-        return store_->snapshot();
+    AnalysisSnapshot snapshot() const { return store_->snapshot(); }
+
+    bool attach(DWORD process_id, std::uint64_t process_creation) {
+        std::unique_ptr<AnalysisQueueAttachment> queue(
+            new (std::nothrow) AnalysisQueueAttachment(process_id, process_creation));
+        return queue && queue->open() && attach(std::move(queue));
     }
 
-    bool attach(
-        DWORD process_id,
-        std::uint64_t process_creation) {
-        auto attachment =
-            SystemAnalysisQueueAttachment::open(
-                process_id, process_creation);
-        if (!attachment) return false;
-        return attach(std::move(attachment));
-    }
-
-    bool attach(
-        std::unique_ptr<AnalysisQueueAttachment> attachment) {
+    bool attach(std::unique_ptr<AnalysisQueueAttachment> queue) {
+        if (!queue || !queue->process_id() || !queue->process_creation()) return false;
         try {
-            if (!attachment ||
-                attachment->process_id() == 0 ||
-                attachment->process_creation() == 0) {
-                return false;
-            }
             reap_finished();
-            if (attachments_.size() >=
-                kMaximumAttachments) {
-                return false;
-            }
-            for (const auto& current : attachments_) {
-                if (current.attachment->process_id() ==
-                        attachment->process_id() &&
-                    current.attachment->process_creation() ==
-                        attachment->process_creation()) {
+            if (attachments_.size() >= kMaximumAttachments) return false;
+            for (const auto& current : attachments_)
+                if (current.queue->process_id() == queue->process_id() &&
+                    current.queue->process_creation() == queue->process_creation())
                     return true;
-                }
-            }
             const auto state = status();
-            if (!attachment->publish_permit(
-                    state.generation,
-                    state.collecting,
-                    GetTickCount64())) {
-                attachment->disable();
+            if (!queue->publish_permit(state.generation, state.collecting, GetTickCount64())) {
+                queue->disable();
                 return false;
             }
-            attachments_.push_back(Attachment{
-                std::move(attachment),
-                0,
-            });
-            attachments_.back().last_dropped =
-                attachments_.back().attachment->dropped();
+            const auto dropped = queue->dropped();
+            attachments_.push_back({std::move(queue), dropped});
             return true;
         } catch (const std::bad_alloc&) {
             return false;
         }
     }
 
-    bool has_enabled_capture() const noexcept {
-        return status().collecting;
-    }
-
-    AnalysisStoreActionResult drain(
-        std::uint64_t now_ms) {
+    AnalysisStoreActionResult drain(std::uint64_t now_ms) {
         const auto state = status();
-        if (!state.collecting) {
-            const bool discarded = discard_all();
-            if (!discarded) {
-                return action_result(
-                    AnalysisStoreFailure::IoError,
-                    static_cast<std::int32_t>(
-                        E_UNEXPECTED));
-            }
-            if (state.failure !=
-                AnalysisStoreFailure::None) {
-                return action_result(
-                    state.failure,
-                    state.platform_result_code);
-            }
+        if (!state.collecting) return discard_all() ? state : kUnexpected;
+        if (last_drain_ms_ && (now_ms < *last_drain_ms_ || now_ms - *last_drain_ms_ < kAnalysisBatchIntervalMs))
             return {};
-        }
-        if (has_drain_time_ &&
-            (now_ms < last_drain_ms_ ||
-                now_ms - last_drain_ms_ <
-                    kAnalysisBatchIntervalMs)) {
-            return {};
-        }
-        has_drain_time_ = true;
         last_drain_ms_ = now_ms;
 
-        for (const auto& attachment : attachments_) {
-            if (!attachment.attachment->alive() ||
-                !attachment.attachment->refresh_heartbeat(
-                    now_ms)) {
-                if (attachment.attachment->alive()) {
-                    const auto failure = action_result(
-                        AnalysisStoreFailure::IoError,
-                        static_cast<std::int32_t>(
-                            E_UNEXPECTED));
-                    fail_closed(failure);
-                    return failure;
-                }
-            }
-        }
+        for (const auto& [queue, last_dropped] : attachments_)
+            if (queue->alive() && !queue->refresh_heartbeat(now_ms) && queue->alive()) return fail_closed(kUnexpected);
+
         std::size_t processed = 0;
-        std::size_t checked_empty = 0;
-        while (!attachments_.empty() &&
-            processed <
-                kAnalysisBatchCapacity &&
-            checked_empty < attachments_.size()) {
-            const auto index =
-                next_attachment_ % attachments_.size();
-            auto& attachment = attachments_[index];
-            next_attachment_ =
-                (next_attachment_ + 1) %
-                    attachments_.size();
-            if (!attachment.attachment->alive()) {
-                attachment.attachment->discard_all();
-                ++checked_empty;
+        std::size_t idle = 0;
+        while (processed < kAnalysisBatchCapacity && idle < attachments_.size()) {
+            auto& queue = *attachments_[next_attachment_].queue;
+            next_attachment_ = (next_attachment_ + 1) % attachments_.size();
+            if (!queue.alive()) {
+                queue.discard_all();
+                ++idle;
                 continue;
             }
-            AnalysisQueuedObservation queued{};
-            const auto read =
-                attachment.attachment->read(
-                    &queued, now_ms);
+            AnalysisQueuedObservation queued;
+            const auto read = queue.read(&queued, now_ms);
             if (read == AnalysisReadResult::Empty) {
-                ++checked_empty;
+                ++idle;
                 continue;
             }
-            if (read != AnalysisReadResult::Read) {
-                const auto failure = action_result(
-                    AnalysisStoreFailure::IoError,
-                    static_cast<std::int32_t>(
-                        E_UNEXPECTED));
-                fail_closed(failure);
-                return failure;
-            }
-            checked_empty = 0;
+            if (read != AnalysisReadResult::Read) return fail_closed(kUnexpected);
+            idle = 0;
             ++processed;
             ObservationKey key;
-            if (queued.generation !=
-                    status().generation ||
-                !decode_analysis_observation(
-                    queued, &key)) {
-                continue;
-            }
-            const auto observed = store_->observe(
-                queued.generation,
-                key,
-                clock_.wall_utc_ms());
-            if (!observed.ok()) {
-                fail_closed(observed);
-                return observed;
-            }
+            if (queued.generation != status().generation || !decode_analysis_observation(queued, &key)) continue;
+            const auto observed = store_->observe(queued.generation, key, clock_.wall_utc_ms());
+            if (!observed.ok()) return fail_closed(observed);
         }
-        const auto dropped =
-            note_drops();
-        if (!dropped.ok()) {
-            fail_closed(dropped);
-            return dropped;
-        }
+        const auto noted = note_drops();
+        if (!noted.ok()) return fail_closed(noted);
         reap_finished();
         return {};
     }
 
-    AnalysisControllerReply execute(
-        const AnalysisControllerRequest& request,
-        std::uint64_t now_ms = GetTickCount64()) {
+    AnalysisControllerReply execute(const AnalysisControllerRequest& request, std::uint64_t now_ms = GetTickCount64()) {
         AnalysisControllerReply reply;
-        switch (request.command) {
-        case AnalysisControllerCommand::Status:
-            reply.outcome = AnalysisControlOutcome::Ack;
-            break;
-        case AnalysisControllerCommand::Enable:
-            enable(request, now_ms, &reply);
-            break;
-        case AnalysisControllerCommand::Disable:
-            disable(request, now_ms, &reply);
-            break;
-        case AnalysisControllerCommand::ClearAndDisable:
-            clear(request, now_ms, &reply);
-            break;
-        case AnalysisControllerCommand::ConfirmPair:
-            set_store_result(
-                store_->confirm_pair(
-                    request.generation,
-                    request.pair,
-                    clock_.wall_utc_ms()),
-                &reply);
-            break;
-        case AnalysisControllerCommand::EditCategory:
-            set_store_result(
-                store_->edit_category(
-                    request.generation,
-                    request.pair,
-                    request.category),
-                &reply);
-            break;
-        case AnalysisControllerCommand::DeletePair:
-            set_store_result(
-                store_->delete_pair(
-                    request.generation,
-                    request.pair),
-                &reply);
-            break;
-        case AnalysisControllerCommand::DeleteObservation:
-            set_store_result(
-                store_->delete_observation(
-                    request.generation,
-                    request.observation),
-                &reply);
-            break;
-        case AnalysisControllerCommand::Prepare:
-            prepare(&reply);
-            break;
-        case AnalysisControllerCommand::Preview:
-            preview(request, &reply);
-            break;
-        case AnalysisControllerCommand::Save:
-            save(request, &reply);
-            break;
-        case AnalysisControllerCommand::Cancel:
-            cancel(request, &reply);
-            break;
-        default:
-            reply.failure =
-                AnalysisStoreFailure::InvalidContent;
-            reply.platform_result_code =
-                static_cast<std::int32_t>(
-                    E_INVALIDARG);
-        }
+        reply.outcome = AnalysisControlOutcome::Ack;
+        const auto result = perform(request, now_ms, reply);
+        static_cast<AnalysisStoreActionResult&>(reply) = result;
+        if (!result.ok()) reply.outcome = AnalysisControlOutcome::Failure;
         reply.status = status();
         return reply;
     }
 
 private:
     struct Attachment {
-        std::unique_ptr<AnalysisQueueAttachment> attachment;
-        std::uint64_t last_dropped = 0;
-        std::uint64_t observed_dropped = 0;
+        std::unique_ptr<AnalysisQueueAttachment> queue;
+        std::uint64_t last_dropped;
     };
 
-    struct DetachedSnapshot {
-        AnalysisControllerSnapshot identity;
-        std::string bytes;
-        std::uint64_t pair_count = 0;
-        std::uint64_t observation_count = 0;
-        bool valid = false;
-    };
+    static constexpr AnalysisStoreActionResult kUnexpected{AnalysisStoreFailure::IoError, E_UNEXPECTED};
 
-    AnalysisController(
-        std::unique_ptr<AnalysisStore> store,
-        const AnalysisClock& clock)
-        : store_(std::move(store)),
-          clock_(clock) {}
+    AnalysisController(std::unique_ptr<AnalysisStore> store, const AnalysisClock& clock)
+        : store_(std::move(store)), clock_(clock) {}
 
-    static AnalysisStoreActionResult action_result(
-        AnalysisStoreFailure failure,
-        std::int32_t platform_result_code = 0) {
-        return AnalysisStoreActionResult{
-            failure,
-            platform_result_code,
-        };
-    }
-
-    void set_store_result(
-        const AnalysisStoreActionResult& result,
-        AnalysisControllerReply* reply) {
-        if (!reply) return;
-        reply->failure = result.failure;
-        reply->platform_result_code =
-            result.platform_result_code;
-        reply->outcome = result.ok()
-            ? AnalysisControlOutcome::Ack
-            : AnalysisControlOutcome::Failure;
-        if (!result.ok()) {
-            const auto state = store_->status();
-            if (state.failure !=
-                AnalysisStoreFailure::None) {
-                fail_closed(result);
-            }
+    AnalysisStoreActionResult perform(
+        const AnalysisControllerRequest& request, std::uint64_t now_ms, AnalysisControllerReply& reply) {
+        switch (request.command) {
+        case AnalysisControllerCommand::Status:
+            return {};
+        case AnalysisControllerCommand::Enable:
+            return enable(now_ms);
+        case AnalysisControllerCommand::Disable:
+        case AnalysisControllerCommand::ClearAndDisable:
+            return stop(request.command == AnalysisControllerCommand::ClearAndDisable, reply);
+        case AnalysisControllerCommand::ConfirmPair:
+            return stored(store_->confirm_pair(request.generation, request.pair, clock_.wall_utc_ms()));
+        case AnalysisControllerCommand::EditCategory:
+            return stored(store_->edit_category(request.generation, request.pair, request.category));
+        case AnalysisControllerCommand::DeletePair:
+            return stored(store_->delete_pair(request.generation, request.pair));
+        case AnalysisControllerCommand::DeleteObservation:
+            return stored(store_->delete_observation(request.generation, request.observation));
+        case AnalysisControllerCommand::Prepare:
+            return prepare(reply);
+        case AnalysisControllerCommand::Preview:
+        case AnalysisControllerCommand::Save:
+        case AnalysisControllerCommand::Cancel:
+            return use_prepared(request, reply);
         }
+        return {AnalysisStoreFailure::InvalidContent, E_INVALIDARG};
     }
 
-    void enable(
-        const AnalysisControllerRequest&,
-        std::uint64_t now_ms,
-        AnalysisControllerReply* reply) {
+    /** 儲存區本身已經失效時，連同所有佇列一起關閉。 */
+    AnalysisStoreActionResult stored(const AnalysisStoreActionResult& result) {
+        return result.ok() || store_->status().ok() ? result : fail_closed(result);
+    }
+
+    AnalysisStoreActionResult fail_closed(const AnalysisStoreActionResult& failure) {
+        runtime_failure_ = failure;
+        revoke_all();
+        return failure;
+    }
+
+    AnalysisStoreActionResult enable(std::uint64_t now_ms) {
         const auto result = store_->enable();
-        if (!result.ok()) {
-            set_store_result(result, reply);
-            return;
-        }
-        runtime_failure_ =
-            AnalysisStoreFailure::None;
-        runtime_platform_result_ = 0;
-        has_drain_time_ = false;
-        const auto state = store_->status();
+        if (!result.ok()) return stored(result);
+        runtime_failure_ = {};
+        last_drain_ms_.reset();
         bool published = true;
-        for (auto& attachment : attachments_) {
-            attachment.last_dropped =
-                attachment.attachment->dropped();
-            if (!attachment.attachment->publish_permit(
-                    state.generation, true, now_ms)) {
-                attachment.attachment->disable();
-                published = false;
-            }
+        for (auto& [queue, last_dropped] : attachments_) {
+            last_dropped = queue->dropped();
+            if (queue->publish_permit(store_->status().generation, true, now_ms)) continue;
+            queue->disable();
+            published = false;
         }
-        if (!published) {
-            const auto failure = action_result(
-                AnalysisStoreFailure::IoError,
-                static_cast<std::int32_t>(
-                    E_UNEXPECTED));
-            fail_closed(failure);
-            set_store_result(failure, reply);
-            return;
+        return published ? result : fail_closed(kUnexpected);
+    }
+
+    AnalysisStoreActionResult stop(bool clear, AnalysisControllerReply& reply) {
+        const bool revoked = revoke_all();
+        AnalysisStoreActionResult result;
+        if (clear) {
+            const auto cleared = store_->clear_and_disable();
+            reply.clear_result = cleared.clear_result;
+            result = cleared;
+        } else {
+            result = store_->disable();
         }
-        set_store_result({}, reply);
+        if (!result.ok()) return fail_closed(result);
+        if (!revoked) return fail_closed(kUnexpected);
+        runtime_failure_ = {};
+        if (clear) prepared_.reset();
+        return {};
     }
 
     bool revoke_all() noexcept {
         bool revoked = true;
-        for (auto& attachment : attachments_) {
-            if (!attachment.attachment->disable()) {
-                revoked = false;
-            }
-            if (!attachment.attachment->discard_all()) {
-                revoked = false;
-            } else {
-                attachment.last_dropped =
-                    attachment.attachment->dropped();
-            }
-        }
-        return revoked;
+        for (auto& attachment : attachments_) revoked = attachment.queue->disable() && revoked;
+        return discard_all() && revoked;
     }
 
     bool discard_all() noexcept {
         bool discarded = true;
-        for (auto& attachment : attachments_) {
-            if (!attachment.attachment->discard_all()) {
-                discarded = false;
-            } else {
-                attachment.last_dropped =
-                    attachment.attachment->dropped();
-            }
+        for (auto& [queue, last_dropped] : attachments_) {
+            if (queue->discard_all()) last_dropped = queue->dropped();
+            else discarded = false;
         }
         return discarded;
     }
 
-    void disable(
-        const AnalysisControllerRequest&,
-        std::uint64_t,
-        AnalysisControllerReply* reply) {
-        const bool revoked = revoke_all();
-        const auto result = store_->disable();
-        if (!result.ok()) {
-            fail_closed(result);
-            set_store_result(result, reply);
-            return;
-        }
-        if (!revoked) {
-            const auto failure = action_result(
-                AnalysisStoreFailure::IoError,
-                static_cast<std::int32_t>(
-                    E_UNEXPECTED));
-            fail_closed(failure);
-            set_store_result(failure, reply);
-            return;
-        }
-        runtime_failure_ =
-            AnalysisStoreFailure::None;
-        runtime_platform_result_ = 0;
-        set_store_result({}, reply);
-    }
-
-    void clear(
-        const AnalysisControllerRequest&,
-        std::uint64_t,
-        AnalysisControllerReply* reply) {
-        const bool revoked = revoke_all();
-        const auto result =
-            store_->clear_and_disable();
-        reply->clear_result = result.clear_result;
-        if (!result.ok()) {
-            fail_closed(result);
-            set_store_result(result, reply);
-            return;
-        }
-        if (!revoked) {
-            const auto failure = action_result(
-                AnalysisStoreFailure::IoError,
-                static_cast<std::int32_t>(
-                    E_UNEXPECTED));
-            fail_closed(failure);
-            set_store_result(failure, reply);
-            return;
-        }
-        runtime_failure_ =
-            AnalysisStoreFailure::None;
-        runtime_platform_result_ = 0;
-        detached_snapshot_.valid = false;
-        set_store_result({}, reply);
-    }
-
-    void prepare(AnalysisControllerReply* reply) {
-        if (!reply) return;
-        if (detached_snapshot_.valid) {
-            reply->outcome =
-                AnalysisControlOutcome::Busy;
-            return;
+    /** 固定一份快照供預覽與存檔；同時只能有一份。 */
+    AnalysisStoreActionResult prepare(AnalysisControllerReply& reply) {
+        if (prepared_) {
+            reply.outcome = AnalysisControlOutcome::Busy;
+            return {};
         }
         const auto state = status();
-        if (state.failure !=
-            AnalysisStoreFailure::None) {
-            reply->failure = state.failure;
-            reply->platform_result_code =
-                state.platform_result_code;
-            reply->outcome =
-                AnalysisControlOutcome::Failure;
-            return;
-        }
+        if (!state.ok()) return state;
         try {
             const auto snapshot = store_->snapshot();
-            detached_snapshot_.identity = {
-                snapshot.control.generation,
-                random_snapshot_handle(),
-            };
-            detached_snapshot_.bytes =
-                AnalysisCodec::encode(snapshot);
-            detached_snapshot_.pair_count =
-                snapshot.pairs.size();
-            detached_snapshot_.observation_count =
-                snapshot.observations.size();
-            detached_snapshot_.valid = true;
-            reply->snapshot =
-                detached_snapshot_.identity;
-            reply->preview_pair_count =
-                detached_snapshot_.pair_count;
-            reply->preview_observation_count =
-                detached_snapshot_.observation_count;
-            reply->outcome =
-                AnalysisControlOutcome::Ack;
+            auto bytes = AnalysisCodec::encode(snapshot);
+            static std::atomic<std::uint64_t> sequence{0};
+            reply.snapshot = {snapshot.control.generation,
+                doctor::detail::random_producer_id(++sequence, GetCurrentProcessId())};
+            reply.preview_pair_count = snapshot.pairs.size();
+            reply.preview_observation_count = snapshot.observations.size();
+            prepared_ = reply;
+            prepared_->preview_tsv = std::move(bytes);
+            return {};
         } catch (const std::bad_alloc&) {
-            detached_snapshot_.valid = false;
-            reply->failure =
-                AnalysisStoreFailure::IoError;
-            reply->platform_result_code =
-                static_cast<std::int32_t>(
-                    E_OUTOFMEMORY);
-            reply->outcome =
-                AnalysisControlOutcome::Failure;
+            return {AnalysisStoreFailure::IoError, E_OUTOFMEMORY};
         } catch (...) {
-            detached_snapshot_.valid = false;
-            reply->failure =
-                AnalysisStoreFailure::InvalidSnapshot;
-            reply->platform_result_code = 0;
-            reply->outcome =
-                AnalysisControlOutcome::Failure;
+            return {AnalysisStoreFailure::InvalidSnapshot};
         }
     }
 
-    bool snapshot_matches(
-        const AnalysisControllerSnapshot& snapshot) const {
-        return detached_snapshot_.valid &&
-            detached_snapshot_.identity.generation ==
-                snapshot.generation &&
-            detached_snapshot_.identity.handle ==
-                snapshot.handle &&
-            snapshot.handle != 0 &&
-            snapshot.generation > 0;
-    }
-
-    void preview(
-        const AnalysisControllerRequest& request,
-        AnalysisControllerReply* reply) {
-        if (!reply) return;
-        if (!snapshot_matches(request.snapshot)) {
-            reply->failure =
-                AnalysisStoreFailure::GenerationMismatch;
-            reply->outcome =
-                AnalysisControlOutcome::Failure;
-            return;
+    AnalysisStoreActionResult use_prepared(const AnalysisControllerRequest& request, AnalysisControllerReply& reply) {
+        if (!prepared_ || prepared_->snapshot.generation != request.snapshot.generation ||
+            prepared_->snapshot.handle != request.snapshot.handle)
+            return {AnalysisStoreFailure::GenerationMismatch};
+        if (request.command == AnalysisControllerCommand::Preview) {
+            try {
+                reply = *prepared_;
+                return {};
+            } catch (const std::bad_alloc&) {
+                return {AnalysisStoreFailure::IoError, E_OUTOFMEMORY};
+            }
         }
-        try {
-            reply->snapshot =
-                detached_snapshot_.identity;
-            reply->preview_tsv =
-                detached_snapshot_.bytes;
-            reply->preview_pair_count =
-                detached_snapshot_.pair_count;
-            reply->preview_observation_count =
-                detached_snapshot_.observation_count;
-            reply->outcome =
-                AnalysisControlOutcome::Ack;
-        } catch (const std::bad_alloc&) {
-            reply->failure =
-                AnalysisStoreFailure::IoError;
-            reply->platform_result_code =
-                static_cast<std::int32_t>(
-                    E_OUTOFMEMORY);
-            reply->outcome =
-                AnalysisControlOutcome::Failure;
+        if (request.command == AnalysisControllerCommand::Save) {
+            const auto saved = save(request.destination, prepared_->preview_tsv);
+            if (!saved.ok()) return stored(saved);
         }
-    }
-
-    void save(
-        const AnalysisControllerRequest& request,
-        AnalysisControllerReply* reply) {
-        if (!reply) return;
-        if (!snapshot_matches(request.snapshot)) {
-            reply->failure =
-                AnalysisStoreFailure::GenerationMismatch;
-            reply->outcome =
-                AnalysisControlOutcome::Failure;
-            return;
-        }
-        const auto saved =
-            save_snapshot(
-                request.destination,
-                detached_snapshot_.bytes);
-        if (!saved.ok()) {
-            set_store_result(saved, reply);
-            return;
-        }
-        detached_snapshot_.valid = false;
-        set_store_result({}, reply);
-    }
-
-    void cancel(
-        const AnalysisControllerRequest& request,
-        AnalysisControllerReply* reply) {
-        if (!reply) return;
-        if (!snapshot_matches(request.snapshot)) {
-            reply->failure =
-                AnalysisStoreFailure::GenerationMismatch;
-            reply->outcome =
-                AnalysisControlOutcome::Failure;
-            return;
-        }
-        detached_snapshot_.valid = false;
-        set_store_result({}, reply);
+        prepared_.reset();
+        return {};
     }
 
     AnalysisStoreActionResult note_drops() {
-        const auto state = store_->status();
-        if (!state.enabled ||
-            state.failure !=
-                AnalysisStoreFailure::None ||
-            runtime_failure_ !=
-                AnalysisStoreFailure::None) {
-            return {};
-        }
         std::int64_t total = 0;
-        for (auto& attachment : attachments_) {
-            const auto current =
-                attachment.attachment->dropped();
-            attachment.observed_dropped = current;
-            if (current <
-                attachment.last_dropped) {
-                continue;
-            }
-            const auto delta =
-                current - attachment.last_dropped;
-            const auto remaining =
-                static_cast<std::uint64_t>(
-                    (std::numeric_limits<
-                        std::int64_t>::max)()) -
-                static_cast<std::uint64_t>(total);
-            total += static_cast<std::int64_t>(
-                std::min(delta, remaining));
+        for (auto& [queue, last_dropped] : attachments_) {
+            const auto current = queue->dropped();
+            const auto room = static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max() - total);
+            if (current > last_dropped) total += std::min(current - last_dropped, room);
+            last_dropped = current;
         }
-        if (total == 0) {
-            for (auto& attachment : attachments_) {
-                attachment.last_dropped =
-                    attachment.observed_dropped;
-            }
-            return {};
-        }
-        const auto noted =
-            store_->note_dropped(
-                state.generation, total);
-        if (!noted.ok()) return noted;
-        for (auto& attachment : attachments_) {
-            attachment.last_dropped =
-                attachment.observed_dropped;
-        }
-        return {};
-    }
-
-    void fail_closed(
-        const AnalysisStoreActionResult& failure) {
-        if (failure.ok()) return;
-        runtime_failure_ = failure.failure;
-        runtime_platform_result_ =
-            failure.platform_result_code;
-        revoke_all();
+        return total ? store_->note_dropped(store_->status().generation, total) : AnalysisStoreActionResult{};
     }
 
     void reap_finished() {
-        attachments_.erase(
-            std::remove_if(
-                attachments_.begin(),
-                attachments_.end(),
-                [](const Attachment& value) {
-                    return !value.attachment->alive() &&
-                        value.attachment->queued() == 0;
-                }),
-            attachments_.end());
-        if (!attachments_.empty()) {
-            next_attachment_ %=
-                attachments_.size();
-        } else {
-            next_attachment_ = 0;
-        }
+        const auto finished = [](const Attachment& value) { return !value.queue->alive() && !value.queue->queued(); };
+        attachments_.erase(std::remove_if(attachments_.begin(), attachments_.end(), finished), attachments_.end());
+        next_attachment_ %= std::max<std::size_t>(attachments_.size(), 1);
     }
 
-    static std::uint64_t random_snapshot_handle() noexcept {
-        std::uint64_t value = 0;
-        for (std::size_t attempt = 0;
-                attempt < 4;
-                ++attempt) {
-            if (BCryptGenRandom(
-                    nullptr,
-                    reinterpret_cast<PUCHAR>(&value),
-                    static_cast<ULONG>(sizeof(value)),
-                    BCRYPT_USE_SYSTEM_PREFERRED_RNG) ==
-                    S_OK &&
-                value != 0) {
-                return value;
-            }
+    /** 使用者選的位置可能是雲端同步的 reparse point，因此不用儲存區那套嚴格的取代函式。 */
+    static AnalysisStoreActionResult save(const std::filesystem::path& destination, const std::string& bytes) {
+        if (!destination.is_absolute() || destination.native().find(L'\0') != std::wstring::npos)
+            return {AnalysisStoreFailure::InvalidContent, E_INVALIDARG};
+        std::wstring stage;
+        win32::Handle file;
+        for (int attempt = 0; !file; ++attempt) {
+            if (attempt == 16) return analysis_io_result(ERROR_ALREADY_EXISTS);
+            stage = destination.native() + L".liukai-analysis-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
+                std::to_wstring(GetTickCount64() + attempt) + L".tmp";
+            file = win32::open_file(stage, GENERIC_WRITE, 0, CREATE_NEW);
+            if (!file && GetLastError() != ERROR_FILE_EXISTS) return analysis_io_result(GetLastError());
         }
-        static volatile LONG64 fallback = 0;
-        value =
-            static_cast<std::uint64_t>(
-                InterlockedIncrement64(&fallback)) ^
-            static_cast<std::uint64_t>(
-                GetTickCount64()) ^
-            (static_cast<std::uint64_t>(
-                GetCurrentProcessId()) << 32);
-        return value == 0 ? 1 : value;
-    }
-
-    static AnalysisStoreActionResult save_snapshot(
-        const std::filesystem::path& destination,
-        const std::string& bytes) {
-        const auto path = destination.wstring();
-        if (path.empty() ||
-            !destination.is_absolute() ||
-            path.find(L'\0') !=
-                std::wstring::npos ||
-            bytes.size() > kAnalysisMaxBytes) {
-            return action_result(
-                AnalysisStoreFailure::InvalidContent,
-                static_cast<std::int32_t>(
-                    E_INVALIDARG));
-        }
-        HANDLE file = INVALID_HANDLE_VALUE;
-        std::filesystem::path stage;
-        for (std::size_t attempt = 0;
-                attempt < 16;
-                ++attempt) {
-            stage =
-                destination.wstring() +
-                L".liukai-analysis-" +
-                std::to_wstring(
-                    static_cast<unsigned long>(
-                        GetCurrentProcessId())) +
-                L"-" +
-                std::to_wstring(
-                    GetTickCount64() + attempt) +
-                L".tmp";
-            file = CreateFileW(
-                stage.c_str(),
-                GENERIC_WRITE,
-                0,
-                nullptr,
-                CREATE_NEW,
-                FILE_ATTRIBUTE_NORMAL,
-                nullptr);
-            if (file != INVALID_HANDLE_VALUE) break;
-            if (GetLastError() !=
-                ERROR_FILE_EXISTS) {
-                return io_result(GetLastError());
-            }
-        }
-        if (file == INVALID_HANDLE_VALUE) {
-            return action_result(
-                AnalysisStoreFailure::IoError,
-                static_cast<std::int32_t>(
-                    HRESULT_FROM_WIN32(
-                        ERROR_ALREADY_EXISTS)));
-        }
-        std::size_t written = 0;
-        bool success = true;
-        DWORD error = ERROR_SUCCESS;
-        while (written < bytes.size() && success) {
-            const auto remaining =
-                bytes.size() - written;
-            const DWORD chunk =
-                static_cast<DWORD>(
-                    std::min<std::size_t>(
-                        remaining,
-                        static_cast<std::size_t>(
-                            (std::numeric_limits<
-                                DWORD>::max)())));
-            DWORD count = 0;
-            success = WriteFile(
-                file,
-                bytes.data() + written,
-                chunk,
-                &count,
-                nullptr) != FALSE &&
-                count != 0;
-            if (!success) {
-                error = GetLastError();
-            } else {
-                written += count;
-            }
-        }
-        if (success &&
-            (!FlushFileBuffers(file))) {
-            success = false;
-            error = GetLastError();
-        }
-        CloseHandle(file);
-        if (success &&
-            !MoveFileExW(
-                stage.c_str(),
-                destination.c_str(),
-                MOVEFILE_REPLACE_EXISTING |
-                    MOVEFILE_WRITE_THROUGH)) {
-            success = false;
-            error = GetLastError();
-        }
-        if (!success) {
-            DeleteFileW(stage.c_str());
-            return io_result(error);
-        }
-        return {};
-    }
-
-    static AnalysisStoreActionResult io_result(
-        DWORD error) {
-        const auto result =
-            HRESULT_FROM_WIN32(error);
-        AnalysisStoreFailure failure =
-            AnalysisStoreFailure::IoError;
-        if (error == ERROR_DISK_FULL ||
-            error == ERROR_HANDLE_DISK_FULL) {
-            failure = AnalysisStoreFailure::DiskFull;
-        } else if (
-            error == ERROR_ACCESS_DENIED ||
-            error == ERROR_SHARING_VIOLATION ||
-            error == ERROR_LOCK_VIOLATION) {
-            failure =
-                AnalysisStoreFailure::PermissionDenied;
-        }
-        return action_result(
-            failure,
-            static_cast<std::int32_t>(result));
+        DWORD error = win32::write_all(file.get(), bytes);
+        if (!error && !FlushFileBuffers(file.get())) error = GetLastError();
+        file.reset();
+        constexpr DWORD flags = MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH;
+        if (!error && !MoveFileExW(stage.c_str(), destination.c_str(), flags)) error = GetLastError();
+        if (!error) return {};
+        DeleteFileW(stage.c_str());
+        return analysis_io_result(error);
     }
 
     std::unique_ptr<AnalysisStore> store_;
     const AnalysisClock& clock_;
     std::vector<Attachment> attachments_;
     std::size_t next_attachment_ = 0;
-    bool has_drain_time_ = false;
-    std::uint64_t last_drain_ms_ = 0;
-    DetachedSnapshot detached_snapshot_{};
-    AnalysisStoreFailure runtime_failure_ =
-        AnalysisStoreFailure::None;
-    std::int32_t runtime_platform_result_ = 0;
+    std::optional<std::uint64_t> last_drain_ms_;
+    std::optional<AnalysisControllerReply> prepared_;
+    AnalysisStoreActionResult runtime_failure_;
 };
 
 }  // namespace boshiamy::analysis
