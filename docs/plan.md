@@ -54,7 +54,7 @@ liu-kai/
 
 ```
 liu_ibus_final.txt ─┐
-lime_liu7.txt ──────┼─► parse ─► section split ─► normalize ─► CompiledTable (binary) ─► app 私有目錄
+lime_liu7.txt ──────┼─► parse ─► section split ─► normalize ─► TableBundle (.liutable) ─► TableImage ─► CompiledTable
 liu70_jp.* ─────────┘                         └─► neutral TSV + manifest（cli，僅本機驗證）
 ```
 
@@ -69,7 +69,8 @@ liu70_jp.* ─────────┘                         └─► neut
   - 日文段原始 13,760 列、去重後 13,743 組、10,834 個碼、7,704 個輸出字。
   - 頻率欄只表示同碼內順位（`100 − 順位`），不是使用頻率。
 - **正規化**：字碼轉小寫；同一 (code,text) 去重，保留首次順位；候選順序以來源順位為準，不隨使用而調整。
-- **編譯格式**：版本化二進位檔，內容有排序後的字碼陣列、各碼候選清單，以及字→碼反查表（供萬用字元與同音清單標示字碼）。整份載入記憶體，繁中約 2 MB 以內。
+- **匯入格式**（`.liutable`）：版本化二進位檔，依區段保存正規化後的 (code,text,freq) 列與來源檔識別，隨 APK 內建或匯入後存在 app 私有目錄。
+- **執行格式**（`TableImage`）：第一次載入時把字表、自訂字詞與讀音編譯成依（碼長、字碼、來源順位）排序的列，加上依輸出字排序的索引，存成快取目錄的 `table.image`。之後以唯讀記憶體對應開啟，不解析也不為每列建立物件，查詢全部是二分搜尋；繁中以外的語言與讀音用到才展開。檔案帶有字表、自訂字詞與 app 版本的戳記，戳記不符、檔案不完整或快取被清除時自動重新編譯。
 
 ## 6. 引擎行為規格
 

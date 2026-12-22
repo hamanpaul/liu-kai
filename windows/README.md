@@ -55,6 +55,8 @@ Get-ChildItem assets -File | Where-Object { $_.Extension -in @('.tsv','.json','.
 pwsh -NoProfile -File native/build-branding.ps1 -Architecture x64 -Compiler $compiler -ResourceCompiler $windres -OutputDll build/x64/branding.dll
 ```
 
+範例只用目標版本旗標。發行流程另外套用 `native/windows-release-flags.ps1`（移除未使用的函式與符號以縮小成品），安裝檔使用 WiX 的高壓縮等級。
+
 R60 歷史封裝入口為 `native/package-windows.ps1` 與 .NET Framework 外殼 `native/package/Setup.cs`；`install-release.ps1` 依賴完整 release manifest 與註冊工具。這些檔案保留供舊版維護，現在的正式安裝包依上述 WiX 流程產生。
 
 ## Doctor Mode
