@@ -426,6 +426,7 @@ public:
         }
         BOOL show = TRUE;
         DWORD id = invalid_id;
+        bool end_requested = false;
         const HRESULT hr = manager_->BeginUIElement(element, &show, &id);
         if (hr != S_OK) {
             {
@@ -441,9 +442,10 @@ public:
             id_ = id;
             state_ = State::Active;
             host_notifications_ = show == FALSE;
+            end_requested = pending_end_;
             element->apply_begin_show(show);
         }
-        if (pending_end_) return end();
+        if (end_requested) return end();
         return Element::update_after_begin ? update(snapshot) : hr;
     }
     HRESULT update(const Data& snapshot) noexcept { return publish(snapshot, false, true); }
