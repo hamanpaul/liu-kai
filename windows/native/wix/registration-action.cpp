@@ -328,9 +328,11 @@ extern "C" __declspec(dllexport) UINT __stdcall ResumeDoctorAfterUpgrade(MSIHAND
 }
 
 static HRESULT open_installed_metadata(HKEY* key) {
-    return HRESULT_FROM_WIN32(RegOpenKeyExW(HKEY_LOCAL_MACHINE,
-                                            L"Software\\LiuKai\\MSI\\{7E8341DC-CE5A-4A3A-A6BC-2C5E70FEFC39}", 0,
-                                            KEY_READ | KEY_WOW64_64KEY, key));
+    // HRESULT_FROM_WIN32 是會重複求值的巨集，呼叫要先存成變數。
+    const LSTATUS opened = RegOpenKeyExW(HKEY_LOCAL_MACHINE,
+                                         L"Software\\LiuKai\\MSI\\{7E8341DC-CE5A-4A3A-A6BC-2C5E70FEFC39}", 0,
+                                         KEY_READ | KEY_WOW64_64KEY, key);
+    return HRESULT_FROM_WIN32(opened);
 }
 static bool metadata_matches(HKEY key, const wchar_t* name, const std::wstring& expected) {
     std::vector<BYTE> value;
@@ -356,7 +358,8 @@ extern "C" __declspec(dllexport) UINT __stdcall PrepareRemoval(MSIHANDLE install
                            HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH));
         std::string undo, restore;
         action.require(make_token(&undo) && make_token(&restore) && undo != restore, L"token", E_FAIL);
-        action.check(HRESULT_FROM_WIN32(MsiSetMode(install, MSIRUNMODE_REBOOTATEND, TRUE)), L"reboot-mode");
+        const UINT reboot = MsiSetMode(install, MSIRUNMODE_REBOOTATEND, TRUE);
+        action.check(HRESULT_FROM_WIN32(reboot), L"reboot-mode");
         const auto data = sid + L"|" + root + L"|" + kRuntimeVersion + L"|" + token + L"|" + widen_ascii(undo);
         if (!prepare_failure_collection(install, L"CollectRemovalFailure", sid, root) ||
             !set_properties(install, {L"StopDoctorForUpgrade", L"StopDoctorForRemoval", L"UndoDoctorStopForUpgrade",
