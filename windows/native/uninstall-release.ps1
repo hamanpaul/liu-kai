@@ -47,7 +47,7 @@ function Get-WuGaiMappedModuleUsers([string[]]$DllPaths) {
     }
 }
 function Assert-WuGaiModuleNotMapped($Plan, [string]$Root) {
-    $dllPaths = @($Plan.files.relative_path -match '(^|/)BoshiamyTsf\.dll$' |
+    $dllPaths = @(@($Plan.files.relative_path) -match '(^|/)BoshiamyTsf\.dll$' |
         ForEach-Object { "$Root\$($_.Replace('/','\'))" })
     $users = @(Get-WuGaiMappedModuleUsers $dllPaths | ForEach-Object { "$($_.Name) (PID $($_.Id), $($_.Inspection))" })
     Assert-WuGai ($users.Count -eq 0) ("The input method DLL may still be loaded by: $($users -join ', '). " +
