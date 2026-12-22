@@ -36,7 +36,9 @@ class ImeController(val engine: LiuEngine) {
         zhuyinCompletionKeys.clear()
     }
 
-    fun keyDown(keyCode: Int, repeatCount: Int, unicodeChar: Int, ctrl: Boolean, alt: Boolean, meta: Boolean): ImeOutcome {
+    fun keyDown(
+        keyCode: Int, repeatCount: Int, unicodeChar: Int, ctrl: Boolean, alt: Boolean, meta: Boolean,
+    ): ImeOutcome {
         shift.onKeyDown(keyCode, repeatCount)
         if (ShiftTapDetector.isShift(keyCode) || !imeActive) return PASS
         if (repeatCount > 0 && keyCode in zhuyinCompletionKeys) return consume(keyCode, emptyList())

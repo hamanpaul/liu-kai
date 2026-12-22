@@ -99,7 +99,8 @@ class LiuEngine(
 
     /** 可選的語言模式：有繁中字表時為繁中加上其他有字表的模式；沒有字表時為空。 */
     val languages: List<Language>
-        get() = if (table == null) emptyList() else Language.entries.filter { it == Language.TRADITIONAL || it in others }
+        get() = if (table == null) emptyList()
+        else Language.entries.filter { it == Language.TRADITIONAL || it in others }
     /** 同音鍵前置查詢中：打的字碼用來找要查同音的字，選字後列出該字的同音字。 */
     private var homophonePrefix = false
     /** 直接打注音的階段（這時沒有字碼組字）；ENTRY 由前置查詢推導，只出現在 [zhuyinStage]。 */
@@ -164,7 +165,8 @@ class LiuEngine(
     }
 
     /** 目前語言模式的字表（繁中以外的模式一定有字表，見 [selectLanguage]）。 */
-    private fun currentTable(): CompiledTable? = if (language == Language.TRADITIONAL) table else others.getValue(language)
+    private fun currentTable(): CompiledTable? =
+        if (language == Language.TRADITIONAL) table else others.getValue(language)
 
     fun reset() {
         composing = ""
@@ -385,7 +387,9 @@ class LiuEngine(
     private fun withReading(texts: List<String>) = texts.map { Candidate(it, lookup { readings.of(it) }.firstOrNull()) }
 
     private fun onZhuyinKey(key: Char, table: CompiledTable): EngineResult {
-        if (!ZhuyinKeyboard.isSymbol(key) && !ZhuyinKeyboard.isTone(key)) return fail(ObservationReason.INVALID_ZHUYIN_KEY)
+        if (!ZhuyinKeyboard.isSymbol(key) && !ZhuyinKeyboard.isTone(key)) {
+            return fail(ObservationReason.INVALID_ZHUYIN_KEY)
+        }
         val next = ZhuyinKeyboard.appendCanonical(zhuyinKeys, key)
         // 重複按同一個符號不改變讀音，不重查；重複按聲調則視為再確認一次
         if (next == zhuyinKeys && key !in CONFIRMING_ZHUYIN_TONES) return EngineResult.CONSUMED
