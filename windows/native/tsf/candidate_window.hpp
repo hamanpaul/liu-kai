@@ -275,7 +275,7 @@ private:
         GetClientRect(window, &rect);
         FillRect(dc, &rect, GetSysColorBrush(COLOR_WINDOW));
         const COLORREF previous = SetDCBrushColor(dc, official_ ? RGB(41, 171, 226) : RGB(0, 120, 215));
-        for (int left = official_ ? px(3) : 1; left > 0 && !IsRectEmpty(&rect); --left) {
+        for (int thickness = official_ ? px(3) : 1; thickness > 0 && !IsRectEmpty(&rect); --thickness) {
             FrameRect(dc, &rect, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
             InflateRect(&rect, -1, -1);
         }

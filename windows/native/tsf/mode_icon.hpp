@@ -29,17 +29,18 @@ struct Stroke {
 
     /** 落在筆畫內為負值，其餘為到筆畫的距離。 */
     double distance(double x, double y) const noexcept {
-        double dx = std::max({x0 - x, x - x1, 0.0}), dy = std::max({y0 - y, y - y1, 0.0});
-        if (half_width == 0.0 && x >= x0 && x < x1 && y >= y0 && y < y1) return -1.0;
-        if (half_width != 0.0) {
-            const double run = x1 - x0, rise = y1 - y0;
-            const double along = ((x - x0) * run + (y - y0) * rise) / (run * run + rise * rise);
-            const double t = std::clamp(along, 0.0, 1.0);
-            dx = x - (x0 + t * run);
-            dy = y - (y0 + t * rise);
+        if (half_width == 0.0) {
+            const double dx = x < x0 ? x0 - x : x < x1 ? 0.0 : x - x1;
+            const double dy = y < y0 ? y0 - y : y < y1 ? 0.0 : y - y1;
+            const bool inside = x >= x0 && x < x1 && y >= y0 && y < y1;
+            return inside ? -1.0 : std::sqrt(dx * dx + dy * dy);
         }
+        const double run = x1 - x0, rise = y1 - y0;
+        const double along = ((x - x0) * run + (y - y0) * rise) / (run * run + rise * rise);
+        const double t = std::clamp(along, 0.0, 1.0);
+        const double dx = x - (x0 + t * run), dy = y - (y0 + t * rise);
         const double outside = std::sqrt(dx * dx + dy * dy) - half_width;
-        return half_width != 0.0 && outside <= 0.0 ? -1.0 : outside;
+        return outside <= 0.0 ? -1.0 : outside;
     }
 };
 

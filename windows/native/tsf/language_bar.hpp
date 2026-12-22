@@ -10,7 +10,6 @@
 
 #include <functional>
 #include <memory>
-#include <optional>
 #include <type_traits>
 #include <vector>
 
@@ -83,7 +82,8 @@ struct IconSource {
 };
 
 namespace language_bar_detail {
-inline const GUID kIidLangBarItemButton = {0x28c7f1d0, 0xde25, 0x11d2, {0xaf, 0xdd, 0x00, 0x10, 0x5a, 0x27, 0x99, 0xb5}};
+inline const GUID kIidLangBarItemButton =
+    {0x28c7f1d0, 0xde25, 0x11d2, {0xaf, 0xdd, 0x00, 0x10, 0x5a, 0x27, 0x99, 0xb5}};
 inline const GUID kGuidLbiInputMode =
     {0x2c77a81e, 0x41cc, 0x4178, {0xa3, 0xa7, 0x5f, 0x8a, 0x98, 0x75, 0x68, 0xe6}};
 inline constexpr HRESULT kConnectCannotConnect = static_cast<HRESULT>(0x80040202L);
@@ -94,7 +94,8 @@ inline constexpr const wchar_t* kModeNames[] = {
     L"日文 / Japanese", L"快打 / Fast"};
 } // namespace language_bar_detail
 
-static_assert(std::is_base_of<ITfLangBarItem, ITfLangBarItemButton>::value, "ITfLangBarItemButton must preserve the ITfLangBarItem vtable");
+static_assert(std::is_base_of<ITfLangBarItem, ITfLangBarItemButton>::value,
+              "ITfLangBarItemButton must preserve the ITfLangBarItem vtable");
 
 class LanguageBarItem final : public com::Object<ITfLangBarItemButton, ITfSource> {
 public:
