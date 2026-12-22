@@ -115,19 +115,15 @@ internal class InputPerformanceRecorder(
     )
 
     init {
-        require(limits.historyCapacity in 1..1_024)
-        require(limits.pendingSampleCapacity in 1..8_192)
-        require(limits.batchSize in 1..256)
-        require(limits.pendingBatchCapacity in 1..64)
-        require(limits.pendingSampleCapacity <= limits.batchSize * limits.pendingBatchCapacity)
-        require(limits.episodeSampleCapacity in 1..1_024)
-        require(limits.triggerCapacity in 1..64)
-        require(limits.pendingEpisodeCapacity in 1..8)
-        require(limits.beforeNs in 0L..MAX_WINDOW_NS && limits.afterNs in 0L..MAX_WINDOW_NS)
-        require(limits.maxEpisodeNs in 1L..MAX_WINDOW_NS)
-        require(limits.slowThresholdNs in 0L..MAX_WINDOW_NS)
-        require(limits.severeThresholdNs in limits.slowThresholdNs..MAX_WINDOW_NS)
-        require(limits.batchMaxDelayNs in 1L..500_000_000L)
+        with(limits) {
+            require(historyCapacity in 1..1_024 && pendingSampleCapacity in 1..8_192)
+            require(batchSize in 1..256 && pendingBatchCapacity in 1..64)
+            require(pendingSampleCapacity <= batchSize * pendingBatchCapacity)
+            require(episodeSampleCapacity in 1..1_024 && triggerCapacity in 1..64 && pendingEpisodeCapacity in 1..8)
+            require(beforeNs in 0L..MAX_WINDOW_NS && afterNs in 0L..MAX_WINDOW_NS)
+            require(maxEpisodeNs in 1L..MAX_WINDOW_NS && batchMaxDelayNs in 1L..500_000_000L)
+            require(slowThresholdNs in 0L..MAX_WINDOW_NS && severeThresholdNs in slowThresholdNs..MAX_WINDOW_NS)
+        }
     }
 
     /** 每次控制轉換都換新的 generation，所以世代相同就表示啟用狀態、欄位與模式都沒有變過。 */
@@ -242,9 +238,9 @@ internal class InputPerformanceRecorder(
             val now = observedNs()
             if (!isActive(action, gate.get())) return false
             return when (timing) {
-                Timing.SPAN -> state.record(action, phase, startNs, now - startNs, now - startNs, result, now)
-                Timing.STATUS -> state.record(action, phase, now, 0L, null, result, now)
-                Timing.MEASURED -> state.record(action, phase, startNs, durationNs, durationNs, result, now)
+                Timing.SPAN -> state.record(action, phase, startNs, now - startNs, result, now)
+                Timing.STATUS -> state.record(action, phase, now, null, result, now)
+                Timing.MEASURED -> state.record(action, phase, startNs, durationNs, result, now)
             }
         } finally {
             stateLock.unlock()
@@ -336,12 +332,12 @@ internal class InputPerformanceRecorder(
             action: Action,
             phase: Phase,
             startNs: Long,
-            checkedNs: Long,
             durationNs: Long?,
             result: Result,
             now: Long,
         ): Boolean {
             sequence++
+            val checkedNs = durationNs ?: 0L
             val endNs = startNs + checkedNs // 溢位會變成負數，落在 action 開始之前
             if (startNs < 0L || checkedNs < 0L || endNs < action.startNs || endNs > now) return drop(now)
             // Retention follows observation order, while Sample retains the original measured pair.

@@ -1,8 +1,7 @@
 package com.hamanpaul.liukai.doctor
 
-import com.hamanpaul.liukai.core.doctor.DoctorStoreFailure
+import com.hamanpaul.liukai.core.doctor.*
 import com.hamanpaul.liukai.core.doctor.DoctorStoreFailure.*
-import com.hamanpaul.liukai.core.doctor.DoctorStoreResult
 import com.hamanpaul.liukai.core.doctor.DoctorStoreResult.Error
 import com.hamanpaul.liukai.core.doctor.DoctorStoreResult.Ok
 import java.io.IOException
@@ -14,9 +13,6 @@ import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption.READ
 
-/** 中止一連串步驟並帶出原因；只在 doctorResult 之內拋出。 */
-internal class DoctorRefusal(val reason: DoctorStoreFailure) : Exception()
-
 internal val DoctorStoreResult<*>.failure: DoctorStoreFailure?
     get() = (this as? Error)?.reason
 
@@ -25,7 +21,7 @@ internal val <T> DoctorStoreResult<T>.valueOrNull: T?
 
 internal fun <T> DoctorStoreResult<T>.orRefuse(): T = when (this) {
     is Ok -> value
-    is Error -> throw DoctorRefusal(reason)
+    is Error -> fail(reason)
 }
 
 internal fun <T> doctorResult(
@@ -36,7 +32,7 @@ internal fun <T> doctorResult(
 } catch (failure: Exception) {
     Error(
         when (failure) {
-            is DoctorRefusal -> failure.reason
+            is DoctorStoreException -> failure.reason
             is AccessDeniedException, is SecurityException -> PERMISSION_DENIED
             is IOException -> ioFailure
             else -> IO_ERROR
@@ -71,13 +67,8 @@ internal fun DoctorExportTarget.write(
         // A failed external document provider must not terminate the IME process.
         return IO_ERROR
     } finally {
-        if (!completed) {
-            try {
-                discard()
-            } catch (_: Exception) {
-                // Cleanup must preserve the primary validation, copy, or completion failure.
-            }
-        }
+        // Cleanup must preserve the primary validation, copy, or completion failure.
+        if (!completed) doctorResult(action = ::discard)
     }
 }
 

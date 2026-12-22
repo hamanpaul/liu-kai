@@ -3,21 +3,7 @@ package com.hamanpaul.liukai.doctor
 import com.hamanpaul.liukai.core.doctor.*
 import com.hamanpaul.liukai.core.doctor.DoctorStoreFailure.*
 
-internal data class DoctorRuntimeStatus(
-    val enabled: Boolean = false,
-    val collecting: Boolean = false,
-    val interrupted: Boolean = false,
-    val pendingClear: Boolean = false,
-    val epoch: Long = 0L,
-    val failure: DoctorStoreFailure? = null,
-    val rawBytes: Long = 0L,
-    val tempBytes: Long = 0L,
-    val sequenceGap: Long = 0L,
-    val ignoredLines: Long = 0L,
-    val oldestRetainedMs: Long? = null,
-    val newestRetainedMs: Long? = null,
-    val dropped: Long = 0L,
-)
+internal typealias DoctorRuntimeStatus = DoctorStoreState
 
 internal data class DoctorExportHandle(val token: Long, val epoch: Long, val expiresAtMs: Long)
 
@@ -92,8 +78,8 @@ internal class DoctorWriterCore(
     }
 
     fun prepareExport(): DoctorStoreResult<DoctorPreparedExport> = doctorResult {
-        if (prepared?.report == true) throw DoctorRefusal(EXPORT_EXISTS)
-        val mark = lastMark ?: throw DoctorRefusal(INVALID_REQUEST)
+        if (prepared?.report == true) fail(EXPORT_EXISTS)
+        val mark = lastMark ?: fail(INVALID_REQUEST)
         invalidatePrepared()
         prepare(mark, report = false)
     }
@@ -116,7 +102,7 @@ internal class DoctorWriterCore(
 
     fun hasFailedCommit(prepared: DoctorPreparedExport, operationId: Long): DoctorStoreResult<Boolean> = doctorResult {
         val verified = validateReportExport(prepared.handle).orRefuse()
-        if (verified != prepared || operationId <= 0L) throw DoctorRefusal(INVALID_SNAPSHOT)
+        if (verified != prepared || operationId <= 0L) fail(INVALID_SNAPSHOT)
         store.readRecords(prepared.handle.epoch).orRefuse().any { event ->
             event.producerId == producerId && event.sessionId == sessionId && event.operationId == operationId &&
                 event.wallUtcMs in prepared.preview.windowStartMs..prepared.preview.windowEndMs &&
@@ -183,7 +169,7 @@ internal class DoctorWriterCore(
     }
 
     private fun prepareReport(mark: () -> DoctorIssueMark) = doctorResult {
-        if (prepared != null) throw DoctorRefusal(EXPORT_EXISTS)
+        if (prepared != null) fail(EXPORT_EXISTS)
         prepare(mark(), report = true)
     }
 
@@ -207,7 +193,7 @@ internal class DoctorWriterCore(
         val snapshot = owned(handle, report).snapshot
         if (store.previewExport(snapshot).failure != null) {
             invalidatePrepared()
-            throw DoctorRefusal(EXPORT_EXPIRED)
+            fail(EXPORT_EXPIRED)
         }
         val failure = target.write(snapshot.archive) { input, output ->
             output.use {
@@ -217,7 +203,7 @@ internal class DoctorWriterCore(
         }
         if (failure != null) {
             if (failure != INVALID_REQUEST) observedFailure = failure
-            throw DoctorRefusal(failure)
+            fail(failure)
         }
         store.cancelExport(snapshot).orRefuse()
         prepared = null
@@ -232,8 +218,8 @@ internal class DoctorWriterCore(
     }
 
     private fun owned(handle: DoctorExportHandle, report: Boolean): OwnedExport {
-        if (handle.epoch != store.status().epoch) throw DoctorRefusal(EPOCH_MISMATCH)
-        return prepared?.takeIf { it.handle == handle && it.report == report } ?: throw DoctorRefusal(INVALID_SNAPSHOT)
+        if (handle.epoch != store.status().epoch) fail(EPOCH_MISMATCH)
+        return prepared?.takeIf { it.handle == handle && it.report == report } ?: fail(INVALID_SNAPSHOT)
     }
 
     private fun invalidatePrepared() {
@@ -249,12 +235,8 @@ internal class DoctorWriterCore(
         val collecting = status.collecting && !collectionFailed
         val interrupted = collectionFailed || status.pendingClear || status.failure == EPOCH_COMMIT_FAILED ||
             (status.enabled && !collecting)
-        state = DoctorRuntimeStatus(
-            status.enabled, collecting, interrupted, status.pendingClear, status.epoch,
-            retentionFailure ?: observedFailure ?: status.failure,
-            status.rawBytes, status.tempBytes, status.sequenceGap, status.ignoredLines,
-            status.oldestRetainedMs, status.newestRetainedMs,
-        )
+        val failure = retentionFailure ?: observedFailure ?: status.failure
+        state = status.copy(collecting = collecting, interrupted = interrupted, failure = failure)
         if (collecting) observedFailure = null
     }
 

@@ -1,11 +1,13 @@
 package com.hamanpaul.liukai.performance
 
+import com.hamanpaul.liukai.core.doctor.force
+import com.hamanpaul.liukai.core.doctor.writeDurably
 import com.hamanpaul.liukai.doctor.DoctorExportTarget
+import com.hamanpaul.liukai.doctor.doctorResult
 import com.hamanpaul.liukai.performance.InputPerformanceStore.Failure.*
 import com.hamanpaul.liukai.performance.PerformanceOperation.*
 import java.io.File
 import java.io.IOException
-import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
@@ -109,10 +111,7 @@ internal class PerformanceRuntime(
     }
 
     fun prepare(clearSerial: Long, clearRequested: Boolean): PerformanceResult {
-        if (clearRequested || pendingClear) {
-            busy = false
-            return finish(PREPARE, STALE_SNAPSHOT)
-        }
+        if (clearRequested || pendingClear) return finish(PREPARE, STALE_SNAPSHOT)
         prepared = null // exactly one retained snapshot, including when replacement fails
         val failure = attempt {
             val snapshot = store.createSnapshot()
@@ -134,33 +133,20 @@ internal class PerformanceRuntime(
         clearSerial: Long,
         clearRequested: Boolean,
     ): PerformanceResult {
-        val owned = reviewed(token, clearSerial, clearRequested)
-        busy = false
-        if (owned == null) return finish(SAVE, STALE_SNAPSHOT)
+        val owned = reviewed(token, clearSerial, clearRequested) ?: return finish(SAVE, STALE_SNAPSHOT)
         var opened = false
-        val failure = try {
-            if (target.validate()) {
-                val output = target.open() ?: throw IOException("performance destination unavailable")
-                opened = true
-                output.use { store.writeZip(owned.snapshot, it) }
-                prepared = null
-                return finish(SAVE)
-            }
-            INVALID_DATA
-        } catch (failure: InputPerformanceStore.StoreException) {
-            failure.failure
+        try {
+            if (!target.validate()) return finish(SAVE, INVALID_DATA)
+            val output = target.open() ?: throw IOException("performance destination unavailable")
+            opened = true
+            output.use { store.writeZip(owned.snapshot, it) }
         } catch (_: Exception) {
             // Document provider, stream close and permission failures remain local to this channel.
-            IO
+            if (opened) doctorResult(action = target::discard)
+            return finish(SAVE, IO)
         }
-        if (opened) {
-            try {
-                target.discard()
-            } catch (_: Exception) {
-                return finish(SAVE, IO)
-            }
-        }
-        return finish(SAVE, failure)
+        prepared = null
+        return finish(SAVE)
     }
 
     fun cancel(token: Long, clearSerial: Long, clearRequested: Boolean): PerformanceResult {
@@ -212,6 +198,7 @@ internal class PerformanceRuntime(
         failure: InputPerformanceStore.Failure? = null,
         preview: PerformancePreparedExport? = null,
     ): PerformanceResult {
+        busy = false
         exportFailure = failure
         if (failure == null) progress()
         return PerformanceResult(operation, failure, preview)
@@ -261,28 +248,20 @@ internal class PerformanceClearIntent(directory: File) {
             throw IOException("clear intent unavailable")
         }
         // Even an interrupted write leaves an owned intent that startup treats as pending.
-        FileChannel.open(path, CREATE, WRITE, TRUNCATE_EXISTING, NOFOLLOW_LINKS).use { channel ->
-            val bytes = ByteBuffer.wrap("liukai-combined-clear-v1\n".toByteArray())
-            while (bytes.hasRemaining()) channel.write(bytes)
-            channel.force(true)
-        }
-        forceParent()
+        FileChannel.open(path, CREATE, WRITE, TRUNCATE_EXISTING, NOFOLLOW_LINKS)
+            .writeDurably("liukai-combined-clear-v1\n".toByteArray())
+        force(parent)
     }
 
     fun complete() {
         Files.delete(path)
         try {
-            forceParent()
+            force(parent)
         } catch (failure: Exception) {
             // Removal was not durably confirmed. Restore the same intent if storage permits it.
-            try {
-                begin()
-            } catch (_: Exception) {
-                /* caller keeps collection blocked and reports IO */
-            }
+            // Otherwise the caller keeps collection blocked and reports IO.
+            doctorResult(action = ::begin)
             throw failure
         }
     }
-
-    private fun forceParent() = FileChannel.open(parent, READ).use { it.force(true) }
 }
