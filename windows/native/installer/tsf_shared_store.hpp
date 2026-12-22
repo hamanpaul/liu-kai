@@ -541,7 +541,8 @@ class WindowsTsfSharedStore final : public SharedResourceStore {
                 ResourceState icon_only_target = target;
                 icon_only_target.path = current.path;
                 const bool borrowed_icon_only =
-                    relocation_policy_ == ProfileRelocationPolicy::package_borrowed_metadata && at.profile() && current.owner == owner_ && icon_only_target == current;
+                    relocation_policy_ == ProfileRelocationPolicy::package_borrowed_metadata && at.profile() &&
+                    current.owner == owner_ && icon_only_target == current;
                 demand_that(target == current || borrowed_icon_only, kConflict);
             }
             OwnerMarker marker;
