@@ -46,16 +46,16 @@ struct Outcome {
 // Copying an Engine copies only the typing state; the tables are shared.
 class Engine {
 public:
-    using Sections = std::array<std::shared_ptr<CodeTable>, 4>; // Indexed by Mode.
+    using Sections = std::array<LazyTable<CodeTable>, 4>; // Indexed by Mode; Fast shares Traditional.
 
     Engine() = default;
     explicit Engine(const Sections& sections) { tables_->sections = sections; }
 
     void add(std::string_view code, const std::vector<std::string>& texts, Mode mode = Mode::Traditional) {
         auto& table = edit().sections[section(mode)];
-        if (!table) table = std::make_shared<CodeTable>();
-        else if (table.use_count() > 1) table = std::make_shared<CodeTable>(*table);
-        for (const auto& text : texts) table->push(code, text);
+        CodeTable changed = table.get();
+        for (const auto& text : texts) changed.push(code, text);
+        table = LazyTable<CodeTable>(std::move(changed));
     }
     void set_readings(Readings readings) {
         edit().readings = std::move(readings);
@@ -288,11 +288,7 @@ private:
         if (tables_.use_count() > 1) tables_ = std::make_shared<Tables>(*tables_);
         return *tables_;
     }
-    const CodeTable& table() const {
-        static const CodeTable empty;
-        const auto& found = tables_->sections[section(mode_)];
-        return found ? *found : empty;
-    }
+    const CodeTable& table() const { return tables_->sections[section(mode_)].get(); }
     std::size_t row_count() const { return outcome_.layout_candidates ? outcome_.layout_candidates->size() : 0; }
     bool shown(std::string_view text) const { return show_extensions_ || !extension_filter::contains_extension_han(text); }
 

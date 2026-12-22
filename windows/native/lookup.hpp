@@ -10,11 +10,7 @@ struct LookupResult { std::string code, text; };
 class Lookup {
     const Dictionary& dictionary_;
 
-    const CodeTable& table(Mode mode) const {
-        static const CodeTable empty;
-        const auto& found = dictionary_.sections[static_cast<std::size_t>(mode)];
-        return found ? *found : empty;
-    }
+    const CodeTable& table(Mode mode) const { return dictionary_.sections[static_cast<std::size_t>(mode)].get(); }
     // '?' matches one character of the code, '*' any number of them.
     static bool wildcard(std::string_view pattern, std::string_view code) {
         std::size_t p = 0, c = 0, star = pattern.npos, retry = 0;

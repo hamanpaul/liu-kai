@@ -21,10 +21,23 @@ inline ByteSource source_of(const std::filesystem::path& path) {
     };
 }
 
-// Null without a usable dictionary. The other tables are optional: they are
-// read when homophone or Zhuyin input first needs them, and a broken one only
-// disables itself. All engines in the process share one copy of the tables
-// for as long as the files on disk stay the same.
+// An upgrade removes this version's tables while running processes keep its
+// DLL loaded; tables first needed after that come from the installed version.
+inline ByteSource installed_source(const std::filesystem::path& path) {
+    if (auto source = source_of(path)) return source;
+    const auto runtime = path.parent_path();
+    const auto versions = runtime.parent_path().parent_path();
+    std::error_code error;
+    if (versions.filename() == L"versions")
+        for (const auto& version : std::filesystem::directory_iterator(versions, error))
+            if (auto source = source_of(version.path() / runtime.filename() / path.filename())) return source;
+    return nullptr;
+}
+
+// Null without a usable dictionary. Everything but the traditional table is
+// optional: it is read when first needed, and a broken one only disables
+// itself. All engines in the process share one copy of the tables for as long
+// as the files on disk stay the same.
 inline std::unique_ptr<Engine> load_engine_from(const std::filesystem::path& directory) {
     static constexpr const wchar_t* names[] = {
         L"dictionary.tsv", L"readings.tsv", L"phonetic-candidates.tsv", L"recommended-codes.tsv"};
@@ -49,9 +62,12 @@ inline std::unique_ptr<Engine> load_engine_from(const std::filesystem::path& dir
         const auto dictionary = source_of(directory / names[0]);
         if (!dictionary) return nullptr;
         const auto later = [&](std::size_t name) {
-            return [path = directory / names[name]] { return source_of(path); };
+            return [path = directory / names[name]] { return installed_source(path); };
         };
-        auto& engine = loaded->engine = load_dictionary(dictionary).make_engine();
+        auto sections = load_dictionary(dictionary, 0).sections;
+        for (std::size_t at = 1; at < sections.size(); ++at)
+            sections[at] = LazyTable<CodeTable>([open = later(0), at] { return load_dictionary(open(), at).sections[at].get(); });
+        auto& engine = loaded->engine = Engine(sections);
         engine.set_readings(Readings(later(1)));
         engine.set_phonetic_candidates(PhoneticCandidateIndex(later(2)));
         engine.set_observed_primary_homophones(ObservedPrimaryHomophoneIndex::built_in());
