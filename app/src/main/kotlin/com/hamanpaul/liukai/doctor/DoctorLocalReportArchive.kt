@@ -1,7 +1,7 @@
 package com.hamanpaul.liukai.doctor
 
+import com.hamanpaul.liukai.core.doctor.*
 import com.hamanpaul.liukai.core.doctor.DoctorStoreFailure.*
-import com.hamanpaul.liukai.core.doctor.DoctorStoreResult
 import java.io.IOException
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -18,9 +18,8 @@ internal object DoctorLocalReportArchive {
         target: DoctorExportTarget,
     ): DoctorStoreResult<Unit> = doctorResult {
         val summary = summaryText.toByteArray()
-        if (summary.size !in 1..MAX_SUMMARY_BYTES) throw DoctorRefusal(INVALID_REQUEST)
-        val verified = DoctorReportArtifactTarget.inspect(reportDirectory, info.sha256).orRefuse()
-        if (verified != info) throw DoctorRefusal(INVALID_SNAPSHOT)
+        if (summary.size !in 1..MAX_SUMMARY_BYTES) fail(INVALID_REQUEST)
+        DoctorReportArtifactTarget.verify(reportDirectory, info)
         val failure = target.write(reportDirectory.resolve(info.fileName)) { input, output ->
             ZipOutputStream(output).use { zip ->
                 zip.putNextEntry(ZipEntry("summary.txt").apply { time = 0L })
@@ -39,6 +38,6 @@ internal object DoctorLocalReportArchive {
                 zip.flush()
             }
         }
-        if (failure != null) throw DoctorRefusal(failure)
+        if (failure != null) fail(failure)
     }
 }

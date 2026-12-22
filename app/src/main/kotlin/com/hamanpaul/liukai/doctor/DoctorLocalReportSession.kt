@@ -9,7 +9,12 @@ import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.Path
 import java.security.SecureRandom
 
-internal enum class DoctorLocalReportSource { MANUAL_SAVE, STORE, COLLECTION, COMMIT }
+internal enum class DoctorLocalReportSource(val description: String) {
+    MANUAL_SAVE("儲存診斷失敗"),
+    STORE("診斷儲存發生錯誤"),
+    COLLECTION("診斷收集中斷"),
+    COMMIT("提交文字失敗"),
+}
 
 internal data class DoctorLocalReportCause(
     val source: DoctorLocalReportSource,
@@ -66,7 +71,7 @@ internal class DoctorLocalReportSession(
         failure: DoctorStoreFailure,
         errorAtMs: Long,
     ): DoctorStoreResult<DoctorLocalReportDraft> = doctorResult {
-        if (failure !in SAVE_FAILURES) throw DoctorRefusal(INVALID_REQUEST)
+        if (failure !in SAVE_FAILURES) fail(INVALID_REQUEST)
         freeSlot()
         val prepared = writer.validateManualExport(handle).orRefuse()
         val cause = DoctorLocalReportCause(DoctorLocalReportSource.MANUAL_SAVE, failure, errorAtMs, handle.epoch)
@@ -80,10 +85,10 @@ internal class DoctorLocalReportSession(
                 cause.operationId != null && cause.operationId > 0L && cause.failure in SAVE_FAILURES + null
             else -> isRuntimeFailure(cause.failure)
         }
-        if (!valid || cause.errorAtMs < 0L) throw DoctorRefusal(INVALID_REQUEST)
+        if (!valid || cause.errorAtMs < 0L) fail(INVALID_REQUEST)
         freeSlot()
-        if (writer.hasPreparedExport()) throw DoctorRefusal(EXPORT_EXISTS)
-        if (cause.epoch != writer.state().epoch) throw DoctorRefusal(EPOCH_MISMATCH)
+        if (writer.hasPreparedExport()) fail(EXPORT_EXISTS)
+        if (cause.epoch != writer.state().epoch) fail(EPOCH_MISMATCH)
         failedCommitId = cause.operationId.takeIf { cause.source == DoctorLocalReportSource.COMMIT }
         open(cause, null, causeSummary(cause))
     }
@@ -106,16 +111,16 @@ internal class DoctorLocalReportSession(
 
     fun pin(draftId: Long): DoctorStoreResult<DoctorLocalReportDraft> = doctorResult {
         val draft = requireDraft(draftId)
-        if (draft.cleanupOnly) throw DoctorRefusal(INVALID_SNAPSHOT)
-        if (draft.saved) throw DoctorRefusal(INVALID_REQUEST)
-        draft.lastResult?.takeIf { it.operation == PREPARE }?.failure?.let { throw DoctorRefusal(it) }
+        if (draft.cleanupOnly) fail(INVALID_SNAPSHOT)
+        if (draft.saved) fail(INVALID_REQUEST)
+        draft.lastResult?.takeIf { it.operation == PREPARE }?.failure?.let { fail(it) }
         step(PIN) {
             requireDraftEpoch()
             if (draft.artifactInfo != null) {
-                verifyArtifact(draft.artifactInfo)
+                DoctorReportArtifactTarget.verify(reportDirectory, draft.artifactInfo)
                 return@step update { draft }
             }
-            val prepared = draft.sourcePrepared ?: throw DoctorRefusal(INVALID_SNAPSHOT)
+            val prepared = draft.sourcePrepared ?: fail(INVALID_SNAPSHOT)
             if (!draft.reportOwned) {
                 update { copy(pendingOperation = HANDOFF) }
                 writer.handoffManualExportToReport(prepared.handle).orRefuse()
@@ -123,8 +128,8 @@ internal class DoctorLocalReportSession(
             }
             val target = DoctorReportArtifactTarget(reportDirectory)
             val failure = writer.saveReportExport(prepared.handle, target).failure
-            val info = target.committedInfo ?: throw DoctorRefusal(failure ?: INVALID_SNAPSHOT)
-            verifyArtifact(info)
+            val info = target.committedInfo ?: fail(failure ?: INVALID_SNAPSHOT)
+            DoctorReportArtifactTarget.verify(reportDirectory, info)
             update { copy(artifactInfo = info, sourcePrepared = prepared.takeIf { failure != null }) }
             update { copy(summaryText = bounded(summaryText + artifactSummary(info), 0)) }
             finish(failure)
@@ -133,10 +138,10 @@ internal class DoctorLocalReportSession(
 
     fun save(draftId: Long, target: DoctorExportTarget): DoctorStoreResult<DoctorLocalReportDraft> = doctorResult {
         val draft = requireDraft(draftId)
-        if (draft.cleanupOnly || draft.saved) throw DoctorRefusal(INVALID_SNAPSHOT)
+        if (draft.cleanupOnly || draft.saved) fail(INVALID_SNAPSHOT)
         step(LOCAL_SAVE) {
             requireDraftEpoch()
-            val info = draft.artifactInfo ?: throw DoctorRefusal(INVALID_SNAPSHOT)
+            val info = draft.artifactInfo ?: fail(INVALID_SNAPSHOT)
             DoctorLocalReportArchive.save(reportDirectory, info, draft.summaryText, target).orRefuse()
             // The package is already saved. Cleanup failure must not turn it into a retryable copy.
             if (cleanupOwned(draft).failure == null) update { copy(sourcePrepared = null) }
@@ -153,11 +158,11 @@ internal class DoctorLocalReportSession(
 
     private fun freeSlot() {
         current?.let {
-            if (!it.saved) throw DoctorRefusal(EXPORT_EXISTS)
+            if (!it.saved) fail(EXPORT_EXISTS)
             cleanupOwned(it).orRefuse()
             current = null
         }
-        if (ownedFiles().isNotEmpty()) throw DoctorRefusal(EXPORT_EXISTS)
+        if (ownedFiles().isNotEmpty()) fail(EXPORT_EXISTS)
     }
 
     private fun open(
@@ -174,23 +179,18 @@ internal class DoctorLocalReportSession(
 
     private fun verifyPrepared(prepared: DoctorPreparedExport) {
         val verified = writer.validateReportExport(prepared.handle).orRefuse()
-        if (prepared.handle.epoch != draftEpoch) throw DoctorRefusal(EPOCH_MISMATCH)
-        if (verified != prepared || prepared.preview.recordCount <= 0) throw DoctorRefusal(INVALID_SNAPSHOT)
+        if (prepared.handle.epoch != draftEpoch) fail(EPOCH_MISMATCH)
+        if (verified != prepared || prepared.preview.recordCount <= 0) fail(INVALID_SNAPSHOT)
         failedCommitId?.let {
-            if (!writer.hasFailedCommit(prepared, it).orRefuse()) throw DoctorRefusal(INVALID_SNAPSHOT)
+            if (!writer.hasFailedCommit(prepared, it).orRefuse()) fail(INVALID_SNAPSHOT)
         }
         update { copy(sourcePrepared = prepared, summaryText = bounded(summaryText + previewSummary(prepared))) }
-    }
-
-    private fun verifyArtifact(info: DoctorReportArtifactInfo) {
-        val inspected = DoctorReportArtifactTarget.inspect(reportDirectory, info.sha256).orRefuse()
-        if (inspected != info) throw DoctorRefusal(INVALID_SNAPSHOT)
     }
 
     private fun cleanupOwned(draft: DoctorLocalReportDraft): DoctorStoreResult<Unit> = doctorResult {
         if (draft.reportOwned && draft.sourcePrepared != null) {
             val failure = writer.cancelReportExport(draft.sourcePrepared.handle).failure
-            if (failure !in GONE_FAILURES) throw DoctorRefusal(failure!!)
+            if (failure !in GONE_FAILURES) fail(failure!!)
         }
         if (directoryExists()) draft.artifactInfo?.let { Files.deleteIfExists(reportDirectory.resolve(it.fileName)) }
     }
@@ -211,13 +211,13 @@ internal class DoctorLocalReportSession(
     }
 
     private fun requireDraft(id: Long, pending: DoctorLocalReportOperation? = null): DoctorLocalReportDraft {
-        val draft = current?.takeIf { it.draftId == id } ?: throw DoctorRefusal(INVALID_SNAPSHOT)
-        if (draft.pendingOperation != pending) throw DoctorRefusal(INVALID_REQUEST)
+        val draft = current?.takeIf { it.draftId == id } ?: fail(INVALID_SNAPSHOT)
+        if (draft.pendingOperation != pending) fail(INVALID_REQUEST)
         return draft
     }
 
     private fun requireDraftEpoch() {
-        if (draftEpoch != writer.state().epoch) throw DoctorRefusal(EPOCH_MISMATCH)
+        if (draftEpoch != writer.state().epoch) fail(EPOCH_MISMATCH)
     }
 
     /** 失敗時記在當下進行中的步驟名下，畫面據此決定能否重試。 */
@@ -237,21 +237,15 @@ internal class DoctorLocalReportSession(
 
     private fun bounded(text: String, reserved: Int = RESERVED_ARTIFACT_BYTES): String {
         val limit = DoctorLocalReportArchive.MAX_SUMMARY_BYTES - reserved
-        if (text.toByteArray().size > limit) throw DoctorRefusal(INVALID_REQUEST)
+        if (text.toByteArray().size > limit) fail(INVALID_REQUEST)
         return text
     }
 
     private fun causeSummary(cause: DoctorLocalReportCause): String {
-        val text = when (cause.source) {
-            DoctorLocalReportSource.MANUAL_SAVE -> "儲存診斷失敗"
-            DoctorLocalReportSource.STORE -> "診斷儲存發生錯誤"
-            DoctorLocalReportSource.COLLECTION -> "診斷收集中斷"
-            DoctorLocalReportSource.COMMIT -> "提交文字失敗"
-        }
         val reason = cause.failure?.name ?: "COMMIT_REJECTED"
         val operation = cause.operationId?.let { "操作：$it\n" } ?: ""
-        return "本機錯誤回報\n$text\n原因：$reason\n問題時間：${cause.errorAtMs}\nEpoch：${cause.epoch}\n$operation" +
-            "版本：${build.version}\nBuild：${build.sourceCommit}\nAndroid $androidVersion\n"
+        return "本機錯誤回報\n${cause.source.description}\n原因：$reason\n問題時間：${cause.errorAtMs}\n" +
+            "Epoch：${cause.epoch}\n${operation}版本：${build.version}\nBuild：${build.sourceCommit}\nAndroid $androidVersion\n"
     }
 
     private fun previewSummary(prepared: DoctorPreparedExport): String = with(prepared.preview) {

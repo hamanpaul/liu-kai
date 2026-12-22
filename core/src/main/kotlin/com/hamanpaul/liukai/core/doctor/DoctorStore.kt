@@ -82,17 +82,20 @@ sealed interface DoctorStoreResult<out T> {
 }
 
 data class DoctorStoreState(
-    val enabled: Boolean,
-    val collecting: Boolean,
-    val pendingClear: Boolean,
-    val epoch: Long,
-    val failure: DoctorStoreFailure?,
-    val rawBytes: Long,
-    val tempBytes: Long,
-    val sequenceGap: Long,
-    val ignoredLines: Long,
-    val oldestRetainedMs: Long?,
-    val newestRetainedMs: Long?,
+    val enabled: Boolean = false,
+    val collecting: Boolean = false,
+    val pendingClear: Boolean = false,
+    val epoch: Long = 0L,
+    val failure: DoctorStoreFailure? = null,
+    val rawBytes: Long = 0L,
+    val tempBytes: Long = 0L,
+    val sequenceGap: Long = 0L,
+    val ignoredLines: Long = 0L,
+    val oldestRetainedMs: Long? = null,
+    val newestRetainedMs: Long? = null,
+    /** 以下兩欄由背景寫入端補上，儲存本身不知道。 */
+    val interrupted: Boolean = false,
+    val dropped: Long = 0L,
 )
 
 data class DoctorExportWindow(val beforeMs: Long, val afterMs: Long) {
@@ -310,8 +313,7 @@ class DoctorStore private constructor(
             snapshot.archive.copyTo(temporary, COPY_ATTRIBUTES)
             force(temporary, WRITE)
         }
-        snapshot.archive.deleteExisting()
-        force(exports)
+        deleteDurably(snapshot.archive)
         refreshTempBytes()
     }
 
@@ -702,6 +704,7 @@ private class DoctorBoundedOutputStream(
 private const val MANIFEST_ENTRY = "doctor/manifest-v1.json"
 private const val MARK_ENTRY = "doctor/mark-v1.json"
 private const val EVENTS_ENTRY = "doctor/events-v1.jsonl"
+val DOCTOR_ENTRIES = listOf(EVENTS_ENTRY, MANIFEST_ENTRY, MARK_ENTRY)
 private val BUILD_FIELDS = setOf("version", "sourceCommit")
 private val MANIFEST_FIELDS = BUILD_FIELDS + setOf("schemaVersion", "epoch", "createdAtMs", "expiresAtMs",
     "recordCount", "oldestRetainedMs", "newestRetainedMs", "ignoredLines", "sequenceGap")
@@ -731,7 +734,7 @@ private fun <T> readArchive(path: Path, read: (ZipFile) -> T?): T? =
     }
 
 private fun ZipFile.readManifest(): Map<String, Any>? {
-    if (entries().toList().map { it.name }.sorted() != listOf(EVENTS_ENTRY, MANIFEST_ENTRY, MARK_ENTRY)) return null
+    if (entries().toList().map { it.name }.sorted() != DOCTOR_ENTRIES) return null
     return readObject(MANIFEST_ENTRY, MANIFEST_FIELDS)?.takeIf {
         val build = DoctorBuildMetadata(it["version"] as String, it["sourceCommit"] as String)
         // 兩個差值都不可為負：筆數放得進 Int，時間範圍不顛倒。
@@ -744,7 +747,7 @@ private fun ZipFile.readManifest(): Map<String, Any>? {
 private fun ZipFile.readPreview(snapshot: DoctorExportSnapshot): DoctorExportPreview? {
     val manifest = readManifest() ?: return null
     val mark = readObject(MARK_ENTRY, MARK_FIELDS) ?: return null
-    val decoded = DoctorEventCodec.decodeJsonl(readUtf8(EVENTS_ENTRY) ?: return null)
+    val decoded = DoctorEventCodec.decodeJsonl(readStored(EVENTS_ENTRY)?.decodeToString() ?: return null)
     val times = decoded.events.map { it.event.wallUtcMs }
     val oldest = times.minOrNull()
     val newest = times.maxOrNull()
@@ -767,7 +770,7 @@ private fun ZipFile.readPreview(snapshot: DoctorExportSnapshot): DoctorExportPre
 /** 欄位必須完全相符；build 兩欄是字串，其餘都是非負整數。 */
 private fun ZipFile.readObject(name: String, fields: Set<String>): Map<String, Any>? {
     val values = try {
-        DoctorJsonParser(readUtf8(name) ?: return null).parseObject()
+        DoctorJsonParser(readStored(name)?.decodeToString() ?: return null).parseObject()
     } catch (failure: DoctorJsonParseFailure) {
         return null
     }
@@ -776,14 +779,14 @@ private fun ZipFile.readObject(name: String, fields: Set<String>): Map<String, A
     return if (valid) values else null
 }
 
-private fun ZipFile.readUtf8(name: String): String? {
-    // 呼叫端已在同一個開啟的 ZIP 確認只有固定的三個項目。
+/** 讀出一個未壓縮的項目；格式、長度或 CRC 不符時為 null。呼叫端已確認只有 [DOCTOR_ENTRIES] 三個項目。 */
+fun ZipFile.readStored(name: String): ByteArray? {
     val entry = getEntry(name)
     // ZIP 長度是無號數；無號比較也排除代表未知長度的 -1。
     if (entry.method != ZipEntry.STORED || entry.compressedSize != entry.size ||
         entry.size.toULong() > DoctorStoreLimits.DEFAULT.maxExportBytes.toULong()) return null
     val bytes = getInputStream(entry).use { it.readBytes() }
-    return if (bytes.size.toLong() == entry.size && crc32(bytes) == entry.crc) bytes.decodeToString() else null
+    return bytes.takeIf { it.size.toLong() == entry.size && crc32(it) == entry.crc }
 }
 
 private fun Map<String, Any>.number(name: String): Long = getValue(name) as Long
@@ -823,14 +826,15 @@ private fun requireRegularFile(path: Path) {
 /** 壞編碼必須是 I/O 失敗，不可換成替代字元後繼續。 */
 private fun readStrict(path: Path): String = Files.newBufferedReader(path).use { it.readText() }
 
-private fun force(path: Path, access: OpenOption = READ) = FileChannel.open(path, access).use { it.force(true) }
+fun force(path: Path, vararg access: OpenOption = arrayOf(READ)) =
+    FileChannel.open(path, *access).use { it.force(true) }
 
 private fun deleteDurably(path: Path) {
     path.deleteExisting()
     force(path.parent)
 }
 
-private fun FileChannel.writeDurably(bytes: ByteArray) = use {
+fun FileChannel.writeDurably(bytes: ByteArray) = use {
     val buffer = ByteBuffer.wrap(bytes)
     while (buffer.hasRemaining()) write(buffer)
     force(true)
@@ -858,9 +862,10 @@ private fun replaceAtomically(temporary: Path, destination: Path, write: () -> U
 private fun saturatingAdd(first: Long, second: Long): Long =
     if (first > Long.MAX_VALUE - second) Long.MAX_VALUE else first + second
 
-private class DoctorStoreException(val reason: DoctorStoreFailure) : IOException()
+/** 中止一連串步驟並帶出原因；由外層轉成 [DoctorStoreResult.Error]。 */
+class DoctorStoreException(val reason: DoctorStoreFailure) : IOException()
 
-private inline fun fail(reason: DoctorStoreFailure): Nothing = throw DoctorStoreException(reason)
+inline fun fail(reason: DoctorStoreFailure): Nothing = throw DoctorStoreException(reason)
 
 private inline fun <T> storeResult(block: () -> T): DoctorStoreResult<T> =
     try {
