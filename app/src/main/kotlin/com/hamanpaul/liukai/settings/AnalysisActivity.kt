@@ -39,7 +39,7 @@ class AnalysisActivity : Activity() {
     private lateinit var wrong: EditText
     private lateinit var correct: EditText
     private lateinit var confirmButton: Button
-    private val rows by lazy { AnalysisRows() }
+    private val rows by lazy { AnalysisRows(listRecords(AnalysisSnapshot()).toMutableList()) }
     private var dialog: AlertDialog? = null
     private var feedback = ""
     private val exportWorker = lazy {
@@ -316,9 +316,8 @@ class AnalysisActivity : Activity() {
     }
 
     /** 紀錄清單：文字為分區標題，其餘為可管理的紀錄。 */
-    private inner class AnalysisRows(
-        private val items: MutableList<Any> = listRecords(AnalysisSnapshot()).toMutableList(),
-    ) : ArrayAdapter<Any>(this@AnalysisActivity, 0, items) {
+    private inner class AnalysisRows(private val items: MutableList<Any>) :
+        ArrayAdapter<Any>(this@AnalysisActivity, 0, items) {
         private var canManage = false
         private val dates = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM)
 

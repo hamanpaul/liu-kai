@@ -12,9 +12,8 @@ internal object TouchDiagnostics {
     inline fun endDispatch(event: MotionEvent, startedNs: Long, handled: Boolean) = Unit
     inline fun slotForward(
         key: String, slot: View, keyView: View, event: MotionEvent, startedNs: Long, handled: Boolean,
-    ) = Unit
-    inline fun beginKeyAction(key: String, blank: Boolean): Long = 0L
-    inline fun endKeyAction(key: String, blank: Boolean, startedNs: Long, handled: Boolean) = Unit
+    ): Boolean = handled
+    inline fun keyAction(key: String, blank: Boolean, action: () -> Unit) = action()
     inline fun beginRebuild(layer: String, force: Boolean, touching: Boolean, pending: Boolean): Long = 0L
     inline fun endRebuild(layer: String, startedNs: Long, keyCount: Int, pending: Boolean) = Unit
     inline fun gesture(key: String, phase: String, detail: String) = Unit

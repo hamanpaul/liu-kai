@@ -47,7 +47,10 @@ internal object TouchDiagnostics {
             "dispatchMs=${elapsedMs(startedNs)}",
     )
 
-    fun slotForward(key: String, slot: View, keyView: View, event: MotionEvent, startedNs: Long, handled: Boolean) {
+    /** 記錄位置格轉送給按鍵的結果，並原樣回傳 [handled]。 */
+    fun slotForward(
+        key: String, slot: View, keyView: View, event: MotionEvent, startedNs: Long, handled: Boolean,
+    ): Boolean {
         val elapsedMs = elapsedMs(startedNs)
         val pointers = event.pointers {
             " slotLocal=(${event.getX(it)},${event.getY(it)}) " +
@@ -59,21 +62,27 @@ internal object TouchDiagnostics {
                 "eventTimeMs=${event.eventTime} pointers=[$pointers] slot=${Bounds(slot)} key=${Bounds(keyView)} " +
                 "handled=$handled slotDispatchMs=$elapsedMs",
         )
+        return handled
     }
 
-    fun beginKeyAction(key: String, blank: Boolean): Long {
+    /** 執行按鍵的點擊；留白的鍵不會有動作，丟出例外時記為沒有處理。 */
+    inline fun keyAction(key: String, blank: Boolean, action: () -> Unit) {
         val startedNs = startDispatch()
         log(
             "click key=$key lastDispatchEventTimeMs=$lastDispatchEventTimeMs " +
                 "uptimeMs=${SystemClock.uptimeMillis()} blank=$blank",
         )
-        return startedNs
+        var handled = false
+        try {
+            action()
+            handled = !blank
+        } finally {
+            log(
+                "key_action key=$key lastDispatchEventTimeMs=$lastDispatchEventTimeMs blank=$blank handled=$handled " +
+                    "actionMs=${elapsedMs(startedNs)}",
+            )
+        }
     }
-
-    fun endKeyAction(key: String, blank: Boolean, startedNs: Long, handled: Boolean) = log(
-        "key_action key=$key lastDispatchEventTimeMs=$lastDispatchEventTimeMs blank=$blank handled=$handled " +
-            "actionMs=${elapsedMs(startedNs)}",
-    )
 
     fun beginRebuild(layer: String, force: Boolean, touching: Boolean, pending: Boolean): Long {
         val startedNs = startDispatch()

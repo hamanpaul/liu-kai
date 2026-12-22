@@ -144,7 +144,11 @@ class ImeView internal constructor(
     private val bar = LinearLayout(context)
     private val composingView = text("", 15f)
     private val candidateRow = object : LinearLayout(context) {
-        override fun dispatchDraw(canvas: Canvas) = measureCandidateDraw { super.dispatchDraw(canvas) }
+        override fun dispatchDraw(canvas: Canvas) {
+            val action = pendingDraw
+            pendingDraw = null
+            doctor.measured(action, Phase.CANDIDATE_DRAW) { super.dispatchDraw(canvas) }
+        }
     }
     private val candidateScroll = HorizontalScrollView(context)
     private val contextKey = text("", 15f, bold = true)
@@ -463,14 +467,12 @@ class ImeView internal constructor(
 
     /** 排高（dp）：直式、橫式各依設定的按鍵高度；注音層多一排，按比例縮小。 */
     private fun rowHeightDp(): Float {
-        val configured = if (landscape) LANDSCAPE_ROW_DP[settings.landscapeHeight.ordinal]
-        else PORTRAIT_ROW_DP[settings.portraitHeight.ordinal]
+        val configured = if (landscape) settings.landscapeHeight.landscapeDp else settings.portraitHeight.portraitDp
         return if (layer == Layer.ZHUYIN) configured * 0.8f else configured
     }
 
     /** 按鍵字體縮放：直式、橫式各依設定的字體大小。 */
-    private fun fontScale(): Float =
-        FONT_SCALE[(if (landscape) settings.landscapeFont else settings.portraitFont).ordinal]
+    private fun fontScale(): Float = (if (landscape) settings.landscapeFont else settings.portraitFont).scale
 
     /**
      * 智慧鍵盤留白的鍵（照官方）：設定開啟、中文模式、組字中，不能接的字母鍵、「,」與「.'[]」，以及同音鍵。
@@ -508,7 +510,6 @@ class ImeView internal constructor(
                         val startedNs = TouchDiagnostics.startDispatch()
                         val handled = key.dispatchTouchEvent(forwarded)
                         TouchDiagnostics.slotForward(def.id, slot, key, event, startedNs, handled)
-                        handled
                     }
                 } finally {
                     forwarded.recycle()
@@ -536,34 +537,20 @@ class ImeView internal constructor(
                 trackClick(key) { action -> if (previews) updatePreview(key, def, action) }
                 key.setOnClickListener { clicked ->
                     val isBlank = blank(def)
-                    val startedNs = TouchDiagnostics.beginKeyAction(def.id, isBlank)
-                    var handled = false
-                    try {
-                        if (!isBlank) {
-                            clickAction(clicked) { onKey(def) }
-                            handled = true
-                        }
-                    } finally {
-                        TouchDiagnostics.endKeyAction(def.id, isBlank, startedNs, handled)
+                    TouchDiagnostics.keyAction(def.id, isBlank) {
+                        if (!isBlank) clickAction(clicked) { onKey(def) }
                     }
                 }
             }
         }
         key.accessibilityDelegate = clickAccessibility
-        // 長按：彈出選單（「,」「.」、麥克風）＞重音字母＞數字（組字中即為選字鍵）
-        val kind = when {
-            def.popup != null -> "popup"
-            def.accents != null -> "accent"
-            def.hint != null -> "hint"
-            else -> null
-        }
-        if (kind != null) {
+        longPress(key, def)?.let { (kind, action) ->
             key.setOnLongClickListener {
                 val isBlank = blank(def)
                 val allowed = !isBlank || def.id == "."
                 TouchDiagnostics.gesture(def.id, "long_press_start", "kind=$kind blank=$isBlank")
                 try {
-                    if (allowed) keyAction { onLongPress(key, def) }
+                    if (allowed) keyAction(action = action)
                 } finally {
                     TouchDiagnostics.gesture(def.id, "long_press_end", "kind=$kind handled=$allowed")
                 }
@@ -639,7 +626,7 @@ class ImeView internal constructor(
      */
     private fun spaceContent(key: FrameLayout) {
         if (chinese) {
-            val label = text(LANGUAGE_LABELS.getValue(state.language), 15f * fontScale(), pal.spaceLabel)
+            val label = text(state.language.keyLabel, 15f * fontScale(), pal.spaceLabel)
             label.compoundDrawablePadding = dp(8f)
             label.setCompoundDrawablesWithIntrinsicBounds(
                 R.drawable.liukai_ic_arrow_left, 0, R.drawable.liukai_ic_arrow_right, 0,
@@ -684,11 +671,14 @@ class ImeView internal constructor(
 
     private fun onKey(def: KeyDef) = if (def.action != null) def.action.invoke(this) else typeChar(def.char)
 
-    private fun onLongPress(key: View, def: KeyDef) = when {
-        def.popup != null -> showPopup(key, def.popup)
-        def.accents != null ->
+    /** 長按的種類與動作：彈出選單（「,」「.」、麥克風）＞重音字母＞數字（組字中即為選字鍵）；null 為不可長按。 */
+    private fun longPress(key: View, def: KeyDef): Pair<String, () -> Unit>? = when {
+        def.popup != null -> "popup" to { showPopup(key, def.popup) }
+        def.accents != null -> "accent" to {
             showPopup(key, def.accents.map { KeyDef((if (shifted) it.uppercaseChar() else it).toString()) })
-        else -> actions.onSoftKey(SoftKey.Text(def.hint!!))
+        }
+        def.hint != null -> "hint" to { actions.onSoftKey(SoftKey.Text(def.hint)) }
+        else -> null
     }
 
     private fun releaseShift() {
@@ -973,8 +963,6 @@ class ImeView internal constructor(
         doctorStatus.isClickable = open
     }
 
-    private fun now() = SystemClock.elapsedRealtimeNanos()
-
     private fun record(action: Action?, phase: Phase, startNs: Long, result: Result = Result.OK, endNs: Long = now()) {
         if (action != null) doctor.recordPerformance(action, phase, startNs, endNs - startNs, result)
     }
@@ -997,19 +985,6 @@ class ImeView internal constructor(
         val empty = candidateRow.childCount == 0
         pendingDraw = action?.takeIf { !empty && doctor.performance.isCurrent(it) }
         if (empty) recordDrawStatus(action, Result.NOT_APPLICABLE)
-    }
-
-    private inline fun measureCandidateDraw(draw: () -> Unit) {
-        val action = pendingDraw ?: return draw()
-        val startedNs = now()
-        var result = Result.FAILED
-        try {
-            draw()
-            result = Result.OK
-        } finally {
-            pendingDraw = null
-            record(action, Phase.CANDIDATE_DRAW, startedNs, result)
-        }
     }
 
     internal fun cancelPerformanceUi() {
@@ -1065,7 +1040,7 @@ class ImeView internal constructor(
             }
         } finally {
             dispatchedClick = null
-            if (chainStarted) doctor.finishTouchChain(handled, (now() - startedNs) / 1_000L)
+            if (chainStarted) doctor.finishTouchChain(handled, elapsedUs(startedNs))
             doctor.recordDispatch(startedNs)
             if (ended) operation = 0L
             // Include the existing synchronous Doctor finalization. Only this final observer
@@ -1146,14 +1121,9 @@ class ImeView internal constructor(
         action: () -> Boolean,
     ): Boolean {
         val startedNs = now()
-        var handled = false
-        try {
-            handled = doctor.withOperation(operation, operation, pointers, fingerDown, action)
-            return handled
-        } finally {
-            val durationUs = (now() - startedNs) / 1_000L
-            doctor.recordTouch(operation, operation, pointers, fingerDown, source, handled, durationUs)
-        }
+        return reportHandled({ handled ->
+            doctor.recordTouch(operation, operation, pointers, fingerDown, source, handled, elapsedUs(startedNs))
+        }) { doctor.withOperation(operation, operation, pointers, fingerDown, action) }
     }
 
     private fun keyFeedback() {
@@ -1235,7 +1205,7 @@ class ImeView internal constructor(
     /** 診斷輸出用的按鍵標籤（見 describe 的 rowLabels）。 */
     private fun shownLabel(def: KeyDef): String = when {
         blank(def) -> ""
-        def.id == "space" && chinese && layer != Layer.ZHUYIN -> LANGUAGE_LABELS.getValue(state.language)
+        def.id == "space" && chinese && layer != Layer.ZHUYIN -> state.language.keyLabel
         iconFor(def) != null -> def.label
         else -> labelFor(def)
     }
@@ -1377,15 +1347,6 @@ class ImeView internal constructor(
         private val FAILURE = Color.rgb(0xE5, 0x39, 0x35)
 
         private const val ROW_WEIGHT = 10f
-        /**
-         * 各段按鍵高度的排高（dp，依 KeyHeight：高、稍高、適中、稍低、低），量測官方（非 PRO 2.6.8 與 PRO 3.0.9 相同）：
-         * 直式排距 188／172／157／141／125px，橫式 144／132／120／108／96px（420dpi，1dp＝2.625px）。
-         */
-        private val PORTRAIT_ROW_DP = floatArrayOf(71.62f, 65.52f, 59.81f, 53.71f, 47.62f)
-        private val LANDSCAPE_ROW_DP = floatArrayOf(54.86f, 50.29f, 45.71f, 41.14f, 36.57f)
-        /** 各段字體大小相對「適中」的比例（依 FontSize：大、稍大、適中、稍小、小），量測官方字形高度。 */
-        private val FONT_SCALE = floatArrayOf(1.2f, 1.09f, 1f, 0.92f, 0.8f)
-
         /** 中文模式空白鍵左右滑動超過這個距離（dp）切換語言模式。 */
         private const val LANGUAGE_SWIPE_DP = 30f
         /** 中文模式空白鍵底線的寬度相對鍵寬的比例（量測官方 298／419px）。 */
@@ -1394,14 +1355,6 @@ class ImeView internal constructor(
         private const val POPUP_COLUMNS = 7
         /** 按住不顯示放大預覽的鍵（官方：Shift、切換鍵盤的鍵、退格）。 */
         private val NO_PREVIEW = setOf("shift", "toggle_english", "symbols", "alt", "hide")
-        /** 空白鍵上的語言模式標籤（官方：嘸 无 台 日）。 */
-        private val LANGUAGE_LABELS = mapOf(
-            Language.TRADITIONAL to "嘸",
-            Language.SIMPLIFIED to "无",
-            Language.TW_SIMPLIFIED to "台",
-            Language.JAPANESE to "日",
-        )
-
         private val ACTION_LABELS = mapOf(
             EditorInfo.IME_ACTION_GO to "Go",
             EditorInfo.IME_ACTION_SEARCH to "Search",

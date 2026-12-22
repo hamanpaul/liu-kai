@@ -9,8 +9,11 @@ import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption.*
 
-/** 已載入的字表，給 IME 與設定頁使用。[bundled]：目前字表來自 APK 內建（尚未匯入其他字表）。 */
-class LoadedTables(val image: TableImage, val bundled: Boolean)
+/**
+ * 已載入的字表，給 IME 與設定頁使用。[bundled]：目前字表來自 APK 內建（尚未匯入其他字表）；
+ * [stamp]：編譯時字表檔與自訂字詞的變更戳記。
+ */
+class LoadedTables(val image: TableImage, val bundled: Boolean, internal val stamp: Long)
 
 /** 讀完整個串流後關閉。 */
 fun InputStream.readAllAndClose(): ByteArray {
@@ -48,7 +51,6 @@ object TableStore {
     private const val BUNDLED_FLAG = "table.bundled"
 
     private var cached: LoadedTables? = null
-    private var cachedStamp = -1L
 
     private fun file(context: Context, name: String) = File(context.filesDir, name)
 
@@ -84,26 +86,23 @@ object TableStore {
         val table = file(context, TABLE)
         seedBundled(context, table)
         if (!table.exists()) {
-            invalidate()
+            cached = null
             return null
         }
         // 字表檔或自訂字詞（加字加詞）有變更時重新編譯
         val stamp = stamp(table) * 31 + UserPhraseStore.stamp(context)
-        if (cached != null && stamp == cachedStamp) return cached
+        cached?.let { if (it.stamp == stamp) return it }
         // 編譯結果存在快取目錄，下次啟動直接對應到記憶體；app 更新（APK 檔變更）後重新編譯
         val imageStamp = stamp * 31 + File(context.packageCodePath).lastModified()
         val image = TableImage.open(File(context.cacheDir, "table.image"), imageStamp) {
             val bundle = TableBundle.read(table.readBytes().inputStream())
             TableImage.compile(bundle, UserPhraseStore.load(context), Readings.loadBundled())
         }
-        cached = LoadedTables(image, bundled = file(context, BUNDLED_FLAG).exists())
-        cachedStamp = stamp
-        return cached
+        return LoadedTables(image, file(context, BUNDLED_FLAG).exists(), stamp).also { cached = it }
     }
 
     @Synchronized
     private fun invalidate() {
         cached = null
-        cachedStamp = -1
     }
 }
