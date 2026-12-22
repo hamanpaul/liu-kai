@@ -203,7 +203,10 @@ internal class AndroidDoctorController private constructor(context: Context) {
         onMain {
             if (!enabled) producer.close()
             if (!enabled || benchmarkLease != null) stopPerformance()
-            enqueue { if (enabled) enableDoctor(subscription, serial) else deliver(subscription, DISABLE, doctor.disable()) }
+            enqueue {
+                if (enabled) enableDoctor(subscription, serial)
+                else deliver(subscription, DISABLE, doctor.disable())
+            }
         }
     }
 

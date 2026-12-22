@@ -159,7 +159,8 @@ internal class DoctorReportArtifactTarget(
             }
             ZipFile(path.toFile()).use { zip ->
                 // 先比對數量，重複或多餘的項目不會被集合比對漏掉。
-                if (zip.size() != ZIP_ENTRIES.size || zip.entries().asSequence().map { it.name }.toSet() != ZIP_ENTRIES) {
+                val names = zip.entries().asSequence().map { it.name }.toSet()
+                if (zip.size() != ZIP_ENTRIES.size || names != ZIP_ENTRIES) {
                     throw IOException("Doctor report entries do not match")
                 }
                 for (entry in zip.entries()) {
