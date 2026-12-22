@@ -72,14 +72,15 @@ object TableStore {
         invalidate(context)
     }
 
-    /** 還沒有字表、也還沒套用過內建字表時，把 APK 內建的字表複製為目前字表。 */
-    private fun seedBundled(context: Context, target: File) {
-        val marker = file(context, SEEDED_MARKER)
+    /** 還沒有字表、也還沒套用過內建字表時，把 APK 內建的字表複製為目前字表；成功才留下標記，失敗時下次載入再試。 */
+    internal fun seedBundled(dir: File, open: () -> InputStream) {
+        val target = File(dir, TABLE)
+        val marker = File(dir, SEEDED_MARKER)
         if (target.exists() || marker.exists()) return
-        marker.writeText("")
         runCatching {
-            writeAtomically(target, context.assets.open("bundled.liutable").readAllAndClose())
-            file(context, BUNDLED_FLAG).writeText("")
+            writeAtomically(target, open().readAllAndClose())
+            File(dir, BUNDLED_FLAG).writeText("")
+            marker.writeText("")
         }
     }
 
@@ -87,7 +88,7 @@ object TableStore {
     @Synchronized
     fun load(context: Context): LoadedTables? {
         val table = file(context, TABLE)
-        seedBundled(context, table)
+        seedBundled(context.filesDir) { context.assets.open("bundled.liutable") }
         if (!table.exists()) {
             cached = null
             return null

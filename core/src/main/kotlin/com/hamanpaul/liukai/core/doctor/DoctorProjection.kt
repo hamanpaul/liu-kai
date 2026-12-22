@@ -29,7 +29,7 @@ object DoctorEventProjector {
     private const val TYPE_CLASS_TEXT = 0x1
     private const val TYPE_CLASS_NUMBER = 0x2
     private const val IME_FLAG_NO_PERSONALIZED_LEARNING = 0x1000000
-    private val TEXT_VARIATIONS = (0x00..0x70) + (0xa0..0xd0)
+    private val TEXT_VARIATIONS = (0x00..0x70 step 0x10) + (0xa0..0xd0 step 0x10)
 
     fun classify(editor: DoctorEditorState?): DoctorInputScope {
         if (editor == null) return DoctorInputScope.UNKNOWN
