@@ -1,12 +1,17 @@
 package com.hamanpaul.liukai.performance
 
+import com.hamanpaul.liukai.doctor.toHex
+import com.hamanpaul.liukai.performance.InputPerformanceRecorder.Mode
+import com.hamanpaul.liukai.performance.InputPerformanceRecorder.Phase
+import com.hamanpaul.liukai.performance.InputPerformanceRecorder.Result
+import com.hamanpaul.liukai.performance.InputPerformanceStore.Failure.*
 import java.io.File
 import java.io.FilterOutputStream
 import java.io.IOException
 import java.io.OutputStream
 import java.nio.file.Files
-import java.nio.file.LinkOption
-import java.nio.file.StandardCopyOption
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
 import java.security.MessageDigest
 import java.util.Collections
 import java.util.UUID
@@ -24,56 +29,60 @@ internal class InputPerformanceStore(
     private val limits: Limits = Limits(),
 ) {
     data class Build(val version: String, val sourceCommit: String, val sourceOrigin: String)
+
     data class Limits(
-        val maxDocumentBytes: Int = 262_144,
-        val maxTotalBytes: Long = 8_388_608L,
-        val maxOwnedFiles: Int = 128,
-        val ttlMillis: Long = 604_800_000L,
+        val maxDocumentBytes: Int = MAX_DOCUMENT_BYTES,
+        val maxTotalBytes: Long = MAX_TOTAL_BYTES,
+        val maxOwnedFiles: Int = MAX_OWNED_FILES,
+        val ttlMillis: Long = MAX_TTL_MS,
     )
+
     enum class Failure { INVALID_DATA, CORRUPT_DATA, LIMIT_EXCEEDED, IO, STALE_SNAPSHOT }
+
     class StoreException(val failure: Failure) : IOException(failure.name)
+
     data class FileInfo(val name: String, val sizeBytes: Long, val sha256: String)
+
     /** Loss is cumulative per retained run/generation, not a lifetime counter. */
     data class Summary(
-        val sampleCount: Long,
-        val episodeCount: Long,
-        val dropped: Long,
-        val droppedEpisodes: Long,
-        val contendedDropped: Long,
-        val rawBytes: Long,
-        val fileCount: Int,
+        val sampleCount: Long = 0L,
+        val episodeCount: Long = 0L,
+        val dropped: Long = 0L,
+        val droppedEpisodes: Long = 0L,
+        val contendedDropped: Long = 0L,
+        val rawBytes: Long = 0L,
+        val fileCount: Int = 0,
     )
+
     class Snapshot internal constructor(
-        documents: Map<String, ByteArray>,
+        internal val documents: Map<String, ByteArray>,
         val summary: Summary,
         internal val owner: Any,
         internal val generation: Long,
     ) {
-        private val documents = documents.mapValues { it.value.copyOf() }
-        val files: List<FileInfo> = Collections.unmodifiableList(this.documents.map { (name, bytes) ->
-            FileInfo(name, bytes.size.toLong(), sha256(bytes))
-        })
-        internal fun bytesFor(name: String): ByteArray = documents.getValue(name).copyOf()
+        val files: List<FileInfo> = Collections.unmodifiableList(
+            documents.map { (name, bytes) ->
+                FileInfo(name, bytes.size.toLong(), MessageDigest.getInstance("SHA-256").digest(bytes).toHex())
+            },
+        )
     }
 
-    private enum class Kind(val wire: String) { BATCH("batch"), SLOW_EPISODE("slow_episode") }
-    private data class Span(val mode: InputPerformanceRecorder.Mode, val sampleCount: Int, val dropped: Long)
-    private data class PairDocument(
-        val base: String,
-        val kind: Kind,
-        val createdUtcMs: Long,
-        val storeRunId: String,
-        val generation: Long,
-        val span: Span,
-        val dropped: Long,
-        val droppedEpisodes: Long,
-        val contendedDropped: Long,
-        val spanBytes: ByteArray,
-        val contextBytes: ByteArray,
-    ) {
-        val spanName get() = "$base-spans.json"
-        val contextName get() = "$base-context.json"
-        val byteCount get() = spanBytes.size.toLong() + contextBytes.size
+    private class Document(val json: JSONObject, val bytes: ByteArray = json.toString().toByteArray())
+
+    /** 同一批資料的時段檔與說明檔；兩份通過彼此的檢查才建得起來。 */
+    private class PairDocument(val base: String, spans: Document, details: Document, failure: Failure) {
+        init {
+            checkStore(isConsistent(base, spans.json, details.json), failure)
+        }
+
+        val context = details.json
+        val kind: String = context.getString("kind")
+        val createdUtcMs = context.getLong("createdUtcMs")
+        val sampleCount = spans.json.getJSONArray("samples").length()
+        val files = mapOf("$base-spans.json" to spans.bytes, "$base-context.json" to details.bytes)
+        val byteCount = files.values.sumOf { it.size.toLong() }
+
+        fun exceeds(documentBytes: Int) = files.values.any { it.size > documentBytes }
     }
 
     private val storeRunId = randomId()
@@ -81,11 +90,12 @@ internal class InputPerformanceStore(
     private var snapshotGeneration = 0L
 
     init {
-        checkData(limits.maxDocumentBytes in 1..262_144, Failure.INVALID_DATA)
-        checkData(limits.maxTotalBytes in 1L..8_388_608L, Failure.INVALID_DATA)
-        checkData(limits.maxOwnedFiles in 4..128, Failure.INVALID_DATA)
-        checkData(limits.ttlMillis in 1L..604_800_000L, Failure.INVALID_DATA)
-        validateBuild(buildJson(build), Failure.INVALID_DATA)
+        checkStore(
+            limits.maxDocumentBytes in 1..MAX_DOCUMENT_BYTES && limits.maxTotalBytes in 1L..MAX_TOTAL_BYTES &&
+                limits.maxOwnedFiles in 4..MAX_OWNED_FILES && limits.ttlMillis in 1L..MAX_TTL_MS &&
+                BUILD(buildJson()),
+            INVALID_DATA,
+        )
     }
 
     fun append(
@@ -93,398 +103,456 @@ internal class InputPerformanceStore(
         resources: List<InputPerformanceResources.Sample> = emptyList(),
     ): Summary = io {
         val now = now()
-        checkData(batch.generation > 0L && batch.dropped >= 0L && batch.droppedEpisodes >= 0L &&
-            batch.contendedDropped in 0L..batch.dropped, Failure.INVALID_DATA)
-        checkData(batch.samples.size <= 256 && batch.episodes.size <= 8, Failure.INVALID_DATA)
-        checkData(resources.size <= 16, Failure.INVALID_DATA)
-        resources.forEach { resource ->
-            // Field freshness belongs to the writer's same-round sampler guard, not the store.
-            checkData(resource.lease.runGeneration == batch.generation && resource.lease.mode == batch.mode, Failure.INVALID_DATA)
-        }
-        val incoming = ArrayList<PairDocument>()
-        incoming += encode(batch, null, now, resources)
-        batch.episodes.forEach { incoming += encode(batch, it, now, emptyList()) }
+        // Field freshness belongs to the writer's same-round sampler guard, not the store.
+        val sameRun = resources.all { it.lease.runGeneration == batch.generation && it.lease.mode == batch.mode }
+        checkStore(sameRun && batch.episodes.size <= 8, INVALID_DATA)
+        val incoming = listOf(encode(batch, null, now, resources)) +
+            batch.episodes.map { encode(batch, it, now, emptyList()) }
+        val oversized = incoming.any { it.exceeds(limits.maxDocumentBytes) || it.byteCount > limits.maxTotalBytes / 2L }
+        checkStore(!oversized, LIMIT_EXCEEDED)
+        val pairs = retained(now)
         incoming.forEach {
-            checkData(it.spanBytes.size <= limits.maxDocumentBytes && it.contextBytes.size <= limits.maxDocumentBytes &&
-                it.byteCount <= limits.maxTotalBytes / 2L, Failure.LIMIT_EXCEEDED)
+            makeRoom(pairs, it.kind, it.byteCount, 2)
+            write(it)
+            pairs += it
         }
-        ensureDirectory()
-        val existing = readPairs().toMutableList()
-        prune(existing, now)
-        incoming.forEach { next ->
-            makeRoom(existing, next.kind, next.byteCount, 2)
-            writePair(next)
-            existing += next
-        }
-        summarize(existing)
+        summarize(pairs)
     }
 
     fun createSnapshot(): Snapshot = io {
-        val now = now()
-        ensureDirectory()
-        val pairs = readPairs().toMutableList()
-        prune(pairs, now)
+        val pairs = retained(now())
         val documents = sortedMapOf<String, ByteArray>()
-        pairs.forEach { documents[it.spanName] = it.spanBytes; documents[it.contextName] = it.contextBytes }
+        pairs.forEach { documents.putAll(it.files) }
         Snapshot(documents, summarize(pairs), snapshotOwner, snapshotGeneration)
     }
 
     private fun summarize(pairs: List<PairDocument>): Summary {
-        val losses = pairs.groupBy { it.storeRunId to it.generation }.values
+        val runs = pairs.groupBy { it.context.getString("storeRunId") to it.context.getLong("generation") }.values
+        fun lost(counter: String) = runs.fold(0L) { total, run ->
+            val next = run.maxOf { it.context.getLong(counter) }
+            checkStore(total <= Long.MAX_VALUE - next, LIMIT_EXCEEDED)
+            total + next
+        }
+        val (batches, episodes) = pairs.partition { it.kind == BATCH }
         return Summary(
-            pairs.filter { it.kind == Kind.BATCH }.sumOf { it.span.sampleCount.toLong() },
-            pairs.count { it.kind == Kind.SLOW_EPISODE }.toLong(),
-            losses.fold(0L) { total, group -> exactAdd(total, group.maxOf { it.dropped }) },
-            losses.fold(0L) { total, group -> exactAdd(total, group.maxOf { it.droppedEpisodes }) },
-            losses.fold(0L) { total, group -> exactAdd(total, group.maxOf { it.contendedDropped }) },
-            pairs.sumOf { it.byteCount }, pairs.size * 2,
+            batches.sumOf { it.sampleCount.toLong() }, episodes.size.toLong(), lost("dropped"),
+            lost("droppedEpisodes"), lost("contendedDropped"), pairs.sumOf { it.byteCount }, pairs.size * 2,
         )
     }
 
     fun writeZip(snapshot: Snapshot, output: OutputStream) = io {
-        checkData(snapshot.owner === snapshotOwner && snapshot.generation == snapshotGeneration, Failure.STALE_SNAPSHOT)
+        checkStore(snapshot.owner === snapshotOwner && snapshot.generation == snapshotGeneration, STALE_SNAPSHOT)
         // Release the deflater while leaving ownership of the destination with the caller.
-        ZipOutputStream(object : FilterOutputStream(output) {
-            override fun write(bytes: ByteArray, offset: Int, length: Int) { out.write(bytes, offset, length) }
-            override fun close() { flush() }
-        }).use { zip ->
-            snapshot.files.forEach { file ->
-                zip.putNextEntry(ZipEntry(file.name).apply { time = 0L })
-                zip.write(snapshot.bytesFor(file.name))
+        val shielded = object : FilterOutputStream(output) {
+            override fun write(bytes: ByteArray, offset: Int, length: Int) = out.write(bytes, offset, length)
+            override fun close() = flush()
+        }
+        val summary = snapshot.summary
+        val manifest = jsonOf(
+            "format" to "liukai-android-performance-export",
+            "schemaVersion" to 1,
+            "files" to snapshot.files.map {
+                jsonOf("name" to it.name, "sizeBytes" to it.sizeBytes, "sha256" to it.sha256)
+            },
+            "summary" to jsonOf(
+                "sampleCount" to summary.sampleCount,
+                "episodeCount" to summary.episodeCount,
+                "dropped" to summary.dropped,
+                "droppedEpisodes" to summary.droppedEpisodes,
+                "contendedDropped" to summary.contendedDropped,
+                "rawBytes" to summary.rawBytes,
+                "fileCount" to summary.fileCount,
+            ),
+        )
+        ZipOutputStream(shielded).use { zip ->
+            (snapshot.documents + ("manifest.json" to manifest.toString().toByteArray())).forEach { (name, bytes) ->
+                zip.putNextEntry(ZipEntry(name).apply { time = 0L })
+                zip.write(bytes)
                 zip.closeEntry()
             }
-            val manifest = JSONObject().put("format", "liukai-android-performance-export")
-                .put("schemaVersion", 1).put("files", JSONArray().apply {
-                    snapshot.files.forEach { put(JSONObject().put("name", it.name)
-                        .put("sizeBytes", it.sizeBytes).put("sha256", it.sha256)) }
-                }).put("summary", summaryJson(snapshot.summary))
-            zip.putNextEntry(ZipEntry("manifest.json").apply { time = 0L })
-            zip.write(manifest.toString().toByteArray(Charsets.UTF_8))
-            zip.closeEntry()
         }
     }
 
     /** Invalidate reviewed snapshots even if deleting an owned file subsequently fails. */
     fun clear() = io {
-        checkData(snapshotGeneration != Long.MAX_VALUE, Failure.LIMIT_EXCEEDED)
         snapshotGeneration++
         ensureDirectory()
         var failed = false
-        ownedFiles().forEach { file ->
-            try { Files.delete(file.toPath()) } catch (_: IOException) { failed = true }
-            catch (_: SecurityException) { failed = true }
+        ownedFiles().forEach {
+            try {
+                Files.delete(it.toPath())
+            } catch (_: Exception) {
+                failed = true
+            }
         }
-        checkData(!failed, Failure.IO)
+        checkStore(!failed, IO)
     }
 
-    private fun encode(batch: InputPerformanceRecorder.Batch, episode: InputPerformanceRecorder.SlowEpisode?,
-        now: Long, resources: List<InputPerformanceResources.Sample>): PairDocument {
-        if (episode != null) checkData(episode.samples.size <= 1_024 && episode.triggers.size <= 64, Failure.INVALID_DATA)
+    private fun encode(
+        batch: InputPerformanceRecorder.Batch,
+        episode: InputPerformanceRecorder.SlowEpisode?,
+        now: Long,
+        resources: List<InputPerformanceResources.Sample>,
+    ): PairDocument {
         val base = "input-performance-${randomId()}"
-        val kind = if (episode == null) Kind.BATCH else Kind.SLOW_EPISODE
-        val samples = episode?.samples ?: batch.samples
-        val span = JSONObject().put("format", "liukai-android-performance").put("schemaVersion", 1)
-            .put("clockDomain", "elapsedRealtimeNanos").put("mode", batch.mode.wireValue)
-            .put("build", buildJson(build)).put("samples", JSONArray().apply { samples.forEach { put(sampleJson(it)) } })
-            .put("dropped", episode?.droppedSamples ?: batch.dropped)
-        val context = JSONObject().put("format", "liukai-android-performance-context").put("schemaVersion", 2)
-            .put("createdUtcMs", now).put("storeRunId", storeRunId).put("generation", batch.generation)
-            .put("kind", kind.wire).put("spanFile", "$base-spans.json").put("dropped", batch.dropped)
-            .put("droppedEpisodes", batch.droppedEpisodes).put("contendedDropped", batch.contendedDropped)
-            .put("episode", episode?.let { value -> JSONObject().put("startNs", value.startNs).put("endNs", value.endNs)
-                .put("triggers", JSONArray().apply { value.triggers.forEach {
-                    put(JSONObject().put("sequence", it.sequence).put("severe", it.severe))
-                } }).put("truncated", value.truncated).put("droppedSamples", value.droppedSamples)
-                .put("droppedTriggers", value.droppedTriggers) } ?: JSONObject.NULL)
-            .put("resources", JSONArray().apply { resources.forEach { put(resourceJson(it)) } })
-        return validatePair(base, span, context, span.toString().toByteArray(Charsets.UTF_8),
-            context.toString().toByteArray(Charsets.UTF_8), Failure.INVALID_DATA)
+        val spans = jsonOf(
+            "format" to SPAN_FORMAT,
+            "schemaVersion" to 1,
+            "clockDomain" to CLOCK_DOMAIN,
+            "mode" to batch.mode.wireValue,
+            "build" to buildJson(),
+            "samples" to (episode?.samples ?: batch.samples).map(::sampleJson),
+            "dropped" to (episode?.droppedSamples ?: batch.dropped),
+        )
+        val context = jsonOf(
+            "format" to CONTEXT_FORMAT,
+            "schemaVersion" to 2,
+            "createdUtcMs" to now,
+            "storeRunId" to storeRunId,
+            "generation" to batch.generation,
+            "kind" to if (episode == null) BATCH else SLOW_EPISODE,
+            "spanFile" to "$base-spans.json",
+            "dropped" to batch.dropped,
+            "droppedEpisodes" to batch.droppedEpisodes,
+            "contendedDropped" to batch.contendedDropped,
+            "episode" to episode?.let(::episodeJson),
+            "resources" to resources.map(::resourceJson),
+        )
+        return PairDocument(base, Document(spans), Document(context), INVALID_DATA)
+    }
+
+    private fun buildJson() = jsonOf(
+        "version" to build.version,
+        "sourceCommit" to build.sourceCommit,
+        "sourceOrigin" to build.sourceOrigin,
+    )
+
+    private fun retained(now: Long): MutableList<PairDocument> {
+        ensureDirectory()
+        val pairs = readPairs().toMutableList()
+        pairs.filter { now - it.createdUtcMs > limits.ttlMillis || it.exceeds(limits.maxDocumentBytes) }
+            .forEach { remove(pairs, it) }
+        makeRoom(pairs, BATCH)
+        makeRoom(pairs, SLOW_EPISODE)
+        return pairs
     }
 
     private fun readPairs(): List<PairDocument> {
         val files = ownedFiles()
-        checkData(files.size <= 128 && files.none { it.name.endsWith(".tmp") }, Failure.CORRUPT_DATA)
-        checkData(files.sumOf { it.length() } <= 8_388_608L, Failure.CORRUPT_DATA)
-        val groups = files.groupBy { OWNED_NAME.matchEntire(it.name)!!.groupValues[1] }
-        return groups.map { (base, pair) ->
-            checkData(pair.size == 2, Failure.CORRUPT_DATA)
-            val spans = pair.singleOrNull { it.name == "$base-spans.json" }
-            val context = pair.singleOrNull { it.name == "$base-context.json" }
-            checkData(spans != null && context != null, Failure.CORRUPT_DATA)
-            val spanBytes = readDocument(spans!!)
-            val contextBytes = readDocument(context!!)
-            validatePair(base, parse(spanBytes), parse(contextBytes), spanBytes, contextBytes, Failure.CORRUPT_DATA)
+        val acceptable = files.size <= MAX_OWNED_FILES && files.none { it.name.endsWith(".tmp") } &&
+            files.sumOf { it.length() } <= MAX_TOTAL_BYTES
+        checkStore(acceptable, CORRUPT_DATA)
+        return files.groupBy { it.name.substringBeforeLast('-') }.map { (base, pair) ->
+            checkStore(pair.size == 2, CORRUPT_DATA)
+            PairDocument(base, read("$base-spans.json"), read("$base-context.json"), CORRUPT_DATA)
         }
     }
 
-    private fun readDocument(file: File): ByteArray {
-        checkData(Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS) &&
-            file.length() in 1L..262_144L, Failure.CORRUPT_DATA)
+    private fun read(name: String): Document {
+        val file = File(directory, name)
+        val readable = Files.isRegularFile(file.toPath(), NOFOLLOW_LINKS) && file.length() in 1L..MAX_DOCUMENT_BYTES
+        checkStore(readable, CORRUPT_DATA)
         val bytes = file.readBytes()
-        checkData(bytes.size in 1..262_144, Failure.CORRUPT_DATA)
-        return bytes
-    }
-
-    private fun parse(bytes: ByteArray): JSONObject {
-        try {
-            val json = JSONObject(String(bytes, Charsets.UTF_8))
-            // Owned files use this exact canonical encoding, so duplicate keys, trailing input,
-            // coercible JSON numbers and permissive JSONTokener syntax cannot disappear on read.
-            val canonical = json.toString() ?: throw StoreException(Failure.CORRUPT_DATA)
-            checkData(bytes.contentEquals(canonical.toByteArray(Charsets.UTF_8)), Failure.CORRUPT_DATA)
-            return json
-        } catch (_: JSONException) { throw StoreException(Failure.CORRUPT_DATA) }
-    }
-
-    private fun validatePair(base: String, document: JSONObject, context: JSONObject, spanBytes: ByteArray,
-        contextBytes: ByteArray, failure: Failure): PairDocument {
-        val span = validateSpan(document, failure)
-        checkData(context.has("schemaVersion"), failure)
-        val version = integer(context, "schemaVersion", 1L, failure)
-        checkData(version == 1L || version == 2L, failure)
-        fields(context, if (version == 1L) CONTEXT_FIELDS else CONTEXT_V2_FIELDS, failure)
-        checkData(text(context, "format", failure) == "liukai-android-performance-context", failure)
-        val resources = if (version == 2L) array(context, "resources", failure).also { validateResources(it, failure) } else null
-        val created = integer(context, "createdUtcMs", 0L, failure)
-        val runId = text(context, "storeRunId", failure)
-        checkData(runId.matches(ID), failure)
-        val generation = integer(context, "generation", 1L, failure)
-        checkData(text(context, "spanFile", failure) == "$base-spans.json", failure)
-        val kind = Kind.entries.firstOrNull { it.wire == text(context, "kind", failure) }
-            ?: throw StoreException(failure)
-        val dropped = integer(context, "dropped", 0L, failure)
-        val droppedEpisodes = integer(context, "droppedEpisodes", 0L, failure)
-        val contended = integer(context, "contendedDropped", 0L, failure)
-        checkData(contended <= dropped, failure)
-        if (kind == Kind.BATCH) {
-            checkData(context.get("episode") === JSONObject.NULL && span.sampleCount <= 256 && span.dropped == dropped, failure)
-        } else {
-            // A drain's latest process reading does not describe a historical slow window.
-            checkData(resources == null || resources.length() == 0, failure)
-            val episode = objectValue(context, "episode", failure)
-            fields(episode, EPISODE_FIELDS, failure)
-            checkData(integer(episode, "startNs", 0L, failure) <= integer(episode, "endNs", 0L, failure), failure)
-            val omitted = integer(episode, "droppedSamples", 0L, failure)
-            val omittedTriggers = integer(episode, "droppedTriggers", 0L, failure)
-            val truncated = episode.get("truncated")
-            checkData(truncated is Boolean && ((omitted == 0L && omittedTriggers == 0L) || truncated == true), failure)
-            checkData(span.dropped == omitted, failure)
-            val triggers = array(episode, "triggers", failure)
-            checkData(triggers.length() <= 64, failure)
-            var previous = 0L
-            repeat(triggers.length()) { index ->
-                val trigger = triggers.get(index) as? JSONObject ?: throw StoreException(failure)
-                fields(trigger, setOf("sequence", "severe"), failure)
-                val sequence = integer(trigger, "sequence", 1L, failure)
-                checkData(sequence > previous && trigger.get("severe") is Boolean, failure)
-                previous = sequence
-            }
+        checkStore(bytes.size in 1..MAX_DOCUMENT_BYTES, CORRUPT_DATA)
+        val json = try {
+            JSONObject(String(bytes))
+        } catch (_: JSONException) {
+            throw StoreException(CORRUPT_DATA)
         }
-        return PairDocument(base, kind, created, runId, generation, span, dropped, droppedEpisodes,
-            contended, spanBytes, contextBytes)
+        // Owned files use this exact canonical encoding, so duplicate keys, trailing input,
+        // coercible JSON numbers and permissive JSONTokener syntax cannot disappear on read.
+        checkStore(bytes.contentEquals(json.toString()?.toByteArray()), CORRUPT_DATA)
+        return Document(json, bytes)
     }
 
-    private fun validateResources(resources: JSONArray, failure: Failure) {
-        checkData(resources.length() <= 16, failure)
-        var previousSequence = 0L
-        var previousEnd = 0L
-        repeat(resources.length()) { index ->
-            val resource = resources.get(index) as? JSONObject ?: throw StoreException(failure)
-            fields(resource, RESOURCE_FIELDS, failure)
-            val sequence = integer(resource, "sequence", 1L, failure)
-            val intervalStart = integer(resource, "intervalStartNs", 0L, failure)
-            val intervalEnd = integer(resource, "intervalEndNs", 0L, failure)
-            val readStart = integer(resource, "readStartNs", 0L, failure)
-            val readEnd = integer(resource, "readEndNs", 0L, failure)
-            checkData(sequence > previousSequence && intervalStart >= previousEnd &&
-                intervalStart <= readStart && readStart <= readEnd && readEnd == intervalEnd, failure)
-            var expectedMask = 0L
-            RESOURCE_VALUES.forEachIndexed { bit, field ->
-                if (resource.get(field) === JSONObject.NULL) expectedMask = expectedMask or (1L shl bit)
-                else integer(resource, field, 0L, failure)
-            }
-            checkData(integer(resource, "missingMask", 0L, failure) == expectedMask, failure)
-            integer(resource, "gapPolls", 0L, failure)
-            previousSequence = sequence
-            previousEnd = intervalEnd
-        }
-    }
-
-    private fun validateSpan(document: JSONObject, failure: Failure): Span {
-        fields(document, SPAN_FIELDS, failure)
-        checkData(text(document, "format", failure) == "liukai-android-performance" &&
-            integer(document, "schemaVersion", 1L, failure) == 1L &&
-            text(document, "clockDomain", failure) == "elapsedRealtimeNanos", failure)
-        validateBuild(objectValue(document, "build", failure), failure)
-        val mode = InputPerformanceRecorder.Mode.entries.firstOrNull { it.wireValue == text(document, "mode", failure) }
-            ?: throw StoreException(failure)
-        val dropped = integer(document, "dropped", 0L, failure)
-        val samples = array(document, "samples", failure)
-        checkData(samples.length() <= 1_024, failure)
-        val sequences = HashMap<String, Long>()
-        repeat(samples.length()) { index ->
-            val sample = samples.get(index) as? JSONObject ?: throw StoreException(failure)
-            fields(sample, SAMPLE_FIELDS, failure)
-            val sequence = integer(sample, "sequence", 1L, failure)
-            integer(sample, "actionSequence", 1L, failure)
-            val link = sample.get("doctorLink")
-            val group = if (link === JSONObject.NULL) {
-                checkData(mode != InputPerformanceRecorder.Mode.DOCTOR_ON, failure)
-                "null"
-            } else {
-                checkData(mode != InputPerformanceRecorder.Mode.BENCHMARK_OFF && link is JSONObject, failure)
-                val ids = link as JSONObject
-                fields(ids, LINK_FIELDS, failure)
-                val producer = integer(ids, "producerId", 1L, failure)
-                val session = integer(ids, "sessionId", 1L, failure)
-                val epoch = integer(ids, "epoch", 0L, failure)
-                integer(ids, "operationId", 1L, failure)
-                "$producer/$session/$epoch"
-            }
-            checkData(sequence > (sequences[group] ?: 0L), failure)
-            sequences[group] = sequence
-            checkData(text(sample, "phase", failure) in PHASES, failure)
-            val result = InputPerformanceRecorder.Result.entries.firstOrNull { it.wireValue == text(sample, "result", failure) }
-                ?: throw StoreException(failure)
-            val start = integer(sample, "startNs", 0L, failure)
-            val duration = sample.get("durationNs")
-            if (duration === JSONObject.NULL) {
-                checkData(result != InputPerformanceRecorder.Result.OK && result != InputPerformanceRecorder.Result.FAILED, failure)
-            } else {
-                checkData(result == InputPerformanceRecorder.Result.OK || result == InputPerformanceRecorder.Result.FAILED ||
-                    result == InputPerformanceRecorder.Result.CANCELLED, failure)
-                val measured = integer(sample, "durationNs", 0L, failure)
-                checkData(start <= Long.MAX_VALUE - measured, failure)
-            }
-        }
-        return Span(mode, samples.length(), dropped)
-    }
-
-    private fun prune(pairs: MutableList<PairDocument>, now: Long) {
-        pairs.toList().filter { (it.createdUtcMs <= now && now - it.createdUtcMs > limits.ttlMillis) ||
-            it.spanBytes.size > limits.maxDocumentBytes || it.contextBytes.size > limits.maxDocumentBytes }
-            .forEach { remove(pairs, it) }
-        Kind.entries.forEach { makeRoom(pairs, it, 0L, 0) }
-    }
-
-    private fun makeRoom(pairs: MutableList<PairDocument>, kind: Kind, incomingBytes: Long, incomingFiles: Int) {
-        while (true) {
-            val retained = pairs.filter { it.kind == kind }
-            if (retained.size * 2 + incomingFiles <= limits.maxOwnedFiles / 2 &&
-                retained.sumOf { it.byteCount } + incomingBytes <= limits.maxTotalBytes / 2L) return
-            val oldest = retained.minWithOrNull(compareBy<PairDocument> { it.createdUtcMs }.thenBy { it.base })
-                ?: throw StoreException(Failure.LIMIT_EXCEEDED)
-            remove(pairs, oldest)
+    /** 一般批次與慢速片段各用一半額度，讓大量一般資料擠不掉慢速片段。 */
+    private fun makeRoom(
+        pairs: MutableList<PairDocument>,
+        kind: String,
+        incomingBytes: Long = 0L,
+        incomingFiles: Int = 0,
+    ) {
+        val oldestFirst = pairs.filter { it.kind == kind }.sortedWith(compareBy({ it.createdUtcMs }, { it.base }))
+        var files = oldestFirst.size * 2 + incomingFiles
+        var bytes = oldestFirst.sumOf { it.byteCount } + incomingBytes
+        oldestFirst.forEach {
+            if (files <= limits.maxOwnedFiles / 2 && bytes <= limits.maxTotalBytes / 2L) return
+            remove(pairs, it)
+            files -= 2
+            bytes -= it.byteCount
         }
     }
 
     private fun remove(pairs: MutableList<PairDocument>, pair: PairDocument) {
-        Files.delete(File(directory, pair.spanName).toPath())
-        Files.delete(File(directory, pair.contextName).toPath())
+        pair.files.keys.forEach { Files.delete(path(it)) }
         pairs.remove(pair)
     }
 
-    private fun writePair(pair: PairDocument) {
-        val spans = File(directory, pair.spanName)
-        val context = File(directory, pair.contextName)
-        val spanTemp = File(directory, "${pair.spanName}.tmp")
-        val contextTemp = File(directory, "${pair.contextName}.tmp")
-        checkData(listOf(spans, context, spanTemp, contextTemp).none { it.exists() }, Failure.IO)
-        var movedSpan = false
-        var movedContext = false
+    private fun write(pair: PairDocument) {
+        val created = pair.files.keys.flatMap { listOf(path("$it.tmp"), path(it)) }
+        checkStore(created.none { Files.exists(it) }, IO)
         try {
-            Files.write(spanTemp.toPath(), pair.spanBytes)
-            Files.write(contextTemp.toPath(), pair.contextBytes)
-            Files.move(spanTemp.toPath(), spans.toPath(), StandardCopyOption.ATOMIC_MOVE)
-            movedSpan = true
-            Files.move(contextTemp.toPath(), context.toPath(), StandardCopyOption.ATOMIC_MOVE)
-            movedContext = true
+            pair.files.forEach { (name, bytes) -> Files.write(path("$name.tmp"), bytes) }
+            pair.files.keys.forEach { Files.move(path("$it.tmp"), path(it), ATOMIC_MOVE) }
         } catch (failure: IOException) {
             // Only paths freshly allocated by this append may be removed on failure.
-            listOf(spanTemp, contextTemp).plus(if (movedSpan) listOf(spans) else emptyList())
-                .plus(if (movedContext) listOf(context) else emptyList()).forEach {
-                    try { Files.deleteIfExists(it.toPath()) } catch (_: IOException) { /* visible IO below */ }
+            created.forEach {
+                try {
+                    Files.deleteIfExists(it)
+                } catch (_: IOException) {
+                    /* visible IO below */
                 }
+            }
             throw failure
         }
     }
 
+    private fun path(name: String) = File(directory, name).toPath()
+
     private fun ensureDirectory() {
-        if (!directory.exists()) checkData(directory.mkdirs(), Failure.IO)
-        checkData(Files.isDirectory(directory.toPath(), LinkOption.NOFOLLOW_LINKS), Failure.IO)
+        checkStore(directory.exists() || directory.mkdirs(), IO)
+        checkStore(Files.isDirectory(directory.toPath(), NOFOLLOW_LINKS), IO)
     }
 
-    private fun ownedFiles(): List<File> = (directory.listFiles() ?: throw StoreException(Failure.IO))
-        .filter { OWNED_NAME.matches(it.name) }
+    private fun ownedFiles(): List<File> =
+        (directory.listFiles() ?: throw StoreException(IO)).filter { OWNED_NAME.matches(it.name) }
 
-    private fun now(): Long = utcMillis().also { checkData(it >= 0L, Failure.INVALID_DATA) }
+    private fun now(): Long = utcMillis().also { checkStore(it >= 0L, INVALID_DATA) }
 
-    private inline fun <T> io(action: () -> T): T = try { action() }
-        catch (failure: StoreException) { throw failure }
-        catch (_: IOException) { throw StoreException(Failure.IO) }
-        catch (_: SecurityException) { throw StoreException(Failure.IO) }
+    private fun <T> io(action: () -> T): T = try {
+        action()
+    } catch (failure: StoreException) {
+        throw failure
+    } catch (_: IOException) {
+        throw StoreException(IO)
+    } catch (_: SecurityException) {
+        throw StoreException(IO)
+    }
 
     companion object {
-        private val ID = Regex("[0-9a-f]{32}")
-        private val OWNED_NAME = Regex("(input-performance-[0-9a-f]{32})-(spans|context)\\.json(?:\\.tmp)?")
-        private val SPAN_FIELDS = setOf("format", "schemaVersion", "clockDomain", "mode", "build", "samples", "dropped")
-        private val SAMPLE_FIELDS = setOf("sequence", "actionSequence", "doctorLink", "phase", "startNs", "durationNs", "result")
-        private val LINK_FIELDS = setOf("producerId", "sessionId", "epoch", "operationId")
-        private val CONTEXT_FIELDS = setOf("format", "schemaVersion", "createdUtcMs", "storeRunId", "generation", "kind",
-            "spanFile", "dropped", "droppedEpisodes", "contendedDropped", "episode")
-        private val CONTEXT_V2_FIELDS = CONTEXT_FIELDS + "resources"
-        private val RESOURCE_VALUES = listOf("cpuMs", "pssKb", "gcCount", "gcTimeMs")
-        private val RESOURCE_FIELDS = setOf("sequence", "intervalStartNs", "intervalEndNs", "readStartNs", "readEndNs",
-            "cpuMs", "pssKb", "gcCount", "gcTimeMs", "missingMask", "gapPolls")
-        private val EPISODE_FIELDS = setOf("startNs", "endNs", "triggers", "truncated", "droppedSamples", "droppedTriggers")
-        private val PHASES = InputPerformanceRecorder.Phase.entries.map { it.wireValue }.toSet()
-        private fun randomId() = UUID.randomUUID().toString().replace("-", "")
-        private fun sha256(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes)
-            .joinToString("") { "%02x".format(it.toInt() and 255) }
-        private fun checkData(valid: Boolean, failure: Failure) { if (!valid) throw StoreException(failure) }
-        private fun exactAdd(left: Long, right: Long): Long {
-            checkData(left <= Long.MAX_VALUE - right, Failure.LIMIT_EXCEEDED)
-            return left + right
-        }
-        private fun fields(value: JSONObject, expected: Set<String>, failure: Failure) =
-            checkData(value.keys().asSequence().toSet() == expected, failure)
-        private fun text(value: JSONObject, key: String, failure: Failure): String =
-            value.get(key) as? String ?: throw StoreException(failure)
-        private fun integer(value: JSONObject, key: String, minimum: Long, failure: Failure): Long {
-            val number = value.get(key)
-            checkData(number is Int || number is Long, failure)
-            return (number as Number).toLong().also { checkData(it >= minimum, failure) }
-        }
-        private fun objectValue(value: JSONObject, key: String, failure: Failure): JSONObject =
-            value.get(key) as? JSONObject ?: throw StoreException(failure)
-        private fun array(value: JSONObject, key: String, failure: Failure): JSONArray =
-            value.get(key) as? JSONArray ?: throw StoreException(failure)
-        private fun buildJson(build: Build) = JSONObject().put("version", build.version)
-            .put("sourceCommit", build.sourceCommit).put("sourceOrigin", build.sourceOrigin)
-        private fun validateBuild(value: JSONObject, failure: Failure) {
-            fields(value, setOf("version", "sourceCommit", "sourceOrigin"), failure)
-            checkData(text(value, "version", failure).matches(Regex("[0-9A-Za-z][0-9A-Za-z.+_-]{0,127}")), failure)
-            val commit = text(value, "sourceCommit", failure)
-            val origin = text(value, "sourceOrigin", failure)
-            checkData(commit.matches(Regex("[0-9a-f]{7,40}")) &&
-                origin in setOf("development-synthetic", "gradle-property", "distribution-git-head") &&
-                (origin != "development-synthetic" || commit == "0000000"), failure)
-        }
-        private fun sampleJson(sample: InputPerformanceRecorder.Sample): JSONObject = JSONObject()
-            .put("sequence", sample.sequence).put("actionSequence", sample.actionSequence)
-            .put("doctorLink", sample.doctorLink?.let { JSONObject().put("producerId", it.producerId)
-                .put("sessionId", it.sessionId).put("epoch", it.epoch).put("operationId", it.operationId) } ?: JSONObject.NULL)
-            .put("phase", sample.phase.wireValue).put("startNs", sample.startNs)
-            .put("durationNs", sample.durationNs ?: JSONObject.NULL).put("result", sample.result.wireValue)
-        private fun resourceJson(sample: InputPerformanceResources.Sample): JSONObject = JSONObject()
-            .put("sequence", sample.sequence).put("intervalStartNs", sample.intervalStartNs)
-            .put("intervalEndNs", sample.intervalEndNs).put("readStartNs", sample.readStartNs).put("readEndNs", sample.readEndNs)
-            .put("cpuMs", sample.cpuMs ?: JSONObject.NULL).put("pssKb", sample.pssKb ?: JSONObject.NULL)
-            .put("gcCount", sample.gcCount ?: JSONObject.NULL).put("gcTimeMs", sample.gcTimeMs ?: JSONObject.NULL)
-            .put("missingMask", sample.missingMask).put("gapPolls", sample.gapPolls)
-        private fun summaryJson(summary: Summary): JSONObject = JSONObject().put("sampleCount", summary.sampleCount)
-            .put("episodeCount", summary.episodeCount).put("dropped", summary.dropped)
-            .put("droppedEpisodes", summary.droppedEpisodes).put("contendedDropped", summary.contendedDropped)
-            .put("rawBytes", summary.rawBytes).put("fileCount", summary.fileCount)
+        private const val MAX_DOCUMENT_BYTES = 262_144
+        private const val MAX_TOTAL_BYTES = 8_388_608L
+        private const val MAX_OWNED_FILES = 128
+        private const val MAX_TTL_MS = 604_800_000L
     }
 }
+
+private const val SPAN_FORMAT = "liukai-android-performance"
+private const val CONTEXT_FORMAT = "liukai-android-performance-context"
+private const val CLOCK_DOMAIN = "elapsedRealtimeNanos"
+private const val BATCH = "batch"
+private const val SLOW_EPISODE = "slow_episode"
+private val OWNED_NAME = Regex("input-performance-[0-9a-f]{32}-(spans|context)\\.json(\\.tmp)?")
+
+/** 磁碟文件的欄位檢查：鍵必須完全相符，值只接受寫入時的型別，不做 JSON 的寬鬆轉型。 */
+private typealias Check = (Any) -> Boolean
+
+private val COUNT = integer(0L)
+private val POSITIVE = integer(1L)
+private val FLAG: Check = { it is Boolean }
+private val NOTHING = exactly(JSONObject.NULL)
+private val BUILD = anyOf(
+    build(exactly("0000000"), exactly("development-synthetic")),
+    build(text("[0-9a-f]{7,40}"), text("gradle-property|distribution-git-head")),
+)
+private val LINK = record(
+    "producerId" to POSITIVE,
+    "sessionId" to POSITIVE,
+    "epoch" to COUNT,
+    "operationId" to POSITIVE,
+)
+private val SAMPLE = record(
+    "sequence" to POSITIVE,
+    "actionSequence" to POSITIVE,
+    "doctorLink" to anyOf(NOTHING, LINK),
+    "phase" to oneOf(Phase.entries.map { it.wireValue }),
+    "startNs" to COUNT,
+    "durationNs" to anyOf(NOTHING, COUNT),
+    "result" to oneOf(Result.entries.map { it.wireValue }),
+)
+private val SPANS = record(
+    "format" to exactly(SPAN_FORMAT),
+    "schemaVersion" to exactly(1),
+    "clockDomain" to exactly(CLOCK_DOMAIN),
+    "mode" to oneOf(Mode.entries.map { it.wireValue }),
+    "build" to BUILD,
+    "samples" to list(1_024, SAMPLE),
+    "dropped" to COUNT,
+)
+private val EPISODE = record(
+    "startNs" to COUNT,
+    "endNs" to COUNT,
+    "triggers" to list(64, record("sequence" to POSITIVE, "severe" to FLAG)),
+    "truncated" to FLAG,
+    "droppedSamples" to COUNT,
+    "droppedTriggers" to COUNT,
+)
+
+/** missingMask 的位元順序。 */
+private val MEASUREMENTS = listOf("cpuMs", "pssKb", "gcCount", "gcTimeMs")
+private val RESOURCE = record(
+    "sequence" to POSITIVE,
+    "intervalStartNs" to COUNT,
+    "intervalEndNs" to COUNT,
+    "readStartNs" to COUNT,
+    "readEndNs" to COUNT,
+    "missingMask" to COUNT,
+    "gapPolls" to COUNT,
+    *MEASUREMENTS.map { it to anyOf(NOTHING, COUNT) }.toTypedArray(),
+)
+
+// A drain's latest process reading does not describe a historical slow window.
+private val CONTEXT = anyOf(context(BATCH, NOTHING, 16), context(SLOW_EPISODE, EPISODE, 0))
+
+private fun integer(minimum: Long): Check = { (it is Int || it is Long) && (it as Number).toLong() >= minimum }
+
+private fun text(pattern: String): Check {
+    val regex = Regex(pattern)
+    return { it is String && regex.matches(it) }
+}
+
+private fun exactly(expected: Any): Check = { it == expected }
+
+private fun oneOf(allowed: List<Any>): Check = { it in allowed }
+
+private fun anyOf(first: Check, second: Check): Check = { first(it) || second(it) }
+
+private fun record(vararg fields: Pair<String, Check>): Check {
+    val checks = fields.toMap()
+    return { value ->
+        value is JSONObject && value.keys().asSequence().toSet() == checks.keys &&
+            checks.all { (name, check) -> check(value.get(name)) }
+    }
+}
+
+private fun list(limit: Int, item: Check): Check = { value ->
+    value is JSONArray && value.length() <= limit && (0 until value.length()).all { item(value.get(it)) }
+}
+
+private fun build(commit: Check, origin: Check) = record(
+    "version" to text("[0-9A-Za-z][0-9A-Za-z.+_-]{0,127}"),
+    "sourceCommit" to commit,
+    "sourceOrigin" to origin,
+)
+
+/** 第 1 版沒有 resources 欄位，仍要能讀。 */
+private fun context(kind: String, episode: Check, resourceLimit: Int): Check {
+    val fields = arrayOf(
+        "format" to exactly(CONTEXT_FORMAT),
+        "createdUtcMs" to COUNT,
+        "storeRunId" to text("[0-9a-f]{32}"),
+        "generation" to POSITIVE,
+        "kind" to exactly(kind),
+        "spanFile" to text(".*"),
+        "dropped" to COUNT,
+        "droppedEpisodes" to COUNT,
+        "contendedDropped" to COUNT,
+        "episode" to episode,
+    )
+    return anyOf(
+        record(*fields, "schemaVersion" to exactly(1)),
+        record(*fields, "schemaVersion" to exactly(2), "resources" to list(resourceLimit, RESOURCE)),
+    )
+}
+
+private fun isConsistent(base: String, spans: JSONObject, context: JSONObject): Boolean {
+    if (!SPANS(spans) || !CONTEXT(context) || context.getString("spanFile") != "$base-spans.json") return false
+    val samples = spans.records("samples")
+    val omitted = spans.getLong("dropped")
+    val dropped = context.getLong("dropped")
+    if (!areConsistentSamples(samples, spans.getString("mode"))) return false
+    if (context.getLong("contendedDropped") > dropped) return false
+    val episode = context.optJSONObject("episode")
+        ?: return areConsistentResources(context.records("resources")) && samples.size <= 256 && omitted == dropped
+    val complete = episode.getLong("droppedSamples") == 0L && episode.getLong("droppedTriggers") == 0L
+    return episode.getLong("startNs") <= episode.getLong("endNs") && (complete || episode.getBoolean("truncated")) &&
+        omitted == episode.getLong("droppedSamples") && areIncreasing(episode.records("triggers"))
+}
+
+private fun areConsistentSamples(samples: List<JSONObject>, mode: String): Boolean {
+    // Sequences only restart with another Doctor session or epoch.
+    val scopes = samples.groupBy { sample ->
+        sample.optJSONObject("doctorLink")?.let { listOf("producerId", "sessionId", "epoch").map(it::get) }
+    }
+    return scopes.values.all(::areIncreasing) && samples.all { sample ->
+        val result = Result.entries.first { it.wireValue == sample.getString("result") }
+        val forbiddenMode = if (sample.isNull("doctorLink")) Mode.DOCTOR_ON else Mode.BENCHMARK_OFF
+        mode != forbiddenMode.wireValue && if (sample.isNull("durationNs")) {
+            !result.completed
+        } else {
+            (result.completed || result == Result.CANCELLED) &&
+                sample.getLong("startNs") <= Long.MAX_VALUE - sample.getLong("durationNs")
+        }
+    }
+}
+
+private fun areConsistentResources(resources: List<JSONObject>): Boolean = areIncreasing(resources) &&
+    resources.zipWithNext().all { (before, after) ->
+        before.getLong("intervalEndNs") <= after.getLong("intervalStartNs")
+    } &&
+    resources.all { resource ->
+        val times = listOf("intervalStartNs", "readStartNs", "readEndNs", "intervalEndNs").map(resource::getLong)
+        val missing = MEASUREMENTS.foldIndexed(0L) { bit, mask, name ->
+            if (resource.isNull(name)) mask or (1L shl bit) else mask
+        }
+        times == times.sorted() && times[2] == times[3] && resource.getLong("missingMask") == missing
+    }
+
+private fun areIncreasing(records: List<JSONObject>): Boolean =
+    records.zipWithNext().all { (before, after) -> before.getLong("sequence") < after.getLong("sequence") }
+
+private fun JSONObject.records(name: String): List<JSONObject> {
+    val array = optJSONArray(name) ?: return emptyList()
+    return List(array.length(), array::getJSONObject)
+}
+
+/** null 寫成 JSON null，清單寫成 JSON 陣列；欄位順序就是檔案裡的順序。 */
+private fun jsonOf(vararg fields: Pair<String, Any?>) = JSONObject().apply {
+    fields.forEach { (name, value) -> put(name, JSONObject.wrap(value)) }
+}
+
+private fun sampleJson(sample: InputPerformanceRecorder.Sample) = jsonOf(
+    "sequence" to sample.sequence,
+    "actionSequence" to sample.actionSequence,
+    "doctorLink" to sample.doctorLink?.let {
+        jsonOf(
+            "producerId" to it.producerId,
+            "sessionId" to it.sessionId,
+            "epoch" to it.epoch,
+            "operationId" to it.operationId,
+        )
+    },
+    "phase" to sample.phase.wireValue,
+    "startNs" to sample.startNs,
+    "durationNs" to sample.durationNs,
+    "result" to sample.result.wireValue,
+)
+
+private fun episodeJson(episode: InputPerformanceRecorder.SlowEpisode) = jsonOf(
+    "startNs" to episode.startNs,
+    "endNs" to episode.endNs,
+    "triggers" to episode.triggers.map { jsonOf("sequence" to it.sequence, "severe" to it.severe) },
+    "truncated" to episode.truncated,
+    "droppedSamples" to episode.droppedSamples,
+    "droppedTriggers" to episode.droppedTriggers,
+)
+
+private fun resourceJson(sample: InputPerformanceResources.Sample) = jsonOf(
+    "sequence" to sample.sequence,
+    "intervalStartNs" to sample.intervalStartNs,
+    "intervalEndNs" to sample.intervalEndNs,
+    "readStartNs" to sample.readStartNs,
+    "readEndNs" to sample.readEndNs,
+    "cpuMs" to sample.cpuMs,
+    "pssKb" to sample.pssKb,
+    "gcCount" to sample.gcCount,
+    "gcTimeMs" to sample.gcTimeMs,
+    "missingMask" to sample.missingMask,
+    "gapPolls" to sample.gapPolls,
+)
+
+private fun checkStore(valid: Boolean, failure: InputPerformanceStore.Failure) {
+    if (!valid) throw InputPerformanceStore.StoreException(failure)
+}
+
+private fun randomId() = UUID.randomUUID().toString().replace("-", "")

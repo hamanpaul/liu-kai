@@ -14,21 +14,25 @@ internal class InputPerformanceRecorder(
     private val clockNs: () -> Long,
     private val limits: Limits = Limits(),
 ) {
-    enum class Mode(val wireValue: String) {
-        DOCTOR_ON("doctor_on"), BENCHMARK_ON("benchmark_on"), BENCHMARK_OFF("benchmark_off"),
+    /** wireValue 是匯出格式的一部分：改列舉名稱就等於改格式。 */
+    enum class Mode {
+        DOCTOR_ON, BENCHMARK_ON, BENCHMARK_OFF;
+
+        val wireValue = name.lowercase()
     }
 
-    enum class Phase(val wireValue: String) {
-        DISPATCH("dispatch"), QUEUE_AFTER_DISPATCH("queue_after_dispatch"), OWNED_POST_QUEUE("owned_post_queue"),
-        ENGINE_HANDLE("engine_handle"), LOOKUP("lookup"), CANDIDATE_BUILD("candidate_build"),
-        CANDIDATE_UPDATE("candidate_update"), CANDIDATE_DRAW("candidate_draw"), IC_READ("ic_read"),
-        IC_WRITE("ic_write"), COMMIT_RETURN("commit_return"), ACTION_RETURN("action_return"),
-        TABLE_LOAD("table_load"), FOCUS_TRANSITION("focus_transition"),
+    enum class Phase {
+        DISPATCH, QUEUE_AFTER_DISPATCH, OWNED_POST_QUEUE, ENGINE_HANDLE, LOOKUP, CANDIDATE_BUILD, CANDIDATE_UPDATE,
+        CANDIDATE_DRAW, IC_READ, IC_WRITE, COMMIT_RETURN, ACTION_RETURN, TABLE_LOAD, FOCUS_TRANSITION;
+
+        val wireValue = name.lowercase()
     }
 
-    enum class Result(val wireValue: String) {
-        OK("ok"), FAILED("failed"), CANCELLED("cancelled"), COALESCED("coalesced"),
-        MISSING("missing"), NOT_APPLICABLE("not_applicable"),
+    /** completed 的結果一定有時間長度；CANCELLED 可有可無，其餘一定沒有。 */
+    enum class Result(val completed: Boolean = false) {
+        OK(true), FAILED(true), CANCELLED, COALESCED, MISSING, NOT_APPLICABLE;
+
+        val wireValue = name.lowercase()
     }
 
     enum class Source { UI, HARDWARE }
@@ -64,11 +68,7 @@ internal class InputPerformanceRecorder(
         internal val source: Source,
     )
 
-    data class ResourceLease internal constructor(
-        val runGeneration: Long,
-        val fieldGeneration: Long,
-        val mode: Mode,
-    )
+    data class ResourceLease internal constructor(val runGeneration: Long, val fieldGeneration: Long, val mode: Mode)
 
     // Exactly the exchange fields; lifecycle, contention and episode metadata stay outside Sample.
     data class Sample(
@@ -82,6 +82,7 @@ internal class InputPerformanceRecorder(
     )
 
     data class SlowTrigger(val sequence: Long, val severe: Boolean)
+
     data class SlowEpisode(
         val startNs: Long,
         val endNs: Long,
@@ -118,7 +119,7 @@ internal class InputPerformanceRecorder(
         require(limits.pendingSampleCapacity in 1..8_192)
         require(limits.batchSize in 1..256)
         require(limits.pendingBatchCapacity in 1..64)
-        require(limits.pendingSampleCapacity.toLong() <= limits.batchSize.toLong() * limits.pendingBatchCapacity)
+        require(limits.pendingSampleCapacity <= limits.batchSize * limits.pendingBatchCapacity)
         require(limits.episodeSampleCapacity in 1..1_024)
         require(limits.triggerCapacity in 1..64)
         require(limits.pendingEpisodeCapacity in 1..8)
@@ -129,6 +130,7 @@ internal class InputPerformanceRecorder(
         require(limits.batchMaxDelayNs in 1L..500_000_000L)
     }
 
+    /** 每次控制轉換都換新的 generation，所以世代相同就表示啟用狀態、欄位與模式都沒有變過。 */
     private data class Gate(
         val generation: Long = 0L,
         val mode: Mode = Mode.DOCTOR_ON,
@@ -141,107 +143,109 @@ internal class InputPerformanceRecorder(
         val contendedDropped: Long = 0L,
     )
 
+    private enum class Timing { SPAN, STATUS, MEASURED }
+
     private val gate = AtomicReference(Gate())
     private val stateLock = ReentrantLock()
     private var actionSequence = 0L // main producer only; writer/clear never modify action IDs
-    private var sequence = 0L
-    private var dropped = 0L
-    private var droppedEpisodes = 0L
-    private var drainedDropped = 0L
-    private var drainedDroppedEpisodes = 0L
-    private var observedContention = 0L
-    private var historyIncompleteUntilNs: Long? = null
-    // One conservative observation timestamp for the existing pending batch, not span start.
-    private var batchPendingSinceNs: Long? = null
-    private val pending = ArrayDeque<Sample>()
-    private val history = ArrayDeque<HistoryEntry>()
-    private val completedEpisodes = ArrayDeque<SlowEpisode>()
-    private var activeEpisode: ActiveEpisode? = null
+    private var sequence = 0L // guarded by stateLock; never restarts, so samples stay ordered across runs
+    private var state = State()
 
-    fun start(mode: Mode) {
+    fun start(mode: Mode) = restart(Gate(gate.get().generation + 1L, mode), enabled = true)
+
+    fun clear() {
         val old = gate.get()
-        val disabled = Gate(generation = increment(old.generation), mode = mode)
+        restart(old.copy(generation = old.generation + 1L, contendedDropped = 0L), old.enabled)
+    }
+
+    fun stop() {
+        val old = gate.get()
+        val stopped = old.copy(
+            generation = old.generation + 1L, ordinary = false, focused = false, contendedDropped = 0L,
+        )
+        restart(stopped, enabled = false)
+    }
+
+    private fun restart(next: Gate, enabled: Boolean) {
+        val disabled = next.copy(enabled = false)
         gate.set(disabled) // fail closed before waiting for a writer drain
         stateLock.withLock {
-            resetCollections()
-            if (old.generation != Long.MAX_VALUE) gate.compareAndSet(disabled, disabled.copy(enabled = true))
+            state = State()
+            gate.compareAndSet(disabled, disabled.copy(enabled = enabled))
         }
     }
 
     /** Invoke for every editor, including ordinary-to-ordinary; no writer lock is needed. */
     fun onFieldChanged(ordinary: Boolean, focused: Boolean) {
         val old = gate.get()
-        gate.set(old.copy(
-            fieldGeneration = increment(old.fieldGeneration),
-            ordinary = ordinary && old.fieldGeneration != Long.MAX_VALUE,
-            focused = focused && old.fieldGeneration != Long.MAX_VALUE,
-        ))
+        gate.set(old.copy(fieldGeneration = old.fieldGeneration + 1L, ordinary = ordinary, focused = focused))
     }
 
     /** Hide/detach only invalidates UI. Repeating the same state preserves valid callbacks. */
     fun setUiActive(active: Boolean) {
         val old = gate.get()
-        if (old.uiActive == active) return
-        gate.set(old.copy(uiGeneration = increment(old.uiGeneration),
-            uiActive = active && old.uiGeneration != Long.MAX_VALUE))
+        if (old.uiActive != active) gate.set(old.copy(uiGeneration = old.uiGeneration + 1L, uiActive = active))
     }
 
     fun beginAction(source: Source, doctorLink: DoctorLink? = null): Action? {
         val current = gate.get()
-        if (!canBegin(current, source, doctorLink) || actionSequence == Long.MAX_VALUE) return null
+        if (!current.enabled || !current.ordinary || !current.focused) return null
+        if (source == Source.UI && !current.uiActive) return null
+        if (current.mode == (if (doctorLink == null) Mode.DOCTOR_ON else Mode.BENCHMARK_OFF)) return null
         val now = clockNs()
         if (now < 0L || gate.get() !== current) return null
         actionSequence++
-        return Action(actionSequence, now, doctorLink, current.mode, current.generation,
-            current.fieldGeneration, current.uiGeneration, source)
+        return Action(
+            actionSequence, now, doctorLink, current.mode, current.generation, current.fieldGeneration,
+            current.uiGeneration, source,
+        )
     }
 
     /** Acquire nested span starts from this clock, never MotionEvent uptime. */
     fun nowNs(): Long = clockNs()
 
-    fun recordSpan(action: Action, phase: Phase, startNs: Long, result: Result = Result.OK): Boolean {
-        val current = gate.get()
-        if (!isActive(action, current)) return false
-        if (result != Result.OK && result != Result.FAILED && result != Result.CANCELLED) return false
-        if (!stateLock.tryLock()) return countContention(current, action)
-        try {
-            if (!isActive(action, gate.get())) return false
-            val endNs = clockNs()
-            if (!isActive(action, gate.get())) return false
-            if (startNs < 0L || endNs < startNs || endNs < action.startNs) return dropAttempt(endNs.takeIf { it >= 0L })
-            // Ordered nonnegative Long timestamps make subtraction and reconstructed end exact.
-            return recordTimed(action, phase, startNs, endNs - startNs, result, endNs)
-        } finally {
-            stateLock.unlock()
-        }
-    }
+    fun recordSpan(action: Action, phase: Phase, startNs: Long, result: Result = Result.OK): Boolean =
+        record(action, phase, Timing.SPAN, startNs, 0L, result)
 
-    fun recordStatus(action: Action, phase: Phase, result: Result): Boolean {
-        val current = gate.get()
-        if (!isActive(action, current) || result == Result.OK || result == Result.FAILED) return false
-        if (!stateLock.tryLock()) return countContention(current, action)
-        try {
-            if (!isActive(action, gate.get())) return false
-            val now = clockNs()
-            if (!isActive(action, gate.get())) return false
-            if (now < 0L || now < action.startNs) return dropAttempt(now.takeIf { it >= 0L })
-            return record(action, phase, now, null, result, now)
-        } finally {
-            stateLock.unlock()
-        }
-    }
+    fun recordStatus(action: Action, phase: Phase, result: Result): Boolean =
+        record(action, phase, Timing.STATUS, 0L, 0L, result)
 
     /** Preserve a pair already measured by the engine using this same clock domain. */
-    fun recordMeasured(action: Action, phase: Phase, startNs: Long, durationNs: Long, result: Result = Result.OK): Boolean {
+    fun recordMeasured(
+        action: Action,
+        phase: Phase,
+        startNs: Long,
+        durationNs: Long,
+        result: Result = Result.OK,
+    ): Boolean = record(action, phase, Timing.MEASURED, startNs, durationNs, result)
+
+    private fun record(
+        action: Action,
+        phase: Phase,
+        timing: Timing,
+        startNs: Long,
+        durationNs: Long,
+        result: Result,
+    ): Boolean {
         val current = gate.get()
-        if (!isActive(action, current)) return false
-        if (result != Result.OK && result != Result.FAILED && result != Result.CANCELLED) return false
-        if (!stateLock.tryLock()) return countContention(current, action)
+        val permitted =
+            if (timing == Timing.STATUS) !result.completed else result.completed || result == Result.CANCELLED
+        if (!permitted || !isActive(action, current)) return false
+        if (!stateLock.tryLock()) {
+            // One main producer makes one CAS sufficient. A competing control transition wins by
+            // invalidating the gate; no retry/spin or restricted/stale counter is created.
+            gate.compareAndSet(current, current.copy(contendedDropped = current.contendedDropped + 1L))
+            return false
+        }
         try {
             if (!isActive(action, gate.get())) return false
-            val observedNs = clockNs()
+            val now = observedNs()
             if (!isActive(action, gate.get())) return false
-            return recordTimed(action, phase, startNs, durationNs, result, observedNs)
+            return when (timing) {
+                Timing.SPAN -> state.record(action, phase, startNs, now - startNs, now - startNs, result, now)
+                Timing.STATUS -> state.record(action, phase, now, 0L, null, result, now)
+                Timing.MEASURED -> state.record(action, phase, startNs, durationNs, durationNs, result, now)
+            }
         } finally {
             stateLock.unlock()
         }
@@ -250,51 +254,20 @@ internal class InputPerformanceRecorder(
     /** Bounded, nondestructive preview of already safe history; never call from the input path. */
     fun recentSamples(): List<Sample> = stateLock.withLock {
         val current = gate.get()
-        if (!current.enabled) return@withLock emptyList()
-        if (history.isNotEmpty()) {
-            val now = clockNs()
-            if (now >= 0L) expireHistory(now)
-        }
-        if (!sameRun(current, gate.get())) emptyList() else history.map { it.sample }
+        if (!current.enabled) return emptyList()
+        if (state.history.isNotEmpty()) state.expireHistory(observedNs())
+        if (sameRun(current, gate.get())) state.history.map { it.sample } else emptyList()
     }
 
     /** Coalesce finite copies; force is for current-generation writer barriers/resources. */
     fun drainBatch(force: Boolean = false): Batch? = stateLock.withLock {
         val current = gate.get()
-        if (!current.enabled) return@withLock null
-        val needsClock = activeEpisode != null || history.isNotEmpty() || pending.isNotEmpty() ||
-            completedEpisodes.isNotEmpty() || totalDropped() != drainedDropped || droppedEpisodes != drainedDroppedEpisodes
-        val now = if (needsClock) clockNs().takeIf { it >= 0L } else null
-        if (!sameRun(current, gate.get())) return@withLock null
-        if (now != null) {
-            observeContention(now)
-            expireEpisode(now)
-            expireHistory(now)
-        }
-        val totalDropped = totalDropped()
-        if (pending.isEmpty() && completedEpisodes.isEmpty() &&
-            totalDropped == drainedDropped && droppedEpisodes == drainedDroppedEpisodes) {
-            batchPendingSinceNs = null
-            return@withLock null
-        }
-        noteBatchPending(now)
-        val since = batchPendingSinceNs
-        // Subtraction after ordering avoids overflow and does not saturate into an early flush.
-        val ageReady = since != null && now != null && now >= since && now - since >= limits.batchMaxDelayNs
-        if (!force && pending.size < limits.batchSize && !ageReady) return@withLock null
-        val samples = ArrayList<Sample>(minOf(limits.batchSize, pending.size))
-        repeat(minOf(limits.batchSize, pending.size)) { samples.add(pending.removeFirst()) }
-        val episodes = completedEpisodes.toList()
-        completedEpisodes.clear()
-        val receiptGate = gate.get()
-        if (!sameRun(current, receiptGate)) return@withLock null
-        val receiptDropped = addBounded(dropped, receiptGate.contendedDropped)
-        drainedDropped = receiptDropped
-        drainedDroppedEpisodes = droppedEpisodes
-        // Remaining samples keep the old deadline; an active episode alone is not drainable.
-        if (pending.isEmpty()) batchPendingSinceNs = null
-        Batch(current.generation, current.mode, samples.toList(), episodes,
-            receiptDropped, droppedEpisodes, receiptGate.contendedDropped)
+        if (!current.enabled) return null
+        val needsClock = state.activeEpisode != null || state.history.isNotEmpty() || state.hasUnreported()
+        val now = if (needsClock) observedNs() else UNKNOWN_NS
+        if (!sameRun(current, gate.get())) return null
+        if (now >= 0L) state.advance(now)
+        state.drain(current, force, now)
     }
 
     /** A current generation is necessary; disk clear/write ordering still belongs to the writer. */
@@ -312,197 +285,189 @@ internal class InputPerformanceRecorder(
         return ResourceLease(current.generation, current.fieldGeneration, current.mode)
     }
 
-    fun isCurrent(lease: ResourceLease): Boolean {
-        val current = gate.get()
-        return current.enabled && current.ordinary && current.focused &&
-            lease.runGeneration == current.generation && lease.fieldGeneration == current.fieldGeneration &&
-            lease.mode == current.mode
-    }
-
-    fun clear() {
-        val old = gate.get()
-        val disabled = old.copy(generation = increment(old.generation), enabled = false, contendedDropped = 0L)
-        gate.set(disabled)
-        stateLock.withLock {
-            resetCollections()
-            if (old.generation != Long.MAX_VALUE) gate.compareAndSet(disabled, disabled.copy(enabled = old.enabled))
-        }
-    }
-
-    fun stop() {
-        val old = gate.get()
-        gate.set(old.copy(generation = increment(old.generation), enabled = false,
-            ordinary = false, focused = false, contendedDropped = 0L))
-        stateLock.withLock { resetCollections() }
-    }
+    fun isCurrent(lease: ResourceLease): Boolean = lease == resourceLease()
 
     fun snapshot(): Snapshot = stateLock.withLock {
-        val receiptGate = gate.get()
-        Snapshot(pending.size, (pending.size + limits.batchSize - 1) / limits.batchSize,
-            history.size, activeEpisode?.samples?.size ?: 0, completedEpisodes.size,
-            addBounded(dropped, receiptGate.contendedDropped), droppedEpisodes, receiptGate.contendedDropped)
+        val contended = gate.get().contendedDropped
+        Snapshot(
+            state.pending.size, (state.pending.size + limits.batchSize - 1) / limits.batchSize, state.history.size,
+            state.activeEpisode?.samples?.size ?: 0, state.completedEpisodes.size, state.dropped + contended,
+            state.droppedEpisodes, contended,
+        )
     }
 
-    private fun canBegin(current: Gate, source: Source, link: DoctorLink?): Boolean =
-        current.enabled && current.ordinary && current.focused && (source != Source.UI || current.uiActive) &&
-            !(current.mode == Mode.DOCTOR_ON && link == null) && !(current.mode == Mode.BENCHMARK_OFF && link != null)
-
     private fun isActive(action: Action, current: Gate): Boolean =
-        canBegin(current, action.source, action.doctorLink) && action.generation == current.generation &&
-            action.fieldGeneration == current.fieldGeneration && action.mode == current.mode &&
+        action.generation == current.generation && action.fieldGeneration == current.fieldGeneration &&
             (action.source != Source.UI || action.uiGeneration == current.uiGeneration)
 
     private fun sameRun(before: Gate, after: Gate) = after.enabled && before.generation == after.generation
 
-    private fun countContention(observed: Gate, action: Action): Boolean {
-        // One main producer makes one CAS sufficient. A competing control transition wins by
-        // invalidating the gate; no retry/spin or restricted/stale counter is created.
-        if (isActive(action, observed)) gate.compareAndSet(observed,
-            observed.copy(contendedDropped = increment(observed.contendedDropped)))
-        return false
-    }
+    /** 時鐘讀壞時一律變成 UNKNOWN_NS，之後的相減才不會溢位。 */
+    private fun observedNs() = clockNs().coerceAtLeast(UNKNOWN_NS)
 
-    private fun resetCollections() {
-        pending.clear()
-        history.clear()
-        completedEpisodes.clear()
-        activeEpisode = null
-        dropped = 0L
-        droppedEpisodes = 0L
-        drainedDropped = 0L
-        drainedDroppedEpisodes = 0L
-        observedContention = 0L
-        historyIncompleteUntilNs = null
-        batchPendingSinceNs = null
-    }
+    /** 一次收集期間的全部狀態，只在持有 stateLock 時存取；重新開始就整個換掉。 */
+    private inner class State {
+        val pending = ArrayDeque<Sample>()
+        val history = ArrayDeque<HistoryEntry>()
+        val completedEpisodes = ArrayDeque<SlowEpisode>()
+        var activeEpisode: ActiveEpisode? = null
+        var dropped = 0L
+        var droppedEpisodes = 0L
+        private var drainedDropped = 0L
+        private var drainedDroppedEpisodes = 0L
+        private var observedContention = 0L
+        private var historyIncompleteUntilNs = UNKNOWN_NS
 
-    private fun totalDropped() = addBounded(dropped, gate.get().contendedDropped)
+        // One conservative observation timestamp for the existing pending batch, not span start.
+        private var batchPendingSinceNs = UNKNOWN_NS
 
-    private fun noteBatchPending(now: Long?) {
-        if (batchPendingSinceNs == null && now != null && now >= 0L) batchPendingSinceNs = now
-    }
+        fun hasUnreported(): Boolean = pending.isNotEmpty() || completedEpisodes.isNotEmpty() ||
+            dropped + gate.get().contendedDropped != drainedDropped || droppedEpisodes != drainedDroppedEpisodes
 
-    private fun markContextLoss(count: Long, now: Long?) {
-        activeEpisode?.let {
-            it.droppedSamples = addBounded(it.droppedSamples, count)
-            it.truncated = true
+        fun advance(now: Long) {
+            val contended = gate.get().contendedDropped
+            if (contended > observedContention) loseContext(contended - observedContention, now)
+            observedContention = contended
+            expireEpisode(now)
+            expireHistory(now)
         }
-        // Unknown contention timing may also affect future prehistory: mark conservatively.
-        val until = if (now == null) Long.MAX_VALUE else addBounded(now, limits.beforeNs)
-        historyIncompleteUntilNs = maxOf(historyIncompleteUntilNs ?: 0L, until)
-    }
 
-    private fun observeContention(now: Long) {
-        val current = gate.get().contendedDropped
-        if (current > observedContention) {
-            markContextLoss(current - observedContention, now)
+        fun record(
+            action: Action,
+            phase: Phase,
+            startNs: Long,
+            checkedNs: Long,
+            durationNs: Long?,
+            result: Result,
+            now: Long,
+        ): Boolean {
+            sequence++
+            val endNs = startNs + checkedNs // 溢位會變成負數，落在 action 開始之前
+            if (startNs < 0L || checkedNs < 0L || endNs < action.startNs || endNs > now) return drop(now)
+            // Retention follows observation order, while Sample retains the original measured pair.
+            advance(now)
+            if (pending.size == limits.pendingSampleCapacity) return drop(now)
+            val sample =
+                Sample(sequence, action.actionSequence, action.doctorLink, phase, startNs, durationNs, result)
+            pending.addLast(sample)
+            noteBatchPending(now)
+            val slow = result.completed && checkedNs >= limits.slowThresholdNs
+            val episode = activeEpisode
+            if (episode != null) {
+                episode.add(sample)
+            } else if (slow) {
+                activeEpisode = ActiveEpisode(
+                    now, history.map { it.sample } + sample, incompleteHistory = now <= historyIncompleteUntilNs,
+                )
+            }
+            if (slow) activeEpisode!!.trigger(sequence, checkedNs >= limits.severeThresholdNs, now)
+            if (history.size == limits.historyCapacity) markHistoryIncomplete(history.removeFirst().completedNs)
+            history.addLast(HistoryEntry(sample, now))
+            return true
+        }
+
+        fun drain(current: Gate, force: Boolean, now: Long): Batch? {
+            if (!hasUnreported()) {
+                batchPendingSinceNs = UNKNOWN_NS
+                return null
+            }
+            noteBatchPending(now)
+            val ageReady = now - batchPendingSinceNs >= limits.batchMaxDelayNs
+            if (!force && pending.size < limits.batchSize && !ageReady) return null
+            val samples = List(minOf(limits.batchSize, pending.size)) { pending.removeFirst() }
+            val episodes = completedEpisodes.toList()
+            completedEpisodes.clear()
+            val receiptGate = gate.get()
+            if (!sameRun(current, receiptGate)) return null
+            drainedDropped = dropped + receiptGate.contendedDropped
+            drainedDroppedEpisodes = droppedEpisodes
+            // Remaining samples keep the old deadline; an active episode alone is not drainable.
+            if (pending.isEmpty()) batchPendingSinceNs = UNKNOWN_NS
+            return Batch(
+                current.generation, current.mode, samples, episodes, drainedDropped, droppedEpisodes,
+                receiptGate.contendedDropped,
+            )
+        }
+
+        fun expireHistory(now: Long) {
+            val cutoff = now - limits.beforeNs
+            while (history.isNotEmpty() && history.first.completedNs < cutoff) history.removeFirst()
+        }
+
+        private fun expireEpisode(now: Long) {
+            val episode = activeEpisode ?: return
+            if (now < episode.endNs) return
+            if (completedEpisodes.size < limits.pendingEpisodeCapacity) {
+                completedEpisodes.addLast(episode.complete())
+            } else {
+                droppedEpisodes++
+            }
+            noteBatchPending(now)
+            activeEpisode = null
+        }
+
+        private fun drop(now: Long): Boolean {
+            dropped++
+            loseContext(1L, now)
+            return false
+        }
+
+        private fun loseContext(count: Long, now: Long) {
+            activeEpisode?.let { it.droppedSamples += count }
+            markHistoryIncomplete(now)
             noteBatchPending(now)
         }
-        observedContention = current
+
+        private fun markHistoryIncomplete(from: Long) {
+            // Unknown contention timing may also affect future prehistory: mark conservatively.
+            val until = if (from < 0L) Long.MAX_VALUE else addBounded(from, limits.beforeNs)
+            historyIncompleteUntilNs = maxOf(historyIncompleteUntilNs, until)
+        }
+
+        private fun noteBatchPending(now: Long) {
+            if (batchPendingSinceNs < 0L) batchPendingSinceNs = now
+        }
     }
 
-    private fun dropAttempt(now: Long?): Boolean {
-        if (sequence != Long.MAX_VALUE) sequence++
-        dropped = increment(dropped)
-        markContextLoss(1L, now)
-        noteBatchPending(now)
-        return false
-    }
+    private class HistoryEntry(val sample: Sample, val completedNs: Long)
 
-    private fun recordTimed(action: Action, phase: Phase, startNs: Long, durationNs: Long, result: Result, observedNs: Long): Boolean {
-        if (startNs < 0L || durationNs < 0L || startNs > Long.MAX_VALUE - durationNs) {
-            return dropAttempt(observedNs.takeIf { it >= 0L })
-        }
-        val measuredEnd = startNs + durationNs
-        if (observedNs < 0L || measuredEnd > observedNs || measuredEnd < action.startNs) {
-            return dropAttempt(observedNs.takeIf { it >= 0L })
-        }
-        // Retention follows observation order, while Sample retains the original measured pair.
-        return record(action, phase, startNs, durationNs, result, observedNs)
-    }
+    private inner class ActiveEpisode(now: Long, context: List<Sample>, private val incompleteHistory: Boolean) {
+        private val startNs = (now - limits.beforeNs).coerceAtLeast(0L)
+        private val hardEndNs = addBounded(now, limits.maxEpisodeNs)
+        var endNs = 0L
+        val samples = context.takeLast(limits.episodeSampleCapacity).toMutableList()
+        var droppedSamples = (context.size - samples.size).toLong()
+        private val triggers = ArrayList<SlowTrigger>()
+        private var droppedTriggers = 0L
+        private var cutShort = false
 
-    private fun record(action: Action, phase: Phase, startNs: Long, durationNs: Long?, result: Result, now: Long): Boolean {
-        observeContention(now)
-        expireEpisode(now)
-        expireHistory(now)
-        if (sequence == Long.MAX_VALUE || pending.size == limits.pendingSampleCapacity) return dropAttempt(now)
-        sequence++
-        val sample = Sample(sequence, action.actionSequence, action.doctorLink, phase, startNs, durationNs, result)
-        pending.addLast(sample)
-        noteBatchPending(now)
-        val slow = (result == Result.OK || result == Result.FAILED) && durationNs != null &&
-            durationNs >= limits.slowThresholdNs
-        var episode = activeEpisode
-        if (episode == null && slow) {
-            val context = history.map { it.sample } + sample
-            val retained = context.takeLast(limits.episodeSampleCapacity)
-            val omitted = (context.size - retained.size).toLong()
-            val hardEnd = addBounded(now, limits.maxEpisodeNs)
-            episode = ActiveEpisode(
-                startNs = (now - limits.beforeNs).coerceAtLeast(0L), hardEndNs = hardEnd,
-                endNs = minOf(addBounded(now, limits.afterNs), hardEnd), samples = retained.toMutableList(),
-                droppedSamples = omitted,
-                truncated = omitted > 0L || (historyIncompleteUntilNs?.let { now <= it } ?: false),
-            )
-            activeEpisode = episode
-        } else if (episode != null) {
-            if (episode.samples.size < limits.episodeSampleCapacity) episode.samples.add(sample)
-            else {
-                episode.droppedSamples = increment(episode.droppedSamples)
-                episode.truncated = true
-            }
+        fun add(sample: Sample) {
+            if (samples.size < limits.episodeSampleCapacity) samples.add(sample) else droppedSamples++
         }
-        if (slow && episode != null) {
-            if (episode.triggers.size < limits.triggerCapacity) {
-                episode.triggers.add(SlowTrigger(sequence, durationNs!! >= limits.severeThresholdNs))
+
+        fun trigger(sequence: Long, severe: Boolean, now: Long) {
+            if (triggers.size < limits.triggerCapacity) {
+                triggers.add(SlowTrigger(sequence, severe))
             } else {
-                episode.droppedTriggers = increment(episode.droppedTriggers)
-                episode.truncated = true
+                droppedTriggers++
             }
             val requestedEnd = addBounded(now, limits.afterNs)
-            episode.endNs = maxOf(episode.endNs, minOf(requestedEnd, episode.hardEndNs))
-            if (requestedEnd > episode.hardEndNs) episode.truncated = true
+            endNs = maxOf(endNs, minOf(requestedEnd, hardEndNs))
+            if (requestedEnd > hardEndNs) cutShort = true
         }
-        if (history.size == limits.historyCapacity) {
-            val evicted = history.removeFirst()
-            historyIncompleteUntilNs = maxOf(historyIncompleteUntilNs ?: 0L,
-                addBounded(evicted.completedNs, limits.beforeNs))
-        }
-        history.addLast(HistoryEntry(sample, now))
-        return true
-    }
 
-    private fun expireHistory(now: Long) {
-        val cutoff = (now - limits.beforeNs).coerceAtLeast(0L)
-        while (history.isNotEmpty() && history.first.completedNs < cutoff) history.removeFirst()
+        fun complete() = SlowEpisode(
+            startNs, endNs, samples, triggers,
+            incompleteHistory || cutShort || droppedSamples > 0L || droppedTriggers > 0L,
+            droppedSamples, droppedTriggers,
+        )
     }
-
-    private fun expireEpisode(now: Long) {
-        val episode = activeEpisode ?: return
-        if (now < episode.endNs) return
-        val completed = SlowEpisode(episode.startNs, episode.endNs, episode.samples.toList(),
-            episode.triggers.toList(), episode.truncated, episode.droppedSamples, episode.droppedTriggers)
-        if (completedEpisodes.size < limits.pendingEpisodeCapacity) completedEpisodes.addLast(completed)
-        else droppedEpisodes = increment(droppedEpisodes)
-        noteBatchPending(now)
-        activeEpisode = null
-    }
-
-    private data class HistoryEntry(val sample: Sample, val completedNs: Long)
-    private class ActiveEpisode(
-        val startNs: Long,
-        val hardEndNs: Long,
-        var endNs: Long,
-        val samples: MutableList<Sample>,
-        val triggers: MutableList<SlowTrigger> = ArrayList(),
-        var truncated: Boolean,
-        var droppedSamples: Long,
-        var droppedTriggers: Long = 0L,
-    )
 
     companion object {
         private const val MAX_WINDOW_NS = 60_000_000_000L
-        private fun increment(value: Long) = if (value == Long.MAX_VALUE) value else value + 1L
-        private fun addBounded(value: Long, delta: Long) = if (value > Long.MAX_VALUE - delta) Long.MAX_VALUE else value + delta
+        private const val UNKNOWN_NS = -1L
+
+        private fun addBounded(value: Long, delta: Long) =
+            if (value > Long.MAX_VALUE - delta) Long.MAX_VALUE else value + delta
     }
 }
