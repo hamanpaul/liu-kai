@@ -215,13 +215,13 @@ internal class AndroidDoctorController private constructor(context: Context) {
         subscription: DoctorRuntimeSubscription,
         window: DoctorExportWindow = DoctorExportWindow.DEFAULT,
     ) = enqueue {
-        deliverFresh(subscription, MARK, unlessClearing { doctor.markIssue(selectedIssueTimeMs, window) })
+        deliver(subscription, MARK, unlessClearing { doctor.markIssue(selectedIssueTimeMs, window) })
     }
 
     fun prepareExport(subscription: DoctorRuntimeSubscription) = enqueue {
         val result = if (reports.snapshot()?.saved == false) DoctorStoreResult.Error(EXPORT_EXISTS)
             else unlessClearing(doctor::prepareExport)
-        deliverFresh(subscription, PREPARE, result)
+        deliver(subscription, PREPARE, result)
     }
 
     fun saveExport(
@@ -405,13 +405,11 @@ internal class AndroidDoctorController private constructor(context: Context) {
     }
 
     fun recordDispatch(startedNs: Long) {
-        if (!ordinaryMetricsAllowed()) return
-        metrics.recordDispatch(enabled = producer.isCollecting, durationUs = elapsedUs(startedNs))
+        if (ordinaryMetricsAllowed()) metrics.recordDispatch(true, producer.isCollecting, elapsedUs(startedNs))
     }
 
     fun recordHardware(startedNs: Long) {
-        if (!ordinaryMetricsAllowed()) return
-        metrics.recordHardware(enabled = producer.isCollecting, durationUs = elapsedUs(startedNs))
+        if (ordinaryMetricsAllowed()) metrics.recordHardware(true, producer.isCollecting, elapsedUs(startedNs))
     }
 
     fun status(): DoctorRuntimeStatus = runtime
@@ -504,11 +502,7 @@ internal class AndroidDoctorController private constructor(context: Context) {
 
     private fun writerLoop() {
         // This read precedes DoctorWriterCore initialization, which can auto-activate v1.
-        val recoveredPendingClear = try {
-            combinedClearIntent.exists()
-        } catch (_: Exception) {
-            true
-        }
+        val recoveredPendingClear = doctorResult(action = combinedClearIntent::exists).valueOrNull != false
         if (recoveredPendingClear) {
             performanceClearRequested.set(true)
             performanceControlBlocked = true
@@ -583,13 +577,8 @@ internal class AndroidDoctorController private constructor(context: Context) {
 
     private fun enqueuePerformance(callback: (PerformanceResult) -> Unit, action: () -> PerformanceResult) = enqueue {
         val result = action()
-        mainHandler.post {
-            try {
-                callback(result)
-            } catch (_: Exception) {
-                // detached UI callback
-            }
-        }
+        // A detached UI callback may fail; it must not reach the main looper.
+        mainHandler.post { doctorResult { callback(result) } }
     }
 
     private fun <T> unlessClearing(action: () -> DoctorStoreResult<T>): DoctorStoreResult<T> =
@@ -692,22 +681,14 @@ internal class AndroidDoctorController private constructor(context: Context) {
         if (cachedManualSave?.handle == handle) cachedManualSave = null
     }
 
-    /** A new preview supersedes the earlier SAVE result; replay must never retire its H. */
-    private fun deliverFresh(
-        subscription: DoctorRuntimeSubscription,
-        operation: DoctorUiOperation,
-        result: DoctorStoreResult<*>,
-    ) {
-        if (result.failure == null) cachedManualSave = null
-        deliver(subscription, operation, result)
-    }
-
     private fun deliver(
         subscription: DoctorRuntimeSubscription?,
         operation: DoctorUiOperation,
         result: DoctorStoreResult<*>,
     ) {
         val failure = result.failure
+        // A new preview supersedes the earlier SAVE result; replay must never retire its H.
+        if (failure == null && (operation == MARK || operation == PREPARE)) cachedManualSave = null
         if (operation in REPORTED_OPERATIONS) offerStoreError(DoctorLocalReportSource.STORE, failure, runtime.epoch)
         val export = result.valueOrNull as? DoctorPreparedExport
         mainHandler.post { subscription?.deliverResult(DoctorUiResult(operation, failure == null, failure, export)) }
@@ -830,11 +811,7 @@ internal class AndroidDoctorController private constructor(context: Context) {
         readOrNull { Debug.getRuntimeStat("art.gc.gc-time").toLong() },
     )
 
-    private fun readOrNull(read: () -> Long): Long? = try {
-        read()
-    } catch (_: Exception) {
-        null
-    }
+    private fun readOrNull(read: () -> Long): Long? = doctorResult(action = read).valueOrNull
 
     private fun SecureRandom.positiveId() = (nextLong() and Long.MAX_VALUE).coerceAtLeast(1L)
 

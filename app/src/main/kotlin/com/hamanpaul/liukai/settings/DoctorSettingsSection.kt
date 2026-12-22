@@ -1,19 +1,14 @@
 package com.hamanpaul.liukai.settings
 
-import android.app.Activity
-import android.app.AlertDialog
-import android.app.DatePickerDialog
-import android.app.TimePickerDialog
+import android.app.*
 import android.content.Intent
 import android.os.Bundle
 import android.text.InputType
-import android.widget.Button
-import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.TextView
+import android.widget.*
 import com.hamanpaul.liukai.core.doctor.DoctorExportPreview
 import com.hamanpaul.liukai.core.doctor.DoctorStoreFailure
 import com.hamanpaul.liukai.doctor.*
+import com.hamanpaul.liukai.doctor.DoctorUiOperation.*
 import java.util.Calendar
 
 /** Existing settings UI, backed by the same process writer as the IME. */
@@ -97,29 +92,28 @@ internal class DoctorSettingsSection(
         if (!result.success) {
             message.text = DoctorSettingsPresentation.failure(result.failure)
             // Destination failures keep the same preview available for an explicit retry.
-            if (operation == DoctorUiOperation.SAVE && result.failure in STALE_PREVIEW) prepared = null
+            if (operation == SAVE && result.failure in STALE_PREVIEW) prepared = null
             return
         }
         message.text = when (operation) {
-            DoctorUiOperation.ENABLE -> "已開啟本機診斷。"
-            DoctorUiOperation.DISABLE -> "已停止新記錄，既有記錄仍保留。"
-            DoctorUiOperation.MARK -> "已標記問題時間與區間，可以預覽匯出。"
-            DoctorUiOperation.CLEAR -> "診斷記錄已清除。"
-            DoctorUiOperation.SAVE -> "診斷 ZIP 已儲存。"
-            DoctorUiOperation.CANCEL_EXPORT -> "已取消匯出。"
-            DoctorUiOperation.PREPARE -> "預覽已建立。"
-        }
-        when (operation) {
-            DoctorUiOperation.CLEAR -> {
+            ENABLE -> "已開啟本機診斷。"
+            DISABLE -> "已停止新記錄，既有記錄仍保留。"
+            MARK -> "已標記問題時間與區間，可以預覽匯出。"
+            CLEAR -> {
                 prepared = null
                 performanceSettings.diagnosticsCleared()
+                "診斷記錄已清除。"
             }
-            DoctorUiOperation.SAVE -> prepared = null
-            DoctorUiOperation.PREPARE -> {
+            SAVE -> {
+                prepared = null
+                "診斷 ZIP 已儲存。"
+            }
+            CANCEL_EXPORT -> "已取消匯出。"
+            PREPARE -> {
                 prepared = result.export
                 preview()
+                "預覽已建立。"
             }
-            else -> Unit
         }
     }
 

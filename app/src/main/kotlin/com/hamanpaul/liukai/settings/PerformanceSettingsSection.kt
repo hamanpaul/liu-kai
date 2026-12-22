@@ -5,19 +5,13 @@ import android.app.AlertDialog
 import android.content.Intent
 import android.os.Bundle
 import android.os.SystemClock
-import android.widget.Button
-import android.widget.LinearLayout
-import android.widget.TextView
+import android.widget.*
 import com.hamanpaul.liukai.doctor.AndroidDoctorController
 import com.hamanpaul.liukai.doctor.DoctorSafExportTarget
-import com.hamanpaul.liukai.performance.InputPerformanceRecorder
-import com.hamanpaul.liukai.performance.InputPerformanceStore
+import com.hamanpaul.liukai.performance.*
 import com.hamanpaul.liukai.performance.InputPerformanceStore.Failure
 import com.hamanpaul.liukai.performance.InputPerformanceStore.Summary
-import com.hamanpaul.liukai.performance.PerformanceOperation
-import com.hamanpaul.liukai.performance.PerformancePreparedExport
-import com.hamanpaul.liukai.performance.PerformanceResult
-import com.hamanpaul.liukai.performance.PerformanceStatus
+import com.hamanpaul.liukai.performance.PerformanceOperation.*
 import java.lang.ref.WeakReference
 import java.util.UUID
 
@@ -59,7 +53,7 @@ internal class PerformanceSettingsSection(
                     .setPositiveButton("關閉", null).show()
             },
             button("預覽效能匯出") {
-                request(PerformanceOperation.PREPARE, controller::preparePerformanceExport)
+                request(PREPARE, controller::preparePerformanceExport)
             },
         )
         message = root.label()
@@ -127,10 +121,9 @@ internal class PerformanceSettingsSection(
         pendingOperation = null
         val operation = result.operation
         if (!result.success || operation != expected) {
-            if (operation == PerformanceOperation.CANCEL) prepared = null
             dropPreview(failure(result.failure))
         } else when (operation) {
-            PerformanceOperation.PREPARE -> {
+            PREPARE -> {
                 val snapshot = result.prepared
                 if (snapshot == null) message.text = "未能建立效能預覽，請重試。"
                 else {
@@ -139,15 +132,12 @@ internal class PerformanceSettingsSection(
                     preview()
                 }
             }
-            PerformanceOperation.SAVE -> {
+            SAVE -> {
                 prepared = null
                 choosingDestination = false
                 message.text = "效能 ZIP 已儲存。"
             }
-            PerformanceOperation.CANCEL -> {
-                prepared = null
-                message.text = cancelMessage
-            }
+            CANCEL -> message.text = cancelMessage
         }
         refresh()
     }
@@ -183,7 +173,7 @@ internal class PerformanceSettingsSection(
             uri == null -> cancelPrepared("未取得有效儲存位置，請重新建立效能預覽。")
             snapshot == null -> cancelPrepared("效能預覽已失效，請重新建立。")
             expired(snapshot) -> refresh()
-            else -> request(PerformanceOperation.SAVE) {
+            else -> request(SAVE) {
                 val target = DoctorSafExportTarget(activity.applicationContext, uri)
                 controller.savePerformanceExport(snapshot.token, target, it)
             }
@@ -200,7 +190,7 @@ internal class PerformanceSettingsSection(
             refresh()
         } else {
             cancelMessage = text
-            request(PerformanceOperation.CANCEL) { controller.cancelPerformanceExport(snapshot.token, it) }
+            request(CANCEL) { controller.cancelPerformanceExport(snapshot.token, it) }
         }
     }
 
@@ -245,7 +235,7 @@ internal class PerformanceSettingsSection(
         dialog?.dismiss()
         dialog = null
         // The system picker may destroy its caller while keeping this reviewed token in savedState.
-        if (!changingConfiguration && !choosingDestination && pendingOperation != PerformanceOperation.SAVE) {
+        if (!changingConfiguration && !choosingDestination && pendingOperation != SAVE) {
             releasePrepared()
         }
     }
