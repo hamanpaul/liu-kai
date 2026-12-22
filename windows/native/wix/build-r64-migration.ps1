@@ -73,6 +73,6 @@ $layout=Join-Path $PSScriptRoot '..\tests\wix-product-layout-tests.ps1'
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $layout -Msi $updated -Installable -LegacyMigration
 if($LASTEXITCODE -ne 0){throw 'Patched R64 MSI safety validation failed.'}
 $patch=Join-Path $work 'r64-migration.msp'
-& $wix build -bindpath $work -out $patch (Join-Path $PSScriptRoot 'r64-migration-patch.wxs')
+& $wix build -dcl high -bindpath $work -out $patch (Join-Path $PSScriptRoot 'r64-migration-patch.wxs')
 if($LASTEXITCODE -ne 0){throw 'R64 migration patch build failed.'}
 Write-Output $patch
