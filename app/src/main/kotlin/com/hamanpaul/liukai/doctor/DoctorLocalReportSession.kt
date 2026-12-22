@@ -245,7 +245,8 @@ internal class DoctorLocalReportSession(
         val reason = cause.failure?.name ?: "COMMIT_REJECTED"
         val operation = cause.operationId?.let { "操作：$it\n" } ?: ""
         return "本機錯誤回報\n${cause.source.description}\n原因：$reason\n問題時間：${cause.errorAtMs}\n" +
-            "Epoch：${cause.epoch}\n${operation}版本：${build.version}\nBuild：${build.sourceCommit}\nAndroid $androidVersion\n"
+            "Epoch：${cause.epoch}\n${operation}版本：${build.version}\n" +
+            "Build：${build.sourceCommit}\nAndroid $androidVersion\n"
     }
 
     private fun previewSummary(prepared: DoctorPreparedExport): String = with(prepared.preview) {

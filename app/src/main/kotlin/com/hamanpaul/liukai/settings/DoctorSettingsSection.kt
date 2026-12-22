@@ -99,21 +99,22 @@ internal class DoctorSettingsSection(
             ENABLE -> "已開啟本機診斷。"
             DISABLE -> "已停止新記錄，既有記錄仍保留。"
             MARK -> "已標記問題時間與區間，可以預覽匯出。"
+            CLEAR -> "診斷記錄已清除。"
+            SAVE -> "診斷 ZIP 已儲存。"
+            CANCEL_EXPORT -> "已取消匯出。"
+            PREPARE -> "預覽已建立。"
+        }
+        when (operation) {
             CLEAR -> {
                 prepared = null
                 performanceSettings.diagnosticsCleared()
-                "診斷記錄已清除。"
             }
-            SAVE -> {
-                prepared = null
-                "診斷 ZIP 已儲存。"
-            }
-            CANCEL_EXPORT -> "已取消匯出。"
+            SAVE -> prepared = null
             PREPARE -> {
                 prepared = result.export
                 preview()
-                "預覽已建立。"
             }
+            else -> Unit
         }
     }
 
