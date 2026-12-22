@@ -2,14 +2,21 @@
 #define BOSHIAMY_READINGS_HPP
 #include "text_rows.hpp"
 #include "utf8.hpp"
+#include <atomic>
+#include <chrono>
 #include <optional>
 
 namespace boshiamy {
-// A table loaded on first use and then shared by every copy.
+// A table loaded on first use and then shared by every copy. It stays empty
+// while it cannot be loaded, e.g. until an upgrade has put the new files in
+// place, and is tried again at most once a second.
 template<class Data>
 class LazyTable {
+    using Clock = std::chrono::steady_clock;
     struct State {
-        std::once_flag once;
+        std::atomic<bool> ready{false};
+        std::mutex mutex;
+        Clock::time_point retry_at{};
         std::function<Data()> load;
         Data data;
     };
@@ -21,21 +28,26 @@ public:
         state_->load = std::move(load);
     }
     explicit LazyTable(Data data) : state_(std::make_shared<State>()) {
-        std::call_once(state_->once, [&] { state_->data = std::move(data); });
+        state_->data = std::move(data);
+        state_->ready = true;
     }
     const Data& get() const {
         static const Data empty{};
         if (!state_) return empty;
-        std::call_once(state_->once, [this] {
-            // An optional table that cannot load stays empty; ordinary input is unaffected.
-            try {
-                state_->data = state_->load();
-            } catch (...) {
-                state_->data = Data{};
-            }
-            state_->load = nullptr;
-        });
-        return state_->data;
+        State& state = *state_;
+        if (state.ready.load(std::memory_order_acquire)) return state.data;
+        const std::lock_guard<std::mutex> lock(state.mutex);
+        if (state.ready.load(std::memory_order_relaxed)) return state.data;
+        if (Clock::now() < state.retry_at) return empty;
+        try {
+            state.data = state.load();
+        } catch (...) {
+            state.retry_at = Clock::now() + std::chrono::seconds(1);
+            return empty;
+        }
+        state.load = nullptr;
+        state.ready.store(true, std::memory_order_release);
+        return state.data;
     }
 };
 

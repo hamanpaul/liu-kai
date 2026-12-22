@@ -74,8 +74,12 @@ inline std::unique_ptr<Engine> load_engine_from(const std::filesystem::path& dir
         engine.set_readings(Readings(later(1)));
         engine.set_phonetic_candidates(PhoneticCandidateIndex(later(2)));
         engine.set_observed_primary_homophones(ObservedPrimaryHomophoneIndex::built_in());
-        if (const auto recommendations = source_of(directory / names[3]))
-            engine.set_recommendations(RecommendedCodes::parse(recommendations));
+        try {
+            if (const auto recommendations = source_of(directory / names[3]))
+                engine.set_recommendations(RecommendedCodes::parse(recommendations));
+        } catch (...) {
+            // A broken file only loses the recommendations.
+        }
         cache = std::move(loaded);
     }
     return std::make_unique<Engine>(cache->engine);

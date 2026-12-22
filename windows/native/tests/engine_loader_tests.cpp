@@ -2,6 +2,7 @@
 #include "../engine_loader.hpp"
 #include <fstream>
 #include <iostream>
+#include <thread>
 #define CHECK(x) do { if (!(x)) { std::cerr << #x << " line " << __LINE__ << '\n'; return 1; } } while (0)
 
 namespace fs = std::filesystem;
@@ -46,6 +47,26 @@ int main() {
     CHECK(first_candidate(*before, Mode::Simplified, "a") == "\xe7\xae\x80");
     CHECK(first_candidate(*before, Mode::Japanese, "a") == "\xe3\x81\x82");
     CHECK(!first_candidate(*before, Mode::Traditional, "'a ").empty());
+
+    // 升級途中新舊字表都不在：暫時沒有候選字，新版字表就位後恢復。
+    write_tables(root / "gap" / "versions" / "1" / "x64");
+    const auto during = load_engine_from(root / "gap" / "versions" / "1" / "x64");
+    CHECK(during);
+    fs::remove_all(root / "gap" / "versions" / "1");
+    CHECK(first_candidate(*during, Mode::Simplified, "a").empty());
+    CHECK(first_candidate(*during, Mode::Traditional, "a") == "\xe5\xb0\x8d");
+    write_tables(root / "gap" / "versions" / "2" / "x64");
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    CHECK(first_candidate(*during, Mode::Simplified, "a") == "\xe7\xae\x80");
+    CHECK(!first_candidate(*during, Mode::Traditional, "'a ").empty());
+
+    // 推薦碼檔損壞只會少了建議，不影響打字。
+    const auto recommendations = root / "recommendations";
+    write_tables(recommendations);
+    write(recommendations / "recommended-codes.tsv", std::string(70 * 1024, '\0'));
+    const auto typing = load_engine_from(recommendations);
+    CHECK(typing);
+    CHECK(first_candidate(*typing, Mode::Traditional, "ab") == "\xe5\xad\x97");
 
     // 其他語言的資料列損壞時只有該語言沒有候選字。
     const auto damaged = root / "damaged";
