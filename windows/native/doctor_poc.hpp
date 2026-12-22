@@ -17,6 +17,8 @@
 
 namespace boshiamy::doctor::poc {
 
+using Path = std::filesystem::path;
+
 inline constexpr std::uint64_t kMaxEventFileBytes = 4 * 1024 * 1024;
 inline constexpr std::uint64_t kStatusIntervalMs = 250;
 inline constexpr std::uint64_t kAttachRefreshIntervalMs = 1000;
@@ -24,7 +26,7 @@ inline constexpr std::uint64_t kAttachRefreshIntervalMs = 1000;
 using CollectorOwnership = DoctorRuntimeOwnership;
 
 /** 先寫到同一資料夾的暫存檔再換上，讀取端不會看到寫到一半的內容。 */
-inline bool atomic_write(const std::filesystem::path& path, const std::string& bytes) {
+inline bool atomic_write(const Path& path, const std::string& bytes) {
     const std::wstring temporary = path.native() + L".tmp." + std::to_wstring(GetCurrentProcessId());
     auto file = win32::open_file(temporary, GENERIC_WRITE, 0, CREATE_ALWAYS);
     if (!file) return false;
@@ -36,23 +38,9 @@ inline bool atomic_write(const std::filesystem::path& path, const std::string& b
     return false;
 }
 
-inline bool read_file(const std::filesystem::path& path, std::string* bytes) {
+inline bool read_file(const Path& path, std::string* bytes) {
     return win32::read_file(path, std::numeric_limits<std::uint64_t>::max(), bytes) == ERROR_SUCCESS;
 }
-
-struct CollectorCounters {
-    std::uint64_t events_read = 0;
-    std::uint64_t collector_dropped = 0;
-    std::uint64_t event_file_bytes = 0;
-    std::uint32_t mapping_access_denied = 0;
-    std::int32_t event_file_hr = S_OK;
-};
-
-struct Attachment {
-    DWORD process_id = 0;
-    std::uint64_t process_creation = 0;
-    std::unique_ptr<ProcessCollectorView> view;
-};
 
 inline std::string event_json(const EventRecord& record, std::uint64_t epoch) {
     return doctor_event_detail::write_object([&](const auto& write) {
@@ -110,37 +98,9 @@ inline std::string producer_json(const ProcessCollectorView& view, const QueueSn
     });
 }
 
-inline std::string status_json(std::uint64_t epoch, const CollectorCounters& counters,
-                               const std::vector<Attachment>& attachments, bool owner_recovered, bool alive) {
-    std::uint64_t queue_dropped = 0;
-    std::string producers;
-    for (const auto& attachment : attachments) {
-        const auto snapshot = attachment.view->snapshot();
-        if (!snapshot.valid) continue;
-        queue_dropped += snapshot.dropped;
-        producers += (producers.empty() ? "" : ",") + producer_json(*attachment.view, snapshot);
-    }
-    return doctor_event_detail::write_object([&](const auto& write) {
-        write("schemaVersion", 1);
-        write("phase", std::string("p0"));
-        write("epoch", epoch);
-        write("collectorPid", GetCurrentProcessId());
-        write("collectorAlive", int{alive});
-        write("ownerRecovered", int{owner_recovered});
-        write("eventsRead", counters.events_read);
-        write("collectorDropped", counters.collector_dropped);
-        write("queueDropped", queue_dropped);
-        write("eventFileBytes", counters.event_file_bytes);
-        write("eventFileHr", counters.event_file_hr);
-        write("mappingAccessDenied", counters.mapping_access_denied);
-        write.key("producers");
-        write.text += '[' + producers + ']';
-    });
-}
-
 class Collector {
 public:
-    explicit Collector(std::filesystem::path output) : output_(std::move(output)) {}
+    explicit Collector(Path output) : output_(std::move(output)) {}
 
     int run() noexcept {
         try {
@@ -176,7 +136,7 @@ public:
             }
             disable_all();
             drain();
-            if (!FlushFileBuffers(events_.get())) counters_.event_file_hr = win32::last_hresult();
+            if (!FlushFileBuffers(events_.get())) event_file_hr_ = win32::last_hresult();
             events_.reset();
             return write_status(false) ? 0 : 6;
         } catch (...) {
@@ -186,31 +146,35 @@ public:
     }
 
 private:
+    /** 程序代號會重複使用，連同建立時間才能認出同一個程序。 */
+    using ProcessKey = std::pair<DWORD, std::uint64_t>;
+
+    struct Attachment {
+        ProcessKey process;
+        std::unique_ptr<ProcessCollectorView> view;
+    };
+
     void refresh_attachments() {
         const auto processes = win32::own(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0));
         if (!processes) return;
-        std::set<std::pair<DWORD, std::uint64_t>> current;
+        std::set<ProcessKey> current;
         PROCESSENTRY32W entry{};
         entry.dwSize = sizeof(entry);
         for (BOOL found = Process32FirstW(processes.get(), &entry); found;
              found = Process32NextW(processes.get(), &entry)) {
-            const DWORD process_id = entry.th32ProcessID;
-            std::uint64_t creation = 0;
-            if (!detail::process_creation_stamp(process_id, &creation)) continue;
-            current.emplace(process_id, creation);
-            if (std::any_of(attachments_.begin(), attachments_.end(), [&](const Attachment& attachment) {
-                    return attachment.process_id == process_id && attachment.process_creation == creation;
-                }))
+            ProcessKey process{entry.th32ProcessID, 0};
+            if (!detail::process_creation_stamp(process.first, &process.second)) continue;
+            current.insert(process);
+            if (std::any_of(attachments_.begin(), attachments_.end(),
+                            [&](const Attachment& attachment) { return attachment.process == process; }))
                 continue;
-            auto view = std::make_unique<ProcessCollectorView>(process_id, creation);
-            if (!view->open())
-                counters_.mapping_access_denied += view->last_hr() == HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED);
-            else if (view->initialize(epoch_, true))
-                attachments_.push_back({process_id, creation, std::move(view)});
+            auto view = std::make_unique<ProcessCollectorView>(process.first, process.second);
+            if (!view->open()) mapping_access_denied_ += view->last_hr() == HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED);
+            else if (view->initialize(epoch_, true)) attachments_.push_back({process, std::move(view)});
         }
 
         const auto ended = std::remove_if(attachments_.begin(), attachments_.end(), [&](const Attachment& attachment) {
-            if (current.count({attachment.process_id, attachment.process_creation})) return false;
+            if (current.count(attachment.process)) return false;
             attachment.view->disable();
             return true;
         });
@@ -224,50 +188,76 @@ private:
             std::uint64_t epoch = 0;
             for (std::size_t limit = 0; limit < kQueueCapacity * 2; ++limit) {
                 if (attachment.view->read(&record, &epoch) != ReadResult::Read) break;
-                ++counters_.events_read;
+                ++events_read_;
                 const auto line = event_json(record, epoch);
                 DWORD error = ERROR_FILE_TOO_LARGE;
-                if (counters_.event_file_bytes + line.size() <= kMaxEventFileBytes) {
+                if (event_file_bytes_ + line.size() <= kMaxEventFileBytes) {
                     error = win32::write_all(events_.get(), line);
-                    if (error != ERROR_SUCCESS) counters_.event_file_hr = HRESULT_FROM_WIN32(error);
+                    if (error != ERROR_SUCCESS) event_file_hr_ = HRESULT_FROM_WIN32(error);
                 }
-                if (error == ERROR_SUCCESS) counters_.event_file_bytes += line.size();
-                else ++counters_.collector_dropped;
+                if (error == ERROR_SUCCESS) event_file_bytes_ += line.size();
+                else ++collector_dropped_;
             }
         }
     }
 
     bool write_status(bool alive) const {
-        return atomic_write(output_ / L"status.json", status_json(epoch_, counters_, attachments_,
-                                                                  ownership_.recovered_abandoned(), alive));
+        std::uint64_t queue_dropped = 0;
+        std::string producers;
+        for (const auto& attachment : attachments_) {
+            const auto snapshot = attachment.view->snapshot();
+            if (!snapshot.valid) continue;
+            queue_dropped += snapshot.dropped;
+            producers += (producers.empty() ? "" : ",") + producer_json(*attachment.view, snapshot);
+        }
+        return atomic_write(output_ / L"status.json", doctor_event_detail::write_object([&](const auto& write) {
+            write("schemaVersion", 1);
+            write("phase", std::string("p0"));
+            write("epoch", epoch_);
+            write("collectorPid", GetCurrentProcessId());
+            write("collectorAlive", int{alive});
+            write("ownerRecovered", int{ownership_.recovered_abandoned()});
+            write("eventsRead", events_read_);
+            write("collectorDropped", collector_dropped_);
+            write("queueDropped", queue_dropped);
+            write("eventFileBytes", event_file_bytes_);
+            write("eventFileHr", event_file_hr_);
+            write("mappingAccessDenied", mapping_access_denied_);
+            write.key("producers");
+            write.text += '[' + producers + ']';
+        }));
     }
 
     void disable_all() noexcept {
         for (const auto& attachment : attachments_) attachment.view->disable();
     }
 
-    std::filesystem::path output_;
+    Path output_;
     CollectorOwnership ownership_;
     std::uint64_t epoch_ = 0;
     win32::Handle events_;
     std::vector<Attachment> attachments_;
-    CollectorCounters counters_;
+    std::uint64_t events_read_ = 0;
+    std::uint64_t collector_dropped_ = 0;
+    std::uint64_t event_file_bytes_ = 0;
+    std::uint32_t mapping_access_denied_ = 0;
+    HRESULT event_file_hr_ = S_OK;
 };
 
-inline int snapshot(const std::filesystem::path& directory) {
+inline int snapshot(const Path& directory) {
     if (!directory.is_absolute()) return 2;
     std::string bytes;
     if (!read_file(directory / L"status.json", &bytes)) return 3;
     return atomic_write(directory / L"snapshot.json", bytes) ? 0 : 4;
 }
 
-inline int stop(const std::filesystem::path& directory) {
+inline int stop(const Path& directory) {
     if (!directory.is_absolute()) return 2;
     return win32::open_file(directory / L"stop.request", GENERIC_WRITE, 0, CREATE_ALWAYS) ? 0 : 3;
 }
 
 inline int access_check(DWORD process_id, std::uint64_t process_creation,
-                        const std::filesystem::path& output) noexcept {
+                        const Path& output) noexcept {
     try {
         if (!output.is_absolute()) return 2;
         ProcessCollectorView view(process_id, process_creation, false);
@@ -295,7 +285,7 @@ enum class CommandKind { None, Collect, Snapshot, Stop, AccessCheck };
 
 struct Command {
     CommandKind kind = CommandKind::None;
-    std::filesystem::path output;
+    Path output;
     DWORD process_id = 0;
     std::uint64_t process_creation = 0;
 };

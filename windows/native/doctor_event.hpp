@@ -207,35 +207,37 @@ template <class T> inline constexpr bool kOptional = false;
 template <class T> inline constexpr bool kOptional<std::optional<T>> = true;
 
 /** 事件的磁碟格式：欄位名稱與順序只在這裡定義，編碼與解碼共用。 */
-template <class Build, class Event, class Visit>
-void visit_event(Build& build, Event& event, const Visit& visit) {
-    auto schema = kDoctorSchemaVersion;
-    visit("schemaVersion", schema);
-    visit("version", build.version);
-    visit("sourceCommit", build.source_commit);
-    visit("producerId", event.producer_id);
-    visit("sessionId", event.session_id);
-    visit("epoch", event.epoch);
-    visit("operationId", event.operation_id);
-    visit("sequence", event.sequence);
-    visit("monotonicNs", event.monotonic_ns);
-    visit("wallUtcMs", event.wall_utc_ms);
-    visit("timezoneOffsetMinutes", event.timezone_offset_minutes);
-    visit("eventCode", event.event_code);
-    visit("callbackSource", event.callback_source);
-    visit("scope", event.scope);
-    visit("mode", event.mode);
-    visit("phase", event.phase);
-    visit("focus", event.focus);
-    visit("handled", event.handled);
-    visit("resultCode", event.result_code);
-    visit("durationUs", event.duration_us);
-    visit("gestureToken", event.gesture_token);
-    visit("pointerCount", event.pointer_count);
-    visit("pressed", event.pressed);
-    visit("dropCount", event.drop_count);
-    visit("gapFromSequence", event.gap_from_sequence);
-    visit("platformResultCode", event.platform_result_code);
+template <class Build, class Event>
+auto event_fields(Build& build, Event& event) {
+    return [&](const auto& visit) {
+        auto schema = kDoctorSchemaVersion;
+        visit("schemaVersion", schema);
+        visit("version", build.version);
+        visit("sourceCommit", build.source_commit);
+        visit("producerId", event.producer_id);
+        visit("sessionId", event.session_id);
+        visit("epoch", event.epoch);
+        visit("operationId", event.operation_id);
+        visit("sequence", event.sequence);
+        visit("monotonicNs", event.monotonic_ns);
+        visit("wallUtcMs", event.wall_utc_ms);
+        visit("timezoneOffsetMinutes", event.timezone_offset_minutes);
+        visit("eventCode", event.event_code);
+        visit("callbackSource", event.callback_source);
+        visit("scope", event.scope);
+        visit("mode", event.mode);
+        visit("phase", event.phase);
+        visit("focus", event.focus);
+        visit("handled", event.handled);
+        visit("resultCode", event.result_code);
+        visit("durationUs", event.duration_us);
+        visit("gestureToken", event.gesture_token);
+        visit("pointerCount", event.pointer_count);
+        visit("pressed", event.pressed);
+        visit("dropCount", event.drop_count);
+        visit("gapFromSequence", event.gap_from_sequence);
+        visit("platformResultCode", event.platform_result_code);
+    };
 }
 
 /** 依序附加單層 JSON 物件的欄位；沒有值的選填欄位略過，結尾的 } 由呼叫端補上。 */
@@ -360,30 +362,6 @@ Failure parse_object(std::string_view text, JsonFields* fields) {
     return closed && cursor.text.empty() ? Failure::None : Failure::InvalidJson;
 }
 
-/**
- * 解析 text，把每個值交給 read 存進 fields 列出的成員。
- * 失敗的優先順序：語法、未知欄位、缺少必填欄位，最後才是輸入中第一個不合法的值。
- */
-template <class Failure, class Fields, class Read>
-Failure read_object(std::string_view text, const Fields& fields, const Read& read) {
-    JsonFields parsed;
-    auto failure = parse_object<Failure>(text, &parsed);
-    if (failure != Failure::None) return failure;
-    int missing = 0;
-    fields([&](std::string_view, auto& member) { missing += !kOptional<std::decay_t<decltype(member)>>; });
-    for (const auto& field : parsed) {
-        bool known = false;
-        fields([&](std::string_view name, auto& member) {
-            if (name != field.first) return;
-            known = true;
-            missing -= !kOptional<std::decay_t<decltype(member)>>;
-            if (failure == Failure::None) failure = read(name, field.second, member);
-        });
-        if (!known) return Failure::UnknownField;
-    }
-    return missing ? Failure::InvalidJson : failure;
-}
-
 inline bool parse_integer(std::string_view text, std::int64_t* number) {
     return std::from_chars(text.data(), text.data() + text.size(), *number).ec == std::errc();
 }
@@ -412,6 +390,30 @@ struct FieldReader {
         return DoctorEventFailure::None;
     }
 };
+
+/**
+ * 解析 text，把每個值交給 read 存進 fields 列出的成員。
+ * 失敗的優先順序：語法、未知欄位、缺少必填欄位，最後才是輸入中第一個不合法的值。
+ */
+template <class Failure = DoctorEventFailure, class Fields, class Read = FieldReader>
+Failure read_object(std::string_view text, const Fields& fields, const Read& read = {}) {
+    JsonFields parsed;
+    auto failure = parse_object<Failure>(text, &parsed);
+    if (failure != Failure::None) return failure;
+    int missing = 0;
+    fields([&](std::string_view, auto& member) { missing += !kOptional<std::decay_t<decltype(member)>>; });
+    for (const auto& field : parsed) {
+        bool known = false;
+        fields([&](std::string_view name, auto& member) {
+            if (name != field.first) return;
+            known = true;
+            missing -= !kOptional<std::decay_t<decltype(member)>>;
+            if (failure == Failure::None) failure = read(name, field.second, member);
+        });
+        if (!known) return Failure::UnknownField;
+    }
+    return missing ? Failure::InvalidJson : failure;
+}
 
 /** 取出下一行（不含換行字元）；沒有剩餘內容時回傳 false。 */
 inline bool next_line(std::string_view* text, std::string_view* line) {
@@ -447,8 +449,7 @@ struct DoctorEventCodec {
         DoctorEventEncodeResult output;
         output.failure = doctor_event_detail::validate(build, record);
         if (output.failure == DoctorEventFailure::None)
-            output.line = doctor_event_detail::write_object(
-                [&](const auto& visit) { doctor_event_detail::visit_event(build, record, visit); });
+            output.line = doctor_event_detail::write_object(doctor_event_detail::event_fields(build, record));
         return output;
     }
 
@@ -456,12 +457,8 @@ struct DoctorEventCodec {
         return doctor_event_detail::decode_lines<DoctorEventDecodeResult>(
             text, [](std::string_view line, DoctorEventDecodeResult& output) {
                 DoctorEventEnvelope envelope;
-                auto failure = doctor_event_detail::read_object<DoctorEventFailure>(
-                    line,
-                    [&](const auto& visit) {
-                        doctor_event_detail::visit_event(envelope.build, envelope.event, visit);
-                    },
-                    doctor_event_detail::FieldReader{});
+                auto failure = doctor_event_detail::read_object(
+                    line, doctor_event_detail::event_fields(envelope.build, envelope.event));
                 if (failure == DoctorEventFailure::None)
                     failure = doctor_event_detail::validate(envelope.build, envelope.event);
                 if (failure == DoctorEventFailure::None) output.events.push_back(std::move(envelope));

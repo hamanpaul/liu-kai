@@ -78,21 +78,23 @@ namespace doctor_performance_detail {
 inline constexpr std::uint32_t kAllMissingBits = 7;
 
 /** 取樣的磁碟格式：欄位名稱與順序只在這裡定義，編碼與解碼共用。 */
-template <class Sample, class Visit>
-void visit_sample(Sample& sample, const Visit& visit) {
-    auto schema = kDoctorPerformanceSchemaVersion;
-    visit("schemaVersion", schema);
-    visit("producerId", sample.producer_id);
-    visit("sessionId", sample.session_id);
-    visit("epoch", sample.epoch);
-    visit("sequence", sample.sequence);
-    visit("monotonicStartNs", sample.monotonic_start_ns);
-    visit("monotonicEndNs", sample.monotonic_end_ns);
-    visit("wallUtcMs", sample.wall_utc_ms);
-    visit("cpuDelta100ns", sample.cpu_delta_100ns);
-    visit("privateBytes", sample.private_bytes);
-    visit("workingSetBytes", sample.working_set_bytes);
-    visit("missingMask", sample.missing_mask);
+template <class Sample>
+auto sample_fields(Sample& sample) {
+    return [&](const auto& visit) {
+        auto schema = kDoctorPerformanceSchemaVersion;
+        visit("schemaVersion", schema);
+        visit("producerId", sample.producer_id);
+        visit("sessionId", sample.session_id);
+        visit("epoch", sample.epoch);
+        visit("sequence", sample.sequence);
+        visit("monotonicStartNs", sample.monotonic_start_ns);
+        visit("monotonicEndNs", sample.monotonic_end_ns);
+        visit("wallUtcMs", sample.wall_utc_ms);
+        visit("cpuDelta100ns", sample.cpu_delta_100ns);
+        visit("privateBytes", sample.private_bytes);
+        visit("workingSetBytes", sample.working_set_bytes);
+        visit("missingMask", sample.missing_mask);
+    };
 }
 
 inline DoctorPerformanceFailure validate(const DoctorPerformanceSample& sample) noexcept {
@@ -113,7 +115,7 @@ inline DoctorPerformanceFailure validate(const DoctorPerformanceSample& sample) 
 inline DoctorPerformanceFailure decode_line(std::string_view text, DoctorPerformanceSample* sample) {
     bool supported = false;
     const auto failure = doctor_event_detail::read_object<DoctorPerformanceFailure>(
-        text, [&](const auto& visit) { visit_sample(*sample, visit); },
+        text, sample_fields(*sample),
         [&](std::string_view name, const doctor_event_detail::JsonValue& value, auto& member) {
             std::int64_t number = 0;
             if (value.type != doctor_event_detail::JsonType::Integer) return DoctorPerformanceFailure::InvalidType;
@@ -153,13 +155,20 @@ inline DoctorPerformanceFailure check_stream(const DoctorStreamTails& tails, con
         ? DoctorPerformanceFailure::InvalidInterval : DoctorPerformanceFailure::None;
 }
 
+/** 通過檢查才把來源推進到這筆取樣。 */
+inline DoctorPerformanceFailure accept_sample(DoctorStreamTails* tails, const DoctorPerformanceSample& sample) {
+    const auto failure = check_stream(*tails, sample);
+    if (failure == DoctorPerformanceFailure::None)
+        (*tails)[stream_of(sample)] = {sample.sequence, sample.monotonic_end_ns};
+    return failure;
+}
+
 struct DoctorPerformanceCodec {
     static DoctorPerformanceEncodeResult encode_line(const DoctorPerformanceSample& sample) {
         DoctorPerformanceEncodeResult output;
         output.failure = doctor_performance_detail::validate(sample);
         if (output.failure == DoctorPerformanceFailure::None)
-            output.line = doctor_event_detail::write_object(
-                [&](const auto& visit) { doctor_performance_detail::visit_sample(sample, visit); });
+            output.line = doctor_event_detail::write_object(doctor_performance_detail::sample_fields(sample));
         return output;
     }
 
@@ -169,10 +178,8 @@ struct DoctorPerformanceCodec {
             text, [&](std::string_view line, DoctorPerformanceDecodeResult& output) {
                 DoctorPerformanceSample sample;
                 auto failure = doctor_performance_detail::decode_line(line, &sample);
-                if (failure == DoctorPerformanceFailure::None) failure = check_stream(tails, sample);
-                if (failure != DoctorPerformanceFailure::None) return failure;
-                tails[stream_of(sample)] = {sample.sequence, sample.monotonic_end_ns};
-                output.samples.push_back(sample);
+                if (failure == DoctorPerformanceFailure::None) failure = accept_sample(&tails, sample);
+                if (failure == DoctorPerformanceFailure::None) output.samples.push_back(sample);
                 return failure;
             });
     }
