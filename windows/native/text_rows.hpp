@@ -36,6 +36,11 @@ inline ByteSource source_of(std::string_view text) {
     };
 }
 
+inline std::string_view without_cr(std::string_view field) {
+    if (!field.empty() && field.back() == '\r') field.remove_suffix(1);
+    return field;
+}
+
 // Calls row(fields, count) for every line; fields past Max are counted, not
 // kept. The fields are only valid during the call.
 template<std::size_t Max, class Row>
@@ -49,7 +54,9 @@ void each_tsv_row(std::string_view text, Row& row) {
     };
     const auto mark = [&](std::size_t at) {
         finish(at);
-        if (text[at] == '\n') { row(fields, count); count = 0; }
+        if (text[at] != '\n') return;
+        row(fields, count);
+        count = 0;
     };
     std::size_t at = 0;
     const __m128i tab = _mm_set1_epi8('\t'), newline = _mm_set1_epi8('\n');
@@ -59,8 +66,11 @@ void each_tsv_row(std::string_view text, Row& row) {
             _mm_or_si128(_mm_cmpeq_epi8(block, tab), _mm_cmpeq_epi8(block, newline))));
         for (; bits; bits &= bits - 1) mark(at + static_cast<std::size_t>(__builtin_ctz(bits)));
     }
-    for (; at < text.size(); ++at) if (text[at] == '\t' || text[at] == '\n') mark(at);
-    if (count || start < text.size()) { finish(text.size()); row(fields, count); }
+    for (; at < text.size(); ++at)
+        if (text[at] == '\t' || text[at] == '\n') mark(at);
+    if (!count && start >= text.size()) return;
+    finish(text.size());
+    row(fields, count);
 }
 template<std::size_t Max, class Row>
 void each_tsv_row(const ByteSource& source, Row row) {
@@ -93,8 +103,6 @@ class TextRows {
     std::vector<Row> rows_;
 
 public:
-    using Range = std::pair<const std::uint32_t*, const std::uint32_t*>;
-
     std::uint32_t size() const { return static_cast<std::uint32_t>(rows_.size()); }
     std::string_view key(std::uint32_t row) const { return {bytes_.data() + rows_[row].at, rows_[row].key}; }
     std::string_view value(std::uint32_t row) const {
@@ -109,41 +117,70 @@ public:
             static_cast<std::uint16_t>(key.size()), static_cast<std::uint16_t>(value.size())});
         bytes_.append(key).append(value);
     }
-    void reserve(std::size_t rows, std::size_t bytes) { rows_.reserve(rows); bytes_.reserve(bytes); }
-    void shrink() { rows_.shrink_to_fit(); bytes_.shrink_to_fit(); }
+    void reserve(std::size_t rows, std::size_t bytes) {
+        rows_.reserve(rows);
+        bytes_.reserve(bytes);
+    }
+    void shrink() {
+        rows_.shrink_to_fit();
+        bytes_.shrink_to_fit();
+    }
 };
 
-// Row numbers sorted by a field, then by `tie`. Built on first use because
-// most host processes never look anything up.
-class RowOrder {
+// Row numbers next to each other in an index.
+struct RowRange {
+    const std::uint32_t *first, *last;
+
+    const std::uint32_t* begin() const { return first; }
+    const std::uint32_t* end() const { return last; }
+    std::size_t size() const { return static_cast<std::size_t>(last - first); }
+    bool empty() const { return first == last; }
+};
+
+// The two plain orders of an index; rows with equal fields keep their source order.
+struct ByKey {
+    static std::string_view field(const TextRows& rows, std::uint32_t row) { return rows.key(row); }
+    static bool before(const TextRows&, std::uint32_t a, std::uint32_t b) { return a < b; }
+};
+struct ByValue {
+    static std::string_view field(const TextRows& rows, std::uint32_t row) { return rows.value(row); }
+    static bool before(const TextRows&, std::uint32_t a, std::uint32_t b) { return a < b; }
+};
+
+// Row numbers sorted by Order::field, then by Order::before. Built on first
+// use because most host processes never look anything up.
+template<class Order>
+class RowIndex {
     std::vector<std::uint32_t> rows_;
     bool built_ = false;
 
 public:
-    bool built() const { return built_; }
-    template<class Field, class Tie>
-    const std::vector<std::uint32_t>& get(std::uint32_t count, Field field, Tie tie) {
+    void clear() {
+        if (built_) *this = {};
+    }
+    const std::vector<std::uint32_t>& build(const TextRows& rows) {
         if (built_) return rows_;
-        std::vector<std::pair<std::uint64_t, std::uint32_t>> order(count);
-        for (std::uint32_t row = 0; row < count; ++row) order[row] = {leading_bytes(field(row)), row};
+        std::vector<std::pair<std::uint64_t, std::uint32_t>> order(rows.size());
+        for (std::uint32_t row = 0; row < rows.size(); ++row)
+            order[row] = {leading_bytes(Order::field(rows, row)), row};
         std::sort(order.begin(), order.end(), [&](const auto& a, const auto& b) {
             if (a.first != b.first) return a.first < b.first;
-            if (const int compared = field(a.second).compare(field(b.second))) return compared < 0;
-            return tie(a.second, b.second);
+            if (const int compared = Order::field(rows, a.second).compare(Order::field(rows, b.second)))
+                return compared < 0;
+            return Order::before(rows, a.second, b.second);
         });
-        rows_.resize(count);
-        for (std::uint32_t at = 0; at < count; ++at) rows_[at] = order[at].second;
+        rows_.reserve(order.size());
+        for (const auto& entry : order) rows_.push_back(entry.second);
         built_ = true;
         return rows_;
     }
-    template<class Field>
-    TextRows::Range find(std::string_view key, Field field) const {
-        const auto first = std::lower_bound(rows_.begin(), rows_.end(), key,
-            [&](std::uint32_t row, std::string_view wanted) { return field(row) < wanted; });
-        auto last = first;
-        while (last != rows_.end() && field(*last) == key) ++last;
-        const auto* base = rows_.data();
-        return {base + (first - rows_.begin()), base + (last - rows_.begin())};
+    RowRange find(const TextRows& rows, std::string_view wanted) const {
+        const auto* const end = rows_.data() + rows_.size();
+        const auto* const first = std::lower_bound(rows_.data(), end, wanted,
+            [&](std::uint32_t row, std::string_view value) { return Order::field(rows, row) < value; });
+        auto* last = first;
+        while (last != end && Order::field(rows, *last) == wanted) ++last;
+        return {first, last};
     }
 };
 

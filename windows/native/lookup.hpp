@@ -3,7 +3,9 @@
 #include "dictionary.hpp"
 
 namespace boshiamy {
-struct LookupResult { std::string code, text; };
+struct LookupResult {
+    std::string code, text;
+};
 
 // Reverse and pattern search over the dictionary. Results are ordered by
 // code; texts of one code keep their source order.
@@ -41,11 +43,10 @@ public:
         for (const auto& base : text(value, mode)) {
             if (base.size() >= max_code_length) continue;
             const auto rows = entries.with_code(base);
-            for (std::size_t at = 1; at <= 8 && rows.first + at < rows.second; ++at) {
+            for (std::size_t at = 1; at <= 8 && at < rows.size(); ++at) {
                 if (entries.text(rows.first[at]) != value) continue;
                 auto code = base + "vrsfwlcb"[at - 1];
-                const auto stored = entries.with_code(code);
-                if (stored.first == stored.second) result.push_back({std::move(code), value});
+                if (entries.with_code(code).empty()) result.push_back({std::move(code), value});
             }
         }
         return result;

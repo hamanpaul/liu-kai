@@ -23,13 +23,13 @@
 #include "candidate_ui_element.hpp"
 #include "candidate_window.hpp"
 #include "cold_start_summary.hpp"
+#include "com_support.hpp"
 #include "compartment_ids.hpp"
 #include "doctor_scope.hpp"
 #include "edit_steps.hpp"
 #include "language_bar.hpp"
 #include "open_close_binding.hpp"
 #include "preserved_keys.hpp"
-#include "service_com.hpp"
 #include "text_layout.hpp"
 
 static const CLSID CLSID_BoshiamyTsf = {
@@ -39,6 +39,11 @@ static const GUID GUID_BoshiamyProfile = {
 
 namespace boshiamy::text_service {
 using cold_start::CallbackDisposition;
+using com::Exposed;
+using com::first_failure;
+using com::query;
+using com::Ref;
+using com::same_object;
 using doctor::Event;
 using doctor::monotonic_nanoseconds;
 using doctor::ScopeClass;
@@ -53,15 +58,11 @@ struct ModuleObjectLifetime {
     ~ModuleObjectLifetime() { --objects; }
 };
 
-HMODULE dll_module() {
+Path dll_directory() {
+    wchar_t path[MAX_PATH]{};
     HMODULE self = nullptr;
     GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                        reinterpret_cast<LPCWSTR>(&CLSID_BoshiamyTsf), &self);
-    return self;
-}
-Path dll_directory() {
-    wchar_t path[MAX_PATH]{};
-    const HMODULE self = dll_module();
     if (!self || !GetModuleFileNameW(self, path, MAX_PATH)) return {};
     return Path(path).parent_path();
 }
@@ -117,8 +118,25 @@ std::optional<SettingsFileStamp> settings_file_stamp(const Path& path) noexcept 
                              info.nFileSizeHigh, info.nFileSizeLow};
 }
 
+/** 在範圍內改變一個值，離開時還原。 */
+template <typename T> class ValueScope {
+    T& target_;
+    const T previous_;
+
+public:
+    ValueScope(T& target, T value) noexcept : target_(target), previous_(std::exchange(target, value)) {}
+    ValueScope(const ValueScope&) = delete;
+    ~ValueScope() { target_ = previous_; }
+};
+
 bool pressed(int key) { return (GetKeyState(key) & 0x8000) != 0; }
 bool learning_hint(const Outcome& out) { return out.composition.empty() && !out.hint.empty(); }
+
+/** 引擎複本與它的試算結果；edit session 成功後才成為正式狀態。 */
+struct Trial {
+    Engine engine;
+    Outcome out;
+};
 
 struct AnalysisEditCapture {
     analysis::AnalysisCaptureContext permit{};
@@ -138,20 +156,19 @@ struct PendingOperation {
 };
 
 class Service final
-    : public ComObject<Exposed<ITfTextInputProcessorEx, tsf_activation::kTextInputProcessorExIid,
-                               IID_ITfTextInputProcessor>,
-                       Exposed<ITfKeyEventSink, IID_ITfKeyEventSink>, Exposed<ITfTextLayoutSink, layout_sink_iid>,
-                       Exposed<ITfThreadMgrEventSink, IID_ITfThreadMgrEventSink>,
-                       Exposed<ITfTextEditSink, IID_ITfTextEditSink>> {
+    : public com::Object<
+          Exposed<ITfTextInputProcessorEx, tsf_activation::kTextInputProcessorExIid, IID_ITfTextInputProcessor>,
+          Exposed<ITfKeyEventSink, IID_ITfKeyEventSink>, Exposed<ITfTextLayoutSink, layout_sink_iid>,
+          Exposed<ITfThreadMgrEventSink, IID_ITfThreadMgrEventSink>, Exposed<ITfTextEditSink, IID_ITfTextEditSink>> {
     /** 交給主機的回呼只認得這個物件；元件結束時清掉 owner，之後的呼叫就不會碰到服務。 */
     struct Target {
         Service* owner;
     };
-    class CompositionSink final : public ComObject<Exposed<ITfCompositionSink, IID_ITfCompositionSink>> {
-        const ComPtr<Service> owner;
+    class CompositionSink final : public com::Object<Exposed<ITfCompositionSink, IID_ITfCompositionSink>> {
+        const Ref<Service> owner;
 
     public:
-        explicit CompositionSink(Service* service) : owner(share(service)) {}
+        explicit CompositionSink(Service* service) : owner(service) {}
         STDMETHODIMP OnCompositionTerminated(TfEditCookie, ITfComposition* ended) override {
             owner->clear_composition(ended);
             return S_OK;
@@ -159,11 +176,17 @@ class Service final
     };
     template <typename Controller> struct UiElement {
         std::shared_ptr<Controller> controller;
-        std::shared_ptr<candidate_ui::Callbacks> callbacks;
-        std::shared_ptr<Target> target;
         bool missing() const { return !controller || controller->id() == 0xffffffffu; }
         bool suppressed() const { return controller && controller->suppressed(); }
     };
+    /** 主機的要求可能讓服務釋放自己，呼叫期間要保留服務。 */
+    template <typename... Arguments>
+    std::function<HRESULT(Arguments...)> bound(HRESULT (Service::*method)(Arguments...)) {
+        return [this, method](Arguments... arguments) {
+            const Ref pin(this);
+            return (this->*method)(arguments...);
+        };
+    }
     struct CandidatePlacement {
         HWND owner = nullptr; // 沒有可用位置時為空。
         RECT anchor{}, workarea{};
@@ -186,12 +209,12 @@ class Service final
     PendingOperation pending_test, pending_release;
     bool doctor_composing = false, gate_blocked = false;
     OpenCloseBinding gate_bindings[2];
-    SinkSubscription thread_events, context_events, layout_events;
-    ComPtr<ITfContext> doctor_context;
-    ComPtr<ITfReadOnlyProperty> tracked_property;
+    com::Subscription thread_events, context_events, layout_events;
+    Ref<ITfContext> doctor_context;
+    Ref<ITfReadOnlyProperty> tracked_property;
 
-    ComPtr<ITfThreadMgr> mgr;
-    ComPtr<ITfKeystrokeMgr> keys;
+    Ref<ITfThreadMgr> mgr;
+    Ref<ITfKeystrokeMgr> keys;
     TfClientId client = 0;
     bool advised = false, has_focus = true, ui_elements_only = false;
     preserved_keys::PreservedKeys shortcuts;
@@ -199,7 +222,7 @@ class Service final
     std::unique_ptr<Engine> engine;
     KeyboardModes modes;
     ShiftToggleTracker shift_toggle;
-    ComPtr<ITfContext> shift_context, query_release_context;
+    Ref<ITfContext> shift_context, query_release_context;
     unsigned query_release_keys = 0;
     bool shift_uppercase = false, shift_lower_symbols = false;
     const Path settings_path;
@@ -213,10 +236,10 @@ class Service final
     bool publishing_open = false, publishing_conversion = false, handling_open_change = false;
     std::optional<bool> pending_open;
 
-    ComPtr<ITfComposition> composition;
-    ComPtr<ITfDocumentMgr> composing_document;
-    ComPtr<CompositionSink> composition_sink;
-    ComPtr<ITfContext> candidate_context;
+    Ref<ITfComposition> composition;
+    Ref<ITfDocumentMgr> composing_document;
+    Ref<CompositionSink> composition_sink;
+    Ref<ITfContext> candidate_context;
     bool layout_refresh_pending = false, layout_subscription_active = false;
     std::size_t layout_generation = 0;
 
@@ -224,6 +247,13 @@ class Service final
     CandidatePlacement candidate_placement;
     UiElement<candidate_ui::CandidateUiController> candidates;
     UiElement<candidate_ui::ReadingUiController> reading;
+    // 兩種元素共用；元素結束時會先放掉自己的弱參考，之後主機的要求就到不了服務。
+    const std::shared_ptr<candidate_ui::Callbacks> element_callbacks =
+        std::make_shared<candidate_ui::Callbacks>(candidate_ui::Callbacks{
+            bound(&Service::set_page_indices), bound(&Service::behavior_set_selection),
+            bound(&Service::behavior_finalize), bound(&Service::behavior_abort), bound(&Service::show_requested),
+            bound(&Service::report_shown)});
+    bool candidates_begun = false;
     std::optional<std::vector<std::wstring>> published_strings;
     bool candidate_ui_publishing = false;
     // A Show request changes native visibility, not the host notification role
@@ -231,8 +261,8 @@ class Service final
     int candidate_ui_show_request = -1;
 
     std::shared_ptr<Target> menu_target;
-    ComPtr<LanguageBarItem> language_bar;
-    ComPtr<ITfLangBarItemMgr> language_bar_manager;
+    Ref<LanguageBarItem> language_bar;
+    Ref<ITfLangBarItemMgr> language_bar_manager;
     HRESULT language_bar_status = E_UNEXPECTED;
 
     bool composing() const { return engine && !engine->snapshot().composition.empty(); }
@@ -295,7 +325,7 @@ class Service final
         publish_scope(result);
         try {
             if (scope_reader) {
-                ComPtr<ITfContext> read_context;
+                Ref<ITfContext> read_context;
                 result = scope_reader(mgr, client, read_context.out());
             } else {
                 doctor::ScopeRequestResult status;
@@ -334,10 +364,9 @@ class Service final
         const auto changed = [target = lifetime] {
             if (target->owner) target->owner->context_gate_changed();
         };
-        ComPtr<ITfCompartmentMgr> manager;
-        ComPtr<ITfCompartment> gates[2];
-        HRESULT hr = query(context, IID_ITfCompartmentMgr, manager);
-        for (int i = 0; i < 2 && SUCCEEDED(hr); ++i) hr = manager->GetCompartment(*ids[i], gates[i].out());
+        Ref<ITfCompartment> gates[2];
+        HRESULT hr = S_OK;
+        for (int i = 0; i < 2 && SUCCEEDED(hr); ++i) hr = com::open_compartment(context, *ids[i], gates[i]);
         for (int i = 0; i < 2 && SUCCEEDED(hr); ++i)
             hr = gate_bindings[i].attach(gates[i], client, changed, module_pin, *ids[i]);
         return hr;
@@ -355,7 +384,7 @@ class Service final
     }
     void context_gate_changed() noexcept {
         if (!doctor_context) return;
-        const auto pin = share(this);
+        const Ref pin(this);
         gate_blocked = !gates_open(tsf_activation::read_context_gates(doctor_context));
         if (gate_blocked) observe_blocked_context(doctor_context);
         else request_scope(doctor_context);
@@ -381,7 +410,7 @@ class Service final
         if (!scope_cache.is_context(context)) scope_cache.invalidate(context);
         if (!same_object(doctor_context, context)) {
             detach_doctor_context();
-            doctor_context = share(context);
+            doctor_context = context;
             attach_gates(context);
             const GUID* tracked[] = {&GUID_PROP_INPUTSCOPE};
             context->TrackProperties(nullptr, 0, tracked, 1, tracked_property.out());
@@ -391,7 +420,7 @@ class Service final
     }
     void refresh_doctor_scope() noexcept {
         if (!ensure_scope_transports()) return;
-        attach_doctor_context(ComPtr<ITfContext>(doctor::focused_context(mgr)));
+        attach_doctor_context(com::adopt(doctor::focused_context(mgr)));
     }
 
     OperationId begin_operation(ITfContext* context) noexcept {
@@ -462,7 +491,7 @@ class Service final
     }
     void open_close_changed() {
         if (publishing_open || handling_open_change || !mgr) return;
-        const auto pin = share(this);
+        const Ref pin(this);
         const ValueScope handling(handling_open_change, true);
         bool open = false;
         if (open_close.read(open) != S_OK) return;
@@ -476,7 +505,7 @@ class Service final
     }
     void conversion_changed() {
         if (publishing_conversion || handling_open_change || !mgr) return;
-        const auto pin = share(this);
+        const Ref pin(this);
         const ValueScope handling(handling_open_change, true);
         LONG flags = 0;
         conversion_status = conversion.read_long(flags);
@@ -504,18 +533,9 @@ class Service final
 
     /** 啟用時主機已有的 compartment 整數；只有 S_OK 時 value 有效，尚未設定是 S_FALSE。 */
     HRESULT read_inherited(REFGUID id, LONG& value) {
-        ComPtr<ITfCompartmentMgr> manager;
-        ComPtr<ITfCompartment> compartment;
-        HRESULT hr = query(mgr, IID_ITfCompartmentMgr, manager);
-        if (SUCCEEDED(hr)) hr = manager->GetCompartment(id, compartment.out());
-        if (!compartment) return first_failure({hr, E_UNEXPECTED});
-        VARIANT stored;
-        VariantInit(&stored);
-        hr = compartment->GetValue(&stored);
-        if (hr == S_OK) hr = stored.vt == VT_I4 ? S_OK : stored.vt == VT_EMPTY ? S_FALSE : DISP_E_TYPEMISMATCH;
-        if (hr == S_OK) value = stored.lVal;
-        VariantClear(&stored);
-        return hr;
+        Ref<ITfCompartment> compartment;
+        const HRESULT hr = com::open_compartment(mgr, id, compartment);
+        return compartment ? com::read_long(compartment, value) : first_failure({hr, E_UNEXPECTED});
     }
     void inherit_system_modes() {
         LONG value = 0;
@@ -592,7 +612,7 @@ class Service final
     void remember_query_release(ITfContext* ctx, WPARAM key) {
         if (!same_object(ctx, query_release_context)) {
             clear_query_releases();
-            query_release_context = share(ctx);
+            query_release_context = ctx;
         }
         query_release_keys |= release_bit(key);
     }
@@ -616,7 +636,7 @@ class Service final
         const bool other_shift_down = is_shift(observed) && (observed == VK_LSHIFT || pressed(VK_LSHIFT)) &&
             (observed == VK_RSHIFT || pressed(VK_RSHIFT));
         shift_toggle.key_down(observed, control, alt, is_composing, (flags & (1 << 30)) != 0, other_shift_down);
-        if (shift_toggle.pending() && !shift_context) shift_context = share(ctx);
+        if (shift_toggle.pending() && !shift_context) shift_context = ctx;
     }
     // Some TSF hosts omit WM_KEYDOWN's previous-state bit on repeats. Keep the
     // engine's confirmation key pending until this context reports its release.
@@ -631,17 +651,15 @@ class Service final
         ++layout_generation;
         layout_refresh_pending = layout_subscription_active = false;
         const HRESULT hr = layout_events.unadvise();
-        if (FAILED(hr)) return hr;
-        const auto context = std::move(candidate_context);
-        layout_events.drop();
-        return S_OK;
+        if (SUCCEEDED(hr)) candidate_context.reset();
+        return hr;
     }
     void watch_context(ITfContext* ctx) {
         const bool same = same_object(ctx, candidate_context);
         if (layout_subscription_active && same) return;
         if (candidate_context && !same) clear_phonetic_key();
         if (FAILED(stop_watching_context())) return;
-        candidate_context = share(ctx);
+        candidate_context = ctx;
         layout_subscription_active =
             SUCCEEDED(layout_events.advise(ctx, layout_sink_iid, static_cast<ITfTextLayoutSink*>(this)));
     }
@@ -652,8 +670,8 @@ class Service final
     void request_candidate_refresh() {
         if (!layout_refreshable() || !candidate_context || layout_refresh_pending) return;
         const auto generation = layout_generation;
-        const auto read = edit_session(
-            [this, pin = share(this), context = candidate_context, generation](TfEditCookie ec) {
+        const auto read = com::edit_session(
+            [this, pin = Ref(this), context = candidate_context, generation](TfEditCookie ec) {
                 if (generation != layout_generation) return S_FALSE;
                 layout_refresh_pending = false;
                 if (!layout_refreshable() || !same_object(context, candidate_context)) return S_FALSE;
@@ -672,8 +690,8 @@ class Service final
     }
     HRESULT locate_candidate(ITfContext* ctx, TfEditCookie ec, const Outcome& out, bool in_edit) {
         const bool hint = learning_hint(out);
-        ComPtr<ITfContextView> view;
-        ComPtr<ITfRange> range, caret;
+        Ref<ITfContextView> view;
+        Ref<ITfRange> range, caret;
         TF_SELECTION selection{};
         RECT anchor{};
         BOOL clipped = FALSE;
@@ -744,9 +762,6 @@ class Service final
         return S_FALSE;
     }
     template <typename Element> HRESULT end_element(Element& element) {
-        if (element.target) element.target->owner = nullptr;
-        element.target.reset();
-        element.callbacks.reset();
         const auto controller = element.controller;
         const ValueScope publishing(candidate_ui_publishing, true);
         return controller ? controller->end() : S_OK;
@@ -754,6 +769,7 @@ class Service final
     HRESULT end_reading_ui() { return end_element(reading); }
     HRESULT end_candidate_ui() {
         published_strings.reset();
+        candidates_begun = false;
         return end_element(candidates);
     }
     void end_candidates() {
@@ -763,23 +779,6 @@ class Service final
         end_reading_ui();
     }
 
-    /** 元件已結束就回傳 fallback，否則呼叫期間保留服務。 */
-    template <typename... Arguments>
-    static auto bound(const std::shared_ptr<Target>& target, HRESULT (Service::*method)(Arguments...),
-                      HRESULT fallback = E_UNEXPECTED) {
-        return [target, method, fallback](Arguments... arguments) {
-            if (!target->owner) return fallback;
-            const auto service = share(target->owner);
-            return (*service.*method)(arguments...);
-        };
-    }
-    template <typename Element> candidate_ui::Callbacks& open_callbacks(Element& element) {
-        element.target = std::make_shared<Target>(Target{this});
-        element.callbacks = std::make_shared<candidate_ui::Callbacks>();
-        element.callbacks->show = bound(element.target, &Service::show_requested);
-        element.callbacks->is_shown = bound(element.target, &Service::report_shown, S_FALSE);
-        return *element.callbacks;
-    }
     HRESULT show_requested(BOOL show) {
         if (!show) hide_candidate();
         const ValueScope request(candidate_ui_show_request, show ? 1 : 0);
@@ -806,16 +805,15 @@ class Service final
     }
     HRESULT behavior_finalize(UINT index) {
         if (!behavior_ready() || candidate_ui_publishing) return E_UNEXPECTED;
-        Engine trial = *engine;
-        Outcome out;
-        if (!trial.finalize_candidate_selection_global(index, out)) return E_INVALIDARG;
-        return adopt_now(candidate_context, std::move(trial), out, begin_operation(candidate_context));
+        Trial trial{*engine, {}};
+        if (!trial.engine.finalize_candidate_selection_global(index, trial.out)) return E_INVALIDARG;
+        return adopt_now(candidate_context, std::move(trial), begin_operation(candidate_context));
     }
     HRESULT behavior_abort() {
         if (!behavior_ready() || candidate_ui_publishing) return E_UNEXPECTED;
-        Engine trial = *engine;
-        const auto out = trial.key(Key::Escape);
-        return adopt_now(candidate_context, std::move(trial), out, begin_operation(candidate_context));
+        Trial trial{*engine, {}};
+        trial.out = trial.engine.key(Key::Escape);
+        return adopt_now(candidate_context, std::move(trial), begin_operation(candidate_context));
     }
 
     static candidate_ui::Snapshot empty_snapshot(ITfDocumentMgr* document) {
@@ -855,7 +853,7 @@ class Service final
         trace_key(Event::CandidatePublish, context, operation, hr, started, hr == S_OK);
     }
     HRESULT publish_elements(ITfContext* context) {
-        const auto pin = share(this);
+        const Ref pin(this);
         const ValueScope publishing(candidate_ui_publishing, true);
         if (!displayable(engine->snapshot())) {
             end_candidate_ui();
@@ -878,9 +876,8 @@ class Service final
             : out.hint_kind == HintKind::All                          ? L"所有拆碼："
                                                                       : L"最簡碼：";
         const candidate_ui::ReadingSnapshot snapshot{context, label + to_wide(composition_display(out.hint))};
-        if (!reading.callbacks) open_callbacks(reading);
         const HRESULT hr =
-            reading.missing() ? controller->begin(snapshot, reading.callbacks) : controller->update(snapshot);
+            reading.missing() ? controller->begin(snapshot, element_callbacks) : controller->update(snapshot);
         if (reading.controller != controller || !mgr || !has_focus) return hr;
         if (FAILED(hr)) {
             end_reading_ui();
@@ -893,7 +890,7 @@ class Service final
     HRESULT publish_list(ITfContext* context) {
         const auto controller = candidates.controller;
         if (!controller) return paint_without_element();
-        ComPtr<ITfDocumentMgr> document;
+        Ref<ITfDocumentMgr> document;
         HRESULT hr = context ? context->GetDocumentMgr(document.out()) : E_POINTER;
         if (FAILED(hr) || !document) {
             end_candidate_ui();
@@ -903,21 +900,16 @@ class Service final
         // A host sink can synchronously deactivate the TIP during Begin/Update.
         const auto current = [&] { return candidates.controller == controller && mgr && has_focus; };
         const auto live = [&] { return SUCCEEDED(hr) && current() && !candidates.missing(); };
-        if (!candidates.callbacks) {
-            auto& callbacks = open_callbacks(candidates);
-            callbacks.set_page_indices = bound(candidates.target, &Service::set_page_indices);
-            callbacks.set_selection = bound(candidates.target, &Service::behavior_set_selection);
-            callbacks.finalize = bound(candidates.target, &Service::behavior_finalize);
-            callbacks.abort = bound(candidates.target, &Service::behavior_abort);
+        if (!std::exchange(candidates_begun, true)) {
             // 先以空清單開始，主機在 Begin 內設定的分頁才會反映在第一次內容。
             auto empty = empty_snapshot(document);
-            hr = controller->begin(empty, candidates.callbacks);
+            hr = controller->begin(empty, element_callbacks);
             const bool notify = controller->host_notifications();
-            if (notify && live() && candidates.callbacks) {
+            if (notify && live() && candidates_begun) {
                 empty.updated_flags = kSelectionChanged;
                 hr = controller->update(empty);
             }
-            if (live() && candidates.callbacks) {
+            if (live() && candidates_begun) {
                 auto accepted = candidate_snapshot(document);
                 const bool filled = notify && !accepted.strings.empty();
                 accepted.updated_flags = filled ? kContentChanged : notify ? kSelectionChanged : 0;
@@ -956,18 +948,15 @@ class Service final
     }
     void attach_language_bar() {
         menu_target = std::make_shared<Target>(Target{this});
-        const auto target = menu_target;
-        language_bar = ComPtr<LanguageBarItem>(new LanguageBarItem(
-            CLSID_BoshiamyTsf,
-            [target](MenuCommand command) {
-                return target->owner ? target->owner->menu_command(command) : E_UNEXPECTED;
-            },
-            IconSource::from_resource(dll_module(), 101), module_pin));
+        const auto run = [target = menu_target](MenuCommand command) {
+            return target->owner ? target->owner->menu_command(command) : E_UNEXPECTED;
+        };
+        language_bar = com::adopt(new LanguageBarItem(CLSID_BoshiamyTsf, run, {}, module_pin));
         const auto version = to_wide(build_info::product_version);
         try {
             language_bar->set_doctor_metadata(version, doctor::doctor_directory().wstring());
             language_bar->set_doctor_status_reader(
-                [target] { return target->owner && target->owner->doctor_producer.can_write(); });
+                [target = menu_target] { return target->owner && target->owner->doctor_producer.can_write(); });
         } catch (...) {
             language_bar->set_doctor_metadata(version, L"無法取得資料夾");
         }
@@ -989,21 +978,21 @@ class Service final
     }
     void clear_composition(ITfComposition* ended) {
         if (!ended || composition != ended) return;
-        const auto pin = share(this);
+        const Ref pin(this);
         composition.reset();
         stop_watching_context();
         end_candidates();
     }
     bool key_has_new_focused_document(ITfContext* context) const {
         if (!composing_document || !composing()) return false;
-        ComPtr<ITfDocumentMgr> key_document, focused;
+        Ref<ITfDocumentMgr> key_document, focused;
         return SUCCEEDED(context->GetDocumentMgr(key_document.out())) &&
             !same_object(key_document, composing_document) && SUCCEEDED(mgr->GetFocus(focused.out())) &&
             same_object(key_document, focused);
     }
-    ComPtr<ITfContext> composition_owner() const {
-        ComPtr<ITfRange> range;
-        ComPtr<ITfContext> owner;
+    Ref<ITfContext> composition_owner() const {
+        Ref<ITfRange> range;
+        Ref<ITfContext> owner;
         if (composition && SUCCEEDED(composition->GetRange(range.out())) && range) range->GetContext(owner.out());
         return owner;
     }
@@ -1015,9 +1004,9 @@ class Service final
     // its own context; never use the new key's cookie on the old range.
     void retire_composition() {
         const auto owner = composition_owner();
-        ComPtr<ITfEditSession> cleanup;
-        if (owner) cleanup = edit_session([retired = composition](TfEditCookie ec) {
-            ComPtr<ITfRange> range;
+        Ref<ITfEditSession> cleanup;
+        if (owner) cleanup = com::edit_session([retired = composition](TfEditCookie ec) {
+            Ref<ITfRange> range;
             HRESULT hr = retired->GetRange(range.out());
             if (SUCCEEDED(hr)) hr = range ? write_text(range, ec, {}) : E_UNEXPECTED;
             return SUCCEEDED(hr) ? retired->EndComposition(ec) : hr;
@@ -1046,8 +1035,8 @@ class Service final
     HRESULT write_committed_prefix(EditSteps& edit, const std::wstring& commit, const std::wstring& combined) {
         if (!edit.ok(EditStage::no_composition, composition ? S_OK : E_UNEXPECTED)) return edit.result;
         const TfEditCookie ec = edit.cookie;
-        ComPtr<ITfRange> range, original_start, next, selected;
-        ComPtr<ITfRangeBackup> backup;
+        Ref<ITfRange> range, original_start, next, selected;
+        Ref<ITfRangeBackup> backup;
         TF_SELECTION before{};
         std::wstring original;
         const auto back_up = [&] {
@@ -1096,7 +1085,7 @@ class Service final
             : composes    ? EditRoute::start_composition
                           : EditRoute::no_op;
         edit.observe("route", static_cast<std::uint64_t>(route));
-        ComPtr<ITfRange> range;
+        Ref<ITfRange> range;
         TF_SELECTION selection{};
         if (route == EditRoute::no_op) return S_OK;
         if (route == EditRoute::committed_prefix) return write_committed_prefix(edit, commit, text);
@@ -1106,7 +1095,7 @@ class Service final
             return edit.result;
         }
         if (route == EditRoute::start_composition) {
-            ComPtr<ITfContextComposition> host;
+            Ref<ITfContextComposition> host;
             if (!edit.ok(EditStage::query_context_composition,
                          query(edit.context, IID_ITfContextComposition, host)) ||
                 !edit.ok(EditStage::start_composition,
@@ -1129,17 +1118,25 @@ class Service final
         return edit.result;
     }
     void adopt_composing_document(ITfContext* context, const Outcome& outcome) {
-        ComPtr<ITfDocumentMgr> document;
+        Ref<ITfDocumentMgr> document;
         if (!outcome.composition.empty()) context->GetDocumentMgr(document.out());
         composing_document = std::move(document);
     }
+    /** 在引擎複本上試算一個動作，並記錄試算花費的時間。 */
+    template <typename Action> Trial attempt(ITfContext* ctx, OperationId operation, Action action) {
+        const auto started = monotonic_nanoseconds();
+        Trial trial{*engine, {}};
+        trial.out = action(trial.engine);
+        trace_key(Event::EngineAction, ctx, operation, S_OK, started);
+        return trial;
+    }
     /** 寫入文件，成功後才採用試算的引擎；配置失敗時為空。 */
-    ComPtr<ITfEditSession> edit_request(ITfContext* ctx, const Outcome& accepted, Engine&& accepted_engine,
-                                        OperationId operation, const AnalysisEditCapture& allowed = {}) {
-        return edit_session([this, pin = share(this), context = share(ctx), out = accepted,
-                             trial = std::move(accepted_engine), operation,
-                             capture = allowed](TfEditCookie ec) mutable {
+    Ref<ITfEditSession> edit_request(ITfContext* ctx, Trial&& accepted, OperationId operation,
+                                     const AnalysisEditCapture& allowed = {}) {
+        return com::edit_session([this, pin = Ref(this), context = Ref(ctx), trial = std::move(accepted), operation,
+                                  capture = allowed](TfEditCookie ec) mutable {
             const auto started = monotonic_nanoseconds();
+            const Outcome& out = trial.out;
             EditSteps edit(context, ec, client);
             const HRESULT hr = apply_edit(edit, out);
             edit.finish(hr, operation);
@@ -1147,7 +1144,7 @@ class Service final
             trace_key(Event::EditApplied, context, operation, FAILED(hr) ? hr : S_OK, started, SUCCEEDED(hr));
             if (FAILED(hr)) return hr;
             cold_recorder.edit_applied();
-            *engine = std::move(trial);
+            *engine = std::move(trial.engine);
             adopt_composing_document(context, out);
             // 主機可能重複執行同一個 session，觀察只提供一次。
             offer_analysis(context, std::exchange(capture, {}), out);
@@ -1175,9 +1172,9 @@ class Service final
      * 立即套用並回報主機的結果，供預覽鍵與主機的選字要求使用。
      * 主機的要求直接傳入 candidate_context：組字結束後它會變空，發布要看當時的值。
      */
-    HRESULT adopt_now(const ComPtr<ITfContext>& ctx, Engine&& trial, const Outcome& out, OperationId operation) {
-        doctor_composing = !out.composition.empty();
-        const auto edit = edit_request(ctx, out, std::move(trial), operation);
+    HRESULT adopt_now(const Ref<ITfContext>& ctx, Trial&& trial, OperationId operation) {
+        doctor_composing = !trial.out.composition.empty();
+        const auto edit = edit_request(ctx, std::move(trial), operation);
         if (!edit) return E_OUTOFMEMORY;
         const HRESULT hr = run_edit(ctx, edit, operation);
         if (FAILED(hr)) return hr;
@@ -1246,18 +1243,38 @@ class Service final
     static bool finishes_preview(const Outcome& state, WPARAM key, bool modified) {
         return state.query_preview && !modified && (key == VK_TAB || (key >= '0' && key <= '9'));
     }
+    /** 一般按鍵在引擎上的結果；呼叫前已確定這個按鍵由輸入法處理。 */
+    Outcome type_key(Engine& next, WPARAM w, bool shift, bool caps, bool observed) const {
+        if (modes.english()) {
+            Outcome out = next.snapshot();
+            out.commit = fullwidth_utf8(w, shift, caps);
+            return out;
+        }
+        if (shift && w >= 'A' && w <= 'Z') {
+            Outcome out = next.key(Key::Escape, false, observed);
+            // Shift requests literal English in Chinese mode. CapsLock still controls
+            // case; the explicit uppercase preference inverts that base consistently.
+            const char literal = *printable_ascii(w, shift_uppercase, caps);
+            if (composing() && !engine->is_phonetic_input())
+                out.commit = composition_display(engine->snapshot().composition) + literal;
+            else if (modes.fullwidth()) out.commit = fullwidth_utf8(w, shift_uppercase, caps);
+            else out.commit.assign(1, literal);
+            return out;
+        }
+        if (const auto action = control_key(w)) return next.key(*action, false, observed);
+        return next.key(input_symbol(w), shift, shift_lower_symbols, observed);
+    }
     HRESULT finish_query_preview(ITfContext* ctx, bool preserve, OperationId operation) {
-        const auto started = monotonic_nanoseconds();
-        Engine trial = *engine;
-        const auto out = preserve ? trial.commit_query_preview() : trial.key(Key::Escape);
-        trace_key(Event::EngineAction, ctx, operation, S_OK, started);
-        return adopt_now(share(ctx), std::move(trial), out, operation);
+        auto trial = attempt(ctx, operation, [preserve](Engine& next) {
+            return preserve ? next.commit_query_preview() : next.key(Key::Escape);
+        });
+        return adopt_now(ctx, std::move(trial), operation);
     }
     template <typename Body> HRESULT traced_key_down(Event event, ITfContext* ctx, BOOL* eaten, Body body) {
         cold_recorder.callback();
         if (!eaten) return E_POINTER;
         *eaten = FALSE;
-        const auto pin = share(this);
+        const Ref pin(this);
         const auto started = monotonic_nanoseconds();
         OperationId operation = 0;
         const HRESULT hr = key_available(ctx) ? body(operation) : S_OK;
@@ -1334,41 +1351,41 @@ class Service final
         analysis_producer.publish_focus(true);
         ensure_analysis();
         ui_elements_only = ui_only;
-        mgr = share(manager);
+        mgr = manager;
         client = id;
         thread_events.advise(mgr, IID_ITfThreadMgrEventSink, static_cast<ITfThreadMgrEventSink*>(this));
         refresh_doctor_scope();
         reload_settings(true);
-        composition_sink = ComPtr<CompositionSink>(new (std::nothrow) CompositionSink(this));
-        if (!composition_sink) {
-            Deactivate();
-            return E_OUTOFMEMORY;
-        }
+        const HRESULT hr = connect_host(manager, id);
+        if (FAILED(hr)) Deactivate();
+        return hr;
+    }
+    /** 取得主機的各項服務；沒有字表時也算啟用成功，所有按鍵都留給應用程式。 */
+    HRESULT connect_host(ITfThreadMgr* manager, TfClientId id) {
+        composition_sink = com::adopt(new (std::nothrow) CompositionSink(this));
+        if (!composition_sink) return E_OUTOFMEMORY;
         // With no local dictionary, activation succeeds while every key remains available to the application.
         if (!engine) return S_OK;
-        ComPtr<ITfUIElementMgr> ui_manager;
+        Ref<ITfUIElementMgr> ui_manager;
         query(manager, IID_ITfUIElementMgr, ui_manager);
         try {
             candidates.controller = candidate_ui::CandidateUiController::Create(ui_manager, module_pin);
             reading.controller = candidate_ui::ReadingUiController::Create(ui_manager, module_pin);
         } catch (...) {
-            Deactivate();
             return E_OUTOFMEMORY;
         }
         HRESULT hr = query(manager, IID_ITfKeystrokeMgr, keys);
         if (SUCCEEDED(hr)) hr = keys->AdviseKeyEventSink(id, this, TRUE);
         trace_lifecycle(Event::KeySinkAdvice, hr);
         cold_recorder.key_sink_advice(hr);
-        if (FAILED(hr)) {
-            Deactivate();
-            return hr;
-        }
+        if (FAILED(hr)) return hr;
         advised = true;
         shortcuts.register_all(*keys, client);
         attach_open_close();
         attach_language_bar();
         return S_OK;
     }
+    /** 釋放期間參考計數可能已是 0，這裡與它呼叫的函式都不可再持有 this 的參考。 */
     HRESULT deactivate_impl() {
         has_focus = false;
         analysis_producer.publish_focus(false);
@@ -1409,29 +1426,11 @@ class Service final
                               open_close_detached, shortcuts_cleared, keys_unadvised});
     }
 
-    // 主機沒有呼叫 Deactivate 就釋放時由這裡收尾；此時參考計數已是 0，不可再 share(this)。
+    // 主機沒有呼叫 Deactivate 就釋放時由這裡收尾。
     ~Service() {
         lifetime->owner = nullptr;
-        clear_doctor_scope();
-        analysis_producer.deactivate();
-        thread_events.cancel();
-        end_reading_ui();
-        end_candidate_ui();
-        reading.controller.reset();
-        candidates.controller.reset();
-        conversion.detach();
-        open_close.detach();
-        reset_shift_gesture();
-        clear_query_releases();
-        stop_watching_context();
-        composing_document.reset();
-        detach_language_bar();
-        candidate_window.reset();
-        composition.reset();
-        composition_sink.reset();
-        if (keys) shortcuts.clear(*keys);
-        keys.reset();
-        mgr.reset();
+        advised = false; // 主機訂閱期間會持有參考，走到這裡代表已經沒有訂閱。
+        deactivate_impl();
         cold_recorder.publish();
     }
 
@@ -1459,7 +1458,7 @@ public:
         return activate_from(manager, id, 2, flags);
     }
     STDMETHODIMP Deactivate() override {
-        const auto pin = share(this);
+        const Ref pin(this);
         const HRESULT hr = deactivate_impl();
         trace_lifecycle(Event::Deactivate, hr);
         cold_recorder.publish();
@@ -1486,11 +1485,11 @@ public:
         switch (command) {
         case MenuCommand::Settings: return launch_tool(settings);
         case MenuCommand::Lookup: return launch_tool(dll_directory() / L"LiuKaiLookup.exe");
-        case MenuCommand::Traditional: engine->set_mode(Mode::Traditional); break;
-        case MenuCommand::Simplified: engine->set_mode(Mode::Simplified); break;
-        case MenuCommand::TradToSimplified: engine->set_mode(Mode::TradToSimplified); break;
-        case MenuCommand::Japanese: engine->set_mode(Mode::Japanese); break;
-        case MenuCommand::Fast: engine->set_mode(Mode::Fast); break;
+        case MenuCommand::Traditional:
+        case MenuCommand::Simplified:
+        case MenuCommand::TradToSimplified:
+        case MenuCommand::Japanese:
+        case MenuCommand::Fast: engine->set_mode(language_bar_detail::mode_of(command)); break;
         case MenuCommand::English: modes.set_english(true); break;
         case MenuCommand::Chinese: modes.set_english(false); break;
         case MenuCommand::Fullwidth: modes.set_fullwidth(true); break;
@@ -1504,21 +1503,21 @@ public:
 
     STDMETHODIMP OnInitDocumentMgr(ITfDocumentMgr*) override { return S_OK; }
     STDMETHODIMP OnUninitDocumentMgr(ITfDocumentMgr* document) override {
-        const ComPtr<ITfContext> context(doctor::document_context(document));
+        const auto context = com::adopt(doctor::document_context(document));
         if (scope_cache.is_context(context)) clear_doctor_scope();
         return S_OK;
     }
     STDMETHODIMP OnSetFocus(ITfDocumentMgr* focus, ITfDocumentMgr*) override {
-        const auto pin = share(this);
+        const Ref pin(this);
         // Focus may round-trip while the same field is active.  Retire only the
         // TSF composition; the next key resets roots if its focused document differs.
         if (composing() && composing_document && !same_object(focus, composing_document)) leave_composition();
-        attach_doctor_context(ComPtr<ITfContext>(doctor::document_context(focus)));
+        attach_doctor_context(com::adopt(doctor::document_context(focus)));
         return S_OK;
     }
     STDMETHODIMP OnPushContext(ITfContext* context) override {
         if (!context) return E_POINTER;
-        const ComPtr<ITfContext> focused(doctor::focused_context(mgr));
+        const auto focused = com::adopt(doctor::focused_context(mgr));
         if (same_object(focused, context)) attach_doctor_context(context);
         return S_OK;
     }
@@ -1537,7 +1536,7 @@ public:
         return S_OK;
     }
     STDMETHODIMP OnSetFocus(BOOL focused) override {
-        const auto pin = share(this);
+        const Ref pin(this);
         has_focus = focused != FALSE;
         analysis_producer.publish_focus(has_focus);
         if (has_focus) {
@@ -1564,7 +1563,7 @@ public:
             request_candidate_refresh();
             return S_OK;
         }
-        const auto pin = share(this);
+        const Ref pin(this);
         clear_phonetic_key();
         if (!composition) engine->dismiss_hint();
         stop_watching_context();
@@ -1643,29 +1642,11 @@ public:
                 return S_OK;
             }
             const auto capture = begin_analysis_edit(ctx);
-            const bool observed = capture.permit.valid();
-            const auto started = monotonic_nanoseconds();
-            Engine trial = *engine;
-            Outcome out;
-            if (modes.english()) {
-                out = trial.snapshot();
-                out.commit = fullwidth_utf8(w, shift, caps);
-            } else if (shift && w >= 'A' && w <= 'Z') {
-                out = trial.key(Key::Escape, false, observed);
-                // Shift requests literal English in Chinese mode. CapsLock still controls
-                // case; the explicit uppercase preference inverts that base consistently.
-                const char literal = *printable_ascii(w, shift_uppercase, caps);
-                if (active && !engine->is_phonetic_input())
-                    out.commit = composition_display(current.composition) + literal;
-                else if (modes.fullwidth()) out.commit = fullwidth_utf8(w, shift_uppercase, caps);
-                else out.commit.assign(1, literal);
-            } else if (const auto action = control_key(w)) {
-                out = trial.key(*action, false, observed);
-            } else {
-                out = trial.key(input_symbol(w), shift, shift_lower_symbols, observed);
-            }
-            trace_key(Event::EngineAction, ctx, operation, S_OK, started);
-            const auto edit = edit_request(ctx, out, std::move(trial), operation, capture);
+            auto trial = attempt(ctx, operation, [&](Engine& next) {
+                return type_key(next, w, shift, caps, capture.permit.valid());
+            });
+            const bool previewing = trial.out.query_preview, still_composing = !trial.out.composition.empty();
+            const auto edit = edit_request(ctx, std::move(trial), operation, capture);
             if (!edit) return E_OUTOFMEMORY;
             if (FAILED(run_edit(ctx, edit, operation))) return S_OK;
             *eaten = TRUE;
@@ -1674,8 +1655,7 @@ public:
             sync_language_bar();
             forget_query_release(w);
             const bool paging = w == VK_PRIOR || w == VK_NEXT || w == VK_UP || w == VK_DOWN;
-            if ((w == VK_RETURN && out.query_preview) || (paging && !out.composition.empty()))
-                remember_query_release(ctx, w);
+            if ((w == VK_RETURN && previewing) || (paging && still_composing)) remember_query_release(ctx, w);
             return S_OK;
         });
     }
@@ -1695,7 +1675,7 @@ public:
     }
     HRESULT key_up_for_state(ITfContext* ctx, WPARAM w, LPARAM flags, bool control, bool alt, BOOL* eaten,
                              OperationId operation = 0) {
-        const auto pin = share(this);
+        const Ref pin(this);
         if (!eaten) return E_POINTER;
         *eaten = FALSE;
         if (!key_up_available(ctx)) return ignore_key_up();
@@ -1707,16 +1687,15 @@ public:
         if (!shift_toggle.pending()) reset_shift_gesture();
         if (!same || !toggle) return S_OK;
         if (composing()) {
-            const auto started = monotonic_nanoseconds();
             // Only live Chinese roots use Enter's raw input. Never replay a retired
             // range, query marker, preview or selected character into the document.
             const auto& state = engine->snapshot();
             const bool commit_roots = composition && !modes.english() && state.mode != Mode::Japanese &&
                 state.query == QueryStage::None && state.composition != "'" && !state.query_preview;
-            Engine trial = *engine;
-            const auto out = trial.key(commit_roots ? Key::Enter : Key::Escape);
-            trace_key(Event::EngineAction, ctx, operation, S_OK, started);
-            const auto edit = edit_request(ctx, out, std::move(trial), operation);
+            auto trial = attempt(ctx, operation, [commit_roots](Engine& next) {
+                return next.key(commit_roots ? Key::Enter : Key::Escape);
+            });
+            const auto edit = edit_request(ctx, std::move(trial), operation);
             if (!edit) return E_OUTOFMEMORY;
             if (FAILED(run_edit(ctx, edit, operation))) return S_OK;
             publish_candidate(ctx, operation);
@@ -1751,7 +1730,7 @@ public:
     }
 };
 
-class Factory final : public ComObject<Exposed<IClassFactory, IID_IClassFactory>> {
+class Factory final : public com::Object<Exposed<IClassFactory, IID_IClassFactory>> {
     const ModuleObjectLifetime module_pin;
 
 public:
@@ -1760,7 +1739,7 @@ public:
         *out = nullptr;
         if (outer) return CLASS_E_NOAGGREGATION;
         try {
-            const ComPtr<Service> service(new Service(launch_tool_process, settings_file_path()));
+            const auto service = com::adopt(new Service(launch_tool_process, settings_file_path()));
             return service->QueryInterface(id, out);
         } catch (const std::bad_alloc&) {
             return E_OUTOFMEMORY;
@@ -1796,8 +1775,7 @@ extern "C" __declspec(dllexport) HRESULT WINAPI DllGetClassObject(REFCLSID id, R
     if (!out) return E_POINTER;
     *out = nullptr;
     if (!IsEqualCLSID(id, CLSID_BoshiamyTsf)) return CLASS_E_CLASSNOTAVAILABLE;
-    using namespace boshiamy::text_service;
-    const ComPtr<Factory> factory(new (std::nothrow) Factory);
+    const auto factory = boshiamy::com::adopt(new (std::nothrow) boshiamy::text_service::Factory);
     return factory ? factory->QueryInterface(iid, out) : E_OUTOFMEMORY;
 }
 extern "C" __declspec(dllexport) HRESULT WINAPI DllCanUnloadNow() {

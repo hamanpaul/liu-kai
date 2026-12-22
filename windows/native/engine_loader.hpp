@@ -11,13 +11,14 @@ namespace boshiamy {
 // Null when the file cannot be opened. It closes with the source, so an
 // installer can replace the tables while host processes are running.
 inline ByteSource source_of(const std::filesystem::path& path) {
-    const HANDLE opened = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-        nullptr, OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
+    constexpr DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    const HANDLE opened = CreateFileW(path.c_str(), GENERIC_READ, share, nullptr, OPEN_EXISTING,
+        FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
     if (opened == INVALID_HANDLE_VALUE) return nullptr;
     return [file = std::shared_ptr<void>(opened, CloseHandle)](char* data, std::size_t size) -> std::size_t {
         DWORD read = 0;
-        if (!ReadFile(file.get(), data, static_cast<DWORD>(size), &read, nullptr)) throw std::runtime_error("table read failed");
-        return read;
+        if (ReadFile(file.get(), data, static_cast<DWORD>(size), &read, nullptr)) return read;
+        throw std::runtime_error("table read failed");
     };
 }
 
@@ -54,8 +55,9 @@ inline std::unique_ptr<Engine> load_engine_from(const std::filesystem::path& dir
     for (std::size_t at = 0; at < 4; ++at) {
         WIN32_FILE_ATTRIBUTE_DATA data{};
         if (!GetFileAttributesExW((directory / names[at]).c_str(), GetFileExInfoStandard, &data)) continue;
+        const auto& written = data.ftLastWriteTime;
         loaded->stamps[at * 2] = std::uint64_t{data.nFileSizeHigh} << 32 | data.nFileSizeLow;
-        loaded->stamps[at * 2 + 1] = std::uint64_t{data.ftLastWriteTime.dwHighDateTime} << 32 | data.ftLastWriteTime.dwLowDateTime;
+        loaded->stamps[at * 2 + 1] = std::uint64_t{written.dwHighDateTime} << 32 | written.dwLowDateTime;
     }
     std::lock_guard<std::mutex> lock(mutex);
     if (!cache || cache->directory != directory || cache->stamps != loaded->stamps) {
@@ -66,7 +68,8 @@ inline std::unique_ptr<Engine> load_engine_from(const std::filesystem::path& dir
         };
         auto sections = load_dictionary(dictionary, 0).sections;
         for (std::size_t at = 1; at < sections.size(); ++at)
-            sections[at] = LazyTable<CodeTable>([open = later(0), at] { return load_dictionary(open(), at).sections[at].get(); });
+            sections[at] = LazyTable<CodeTable>(
+                [open = later(0), at] { return load_dictionary(open(), at).sections[at].get(); });
         auto& engine = loaded->engine = Engine(sections);
         engine.set_readings(Readings(later(1)));
         engine.set_phonetic_candidates(PhoneticCandidateIndex(later(2)));

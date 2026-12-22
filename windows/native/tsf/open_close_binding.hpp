@@ -3,26 +3,19 @@
 
 #include "com_support.hpp"
 
-#include <olectl.h>
-
 #include <functional>
 #include <memory>
 #include <mutex>
-#include <new>
 
 namespace boshiamy {
 
 // The owner and callback run on the TSF STA; this object does not marshal callback calls.
 class OpenCloseBinding {
-    class Sink final : public com::Object<ITfCompartmentEventSink> {
+    class Sink final : public com::Object<com::Exposed<ITfCompartmentEventSink, IID_ITfCompartmentEventSink>> {
         std::shared_ptr<void> lifetime_;
         std::recursive_mutex mutex_;
         std::function<void()> callback_;
         GUID watched_guid_;
-
-        void* find_interface(REFIID iid) noexcept override {
-            return iid == IID_IUnknown || iid == IID_ITfCompartmentEventSink ? this : nullptr;
-        }
 
     public:
         Sink(std::function<void()> callback, std::shared_ptr<void> lifetime, REFGUID watched_guid)
@@ -47,11 +40,9 @@ class OpenCloseBinding {
         }
     };
 
-    // 四者同時有值或同時為空。
-    com::Ref<ITfSource> source_;
-    com::Ref<ITfCompartment> compartment_;
+    com::Subscription events_;
     com::Ref<Sink> sink_;
-    DWORD cookie_ = TF_INVALID_COOKIE;
+    com::Ref<ITfCompartment> compartment_; // 訂閱期間才有值。
     TfClientId client_ = 0;
 
     HRESULT store(LONG value) {
@@ -71,12 +62,9 @@ public:
     HRESULT attach(ITfThreadMgr* manager, TfClientId client, std::function<void()> callback,
                    std::shared_ptr<void> lifetime = {}, REFGUID guid = GUID_COMPARTMENT_KEYBOARD_OPENCLOSE) {
         if (!manager) return E_INVALIDARG;
-        HRESULT hr = detach();
-        if (FAILED(hr)) return hr;
-        com::Ref<ITfCompartmentMgr> compartments;
         com::Ref<ITfCompartment> compartment;
-        hr = compartments.query(manager, IID_ITfCompartmentMgr);
-        if (SUCCEEDED(hr)) hr = compartments->GetCompartment(guid, compartment.put());
+        HRESULT hr = detach();
+        if (SUCCEEDED(hr)) hr = com::open_compartment(manager, guid, compartment);
         return FAILED(hr) ? hr : attach(compartment, client, std::move(callback), std::move(lifetime), guid);
     }
 
@@ -85,22 +73,15 @@ public:
         if (!compartment) return E_INVALIDARG;
         HRESULT hr = detach();
         if (FAILED(hr)) return hr;
-        com::Ref<ITfSource> source;
-        hr = source.query(compartment, IID_ITfSource);
-        if (FAILED(hr)) return hr;
-        com::Ref<Sink> sink;
-        *sink.put() = new (std::nothrow) Sink(std::move(callback), std::move(lifetime), guid);
+        const auto sink = com::adopt(new (std::nothrow) Sink(std::move(callback), std::move(lifetime), guid));
         if (!sink) return E_OUTOFMEMORY;
-        DWORD cookie = TF_INVALID_COOKIE;
-        hr = source->AdviseSink(IID_ITfCompartmentEventSink, sink, &cookie);
+        hr = events_.advise(compartment, IID_ITfCompartmentEventSink, sink);
         if (FAILED(hr)) {
             sink->disable();
             return hr;
         }
-        source_ = source;
-        compartment_ = compartment;
         sink_ = sink;
-        cookie_ = cookie;
+        compartment_ = compartment;
         client_ = client;
         return S_OK;
     }
@@ -132,17 +113,16 @@ public:
     }
 
     HRESULT detach() {
-        if (!source_) return S_FALSE;
+        if (!compartment_) return S_FALSE;
         sink_->disable();
-        const HRESULT hr = source_->UnadviseSink(cookie_);
-        if (FAILED(hr) && hr != CONNECT_E_NOCONNECTION) return hr;
-        sink_ = nullptr;
-        source_ = nullptr;
-        compartment_ = nullptr;
+        const HRESULT hr = events_.unadvise();
+        if (FAILED(hr)) return hr;
+        sink_.reset();
+        compartment_.reset();
         return S_OK;
     }
 
-    bool subscribed() const { return source_; }
+    bool subscribed() const { return compartment_; }
 };
 
 } // namespace boshiamy
