@@ -1,12 +1,6 @@
 #pragma once
 
 #include "dev_host_migration_rollback_command.hpp"
-#include "dev_host_migration_history.hpp"
-#include "durable_compensation_marker.hpp"
-#include <algorithm>
-#include <filesystem>
-#include <string>
-#include <vector>
 
 namespace boshiamy::installer::dev_host_migration_inspection_command {
 namespace fs = std::filesystem;
@@ -19,7 +13,6 @@ struct TerminalLedgerRecord {
     bool prestate_exact = false;
     bool file_rollback_exact = false;
 };
-
 struct Result {
     HRESULT status = E_UNEXPECTED;
     durable_journal::Identity identity;
@@ -29,202 +22,117 @@ struct Result {
     std::vector<TerminalLedgerRecord> terminal_ledgers;
 };
 
-inline HRESULT profile_state_equal(const ResourceState& expected, const ResourceState& actual,
-                                   bool* equal) {
-    if (!equal) return E_POINTER;
-    *equal = false;
-    if (expected.present != actual.present ||
-        expected.created_by_lifecycle != actual.created_by_lifecycle ||
-        expected.owner != actual.owner || expected.path != actual.path ||
-        expected.threading_model != actual.threading_model) return S_OK;
-    profile_display_payload::Payload expected_payload, actual_payload;
-    HRESULT status = profile_display_payload::decode(expected.private_data, &expected_payload);
-    if (status != S_OK) return status;
-    status = profile_display_payload::decode(actual.private_data, &actual_payload);
-    if (status != S_OK) return status;
-    if (expected_payload.has_display) {
-        *equal = actual_payload.has_display && expected.private_data == actual.private_data;
-        return S_OK;
-    }
-    // Older package ledgers contain the shared-profile legacy bytes only;
-    // DisplayBackend wraps those same bytes together with current PDE1 data.
-    *equal = expected_payload.legacy == actual_payload.legacy;
-    return S_OK;
+/** 舊套件的 ledger 只有共用 profile 的舊格式內容；DisplayBackend 會把同一段內容與目前的顯示設定包在一起。 */
+inline HRESULT comparable_profile(const ResourceState& recorded, ResourceState* actual) {
+    profile_display_payload::Payload expected;
+    profile_display_payload::Payload observed;
+    HRESULT status = profile_display_payload::decode(recorded.private_data, &expected);
+    if (status == S_OK) status = profile_display_payload::decode(actual->private_data, &observed);
+    if (status == S_OK && !expected.has_display && expected.legacy == observed.legacy)
+        actual->private_data = recorded.private_data;
+    return status;
+}
+/** 目前狀態是否仍是 ledger 記錄的改動前狀態；不同時回傳 conflict。 */
+inline HRESULT matches_prestate(const ResourceStates& recorded, ResourceStates current) {
+    const ResourceState& expected = recorded[installer::detail::index(Resource::profile)];
+    ResourceState& profile = current[installer::detail::index(Resource::profile)];
+    ResourceState comparable = profile;
+    comparable.private_data = expected.private_data;
+    if (comparable != expected) return storage::conflict;
+    const HRESULT status = comparable_profile(expected, &profile);
+    return status == S_OK && current != recorded ? storage::conflict : status;
 }
 
-inline HRESULT exact_six_resource_prestate(const ResourceStates& expected,
-                                           const ResourceStates& actual,
-                                           bool* equal) {
-    if (!equal) return E_POINTER;
-    *equal = false;
-    bool same_profile = false;
-    HRESULT status = profile_state_equal(expected[static_cast<size_t>(Resource::profile)],
-                                         actual[static_cast<size_t>(Resource::profile)],
-                                         &same_profile);
-    if (status != S_OK || !same_profile) return status;
-    for (size_t i = 0; i != expected.size(); ++i) {
-        if (i == static_cast<size_t>(Resource::profile)) continue;
-        if (expected[i] != actual[i]) return S_OK;
-    }
-    *equal = true;
-    return S_OK;
+inline HRESULT read_terminal(const fs::path& ledger, const fs::path& root, const ResourceStates& current,
+                             TerminalLedgerRecord* record) {
+    const fs::path forward = ledger / "transaction.journal";
+    const fs::path snapshot = ledger / "transaction.snapshot";
+    const fs::path terminal = ledger / "terminal-compensation.journal";
+    for (const fs::path& path : {forward, snapshot, terminal})
+        if (!files::detail::absolute_no_reparse(path, true)) return E_ACCESSDENIED;
+    std::string image;
+    if (!durable_journal::detail::read_file(forward, &image)) return win32::last_hresult();
+    durable_journal::Identity& identity = record->identity;
+    durable_compensation_marker::Facts facts;
+    if (!dev_host_migration_history::read_identity(image, ledger, &identity) || ledger.filename() != identity.token ||
+        !storage::same_path(identity.install_root, root))
+        return storage::conflict;
+    record->forward_journal_sha256 = storage::sha256_bytes(image);
+    record->original_snapshot_sha256 = storage::sha256_file(snapshot);
+    record->terminal_marker_sha256 = storage::sha256_file(terminal);
+    if (record->forward_journal_sha256.empty() || record->original_snapshot_sha256.empty() ||
+        record->terminal_marker_sha256.empty() ||
+        durable_compensation_marker::collect(identity, root, &facts) != S_OK ||
+        durable_compensation_marker::inspect(identity, root) != S_OK)
+        return storage::conflict;
+    const HRESULT status = matches_prestate(facts.prestate, current);
+    // collect() 與 inspect() 一起證明了終結紀錄綁定原來的部署指紋與目前的安裝目錄。
+    record->prestate_exact = status == S_OK;
+    record->file_rollback_exact = status == S_OK;
+    return status;
 }
-
 inline HRESULT collect_terminal_ledgers(const fs::path& root, const ResourceStates& current,
                                         std::vector<TerminalLedgerRecord>* output) {
-    if (!output) return E_POINTER;
-    output->clear();
     std::vector<TerminalLedgerRecord> validated;
-    const HRESULT conflict = HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH);
-    try {
-        const fs::path base = dev_host_migration_history::ledger_base(root);
-        std::error_code error;
-        if (!fs::exists(base, error)) return error ? HRESULT_FROM_WIN32(ERROR_INVALID_STATE) : S_OK;
-        if (error || !files::detail::absolute_no_reparse(base, true) || !fs::is_directory(base))
-            return HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
-        size_t count = 0;
-        for (fs::directory_iterator it(base, fs::directory_options::none, error), end;
-             it != end && !error; it.increment(error)) {
-            if (++count > 1024 || !files::detail::absolute_no_reparse(it->path(), true) ||
-                !it->is_directory()) return HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
-            const fs::path ledger = it->path();
-            const fs::path terminal = ledger / L"terminal-compensation.journal";
-            const auto terminal_status = fs::symlink_status(terminal, error);
-            if (error == std::errc::no_such_file_or_directory) { error.clear(); continue; }
-            if (error || fs::is_symlink(terminal_status) ||
-                (fs::exists(terminal_status) && files::detail::reparse(terminal)))
-                return HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
-            if (!fs::exists(terminal_status)) continue;
-
-            const fs::path forward = ledger / L"transaction.journal";
-            const fs::path snapshot = ledger / L"transaction.snapshot";
-            if (!files::detail::absolute_no_reparse(forward, true) ||
-                !files::detail::absolute_no_reparse(snapshot, true) ||
-                !files::detail::absolute_no_reparse(terminal, true)) return E_ACCESSDENIED;
-            std::string forward_image;
-            if (!durable_journal::detail::read_file(forward, &forward_image))
-                return HRESULT_FROM_WIN32(GetLastError());
-            size_t offset = 0;
-            durable_journal::detail::Digest chain{};
-            durable_journal::Identity identity;
-            if (!durable_journal::detail::parse_header(forward_image, &offset, &identity, &chain) ||
-                identity.schema_version != 2 || identity.owner != "LiuKai-TSF-v1" ||
-                identity.token != ledger.filename().string() ||
-                !durable_journal::detail::valid_identity(identity) ||
-                !durable_journal::detail::same_path(identity.install_root, root.wstring()) ||
-                !durable_journal::detail::same_path(identity.storage_root, ledger.wstring())) return conflict;
-            TerminalLedgerRecord record;
-            record.identity = identity;
-            record.forward_journal_sha256 = files::detail::sha256_bytes(forward_image);
-            record.original_snapshot_sha256 = files::detail::sha256_file(snapshot);
-            record.terminal_marker_sha256 = files::detail::sha256_file(terminal);
-            if (!files::detail::valid_hash(record.forward_journal_sha256) ||
-                !files::detail::valid_hash(record.original_snapshot_sha256) ||
-                !files::detail::valid_hash(record.terminal_marker_sha256)) return conflict;
-            durable_compensation_marker::Facts facts;
-            HRESULT status = durable_compensation_marker::collect(identity, root, &facts);
-            if (status != S_OK || durable_compensation_marker::inspect(identity, root) != S_OK) return conflict;
-            status = exact_six_resource_prestate(facts.prestate, current, &record.prestate_exact);
-            if (status != S_OK || !record.prestate_exact) return status == S_OK ? conflict : status;
-            // collect() and inspect() jointly bind the marker to the exact old
-            // deployment fingerprint and the current root. S_OK is the proof.
-            record.file_rollback_exact = true;
-            validated.push_back(std::move(record));
-        }
-        if (error) return HRESULT_FROM_WIN32(ERROR_INVALID_STATE);
-        *output = std::move(validated);
-        return S_OK;
-    } catch (...) { return HRESULT_FROM_WIN32(ERROR_INVALID_STATE); }
+    const HRESULT status = dev_host_migration_history::each_ledger(root, [&](const fs::path& ledger) {
+        bool present = false;
+        if (!dev_host_migration_history::sidecar_presence(ledger / "terminal-compensation.journal", &present))
+            return storage::uncertain;
+        return present ? read_terminal(ledger, root, current, &validated.emplace_back()) : S_OK;
+    });
+    if (status == S_OK) *output = std::move(validated);
+    return status;
 }
-
-inline bool input_pins_match(const InstallerCommand& command,
-                             const durable_journal::Identity& identity) {
-    try {
-        const fs::path ledger = identity.storage_root;
-        const fs::path journal = ledger / L"transaction.journal";
-        const fs::path snapshot = ledger / L"transaction.snapshot";
-        return files::detail::absolute_no_reparse(journal, true) &&
-            files::detail::absolute_no_reparse(snapshot, true) &&
-            files::detail::sha256_file(journal) == command.expected_forward_journal_sha256 &&
-            files::detail::sha256_file(snapshot) == command.expected_original_snapshot_sha256;
-    } catch (...) { return false; }
-}
-
 inline bool terminal_pins_match(const std::vector<TerminalLedgerRecord>& records) {
-    try {
-        for (const auto& record : records) {
-            const fs::path ledger = record.identity.storage_root;
-            const fs::path journal = ledger / L"transaction.journal";
-            const fs::path snapshot = ledger / L"transaction.snapshot";
-            const fs::path marker = ledger / L"terminal-compensation.journal";
-            if (!files::detail::absolute_no_reparse(journal, true) ||
-                !files::detail::absolute_no_reparse(snapshot, true) ||
-                !files::detail::absolute_no_reparse(marker, true) ||
-                files::detail::sha256_file(journal) != record.forward_journal_sha256 ||
-                files::detail::sha256_file(snapshot) != record.original_snapshot_sha256 ||
-                files::detail::sha256_file(marker) != record.terminal_marker_sha256) return false;
-        }
-        return true;
-    } catch (...) { return false; }
+    return std::all_of(records.begin(), records.end(), [](const TerminalLedgerRecord& record) {
+        const fs::path ledger = record.identity.storage_root;
+        const fs::path terminal = ledger / "terminal-compensation.journal";
+        const dev_host_migration_rollback::ExpectedInputPins pins{record.forward_journal_sha256,
+                                                                  record.original_snapshot_sha256};
+        return pins.match(ledger) && files::detail::absolute_no_reparse(terminal, true) &&
+            storage::sha256_file(terminal) == record.terminal_marker_sha256;
+    });
 }
 
+inline HRESULT inspect(const InstallerCommand& command, Backend& backend, Result* result) {
+    using dev_host_migration_recovery::Disposition;
+    dev_host_migration_history::Lock lock;
+    HRESULT status = lock.acquire();
+    if (status == S_OK)
+        status = dev_host_migration_rollback_command::load_identity(command, &result->identity,
+                                                                    InstallerAction::inspect_dev_host_migration);
+    if (status != S_OK) return status;
+    const auto pins_match = [&] {
+        return dev_host_migration_rollback_command::input_pins(command).match(result->identity.storage_root);
+    };
+    result->verification = dev_host_migration_recovery::inspect(result->identity, backend);
+    if (result->verification.disposition == Disposition::reversed) return pins_match() ? S_OK : storage::conflict;
+    if (result->verification.disposition != Disposition::active) return result->verification.status;
+    result->history_checked = true;
+    result->history_status = dev_host_migration_history::inspect(result->identity.install_root);
+    if (result->history_status != S_OK) return result->history_status;
+    ResourceStates current{};
+    status = installer::detail::read_all(backend, current);
+    if (status == S_OK)
+        status = collect_terminal_ledgers(result->identity.install_root, current, &result->terminal_ledgers);
+    if (status != S_OK) return status;
+    // 回報前再次確認呼叫端指定的雜湊，並重做完整的登錄與檔案檢查。
+    if (!pins_match() || !terminal_pins_match(result->terminal_ledgers)) return storage::conflict;
+    ResourceStates final_state{};
+    status = installer::detail::read_all(backend, final_state);
+    if (status != S_OK) return status;
+    const bool stable = final_state == current &&
+        dev_host_migration_recovery::inspect(result->identity, backend).disposition == Disposition::active;
+    return stable ? S_OK : storage::conflict;
+}
 inline Result execute(const InstallerCommand& command, Backend& backend) {
     Result result;
-    const HRESULT conflict = HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH);
     try {
-        dev_host_migration_history::Lock lock;
-        HRESULT status = lock.acquire();
-        if (status != S_OK) { result.terminal_ledgers.clear(); result.status = status; return result; }
-        status = dev_host_migration_rollback_command::load_identity(
-            command, &result.identity, InstallerAction::inspect_dev_host_migration);
-        if (status != S_OK) { result.status = status; return result; }
-        result.verification = dev_host_migration_recovery::inspect(result.identity, backend);
-        const auto disposition = result.verification.disposition;
-        if (disposition == dev_host_migration_recovery::Disposition::reversed &&
-            result.verification.status == S_FALSE) {
-            result.status = input_pins_match(command, result.identity) ? S_OK : conflict;
-            if (result.status == S_OK) return result;
-            return result;
-        }
-        if (disposition != dev_host_migration_recovery::Disposition::active ||
-            result.verification.status != S_OK || !result.verification.coherent) {
-            result.status = result.verification.status == S_OK ? conflict : result.verification.status;
-            return result;
-        }
-        result.history_checked = true;
-        result.history_status = dev_host_migration_history::inspect(result.identity.install_root);
-        if (result.history_status != S_OK) { result.status = result.history_status; return result; }
-        ResourceStates current{};
-        status = installer::detail::read_all(backend, current);
-        if (status != S_OK) { result.status = status; return result; }
-        status = collect_terminal_ledgers(result.identity.install_root, current,
-                                          &result.terminal_ledgers);
-        if (status != S_OK) { result.status = status; return result; }
-        // Recheck all caller pins and repeat the full native/file inspection
-        // immediately before returning the read-only report.
-        if (!input_pins_match(command, result.identity) ||
-            !terminal_pins_match(result.terminal_ledgers)) {
-            result.terminal_ledgers.clear(); result.status = conflict; return result;
-        }
-        ResourceStates final_state{};
-        status = installer::detail::read_all(backend, final_state);
-        if (status != S_OK || final_state != current) {
-            result.terminal_ledgers.clear();
-            result.status = status == S_OK ? conflict : status;
-            return result;
-        }
-        const auto final_verification = dev_host_migration_recovery::inspect(result.identity, backend);
-        if (final_verification.status != S_OK ||
-            final_verification.disposition != dev_host_migration_recovery::Disposition::active ||
-            !final_verification.coherent) {
-            result.terminal_ledgers.clear(); result.status = conflict; return result;
-        }
-        result.status = S_OK;
-        return result;
+        result.status = inspect(command, backend, &result);
     } catch (...) {
-        result.terminal_ledgers.clear();
-        result.status = HRESULT_FROM_WIN32(ERROR_INVALID_STATE); return result;
+        result.status = storage::uncertain;
     }
+    if (result.status != S_OK) result.terminal_ledgers.clear();
+    return result;
 }
-
 } // namespace boshiamy::installer::dev_host_migration_inspection_command

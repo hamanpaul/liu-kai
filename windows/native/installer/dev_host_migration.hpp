@@ -4,117 +4,102 @@
 
 namespace boshiamy::installer::dev_host_migration {
 namespace detail {
-inline HRESULT conflict() {
-    return HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH);
-}
-
+using installer::detail::first_failure;
 inline bool others_equal(const ResourceStates& current, const ResourceStates& expected) {
-    for (size_t i = 1; i < current.size(); ++i)
-        if (current[i] != expected[i]) return false;
-    return true;
+    return std::equal(current.begin() + 1, current.end(), expected.begin() + 1);
 }
 
-inline HRESULT observe(TransactionObserver* observer, TransactionMutation mutation,
-                       HRESULT operation, HRESULT readback, const ResourceStates* current, bool may_mutate) {
-    return observer ? observer->after(Resource::com_x64, mutation, operation, readback,
-                                     current ? &(*current)[0] : nullptr, may_mutate) : S_OK;
-}
-
-// Compensation requires both a proven complete target and a fresh full CAS.
-// Unknown/foreign state is retained for explicit recovery; never touch the other resources.
-inline LifecycleResult restore_verified(Backend& backend, const ResourceStates& before,
-                                        const ResourceStates& written, TransactionObserver* observer,
-                                        HRESULT operation) {
-    if (observer) {
-        const HRESULT status = observer->before(Resource::com_x64, TransactionMutation::restore,
-                                                written[0], before[0]);
-        if (status != S_OK) return {operation, status};
-    }
-    ResourceStates current{};
-    HRESULT read = installer::detail::read_all(backend, current);
-    if (read != S_OK || current != written) {
-        const HRESULT failed = read != S_OK ? read : conflict();
-        const HRESULT logged = observe(observer, TransactionMutation::restore, failed, read,
-                                       read == S_OK ? &current : nullptr, false);
-        return {operation, logged != S_OK ? logged : failed};
-    }
-    const HRESULT restored = backend.restore(Resource::com_x64, before[0]);
-    const bool may_mutate = SUCCEEDED(restored) || backend.failure_may_have_mutated(Resource::com_x64, restored);
+/** 一次受觀察的 COM64 改動；改動前後都讀取全部資源，確認沒有動到其他項目。 */
+struct Step {
+    HRESULT result = S_OK;
+    HRESULT read = S_OK;
+    HRESULT logged = S_OK;
+    bool announced = false;
+    bool attempted = false;
+    bool may_mutate = false;
     ResourceStates after{};
-    read = installer::detail::read_all(backend, after);
-    const HRESULT cleanup = restored != S_OK ? restored : read != S_OK ? read :
-        after != before ? conflict() : S_OK;
-    const HRESULT logged = observe(observer, TransactionMutation::restore, cleanup, read,
-                                   read == S_OK ? &after : nullptr, may_mutate);
-    return {operation, logged != S_OK ? logged : cleanup};
+};
+template <typename Verify>
+Step change(Backend& backend, TransactionObserver* observer, TransactionMutation kind, const ResourceStates& expected,
+            const ResourceState& target, const Verify& verify) {
+    Step step;
+    if (observer) step.logged = observer->before(Resource::com_x64, kind, expected[0], target);
+    if (step.logged != S_OK) return step;
+    step.announced = true;
+    // 在 before() 之後才做完整比對，observer 的回呼無法繞過。
+    step.read = installer::detail::read_all(backend, step.after);
+    step.result = first_failure({step.read, step.after == expected ? S_OK : storage::conflict});
+    if (step.result == S_OK) {
+        step.attempted = true;
+        const HRESULT status = kind == TransactionMutation::apply ? backend.apply(Resource::com_x64, target) :
+            backend.restore(Resource::com_x64, target);
+        step.may_mutate = SUCCEEDED(status) || backend.failure_may_have_mutated(Resource::com_x64, status);
+        step.read = installer::detail::read_all(backend, step.after);
+        step.result = first_failure({status, step.read, step.read == S_OK ? verify(step.after) : S_OK});
+    }
+    if (observer)
+        step.logged = observer->after(Resource::com_x64, kind, step.result, step.read,
+                                      step.read == S_OK ? &step.after[0] : nullptr, step.may_mutate);
+    return step;
+}
+
+// 補償需要已驗證的完整目標，以及全部資源的最新比對。狀態不明或不屬於本程式時保留現況供明確的復原使用，絕不動其他資源。
+inline LifecycleResult restore_verified(Backend& backend, const ResourceStates& before, const ResourceStates& written,
+                                        TransactionObserver* observer, HRESULT operation) {
+    const Step step = change(backend, observer, TransactionMutation::restore, written, before[0],
+                             [&](const ResourceStates& after) { return after == before ? S_OK : storage::conflict; });
+    return {operation, first_failure({step.logged, step.result})};
 }
 } // namespace detail
 
-// Registration-only stage. The caller publishes/validates the managed package,
-// supplies the separately captured full prestate, and owns final durable commit.
-// No shared/profile/COM32 mutation, profile ownership adoption, or tray health runs here.
-inline LifecycleResult execute(Backend& backend, const InstallRequest& request,
-                               const ResourceStates& expected_before, TransactionObserver* observer = nullptr) {
-    if (request.include_machine_com_x64 || request.include_x86 || !request.x86_binary_path.empty() || !request.expected_x86_path.empty() ||
-        request.owner.empty() || !installer::detail::absolute_path(request.expected_x64_path) ||
-        !installer::detail::absolute_path(request.x64_binary_path) ||
-        installer::detail::same_path(request.expected_x64_path, request.x64_binary_path))
-        return {E_INVALIDARG, S_OK};
-    if (expected_before[static_cast<size_t>(Resource::machine_com_x64)].present)
-        return {HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED), S_OK};
-    const auto& original = expected_before[0];
+// 只改 COM64 登錄。套件的發布與驗證、完整的改動前狀態，以及最後的提交都由呼叫端負責；
+// 不會改動共用資源、profile 或 COM32，也不接手 profile 或檢查系統匣。
+inline LifecycleResult execute(Backend& backend, const InstallRequest& request, const ResourceStates& expected_before,
+                               TransactionObserver* observer = nullptr) {
+    using installer::detail::absolute_path;
+    using installer::detail::same_path;
+    if (request.include_machine_com_x64 || request.include_x86 || !request.x86_binary_path.empty() ||
+        !request.expected_x86_path.empty() || request.owner.empty() || !absolute_path(request.expected_x64_path) ||
+        !absolute_path(request.x64_binary_path) || same_path(request.expected_x64_path, request.x64_binary_path))
+        return {E_INVALIDARG};
+    if (expected_before[installer::detail::index(Resource::machine_com_x64)].present)
+        return {HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED)};
+    const ResourceState& original = expected_before[0];
     if (!original.present || !original.created_by_lifecycle || original.owner != request.owner ||
-        original.threading_model != L"Apartment" ||
-        !installer::detail::same_path(original.path, request.expected_x64_path) || !expected_before[2].present)
-        return {detail::conflict(), S_OK};
+        original.threading_model != L"Apartment" || !same_path(original.path, request.expected_x64_path) ||
+        !expected_before[installer::detail::index(Resource::profile)].present)
+        return {storage::conflict};
     ResourceStates current{};
     HRESULT status = installer::detail::read_all(backend, current);
+    if (status == S_OK && current != expected_before) status = storage::conflict;
     if (status != S_OK) return {status, status};
-    if (current != expected_before) return {detail::conflict(), detail::conflict()};
     ResourceState target = original;
     target.path = request.x64_binary_path;
-    if (observer) {
-        status = observer->begin(TransactionOperation::migrate_x64_dev_host, expected_before);
-        if (status != S_OK) return {status, S_OK};
-        status = observer->before(Resource::com_x64, TransactionMutation::apply, original, target);
-        if (status != S_OK) return {status, S_OK};
+    if (observer) status = observer->begin(TransactionOperation::migrate_x64_dev_host, expected_before);
+    if (status != S_OK) return {status};
+    const detail::Step step = detail::change(
+        backend, observer, TransactionMutation::apply, expected_before, target, [&](const ResourceStates& after) {
+            return detail::others_equal(after, expected_before) ?
+                backend.verify_applied(Resource::com_x64, target, after[0]) : storage::conflict;
+        });
+    if (!step.announced) return {step.logged};
+    if (!step.attempted) return {step.result, detail::first_failure({step.logged, step.result})};
+    // 讀回結果沒有記錄成功時 intent 可能仍未結案，不得再寫入。
+    if (step.logged != S_OK) return {detail::first_failure({step.result, step.logged}), step.logged};
+    if (step.read != S_OK) return {step.result, step.read};
+    if (!detail::others_equal(step.after, expected_before)) return {step.result, storage::conflict};
+    if (step.result != S_OK) {
+        if (step.after[0] == original) return {step.result};
+        // API 失敗不代表留下的部分內容屬於本程式；只有確定寫入的就是目標內容才還原。
+        const HRESULT verified = step.may_mutate ?
+            backend.verify_applied(Resource::com_x64, target, step.after[0]) : storage::conflict;
+        if (verified != S_OK) return {step.result, verified};
+        return detail::restore_verified(backend, expected_before, step.after, observer, step.result);
     }
-    // This full guard follows before(), so observer callbacks cannot bypass it.
+    // 提交由 coordinator 負責，但離開這個階段前仍要確認整體狀態。
     status = installer::detail::read_all(backend, current);
-    if (status != S_OK || current != expected_before) {
-        const HRESULT failed = status != S_OK ? status : detail::conflict();
-        const HRESULT logged = detail::observe(observer, TransactionMutation::apply, failed, status,
-                                              status == S_OK ? &current : nullptr, false);
-        return {failed, logged != S_OK ? logged : failed};
-    }
-    const HRESULT applied = backend.apply(Resource::com_x64, target);
-    const bool may_mutate = SUCCEEDED(applied) || backend.failure_may_have_mutated(Resource::com_x64, applied);
-    ResourceStates after{};
-    const HRESULT read = installer::detail::read_all(backend, after);
-    const bool unchanged_others = read == S_OK && detail::others_equal(after, expected_before);
-    const HRESULT verified = read == S_OK ? backend.verify_applied(Resource::com_x64, target, after[0]) : S_OK;
-    const HRESULT operation = applied != S_OK ? applied : read != S_OK ? read :
-        !unchanged_others ? detail::conflict() : verified;
-    const HRESULT logged = detail::observe(observer, TransactionMutation::apply, operation, read,
-                                          read == S_OK ? &after : nullptr, may_mutate);
-    // A failed observation may leave a durable intent unresolved. Do not write again.
-    if (logged != S_OK) return {operation != S_OK ? operation : logged, logged};
-    if (read != S_OK) return {operation, read};
-    if (!unchanged_others) return {operation, detail::conflict()};
-    if (operation != S_OK) {
-        if (after[0] == original) return {operation, S_OK};
-        if (!may_mutate) return {operation, detail::conflict()};
-        // A partial/foreign opaque tree is not ours merely because an API failed.
-        if (verified != S_OK) return {operation, verified};
-        return detail::restore_verified(backend, expected_before, after, observer, operation);
-    }
-    // The coordinator owns commit, but this stage must return a fully guarded state.
-    ResourceStates final{};
-    status = installer::detail::read_all(backend, final);
-    if (status != S_OK) return {status, status};
-    if (!detail::others_equal(final, expected_before) || final[0] != after[0])
-        return {detail::conflict(), detail::conflict()};
-    status = backend.verify_applied(Resource::com_x64, target, final[0]);
-    return {status, status == S_OK ? S_OK : status};
+    if (status == S_OK && current != step.after) status = storage::conflict;
+    if (status == S_OK) status = backend.verify_applied(Resource::com_x64, target, current[0]);
+    return {status, status};
 }
 } // namespace boshiamy::installer::dev_host_migration
