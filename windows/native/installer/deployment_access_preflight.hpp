@@ -84,7 +84,7 @@ public:
         if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw)) return GetLastError();
         const win32::Handle token(raw);
         const std::vector<BYTE> data = win32::token_information(token.get(), TokenUser);
-        if (data.size() < sizeof(TOKEN_USER)) return win32::last_error(ERROR_INVALID_DATA);
+        if (data.size() < sizeof(TOKEN_USER) || data.size() > 65536) return win32::last_error(ERROR_INVALID_DATA);
         const PSID user = reinterpret_cast<const TOKEN_USER*>(data.data())->User.Sid;
         if (!user || !IsValidSid(user)) return ERROR_INVALID_SID;
         *sid = win32::sid_text(user);

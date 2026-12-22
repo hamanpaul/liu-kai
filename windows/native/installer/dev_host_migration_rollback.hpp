@@ -74,6 +74,8 @@ inline LifecycleResult execute(const durable_journal::Identity& identity, Backen
         const fs::path ledger = identity.storage_root;
         const fs::path root = identity.install_root;
         const fs::path forward_path = ledger / "transaction.journal";
+        if (!storage::same_path(ledger, dev_host_migration_history::ledger_base(root) / identity.token))
+            return {E_INVALIDARG};
         const auto pins_match = [&] { return !expected || expected->match(ledger); };
         dev_host_migration_history::Lock lock;
         HRESULT status = lock.acquire();
