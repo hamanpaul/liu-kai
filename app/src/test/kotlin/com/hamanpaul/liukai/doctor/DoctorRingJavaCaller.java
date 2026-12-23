@@ -28,4 +28,10 @@ public final class DoctorRingJavaCaller {
             int pointerCount, boolean pressed, Function0<? extends T> block) {
         return producer.withOperation(operationId, gestureToken, pointerCount, pressed, block);
     }
+
+    public static <T> T withOperation(
+            AndroidDoctorController controller, long operationId, long gestureToken,
+            int pointerCount, boolean pressed, Function0<? extends T> block) {
+        return controller.withOperation(operationId, gestureToken, pointerCount, pressed, block);
+    }
 }

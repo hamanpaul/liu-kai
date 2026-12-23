@@ -103,6 +103,38 @@ class DoctorPerformanceProducerTest {
     }
 
     @Test
+    fun `a gate reopened by the writer while a link is assembled never yields a link`() {
+        val f = Fixture()
+        var reopen = false
+        var stale: InputPerformanceRecorder.DoctorLink? = null
+        var fresh: InputPerformanceRecorder.DoctorLink? = null
+        val owner = Thread.currentThread().id
+        // 確認執行緒的當下正好插進寫入端的清除：關閉舊 epoch，並在新 epoch 重新開啟。
+        val thread = object : Thread() {
+            override fun getId(): Long {
+                if (reopen) {
+                    reopen = false
+                    f.producer.close()
+                    f.producer.activate(4L, 11L, 12L, 0)
+                }
+                return owner
+            }
+
+            override fun run() {
+                val operation = f.producer.beginOperation()
+                reopen = true
+                stale = f.producer.performanceLink(operation)
+                fresh = f.producer.performanceLink(operation)
+            }
+        }
+        thread.start(); thread.join(5_000L)
+        assertFalse(thread.isAlive || reopen)
+        assertNull(stale, "the operation began before the writer closed its epoch")
+        assertEquals(4L, assertNotNull(fresh).epoch)
+        assertTrue(f.producer.isCollecting)
+    }
+
+    @Test
     fun `fresh callback after writer close cannot publish an old staged operation in the same epoch`() {
         for (newChain in listOf(false, true)) {
             val f = Fixture()

@@ -164,6 +164,28 @@ class DoctorReportArtifactTargetTest {
     }
 
     @Test
+    fun `a completion interrupted after publishing cannot be acknowledged by repeating it on the same target`() {
+        withFixture { fixture ->
+            fixture.prepareReport()
+            val original = Files.readAllBytes(fixture.sourceArchive())
+            var failing = true
+            val target = DoctorReportArtifactTarget(fixture.reportDirectory, ioFault = { operation ->
+                if (failing && operation == DoctorReportArtifactIoOperation.FORCE_DIRECTORY) throw IOException("synthetic")
+            })
+            assertNotNull(target.open()).use { it.write(original) }
+            assertFailsWith<IOException> { target.complete() }
+            failing = false
+
+            assertFailsWith<IOException> { target.complete() }
+
+            assertNull(target.committedInfo)
+            target.discard()
+            val published = fixture.reportDirectory.resolve(fileName(sha256(original)))
+            assertEquals(setOf(published), children(fixture.reportDirectory), "discard keeps the complete digest file")
+        }
+    }
+
+    @Test
     fun `a new report directory requires its parent to sync before durable ACK and source cleanup`() {
         withFixture { fixture ->
             val history = fixture.records()

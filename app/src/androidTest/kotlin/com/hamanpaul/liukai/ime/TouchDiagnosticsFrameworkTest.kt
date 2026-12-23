@@ -170,7 +170,7 @@ class TouchDiagnosticsFrameworkTest : Instrumentation() {
             } else if (settingsBoundaries) {
                 SettingsBoundaryDeviceProbe.run(this)
             } else if (doctorControllerBoundaries) {
-                DoctorControllerBoundaryDeviceProbe.run(this)
+                DoctorControllerBoundaryDeviceProbe.run(this) + " " + DoctorControllerRaceDeviceProbe.run(this)
             } else if (doctorExportRetry) {
                 DoctorExportRetryDeviceProbe.run(this)
             } else if (doctorUnit) {
