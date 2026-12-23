@@ -181,6 +181,7 @@ static BOOL WINAPI process_next(
 #include <stdexcept>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -2683,6 +2684,51 @@ static int test_disconnect_is_bounded_and_next_owner_recovers() {
     return 0;
 }
 
+/** 分析端點等連線時不定時醒來；停止旗標一設定就要離開，還沒設定時仍能接到連線。 */
+int test_stop_signal_ends_wait_for_client() {
+    using namespace doctor_host_detail;
+    const auto name = L"\\\\.\\pipe\\LiuKaiDoctorStopTest-" + std::to_wstring(GetCurrentProcessId());
+    boshiamy::win32::Handle pipe;
+    CHECK(create_pipe(name, nullptr, 64, 64, &pipe));
+    StopSignal stop;
+    CHECK(stop.event() && !stop);
+    std::atomic<int> polls{0};
+    std::atomic<DWORD> outcome{ERROR_IO_PENDING};
+    const auto wait_for_client = [&] {
+        polls = 0;
+        outcome = ERROR_IO_PENDING;
+        return std::thread([&] {
+            DWORD ignored = 0;
+            const IdleWork count = [&polls] { return ++polls > 0; };
+            // 有限的時限，旗標失效時是測試失敗而不是卡住。
+            outcome = pipe_io(pipe.get(), 10'000, count, &ignored, [&](OVERLAPPED *operation) {
+                return ConnectNamedPipe(pipe.get(), operation);
+            }, stop.event());
+        });
+    };
+
+    auto waiting = wait_for_client();
+    Sleep(300);
+    const bool slept = polls == 1 && outcome == ERROR_IO_PENDING;
+    auto client = boshiamy::win32::open_file(name, GENERIC_READ | GENERIC_WRITE, 0, OPEN_EXISTING);
+    if (!client) stop.set();
+    waiting.join();
+    CHECK(slept);
+    CHECK(client && outcome == ERROR_SUCCESS);
+    client.reset();
+    CHECK(DisconnectNamedPipe(pipe.get()));
+
+    waiting = wait_for_client();
+    Sleep(100);
+    const auto started = GetTickCount64();
+    stop.set();
+    waiting.join();
+    CHECK(GetTickCount64() - started < 2'000);
+    CHECK(outcome == ERROR_TIMEOUT);
+    CHECK(stop && polls == 1);
+    return 0;
+}
+
 struct TestCase {
     const char *name;
     int (*run)();
@@ -2759,6 +2805,10 @@ constexpr TestCase kTests[] = {
     {
         "bounded-disconnect-recovery",
         test_disconnect_is_bounded_and_next_owner_recovers,
+    },
+    {
+        "stop-signal-ends-wait",
+        test_stop_signal_ends_wait_for_client,
     },
 };
 
