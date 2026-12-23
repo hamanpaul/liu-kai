@@ -1738,6 +1738,13 @@ private:
         if (current) return {};
         const auto written = flush();
         if (!written) return written;
+        const auto outcome = remove_expired(cutoff);
+        // 清理中途失敗時，已經刪掉的分段也不能留在索引裡。
+        if (index_stale_) update_index();
+        return outcome;
+    }
+
+    DoctorStoreActionResult remove_expired(std::int64_t cutoff) {
         for (auto* journal : {&events_, &performance_}) {
             // 先整段淘汰，再重寫跨過期限的分段。
             for (const bool expired : {true, false}) {
@@ -1768,7 +1775,6 @@ private:
                 if (!outcome) return outcome;
             }
         }
-        if (index_stale_) update_index();
         return {};
     }
 

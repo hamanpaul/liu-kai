@@ -542,6 +542,30 @@ int test_index_only_lists_existing_segments() {
         fixture.open();
         CHECK(load(fixture.index()).find(needle) == std::string::npos);
     }
+    { // 後面的分段一直刪不掉時，前面已刪除的分段照樣離開索引
+        Store fixture;
+        fixture.limits.max_record_bytes = 1'200;
+        fixture.limits.min_index_bytes = 1;
+        fixture.open();
+        CHECK(fixture.store->enable().ok());
+        for (int next = 1; next <= 12; ++next) {
+            fixture.clock.advance(1'000);
+            CHECK(fixture.store->append(event_at(fixture.clock, next)).ok());
+        }
+        fixture.store.reset();
+        age_records(fixture.temporary.path());
+        fixture.open();
+        const auto needle = needle_of(fixture.store->status().oldest_retained_ms);
+        CHECK(load(fixture.index()).find(needle) != std::string::npos);
+        const auto lock = boshiamy::win32::open_file(
+            fixture.record("doctor-record-2.jsonl"), GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING);
+        CHECK(lock != nullptr);
+        fixture.clock.advance(fixture.limits.max_age_ms + 1);
+        CHECK(!fixture.store->append(event_at(fixture.clock, 13)).ok());
+        CHECK(!fs::exists(fixture.record("doctor-record-1.jsonl")));
+        CHECK(fs::exists(fixture.record("doctor-record-2.jsonl")));
+        CHECK(!fs::exists(fixture.index()) || load(fixture.index()).find(needle) == std::string::npos);
+    }
     return 0;
 }
 
