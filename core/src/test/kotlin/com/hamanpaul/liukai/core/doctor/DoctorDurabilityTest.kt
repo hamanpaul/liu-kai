@@ -3,9 +3,11 @@ package com.hamanpaul.liukai.core.doctor
 import jdk.jfr.Recording
 import jdk.jfr.consumer.RecordingFile
 import kotlin.io.path.Path
+import kotlin.io.path.exists
 import kotlin.io.path.name
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import org.junit.Rule
 import org.junit.rules.TemporaryFolder
 
@@ -35,6 +37,22 @@ class DoctorDurabilityTest {
         assertEquals(listOf(first, "records"),
             forcedPaths { reopened.append(context.touchEvent(reopened, 9)).success() },
             "an earlier process may have died before forcing the directory")
+    }
+
+    @Test fun `records removed by age or by size stay removed after a power loss`() {
+        val limits = DoctorStoreLimits.DEFAULT.copy(maxAgeMs = 1_000, maxRecordBytes = 1_000, maxRawBytes = 2_000)
+        val context = DoctorStoreTestContext(temporary.newFolder().toPath(), limits = limits)
+        val store = context.open()
+        store.enable().success()
+        store.appendAll(List(4) { context.touchEvent(store, it.toLong()) })
+        val before = context.doctorRecordFiles()
+        fun forces(action: () -> Unit) = forcedPaths(action).count { it == "records" }
+        // 換段與淘汰各改動一次目錄。
+        assertEquals(2, forces { store.append(context.touchEvent(store, 9)).success() })
+        assertFalse(before.first().exists())
+        context.clock.advance(1_001)
+        assertEquals(context.doctorRecordFiles().size, forces { store.refreshRetention().success() })
+        assertEquals(emptyList(), context.doctorRecordFiles())
     }
 
     private fun forcedPaths(action: () -> Unit): List<String> = Recording().use { recording ->

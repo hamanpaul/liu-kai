@@ -118,11 +118,19 @@ class DoctorSegmentIndexTest {
     @Test fun `clear removes a populated index and a stale one cannot describe the next epoch`() {
         val context = filled()
         val stale = index(context).readText()
+        val segment = context.doctorRecordFiles().first()
+        val size = segment.fileSize().toInt()
+        val time = segment.getLastModifiedTime()
         val store = context.open()
         store.clear().success()
         assertFalse(index(context).exists())
         index(context).writeText(stale)
         assertTrue(context.open().readRecords().success().isEmpty())
+        // 檔名、大小與時間都和舊索引相同，仍要因為 epoch 不同而重讀。
+        segment.writeBytes("{bad}\n".padStart(size).toByteArray())
+        segment.setLastModifiedTime(time)
+        index(context).writeText(stale)
+        assertEquals(1L, context.open().status().ignoredLines)
     }
 
     @Test fun `expired records leave the index together with their segment`() {
