@@ -191,6 +191,48 @@ int test_export_changed_between_steps() {
     return 0;
 }
 
+/** 匯出橫跨多個分段：內容就是視窗內的每一行，而且改動任何一處都會被發現，不論落在讀取比對的哪一塊。 */
+int test_large_export_changed_anywhere() {
+    Fixture fixture;
+    fixture.limits.max_record_bytes = 50'000;
+    CHECK(fixture.start() && fixture.fill(500));
+    CHECK(fs::exists(fixture.record("doctor-record-3.jsonl")));
+    const auto mark = fixture.store->mark_issue(fixture.clock.wall, {399'000, 0});
+    CHECK(mark.ok());
+    const auto prepared = fixture.store->prepare_export(mark.value);
+    CHECK(prepared.ok());
+    const auto original = load(prepared.value.archive);
+    CHECK(original.size() > 160'000);
+
+    std::string events, samples;
+    Clock clock;
+    for (int index = 1; index <= 500; ++index) {
+        clock.advance(1'000);
+        if (index <= 100) continue;
+        events += DoctorEventCodec::encode_line(kBuild, event_at(clock, index)).line + '\n';
+        samples += DoctorPerformanceCodec::encode_line(sample_at(clock, index)).line + '\n';
+    }
+    std::map<std::string, std::string> entries;
+    CHECK(files::read_zip(original, &entries));
+    CHECK(entries.size() == 4);
+    CHECK(entries[files::kEventsEntry] == events);
+    CHECK(entries[files::kPerformanceEntry] == samples);
+
+    for (const std::size_t at : {std::size_t{0}, std::size_t{16'383}, std::size_t{16'384}, std::size_t{65'535},
+                                 std::size_t{65'536}, std::size_t{131'071}, std::size_t{131'072}, original.size() - 1}) {
+        auto changed = original;
+        changed[at] ^= 1;
+        store_file(prepared.value.archive, changed);
+        CHECK(!fixture.store->preview_export(prepared.value).ok());
+    }
+    store_file(prepared.value.archive, original);
+    CHECK(fixture.store->preview_export(prepared.value).value.record_count == 400);
+    const auto destination = fixture.temporary.path() / "saved.zip";
+    CHECK(fixture.store->save_export(prepared.value, destination).ok());
+    CHECK(load(destination) == original);
+    return 0;
+}
+
 constexpr TestCase kTests[] = {
     {"fresh-sample-outside-window", test_fresh_sample_outside_window},
     {"old-segment-appended-again", test_old_segment_appended_again},
@@ -201,6 +243,7 @@ constexpr TestCase kTests[] = {
     {"segment-removed-and-replaced", test_segment_removed_and_replaced},
     {"missing-final-newline", test_missing_final_newline},
     {"export-changed-between-steps", test_export_changed_between_steps},
+    {"large-export-changed-anywhere", test_large_export_changed_anywhere},
 };
 
 } // namespace
