@@ -2,6 +2,7 @@ package com.hamanpaul.liukai.core.doctor
 
 import com.hamanpaul.liukai.core.doctor.DoctorIoOperation.*
 import com.hamanpaul.liukai.core.doctor.DoctorStoreFailure.*
+import java.io.ByteArrayOutputStream
 import java.io.FilterOutputStream
 import java.io.IOException
 import java.io.OutputStream
@@ -11,7 +12,12 @@ import java.nio.file.*
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.StandardCopyOption.*
 import java.nio.file.StandardOpenOption.*
+import java.nio.file.attribute.BasicFileAttributes
+import java.security.DigestInputStream
+import java.security.DigestOutputStream
+import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 import java.util.zip.*
 import kotlin.io.path.*
 
@@ -98,6 +104,9 @@ data class DoctorStoreState(
     val dropped: Long = 0L,
 )
 
+/** [sizes] 是依序寫入的每筆事件的位元組數；有 [failure] 時，緊接著的那一筆就是第一筆沒有寫入的事件。 */
+class DoctorAppendResult(val sizes: List<Int>, val failure: DoctorStoreFailure?)
+
 data class DoctorExportWindow(val beforeMs: Long, val afterMs: Long) {
     companion object {
         val DEFAULT = DoctorExportWindow(5L * 60 * 1000, 30_000L)
@@ -139,11 +148,17 @@ class DoctorStore private constructor(
     private val controlFile = root.resolve("doctor-control-v1")
     private val records = root.resolve("records")
     private val exports = root.resolve("temp")
+    private val indexFile = root.resolve(INDEX_NAME)
+    private var savedIndex = ""
     private var control = DoctorControlState()
     private var runtimeFailure: DoctorStoreFailure? = null
     private var diagnosticFailure: DoctorStoreFailure? = null
     private var ignoredLines = 0L
     private var tempBytes = 0L
+    private var verifiedExport: DoctorVerifiedExport? = null
+
+    /** records 目錄目前的檔名都已落盤；之後接續寫入只需要 force 檔案本身。 */
+    private var directoryForced = false
 
     /** 依序號排列；新段一律接在最後。 */
     private val summaries = linkedMapOf<Path, DoctorRecordSummary>()
@@ -181,13 +196,28 @@ class DoctorStore private constructor(
         }
     }
 
-    fun append(event: DoctorEventRecord): DoctorStoreResult<Unit> = storeResult {
+    fun append(event: DoctorEventRecord): DoctorStoreResult<Unit> =
+        appendAll(listOf(event)).failure?.let { DoctorStoreResult.Error(it) } ?: DoctorStoreResult.Ok(Unit)
+
+    /**
+     * 依序寫入，返回時接受的事件都已落盤；第一筆失敗之後的事件都不寫。
+     * 同一段的連續事件合成一次寫入與一次 force，結果與逐筆寫入相同。
+     */
+    fun appendAll(events: List<DoctorEventRecord>): DoctorAppendResult {
+        val sizes = mutableListOf<Int>()
+        val result = storeResult {
+            while (sizes.size < events.size) appendGroup(events.subList(sizes.size, events.size), sizes)
+        }
+        return DoctorAppendResult(sizes, (result as? DoctorStoreResult.Error)?.reason)
+    }
+
+    private fun encode(event: DoctorEventRecord): ByteArray {
         if (!control.enabled) fail(DISABLED)
         if (control.pendingClear) fail(CLEAR_INCOMPLETE)
         requireCurrentEpoch(event.epoch)
         if (EPOCH_COMMIT_FAILED in setOf(control.failure, runtimeFailure)) fail(EPOCH_COMMIT_FAILED)
-        val line = when (val encoded = DoctorEventCodec.encodeLine(build, event)) {
-            is DoctorEventEncode.Accepted -> encoded.line
+        return when (val encoded = DoctorEventCodec.encodeLine(build, event)) {
+            is DoctorEventEncode.Accepted -> "${encoded.line}\n".toByteArray()
             is DoctorEventEncode.Rejected -> when (encoded.reason) {
                 DoctorEventFailure.RESTRICTED_INPUT_EVENT,
                 DoctorEventFailure.RESTRICTED_CORRELATION,
@@ -195,23 +225,109 @@ class DoctorStore private constructor(
                 else -> fail(INVALID_SCHEMA)
             }
         }
+    }
+
+    /** 寫入 [events] 開頭能合成一次寫入的幾筆，並把接受的大小加進 [sizes]。 */
+    private fun appendGroup(events: List<DoctorEventRecord>, sizes: MutableList<Int>) {
+        val group = mutableListOf(encode(events[0]))
+        var refusal: Exception? = null
         rememberingFailure {
-            cleanupRetention()
-            appendLine(line, event.wallUtcMs)
-            addSequenceGap(saturatingAdd(event.dropCount ?: 0L, if (event.gapFromSequence != null) 1L else 0L))
-            if (control.failure in INTERRUPTING_FAILURES || runtimeFailure in INTERRUPTING_FAILURES) {
-                updateControl(control.copy(failure = null))
+            cleanupRetention(exact = false)
+            if (group[0].size > minOf(limits.maxRecordBytes, limits.maxRawBytes)) fail(RECORD_LIMIT)
+            Files.createDirectories(records)
+            existsAsDirectory(records)
+            val last = summaries.keys.lastOrNull()
+            val current = summaries[last] ?: DoctorRecordSummary()
+            val rotating = last == null || current.damaged || !fits(current, group[0].size)
+            if (rotating && last != null) injectedFailure(ROTATE_RECORD)
+            val target = if (rotating) nextRecordPath(last) else last!!
+            val previous = if (rotating) DoctorRecordSummary() else current
+            injectedFailure(APPEND_RECORD)
+            // 需要另外寫控制檔的事件是一組的最後一筆，控制檔寫入失敗時才知道是哪一筆沒有完成。
+            val recovering = control.failure in INTERRUPTING_FAILURES || runtimeFailure in INTERRUPTING_FAILURES
+            var bytes = group[0].size
+            while (group.size < events.size && !recovering && events[group.size - 1].sequenceGap() == 0L) {
+                // 會被拒絕或要換段的事件留給下一組，由它自己的檢查回報原因。
+                val next = (storeResult { encode(events[group.size]) } as? DoctorStoreResult.Ok)?.value ?: break
+                if (!fits(previous, bytes + next.size)) break
+                try {
+                    injectedFailure(APPEND_RECORD)
+                } catch (failure: Exception) {
+                    refusal = failure
+                    break
+                }
+                group += next
+                bytes += next.size
             }
+            write(target, rotating, group)
+            val times = events.subList(0, group.size).map { it.wallUtcMs }
+            summaries[target] = DoctorRecordSummary(
+                previous.bytes + bytes,
+                previous.eventCount + group.size,
+                minOf(previous.oldestMs ?: Long.MAX_VALUE, times.min()),
+                maxOf(previous.newestMs ?: 0L, times.max()),
+            )
+            cleanupRetention(exact = false)
+            group.dropLast(1).mapTo(sizes) { it.size }
+            addSequenceGap(events[group.size - 1].sequenceGap())
+            if (recovering) updateControl(control.copy(failure = null))
             runtimeFailure = null
             refreshTempBytes()
+            sizes += group.last().size
+            if (rotating) saveIndex()
         }
+        refusal?.let { rememberingFailure { throw it } }
+    }
+
+    private fun fits(segment: DoctorRecordSummary, added: Int): Boolean =
+        segment.bytes + added <= limits.maxRecordBytes && rawBytes + added <= limits.maxRawBytes
+
+    private fun write(target: Path, create: Boolean, lines: List<ByteArray>) {
+        val bytes = ByteArrayOutputStream().also { output -> lines.forEach(output::write) }.toByteArray()
+        val options = setOf(WRITE, APPEND, NOFOLLOW_LINKS)
+        if (create) directoryForced = false
+        FileChannel.open(target, if (create) options + CREATE_NEW else options).writeDurably(bytes)
+        if (!directoryForced) force(records)
+        directoryForced = true
+    }
+
+    /** 套用保留期限並重新確認每一段，但不解碼記錄；大小與時間都沒變的段不重讀。 */
+    fun refreshRetention(): DoctorStoreResult<Unit> = storeResult {
+        requireAccessibleEpoch(control.epoch)
+        cleanupExpiredExports()
+        cleanupRetention()
+        scanRecords()
     }
 
     fun readRecords(epoch: Long = status().epoch): DoctorStoreResult<List<DoctorEventRecord>> = storeResult {
         requireAccessibleEpoch(epoch)
         cleanupExpiredExports()
         cleanupRetention()
-        buildList { scanRecords { add(it.event) } }
+        buildList {
+            scanRecords(needed = { true }) { scan -> scan.current().mapTo(this) { scan.event(it) } }
+        }
+    }
+
+    /**
+     * 目前保留的全部記錄中，是否有這個操作在 [window] 內的事件符合 [match]。
+     * 每一段都會確認；摘要的時間範圍已證明不可能符合的段不必再讀。
+     */
+    fun anyRecord(
+        epoch: Long,
+        operationId: Long,
+        window: LongRange,
+        match: (DoctorEventRecord) -> Boolean,
+    ): DoctorStoreResult<Boolean> = storeResult {
+        requireAccessibleEpoch(epoch)
+        cleanupExpiredExports()
+        cleanupRetention()
+        var found = false
+        scanRecords(needed = { it.overlaps(window) }) { scan ->
+            found = found || scan.current().any {
+                it.operationId == operationId && it.wallUtcMs in window && match(scan.event(it))
+            }
+        }
+        found
     }
 
     fun clear(): DoctorStoreResult<Unit> {
@@ -270,7 +386,10 @@ class DoctorStore private constructor(
         cleanupRetention()
         injectedFailure(CREATE_EXPORT)
         val window = exportWindow(mark.selectedIssueTimeMs, mark.window.beforeMs, mark.window.afterMs)
-        val selected = buildList { scanRecords { if (it.event.wallUtcMs in window) add(it) } }
+        val selected = DoctorSelection()
+        scanRecords(needed = { it.overlaps(window) }) { scan ->
+            selected.add(scan.bytes, scan.current().filter { it.wallUtcMs in window })
+        }
         refreshTempBytes()
         val remaining = limits.maxRawAndTempBytes - rawBytes
         if (remaining <= 0L) fail(TOTAL_LIMIT)
@@ -281,13 +400,16 @@ class DoctorStore private constructor(
         val expiresAtMs = saturatingAdd(createdAtMs, limits.exportTtlMs)
         val archive = exports.resolve("doctor-export-${UUID.randomUUID()}.zip")
         val snapshot = DoctorExportSnapshot(control.epoch, archive, createdAtMs, expiresAtMs)
+        val preview = DoctorExportPreview(control.epoch, selected.count, window.first, window.last,
+            selected.oldestMs, selected.newestMs, ignoredLines, control.sequenceGap)
+        val digest = MessageDigest.getInstance(DIGEST)
         try {
-            val output = Files.newOutputStream(archive, CREATE_NEW, WRITE)
+            val output = DigestOutputStream(Files.newOutputStream(archive, CREATE_NEW, WRITE), digest)
             val bounded = DoctorBoundedOutputStream(output, minOf(limits.maxExportBytes, remaining), limitFailure)
             ZipOutputStream(bounded).use { zip ->
-                zip.putFixedEntry(MANIFEST_ENTRY, manifestJson(snapshot, selected.map { it.event.wallUtcMs }))
-                zip.putFixedEntry(MARK_ENTRY, markJson(mark))
-                zip.putFixedEntry(EVENTS_ENTRY, jsonl(selected))
+                zip.putFixedEntry(MANIFEST_ENTRY, listOf(utf8(manifestJson(snapshot, preview))))
+                zip.putFixedEntry(MARK_ENTRY, listOf(utf8(markJson(mark))))
+                zip.putFixedEntry(EVENTS_ENTRY, selected.parts)
             }
             force(archive, WRITE)
         } catch (failure: Throwable) {
@@ -296,6 +418,10 @@ class DoctorStore private constructor(
         }
         force(exports)
         refreshTempBytes()
+        // 這兩個條件不成立的匯出檔，讀回時本來就可能被拒絕，不能省略驗證。
+        val readable = DoctorEventCodec.validBuild(build) &&
+            limits.maxExportBytes <= DoctorStoreLimits.DEFAULT.maxExportBytes
+        verifiedExport = if (readable) DoctorVerifiedExport(snapshot, digest.digest(), preview) else null
         snapshot
     }.also { if (it is DoctorStoreResult.Error) tryRefreshTempBytes() }
 
@@ -338,11 +464,12 @@ class DoctorStore private constructor(
             finishPendingClear()
         } else {
             deleteOwnedStaging()
-            scanRecords {}
+            scanRecords(loadIndex())
         }
         cleanupExpiredExports()
         cleanupRetention()
         refreshTempBytes()
+        saveIndex()
     }
 
     private fun finishPendingClear() {
@@ -350,11 +477,16 @@ class DoctorStore private constructor(
         ignoredLines = 0L
         deleteOwnedStaging()
         deleteExports()
-        for (path in recordFiles()) {
+        val files = recordFiles()
+        for (path in files) {
             injectedFailure(DELETE_OLD_RECORD)
-            deleteRecord(path)
+            removeRecord(path)
         }
+        // 清除意圖已落盤，中途當機會整個重做，所以全部刪完再 force 一次就夠。
+        if (files.isNotEmpty()) force(records)
         summaries.clear()
+        savedIndex = ""
+        indexFile.deleteIfExists()
         updateControl(control.copy(pendingClear = false, failure = null))
         runtimeFailure = null
         refreshTempBytes()
@@ -364,38 +496,17 @@ class DoctorStore private constructor(
         if (amount > 0L) updateControl(control.copy(sequenceGap = saturatingAdd(control.sequenceGap, amount)))
     }
 
-    private fun appendLine(line: String, wallUtcMs: Long) {
-        val bytes = "$line\n".toByteArray()
-        if (bytes.size > minOf(limits.maxRecordBytes, limits.maxRawBytes)) fail(RECORD_LIMIT)
-        Files.createDirectories(records)
-        existsAsDirectory(records)
-        val last = summaries.keys.lastOrNull()
-        val current = summaries[last] ?: DoctorRecordSummary()
-        val rotating = last == null || current.damaged ||
-            current.bytes + bytes.size > limits.maxRecordBytes || rawBytes + bytes.size > limits.maxRawBytes
-        if (rotating && last != null) injectedFailure(ROTATE_RECORD)
-        val target = if (rotating) nextRecordPath(last) else last!!
-        injectedFailure(APPEND_RECORD)
-        val options = setOf(WRITE, APPEND, NOFOLLOW_LINKS)
-        FileChannel.open(target, if (rotating) options + CREATE_NEW else options).writeDurably(bytes)
-        force(records)
-        val previous = if (rotating) DoctorRecordSummary() else current
-        summaries[target] = DoctorRecordSummary(
-            previous.bytes + bytes.size,
-            previous.eventCount + 1,
-            minOf(previous.oldestMs ?: wallUtcMs, wallUtcMs),
-            maxOf(previous.newestMs ?: wallUtcMs, wallUtcMs),
-        )
-        cleanupRetention()
-    }
-
     private fun nextRecordPath(last: Path?): Path {
         val ordinal = last?.let(::recordOrdinal) ?: -1L
         if (ordinal == Long.MAX_VALUE) fail(RECORD_LIMIT)
         return records.resolve("doctor-record-" + (ordinal + 1).toString().padStart(8, '0') + ".jsonl")
     }
 
-    private fun cleanupRetention() {
+    /**
+     * 逾期的事件一律立刻刪除。非 [exact] 時，既然要重寫就連不久後到期的行一起移除，
+     * 收集中的段才不會每寫一批就整段重寫一次。
+     */
+    private fun cleanupRetention(exact: Boolean = true) {
         if (!existsAsDirectory(records)) {
             summaries.clear()
             return
@@ -403,28 +514,31 @@ class DoctorStore private constructor(
         val failures = mutableListOf<DoctorEventFailure>()
         var retainedGap = 0L
         val now = clock.wallUtcMs()
-        fun expired(wallUtcMs: Long) = saturatingAdd(wallUtcMs, limits.maxAgeMs) < now
+        fun expired(wallUtcMs: Long, at: Long = now) = saturatingAdd(wallUtcMs, limits.maxAgeMs) < at
         for ((path, summary) in summaries.toList()) {
             summary.failure?.let(failures::add)
             if (summary.failure == DoctorEventFailure.TORN_LINE) repairTornTail(path)
-            if (summary.eventCount > 0 && summary.newestMs?.let(::expired) != false) {
+            if (summary.eventCount > 0 && summary.newestMs?.let { expired(it) } != false) {
                 retainedGap += summary.eventCount
                 deleteRecord(path)
                 continue
             }
-            if (!summary.foreign && summary.oldestMs?.let(::expired) != true) continue
+            val overdue = summary.oldestMs?.let { expired(it) } == true
+            if (!summary.foreign && !overdue) continue
             val scan = scanRecord(path)
             // 摘要與重掃描述的是同一個檔案，壞行只算一次。
             if (summary.failure == null) scan.failure?.let(failures::add)
-            val retained = scan.events.filter { it.event.epoch == control.epoch && !expired(it.event.wallUtcMs) }
-            val removed = scan.events.size - retained.size
+            val until = if (overdue && !exact) saturatingAdd(now, limits.maxAgeMs / EARLY_TRIM_FRACTION) else now
+            val retained = scan.current().filter { !expired(it.wallUtcMs, until) }
+            val removed = scan.lines.size - retained.size
             if (removed == 0) continue
             retainedGap += removed
             if (retained.isEmpty()) {
                 deleteRecord(path)
             } else {
-                atomicWrite(path, jsonl(retained).toByteArray())
-                scanRecord(path)
+                val bytes = scan.copy(retained)
+                atomicWrite(path, bytes)
+                summaries[path] = summarize(bytes.size, retained)
             }
         }
         observeDiagnostics(failures)
@@ -437,32 +551,96 @@ class DoctorStore private constructor(
         refreshTempBytes()
     }
 
-    /** 逐段交出目前 epoch 的事件，只想重建摘要時不必把所有記錄留在記憶體。 */
-    private fun scanRecords(visit: (DoctorEventEnvelope) -> Unit) {
+    /**
+     * 依序確認每一段：大小與時間都和 [known] 相同的段沿用摘要，其餘重讀。
+     * 重讀的段與 [needed] 的段都交給 [visit]。
+     */
+    private fun scanRecords(
+        known: Map<Path, DoctorRecordSummary> = summaries,
+        needed: (DoctorRecordSummary) -> Boolean = { false },
+        visit: (DoctorLines) -> Unit = {},
+    ) {
         val files = recordFiles()
         summaries.keys.retainAll(files)
         val failures = files.mapNotNull { path ->
-            val scan = scanRecord(path)
-            scan.events.filter { it.event.epoch == control.epoch }.forEach(visit)
-            scan.failure
+            val unchanged = known[path]?.takeIf { it.stamp != null && it.stamp == settledStamp(path) }
+            if (unchanged != null) summaries[path] = unchanged
+            if (unchanged != null && !needed(unchanged)) null else scanRecord(path).also(visit).failure
         }
         observeDiagnostics(failures)
     }
 
-    private fun scanRecord(path: Path): DoctorJsonlDecode {
-        val text = readStrict(path)
-        val decoded = DoctorEventCodec.decodeJsonl(text)
-        val times = decoded.events.filter { it.event.epoch == control.epoch }.map { it.event.wallUtcMs }
-        summaries[path] = DoctorRecordSummary(
-            path.fileSize(),
-            decoded.events.size,
-            times.minOrNull(),
-            times.maxOrNull(),
-            foreign = times.size != decoded.events.size,
-            decoded.failure,
-            damaged = decoded.failure != null || text.isNotEmpty() && !text.endsWith('\n'),
+    private fun scanRecord(path: Path): DoctorLines {
+        val (summary, scan) = readRecord(path)
+        summaries[path] = summary
+        return scan
+    }
+
+    private fun readRecord(path: Path): Pair<DoctorRecordSummary, DoctorLines> {
+        // 先取時間再讀內容；讀取途中的修改只會讓下次多讀一次。
+        val stamp = settledStamp(path)
+        val raw = path.readBytes()
+        val scan = DoctorLines.read(raw)
+        val current = scan.current()
+        val foreign = current.size != scan.lines.size
+        val summary = summarize(raw.size, current).copy(
+            eventCount = scan.lines.size,
+            foreign = foreign,
+            failure = scan.failure,
+            damaged = scan.damaged,
+            stamp = stamp.takeUnless { foreign || scan.damaged || current.isEmpty() },
         )
-        return decoded
+        return summary to scan
+    }
+
+    private fun summarize(bytes: Int, lines: List<DoctorLine>) = DoctorRecordSummary(
+        bytes.toLong(), lines.size, lines.minOfOrNull { it.wallUtcMs }, lines.maxOfOrNull { it.wallUtcMs },
+    )
+
+    /** 目前 epoch 的記錄。 */
+    private fun DoctorLines.current() = lines.filter { it.epoch == control.epoch }
+
+    /** 索引只是省下啟動時的重讀；讀不到、毀損或過時都等於沒有索引。 */
+    private fun loadIndex(): Map<Path, DoctorRecordSummary> = try {
+        savedIndex = indexFile.readText()
+        val lines = savedIndex.lines()
+        check(indexText(lines.subList(1, lines.size - 1)) == savedIndex)
+        lines.subList(1, lines.size - 1).associate { line ->
+            val fields = line.split(' ')
+            val (bytes, modifiedNs, count, oldestMs, newestMs) = fields.drop(1).map { it.toLong() }
+            records.resolve(fields[0]) to DoctorRecordSummary(
+                bytes, count.toInt(), oldestMs, newestMs, stamp = DoctorStamp(bytes, modifiedNs))
+        }
+    } catch (_: Exception) {
+        emptyMap()
+    }
+
+    private fun saveIndex() {
+        storeResult {
+            // 剛結束的段在下次換段時已經靜止；那時補讀一次，下次啟動就不必重讀。
+            for ((path, known) in summaries.toList()) {
+                if (known.stamp != null || settledStamp(path) == null) continue
+                val summary = readRecord(path).first
+                // 內容和已知的不同時留給正常的重掃回報，索引不影響狀態。
+                if (summary.copy(stamp = null) == known) summaries[path] = summary
+            }
+            val lines = summaries.mapNotNull { (path, summary) ->
+                summary.stamp?.let {
+                    "${path.name} ${it.bytes} ${it.modifiedNs} ${summary.eventCount} " +
+                        "${summary.oldestMs} ${summary.newestMs}"
+                }
+            }
+            val text = indexText(lines)
+            if (lines.isEmpty() || text == savedIndex) return
+            Files.write(indexFile, text.toByteArray(), CREATE, TRUNCATE_EXISTING, WRITE, NOFOLLOW_LINKS)
+            savedIndex = text
+        }
+    }
+
+    /** 換 epoch 後舊索引整份失效；結尾的檢查碼排除只寫到一半的檔案。 */
+    private fun indexText(lines: List<String>): String {
+        val body = (listOf("$INDEX_MAGIC ${control.epoch}") + lines).joinToString("") { "$it\n" }
+        return body + crc32(body.toByteArray())
     }
 
     private fun repairTornTail(path: Path) {
@@ -471,7 +649,7 @@ class DoctorStore private constructor(
             it.truncate(end)
             it.force(true)
         }
-        summaries[path] = summaries.getValue(path).copy(bytes = path.fileSize(), failure = null, damaged = false)
+        summaries[path] = summaries.getValue(path).copy(bytes = end, failure = null, damaged = false)
     }
 
     private fun observeDiagnostics(failures: List<DoctorEventFailure>) {
@@ -482,10 +660,15 @@ class DoctorStore private constructor(
     }
 
     private fun deleteRecord(path: Path) {
+        removeRecord(path)
+        force(records)
+    }
+
+    /** 刪除還沒有落盤；呼叫端要 force 目錄。 */
+    private fun removeRecord(path: Path) {
         requireRegularFile(path)
         path.deleteExisting()
         summaries.remove(path)
-        force(records)
     }
 
     private fun deleteExports() {
@@ -520,15 +703,13 @@ class DoctorStore private constructor(
         refreshTempBytes()
     }
 
-    private fun manifestJson(snapshot: DoctorExportSnapshot, times: List<Long>): String {
-        val oldest = times.minOrNull() ?: 0L
-        val newest = times.maxOrNull() ?: 0L
-        return """{"schemaVersion":1,"version":"${build.version}","sourceCommit":"${build.sourceCommit}",""" +
+    private fun manifestJson(snapshot: DoctorExportSnapshot, preview: DoctorExportPreview): String =
+        """{"schemaVersion":1,"version":"${build.version}","sourceCommit":"${build.sourceCommit}",""" +
             """"epoch":${snapshot.epoch},"createdAtMs":${snapshot.createdAtMs},""" +
-            """"expiresAtMs":${snapshot.expiresAtMs},"recordCount":${times.size},""" +
-            """"oldestRetainedMs":$oldest,"newestRetainedMs":$newest,""" +
-            """"ignoredLines":$ignoredLines,"sequenceGap":${control.sequenceGap}}"""
-    }
+            """"expiresAtMs":${snapshot.expiresAtMs},"recordCount":${preview.recordCount},""" +
+            """"oldestRetainedMs":${preview.oldestRetainedMs ?: 0L},""" +
+            """"newestRetainedMs":${preview.newestRetainedMs ?: 0L},""" +
+            """"ignoredLines":${preview.ignoredLines},"sequenceGap":${preview.sequenceGap}}"""
 
     private fun markJson(mark: DoctorIssueMark): String =
         """{"schemaVersion":1,"epoch":${mark.epoch},"actionTimeMs":${mark.actionTimeMs},""" +
@@ -544,7 +725,12 @@ class DoctorStore private constructor(
             fail(EXPORT_EXPIRED)
         }
         if (!isRegularFile(snapshot.archive)) fail(INVALID_SNAPSHOT)
-        return readArchive(snapshot.archive) { it.readPreview(snapshot) } ?: fail(INVALID_SNAPSHOT)
+        val verified = verifiedExport?.takeIf { it.snapshot == snapshot }
+        return readArchive(snapshot.archive) {
+            // 位元組與準備時完全相同就不必重新解析；不同時照樣完整驗證。
+            if (verified != null && verified.sha256.contentEquals(sha256(snapshot.archive))) verified.preview
+            else it.readPreview(snapshot)
+        } ?: fail(INVALID_SNAPSHOT)
     }
 
     private fun requireCurrentEpoch(epoch: Long) {
@@ -647,6 +833,10 @@ class DoctorStore private constructor(
             return store
         }
 
+        /** 預設保留 7 天時正好是一分鐘。 */
+        private const val EARLY_TRIM_FRACTION = 7L * 24 * 60
+        private const val INDEX_NAME = "doctor-index-v1"
+        private const val INDEX_MAGIC = "LIUKAI_DOCTOR_INDEX_V1"
         private const val CONTROL_MAGIC = "LIUKAI_DOCTOR_CONTROL_V1"
         private const val UUID_PATTERN = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
         private val CONTROL_STAGING_NAME = Regex("\\.doctor-control-v1(?:\\.$UUID_PATTERN)?\\.tmp")
@@ -677,6 +867,51 @@ private data class DoctorRecordSummary(
     val failure: DoctorEventFailure? = null,
     /** 解碼失敗或結尾缺換行的段不能再接續寫入。 */
     val damaged: Boolean = false,
+    /** 讀取內容當時的檔案狀態；只有完好、已靜止且全屬目前 epoch 的段才有。 */
+    val stamp: DoctorStamp? = null,
+) {
+    fun overlaps(window: LongRange): Boolean = oldestMs!! <= window.last && newestMs!! >= window.first
+}
+
+private data class DoctorStamp(val bytes: Long, val modifiedNs: Long)
+
+/** 剛改過的檔案為 null：檔案系統的時間刻度可能分不出緊接著的下一次修改。 */
+private fun settledStamp(path: Path): DoctorStamp? {
+    val file = Files.readAttributes(path, BasicFileAttributes::class.java, NOFOLLOW_LINKS)
+    val modified = file.lastModifiedTime()
+    return DoctorStamp(file.size(), modified.to(TimeUnit.NANOSECONDS))
+        .takeIf { System.currentTimeMillis() - modified.toMillis() >= STAMP_SETTLE_MS }
+}
+
+private const val STAMP_SETTLE_MS = 2_000L
+
+/** 匯出選中的行；連續的行只記錄位置，不複製。 */
+private class DoctorSelection {
+    val parts = mutableListOf<ByteBuffer>()
+    var count = 0
+        private set
+    var oldestMs: Long? = null
+        private set
+    var newestMs: Long? = null
+        private set
+
+    fun add(bytes: ByteArray, lines: List<DoctorLine>) {
+        for (line in lines) {
+            val last = parts.lastOrNull()
+            if (last != null && last.array() === bytes && last.limit() == line.start) last.limit(line.end)
+            else parts += ByteBuffer.wrap(bytes, line.start, line.end - line.start)
+            oldestMs = minOf(oldestMs ?: line.wallUtcMs, line.wallUtcMs)
+            newestMs = maxOf(newestMs ?: line.wallUtcMs, line.wallUtcMs)
+        }
+        count += lines.size
+    }
+}
+
+/** 本次準備的匯出檔內容；[preview] 就是重新解析同一份位元組會得到的結果。 */
+private class DoctorVerifiedExport(
+    val snapshot: DoctorExportSnapshot,
+    val sha256: ByteArray,
+    val preview: DoctorExportPreview,
 )
 
 private class DoctorBoundedOutputStream(
@@ -711,20 +946,30 @@ private val MANIFEST_FIELDS = BUILD_FIELDS + setOf("schemaVersion", "epoch", "cr
 private val MARK_FIELDS =
     setOf("schemaVersion", "epoch", "actionTimeMs", "selectedIssueTimeMs", "beforeMs", "afterMs")
 
-private fun ZipOutputStream.putFixedEntry(name: String, text: String) {
-    val bytes = text.toByteArray()
+private fun utf8(text: String): ByteBuffer = ByteBuffer.wrap(text.toByteArray())
+
+private fun ZipOutputStream.putFixedEntry(name: String, parts: List<ByteBuffer>) {
     val entry = ZipEntry(name)
     entry.time = 0L
     entry.method = ZipEntry.STORED
-    entry.size = bytes.size.toLong()
+    entry.size = parts.sumOf { it.remaining().toLong() }
     entry.compressedSize = entry.size
-    entry.crc = crc32(bytes)
+    entry.crc = CRC32().apply { parts.forEach { update(it.duplicate()) } }.value
     putNextEntry(entry)
-    write(bytes)
+    parts.forEach { write(it.array(), it.position(), it.remaining()) }
     closeEntry()
 }
 
 private fun crc32(bytes: ByteArray): Long = CRC32().apply { update(bytes) }.value
+
+private const val DIGEST = "SHA-256"
+
+private fun sha256(path: Path): ByteArray {
+    val digest = MessageDigest.getInstance(DIGEST)
+    val buffer = ByteArray(64 * 1024)
+    DigestInputStream(Files.newInputStream(path), digest).use { while (it.read(buffer) >= 0) Unit }
+    return digest.digest()
+}
 
 private fun <T> readArchive(path: Path, read: (ZipFile) -> T?): T? =
     try {
@@ -747,23 +992,21 @@ private fun ZipFile.readManifest(): Map<String, Any>? {
 private fun ZipFile.readPreview(snapshot: DoctorExportSnapshot): DoctorExportPreview? {
     val manifest = readManifest() ?: return null
     val mark = readObject(MARK_ENTRY, MARK_FIELDS) ?: return null
-    val decoded = DoctorEventCodec.decodeJsonl(readStored(EVENTS_ENTRY)?.decodeToString() ?: return null)
-    val times = decoded.events.map { it.event.wallUtcMs }
-    val oldest = times.minOrNull()
-    val newest = times.maxOrNull()
+    val scan = DoctorLines.read(readStored(EVENTS_ENTRY) ?: return null)
+    val oldest = scan.lines.minOfOrNull { it.wallUtcMs }
+    val newest = scan.lines.maxOfOrNull { it.wallUtcMs }
     val expected = mapOf(
         "epoch" to snapshot.epoch,
         "createdAtMs" to snapshot.createdAtMs,
         "expiresAtMs" to snapshot.expiresAtMs,
-        "recordCount" to times.size.toLong(),
+        "recordCount" to scan.lines.size.toLong(),
         "oldestRetainedMs" to (oldest ?: 0L),
         "newestRetainedMs" to (newest ?: 0L),
     )
-    val epochs = decoded.events.map { it.event.epoch } + mark["epoch"]
-    if (decoded.failure != null || epochs.any { it != snapshot.epoch } ||
+    if (scan.failure != null || scan.lines.any { it.epoch != snapshot.epoch } || mark["epoch"] != snapshot.epoch ||
         !manifest.entries.containsAll(expected.entries)) return null
     val window = exportWindow(mark.number("selectedIssueTimeMs"), mark.number("beforeMs"), mark.number("afterMs"))
-    return DoctorExportPreview(snapshot.epoch, times.size, window.first, window.last, oldest, newest,
+    return DoctorExportPreview(snapshot.epoch, scan.lines.size, window.first, window.last, oldest, newest,
         manifest.number("ignoredLines"), manifest.number("sequenceGap"))
 }
 
@@ -796,10 +1039,8 @@ private fun nonNegative(text: String?): Long? = text?.toLongOrNull()?.takeIf { i
 private fun exportWindow(selectedMs: Long, beforeMs: Long, afterMs: Long): LongRange =
     (selectedMs - beforeMs).coerceAtLeast(0L)..saturatingAdd(selectedMs, afterMs)
 
-/** 信封已通過編碼器驗證；重寫時保留各自原本的 build。 */
-private fun jsonl(envelopes: List<DoctorEventEnvelope>): String = envelopes.joinToString("") {
-    (DoctorEventCodec.encodeLine(it.build, it.event) as DoctorEventEncode.Accepted).line + "\n"
-}
+private fun DoctorEventRecord.sequenceGap(): Long =
+    saturatingAdd(dropCount ?: 0L, if (gapFromSequence != null) 1L else 0L)
 
 private fun recordOrdinal(path: Path): Long =
     path.name.removeSurrounding("doctor-record-", ".jsonl").toLongOrNull() ?: fail(INVALID_SCHEMA)

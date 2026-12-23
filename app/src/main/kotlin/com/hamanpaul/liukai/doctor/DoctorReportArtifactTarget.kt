@@ -122,6 +122,9 @@ internal class DoctorReportArtifactTarget(
     companion object {
         private val SHA256 = Regex("[0-9a-f]{64}")
 
+        /** 最近一次完整驗證通過的內容；同一個 SHA-256 就是同一份位元組，不必再解析。 */
+        @Volatile private var verified: DoctorReportArtifactInfo? = null
+
         fun info(sha256: String, byteCount: Long) =
             DoctorReportArtifactInfo("doctor-report-$sha256.zip", byteCount, sha256)
 
@@ -150,6 +153,8 @@ internal class DoctorReportArtifactTarget(
             val byteCount = Files.newInputStream(path, READ, NOFOLLOW_LINKS).use { input ->
                 input.readBounded(maxBytes) { buffer, length -> digest.update(buffer, 0, length) }
             }
+            val info = info(digest.digest().toHex(), byteCount)
+            if (info == verified) return info
             ZipFile(path.toFile()).use { zip ->
                 if (zip.entries().toList().map { it.name }.sorted() != DOCTOR_ENTRIES ||
                     DOCTOR_ENTRIES.any { zip.readStored(it) == null }
@@ -157,7 +162,8 @@ internal class DoctorReportArtifactTarget(
                     throw IOException("Invalid Doctor report entries")
                 }
             }
-            return info(digest.digest().toHex(), byteCount)
+            verified = info
+            return info
         }
     }
 }

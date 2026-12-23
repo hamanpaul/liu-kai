@@ -22,7 +22,6 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
-import java.util.concurrent.locks.LockSupport
 import java.util.TimeZone
 
 internal enum class DoctorUiOperation { ENABLE, DISABLE, MARK, PREPARE, SAVE, CANCEL_EXPORT, CLEAR }
@@ -82,7 +81,7 @@ internal class AndroidDoctorController private constructor(context: Context) {
     data class BenchmarkLease(val token: Long, val mode: Mode)
 
     // Collection follows current Doctor consent and a classified ordinary, focused editor.
-    val performance = InputPerformanceRecorder(SystemClock::elapsedRealtimeNanos)
+    val performance = InputPerformanceRecorder(SystemClock::elapsedRealtimeNanos, onBatchReady = ::signalWriter)
     var performanceAction: Action? = null
         private set
     var performanceQueued = false
@@ -112,6 +111,7 @@ internal class AndroidDoctorController private constructor(context: Context) {
         override fun wallUtcMs(): Long = System.currentTimeMillis()
         override fun monotonicNs(): Long = SystemClock.elapsedRealtimeNanos()
     }
+    private val park = DoctorWriterPark(clock::monotonicNs)
     private val producer = DoctorInputProducer(
         ring, metrics, clock, Looper.getMainLooper().thread.id, ::signalWriter, performanceClearRequested,
     )
@@ -126,7 +126,7 @@ internal class AndroidDoctorController private constructor(context: Context) {
     private lateinit var performanceWriter: PerformanceRuntime
     private lateinit var performanceResources: InputPerformanceResources
     private val memory = Debug.MemoryInfo()
-    private var lastPublishedNs = 0L
+    private val statusThrottle = DoctorStatusThrottle(PUBLISH_INTERVAL_NS)
     private var manualSaveErrorAtMs = 0L
     private var reportedCollectionFailure: Pair<Long, DoctorStoreFailure?>? = null
 
@@ -316,6 +316,7 @@ internal class AndroidDoctorController private constructor(context: Context) {
         performanceOrdinary = editor.doctorInputScope() == DoctorInputScope.ORDINARY
         performanceFocused = focused
         performance.onFieldChanged(performanceOrdinary, focused)
+        signalWriter()
     }
 
     fun beginPerformanceAction(source: Source, operationId: Long = activeOperationId): Action? {
@@ -497,7 +498,10 @@ internal class AndroidDoctorController private constructor(context: Context) {
             return
         }
         if (lease == null && performanceEpoch != runtime.epoch) startPerformance(Mode.DOCTOR_ON)
-        performancePermitted = true
+        if (!performancePermitted) {
+            performancePermitted = true
+            signalWriter()
+        }
     }
 
     private fun writerLoop() {
@@ -516,6 +520,8 @@ internal class AndroidDoctorController private constructor(context: Context) {
             random.positiveId(), random.positiveId(),
             TimeZone.getDefault().getOffset(System.currentTimeMillis()) / 60_000, build,
         )
+        // 從這裡起已經真的在收集；狀態不必等效能資料與回報復原。
+        publish(force = true)
         performanceWriter = PerformanceRuntime(
             File(files, "performance"),
             InputPerformanceStore.Build(
@@ -537,8 +543,15 @@ internal class AndroidDoctorController private constructor(context: Context) {
         )
         publish(force = true)
         while (true) {
-            if (!runWriterRound()) LockSupport.parkNanos(IDLE_WAIT_NS)
+            if (!runWriterRound()) park.await({ commands.size + doctor.queued }, ::nextDeadlineNs)
         }
+    }
+
+    /** 沒有收集也沒有未完成的通知時是 Long.MAX_VALUE：之後的工作都會自己喚醒寫入端。 */
+    private fun nextDeadlineNs(): Long {
+        val samplesNs = if (performanceOpen()) performance.nextDrainNs() else Long.MAX_VALUE
+        val resourcesNs = performanceResources.nextPollNs()
+        return minOf(statusThrottle.deadlineNs, performanceWriter.nextExpiryNs, minOf(samplesNs, resourcesNs))
     }
 
     private fun runWriterRound(): Boolean {
@@ -555,7 +568,7 @@ internal class AndroidDoctorController private constructor(context: Context) {
             reportedCollectionFailure = state.epoch to state.failure
             offerStoreError(DoctorLocalReportSource.COLLECTION, state.failure, state.epoch)
         }
-        if (processed > 0) publish()
+        if (processed > 0 || clock.monotonicNs() >= statusThrottle.deadlineNs) publish()
         return drainPerformance() || processed > 0 || progressed
     }
 
@@ -573,7 +586,8 @@ internal class AndroidDoctorController private constructor(context: Context) {
         signalWriter()
     }
 
-    private fun signalWriter() = LockSupport.unpark(writerThread)
+    /** 寫入端讀得到的工作或狀態都要先寫好才能呼叫。 */
+    private fun signalWriter() = park.wake()
 
     private fun enqueuePerformance(callback: (PerformanceResult) -> Unit, action: () -> PerformanceResult) = enqueue {
         val result = action()
@@ -730,10 +744,8 @@ internal class AndroidDoctorController private constructor(context: Context) {
             failure = state.failure ?: CLEAR_INCOMPLETE.takeIf { clearing },
             dropped = metrics.droppedCount,
         )
-        val now = clock.monotonicNs()
-        if (!force && status == runtime && now - lastPublishedNs < PUBLISH_INTERVAL_NS) return
         runtime = status
-        lastPublishedNs = now
+        if (!statusThrottle.shouldSend(status, force, clock.monotonicNs())) return
         mainHandler.post {
             synchronizePerformanceState()
             subscriptions.forEach { it.deliverStatus(status) }
@@ -819,7 +831,6 @@ internal class AndroidDoctorController private constructor(context: Context) {
         private const val PERFORMANCE_IDLE_BATCHES = 8
         private const val QUEUE_CAPACITY = 1024
         private const val HEALTH_INTERVAL_MS = 30_000L
-        private const val IDLE_WAIT_NS = 50_000_000L
         private const val PUBLISH_INTERVAL_NS = 250_000_000L
         private val REPORTED_OPERATIONS = setOf(ENABLE, DISABLE, MARK, PREPARE)
 

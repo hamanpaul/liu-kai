@@ -71,6 +71,10 @@ internal class PerformanceRuntime(
 
     val collectionFailed: Boolean get() = collectionFailure != null || pendingClear
 
+    /** 留著的匯出快照到期的時刻；[status] 會在那之後放掉它。 */
+    val nextExpiryNs: Long
+        get() = prepared?.let { it.preview.expiresAtElapsedMs * NS_PER_MS } ?: Long.MAX_VALUE
+
     fun markBusy() {
         busy = true
     }
