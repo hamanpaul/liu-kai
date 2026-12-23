@@ -1149,6 +1149,59 @@ class InputPerformanceRecorderTest {
         assertEquals(0L, recorder.snapshot().dropped)
     }
 
+    @Test
+    fun `clear and stop during a drain discard its contents without returning them`() {
+        for (stop in listOf(false, true)) {
+            val f = BlockedWriterFixture()
+            f.start()
+            val control = Thread { if (stop) f.recorder.stop() else f.recorder.clear() }.apply { start() }
+            try {
+                // The transition replaces the gate first and then waits for the draining writer.
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5L)
+                while (f.recorder.resourceLease() != null && System.nanoTime() < deadline) Thread.sleep(1L)
+                assertNull(f.recorder.resourceLease())
+            } finally {
+                f.close()
+                control.join(5_000L)
+            }
+            assertFalse(control.isAlive)
+            assertNull(f.drained.get(), "stop=$stop returned a batch of the discarded run")
+            assertEquals(0, f.recorder.snapshot().pendingSamples)
+            assertEquals(0L, f.recorder.snapshot().dropped)
+            assertNull(f.recorder.drainBatch(force = true))
+        }
+    }
+
+    @Test
+    fun `a field change while the action clock is read does not hand out an action of the old field`() {
+        var duringRead = {}
+        val recorder = InputPerformanceRecorder({ duringRead(); 100L }, smallLimits())
+        recorder.start(Mode.BENCHMARK_OFF)
+        recorder.onFieldChanged(ordinary = true, focused = true)
+        duringRead = { recorder.onFieldChanged(ordinary = true, focused = true) }
+        assertNull(recorder.beginAction(Source.HARDWARE))
+        duringRead = {}
+        assertEquals(1L, assertNotNull(recorder.beginAction(Source.HARDWARE)).actionSequence)
+    }
+
+    @Test
+    fun `a transition while the span clock is read keeps the old span out of the new field and run`() {
+        val transitions = listOf<(InputPerformanceRecorder) -> Unit>(
+            { it.onFieldChanged(ordinary = true, focused = true) }, { it.setUiActive(false) }, { it.clear() }, { it.stop() },
+        )
+        transitions.forEachIndexed { index, transition ->
+            var duringRead = {}
+            val recorder = InputPerformanceRecorder({ duringRead(); 100L }, smallLimits())
+            recorder.start(Mode.BENCHMARK_OFF)
+            recorder.onFieldChanged(ordinary = true, focused = true)
+            val action = assertNotNull(recorder.beginAction(Source.UI))
+            duringRead = { transition(recorder) }
+            assertFalse(recorder.recordSpan(action, Phase.LOOKUP, action.startNs), "transition $index")
+            assertEquals(0, recorder.snapshot().pendingSamples, "transition $index")
+            assertEquals(0L, recorder.snapshot().dropped, "transition $index")
+        }
+    }
+
     private class Fixture(
         limits: Limits = smallLimits(),
         mode: Mode = Mode.BENCHMARK_OFF,
@@ -1173,6 +1226,7 @@ class InputPerformanceRecorderTest {
 
     private class BlockedWriterFixture {
         val clockReads = AtomicInteger()
+        val drained = AtomicReference<InputPerformanceRecorder.Batch?>()
         private val time = AtomicLong(100L)
         private val blockWriter = AtomicBoolean(false)
         private val enteredClock = CountDownLatch(1)
@@ -1195,7 +1249,7 @@ class InputPerformanceRecorderTest {
             assertTrue(recorder.recordSpan(action, Phase.LOOKUP, action.startNs))
             blockWriter.set(true)
             writer = Thread({
-                try { recorder.drainBatch(force = true) } catch (error: Throwable) { errors.add(error) }
+                try { drained.set(recorder.drainBatch(force = true)) } catch (error: Throwable) { errors.add(error) }
             }, "performance-writer-probe")
         }
         fun start() {
