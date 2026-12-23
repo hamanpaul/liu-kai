@@ -36,6 +36,6 @@ pass_criteria:
 - {field: roots.text, operator: equals, value: ab}
 - {field: back.mode, operator: equals, value: CHINESE}
 - {field: back.layer, operator: equals, value: letters}
-- {field: query.composing, operator: equals, value: b}
+- {field: query.composing, operator: equals, value: "'b"}
 - {field: cancelled.composing, operator: equals, value: ''}
 - {field: read.text, operator: equals, value: 'ab@1'}
