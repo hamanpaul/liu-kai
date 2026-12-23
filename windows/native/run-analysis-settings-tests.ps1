@@ -48,6 +48,17 @@ try {
         throw 'Analysis settings test compilation failed.'
     }
 
+    $hintsExe = Join-Path $work 'analysis_hints_settings_tests.exe'
+    & $compiler @windowsTargetFlags -std=c++17 -O2 -static `
+        (Join-Path $native 'tests\analysis_hints_settings_tests.cpp') `
+        -lole32 -loleaut32 -luuid -lcomdlg32 -lcomctl32 `
+        -lmsctfmonitor -lshell32 -lgdi32 -ladvapi32 `
+        -lbcrypt -lshlwapi `
+        -o $hintsExe
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Analysis hints settings test compilation failed.'
+    }
+
     $settings = Join-Path $work 'LiuKaiSettings.compile.exe'
     & $compiler @windowsTargetFlags -std=c++17 -O2 -static `
         -municode -mwindows `
@@ -67,6 +78,12 @@ try {
     }
     if ($LASTEXITCODE -ne 0) {
         throw 'Analysis settings test failed.'
+    }
+    if (-not $Case) {
+        & $hintsExe (Join-Path $native '..\assets')
+        if ($LASTEXITCODE -ne 0) {
+            throw 'Analysis hints settings test failed.'
+        }
     }
 } finally {
     $env:TEMP = $previousTemp

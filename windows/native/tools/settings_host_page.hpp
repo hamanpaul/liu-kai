@@ -122,7 +122,10 @@ protected:
     virtual std::wstring toggle_text() const = 0;
 
     HWND control(int id) const { return GetDlgItem(window_, id); }
-    void set_text(int id, const std::wstring& text) const { SetWindowTextW(control(id), text.c_str()); }
+    /** 每次更新都會走過所有按鈕；沒有變的文字不重設，免得整頁跟著重畫。 */
+    void set_text(int id, const std::wstring& text) const {
+        if (window_text(control(id)) != text) SetWindowTextW(control(id), text.c_str());
+    }
     void enable(bool enabled, std::initializer_list<int> ids) const {
         for (const int id : ids) EnableWindow(control(id), enabled);
     }

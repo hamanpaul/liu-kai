@@ -9,7 +9,7 @@ namespace boshiamy {
 struct ControlKind { const wchar_t* window_class; DWORD style; };
 inline constexpr DWORD kEditStyle = ES_AUTOHSCROLL | WS_BORDER | WS_TABSTOP;
 inline constexpr ControlKind kTabs{WC_TABCONTROLW, WS_TABSTOP};
-inline constexpr ControlKind kLabel{L"STATIC", SS_LEFT};
+inline constexpr ControlKind kLabel{L"STATIC", SS_LEFT | SS_NOPREFIX};
 inline constexpr ControlKind kButton{L"BUTTON", BS_PUSHBUTTON | WS_TABSTOP};
 inline constexpr ControlKind kDefaultButton{L"BUTTON", BS_DEFPUSHBUTTON | WS_TABSTOP};
 inline constexpr ControlKind kCheck{L"BUTTON", BS_AUTOCHECKBOX | WS_TABSTOP};
@@ -23,8 +23,9 @@ inline constexpr ControlKind kNumber{L"EDIT", kEditStyle | ES_NUMBER};
 inline constexpr ControlKind kReadOnly{
     L"EDIT",
     ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL | WS_BORDER | WS_TABSTOP};
+/** 內容由頁面在畫出來時才提供，幾千列也不必逐格填入。 */
 inline constexpr ControlKind kList{
-    WC_LISTVIEWW, LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP};
+    WC_LISTVIEWW, LVS_REPORT | LVS_OWNERDATA | LVS_SINGLESEL | LVS_SHOWSELALWAYS | WS_BORDER | WS_TABSTOP};
 
 /** field 是核取狀態直接對應的設定。 */
 struct SettingsControl {
