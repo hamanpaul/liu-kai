@@ -23,6 +23,7 @@ import kotlin.io.path.fileSize
 import kotlin.io.path.isDirectory
 import kotlin.io.path.name
 import kotlin.io.path.readText
+import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -118,6 +119,17 @@ class DoctorDiskFailureTest {
             val expected = (1L..result.sizes.size) + (11L..13L)
             assertEquals(expected, context.open().readRecords().success().map { it.sequence })
         }
+    }
+
+    @Test fun `a new segment never continues a file that already has its name`() {
+        val context = context(DoctorStoreLimits.DEFAULT.copy(maxRecordBytes = 1_000))
+        val store = context.open()
+        store.enable().success()
+        store.append(context.touchEvent(store, 1)).success()
+        val foreign = context.root.resolve("records").resolve("doctor-record-00000001.jsonl")
+        foreign.writeText("someone else\n")
+        assertEquals(DoctorStoreFailure.IO_ERROR, store.appendAll(context.events(store, 2, 6)).failure)
+        assertEquals("someone else\n", foreign.readText())
     }
 
     @Test fun `clearing before anything was recorded succeeds`() {

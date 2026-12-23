@@ -263,7 +263,7 @@ class DoctorStore private constructor(
                 bytes += next.size
             }
             try {
-                write(target, group)
+                write(target, previous, rotating, group)
             } catch (failure: IOException) {
                 if (group.size == 1) throw failure
                 // 整組寫不完時改為逐筆寫，寫得下的前幾筆仍要留下並計入。
@@ -295,24 +295,22 @@ class DoctorStore private constructor(
         segment.bytes + added <= limits.maxRecordBytes && rawBytes + added <= limits.maxRawBytes
 
     /** 沒有完整落盤就截回原本的長度，之後的事件才不會接在半行後面；截不回去時由下一筆換段。 */
-    private fun write(target: Path, lines: List<ByteArray>) {
+    private fun write(target: Path, previous: DoctorRecordSummary, create: Boolean, lines: List<ByteArray>) {
         val bytes = ByteArrayOutputStream().also { output -> lines.forEach(output::write) }.toByteArray()
         val options = setOf(WRITE, APPEND, NOFOLLOW_LINKS)
-        val known = summaries[target]
-        if (known == null) directoryForced = false
-        FileChannel.open(target, if (known == null) options + CREATE_NEW else options).use { channel ->
+        if (create) directoryForced = false
+        FileChannel.open(target, if (create) options + CREATE_NEW else options).use { channel ->
             val start = channel.size()
             try {
                 channel.writeFully(bytes)
                 if (!directoryForced) changeRecords {}
             } catch (failure: IOException) {
-                val before = known ?: DoctorRecordSummary()
                 val restored = storeResult {
                     channel.truncate(start)
                     channel.force(true)
                 }
-                summaries[target] = if (restored is DoctorStoreResult.Ok) before
-                    else before.copy(bytes = start + bytes.size, damaged = true)
+                summaries[target] = if (restored is DoctorStoreResult.Ok) previous
+                    else previous.copy(bytes = start + bytes.size, damaged = true)
                 throw failure
             }
         }
