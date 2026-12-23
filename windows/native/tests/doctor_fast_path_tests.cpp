@@ -461,6 +461,55 @@ int test_process_watch_notices_new_mapping() {
     return 0;
 }
 
+/** 索引只留現存的分段：容量淘汰、淘汰中斷、寫新索引前當機都一樣。 */
+int test_index_only_lists_existing_segments() {
+    const auto needle_of = [](std::int64_t wall) {
+        std::string bytes;
+        files::append_value(&bytes, wall);
+        return bytes;
+    };
+    { // 容量淘汰
+        Store fixture;
+        CHECK(fixture.sealed(12));
+        fixture.open();
+        const auto needle = needle_of(fixture.store->status().oldest_retained_ms);
+        CHECK(load(fixture.index()).find(needle) != std::string::npos);
+        fixture.limits.max_raw_bytes = fixture.store->status().raw_bytes + 1;
+        fixture.open();
+        for (int next = 13; fs::exists(fixture.record("doctor-record-1.jsonl")) ||
+                            fs::exists(fixture.record("doctor-performance-1.jsonl")); ++next)
+            CHECK(fixture.fill(next, next));
+        CHECK(load(fixture.index()).find(needle) == std::string::npos);
+    }
+    { // 刪了分段、還沒寫新索引就當機
+        Store fixture;
+        CHECK(fixture.sealed(12));
+        fixture.open();
+        const auto needle = needle_of(fixture.store->status().oldest_retained_ms);
+        fixture.store.reset();
+        CHECK(fs::remove(fixture.record("doctor-record-1.jsonl")));
+        CHECK(fs::remove(fixture.record("doctor-performance-1.jsonl")));
+        fixture.limits.min_index_bytes = std::uint64_t{1} << 40;
+        fixture.open();
+        CHECK(load(fixture.index()).find(needle) == std::string::npos);
+    }
+    { // 過期淘汰刪檔失敗後結束，重開時補完
+        Store fixture;
+        CHECK(fixture.sealed(12));
+        fixture.open();
+        const auto needle = needle_of(fixture.store->status().oldest_retained_ms);
+        fixture.limits.min_index_bytes = std::uint64_t{1} << 40;
+        fixture.clock.advance(fixture.limits.max_age_ms - 5'000);
+        fixture.faults.operation = DoctorIoOperation::DeleteOldRecord;
+        for (int at = 1; at < 100; ++at) fixture.faults.fail_at.insert(at);
+        fixture.open();
+        fixture.faults.fail_at.clear();
+        fixture.open();
+        CHECK(load(fixture.index()).find(needle) == std::string::npos);
+    }
+    return 0;
+}
+
 constexpr TestCase kTests[] = {
     {"crc-matches-bitwise", test_crc_matches_bitwise},
     {"mutated-lines-decode-the-same", test_mutated_lines_decode_the_same},
@@ -474,6 +523,7 @@ constexpr TestCase kTests[] = {
     {"clear-removes-index", test_clear_removes_index},
     {"unwritable-index-is-silent", test_unwritable_index_is_silent},
     {"expired-segments-leave-index", test_expired_segments_leave_index},
+    {"index-only-lists-existing-segments", test_index_only_lists_existing_segments},
     {"index-name-is-an-old-staging-file", test_index_name_is_an_old_staging_file},
     {"expiry-rewrites-at-most-once-a-minute", test_expiry_rewrites_at_most_once_a_minute},
     {"process-watch-follows-processes", test_process_watch_follows_processes},

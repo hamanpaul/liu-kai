@@ -1251,6 +1251,8 @@ private:
             }
         }
         if (!control_.pending_clear) note_runtime_failure({control_.failure, control_.platform_result_code});
+        // 沒有載入的索引一律要換掉。
+        index_stale_ = present(index_path());
         pending_bootstrap_incomplete_ = !resolve_pending_event_prune(RuntimeFailureOwner::Bootstrap).ok();
         if (pending_bootstrap_incomplete_) return;
         cleanup_orphan_exports();
@@ -1462,7 +1464,6 @@ private:
         std::string bytes;
         IndexHeader header;
         std::uint32_t checksum = 0;
-        index_stale_ = present(index_path());
         if (!win32::plain_file(index_path()) || !read_file_bounded(index_path(), kMaximumIndexBytes, &bytes) ||
             bytes.size() < sizeof(header) + sizeof(checksum))
             return;
@@ -1481,7 +1482,10 @@ private:
             for (IndexStream stream; entry.streams != 0 && next(&stream); --entry.streams)
                 segment.streams.emplace(stream.stream, stream.span);
             const bool settled = entry.written_at != 0 && entry.written_at + kSettleTicks <= header.created_at;
-            if (entry.streams != 0 || !settled || entry.bytes > limits_.max_raw_bytes) continue;
+            if (entry.streams != 0 || !settled || entry.bytes > limits_.max_raw_bytes) {
+                index_stale_ = true;
+                continue;
+            }
             auto& journal = entry.kind == static_cast<std::uint64_t>(FileKind::Record) ? events_ : performance_;
             journal.segments[entry.ordinal] = std::move(segment);
         }
@@ -1565,6 +1569,20 @@ private:
         return content;
     }
 
+    /** 換上新的掃描結果。索引記過的分段不在了或變了，索引就要換掉，它的時間與序號才不會比紀錄留得更久。 */
+    void adopt(Journal& journal, Journal&& fresh) {
+        for (const auto& [ordinal, before] : journal.segments) {
+            if (!before.indexed) continue;
+            const auto found = fresh.segments.find(ordinal);
+            const bool same = found != fresh.segments.end() && found->second.bytes == before.bytes &&
+                found->second.written_at == before.written_at && found->second.walls == before.walls &&
+                found->second.streams == before.streams;
+            if (same) found->second.indexed = true;
+            else index_stale_ = true;
+        }
+        journal = std::move(fresh);
+    }
+
     DoctorStoreActionResult scan_events(Reuse reuse, Harvest<DoctorEventRecord>* harvest = nullptr) {
         Harvest<DoctorEventRecord> nothing;
         if (!harvest) harvest = &nothing;
@@ -1634,7 +1652,7 @@ private:
             fresh.bytes += segment.bytes;
             if (!damaged || !valid_bytes.empty()) fresh.segments[ordinal] = std::move(segment);
         }
-        events_ = std::move(fresh);
+        adopt(events_, std::move(fresh));
         // A clean rescan must not erase evidence of a tail already repaired.
         observed_gap_ = std::max(observed_gap_, observed_gap);
         ignored_lines_ = std::max(ignored_lines_, ignored);
@@ -1655,7 +1673,7 @@ private:
             const auto scanned = scan_performance_segment(&fresh, harvest);
             if (performance_failure_) performance_failure_ = scanned;
         }
-        performance_ = std::move(fresh);
+        adopt(performance_, std::move(fresh));
         return performance_failure_;
     }
 
@@ -1732,7 +1750,6 @@ private:
                     if (segment.walls.count == 0 || segment.walls.oldest >= cutoff ||
                         (segment.walls.newest < cutoff) != expired)
                         continue;
-                    index_stale_ |= segment.indexed;
                     if (expired && journal == &events_) {
                         events.push_back({ordinal, segment.walls.count});
                         continue;
@@ -1821,6 +1838,7 @@ private:
             const auto refreshed = rescan(kind);
             if (outcome) outcome = refreshed;
         }
+        if (index_stale_ && !control_.pending_clear) update_index();
         if (outcome && raw_bytes() > limits_.max_raw_bytes) return {DoctorStoreFailure::TotalLimit};
         return outcome;
     }
@@ -1995,6 +2013,7 @@ private:
         const auto removed = delete_with_fault(segment_path(journal.kind, ordinal));
         if (!removed) return removed;
         journal.bytes -= segment.bytes;
+        index_stale_ |= segment.indexed;
         journal.segments.erase(ordinal);
         return removed;
     }
@@ -2187,6 +2206,7 @@ private:
         clear_owned_runtime_failure(RuntimeFailureOwner::Bootstrap);
         const auto cleaned = cleanup_orphan_exports(RuntimeFailureOwner::Bootstrap);
         const auto rebuilt = rebuild_metadata(Reuse::Settled, RuntimeFailureOwner::Bootstrap);
+        update_index();
         pending_bootstrap_incomplete_ = !cleaned || !rebuilt;
         return cleaned ? rebuilt : cleaned;
     }
