@@ -17,6 +17,7 @@ internal class AndroidAnalysisController(
 ) {
     data class State(
         val ready: Boolean = false,
+        /** 只有讀到或存好已同意的設定時才會開啟，所以為 true 時 [ready] 必為 true，[savedSnapshot] 必為已同意的內容。 */
         val captureEnabled: Boolean = false,
         val pending: Boolean = false,
         val generation: Long = 1L,
@@ -144,8 +145,7 @@ internal class AndroidAnalysisController(
     }
 
     fun confirmPair(key: PairKey, reply: (Reply) -> Unit) {
-        val denied = !state.captureEnabled || isFaulted(state.generation) ||
-            state.savedSnapshot?.control?.consentVersion != 1
+        val denied = !state.captureEnabled || isFaulted(state.generation)
         val failure = unavailable() ?: Failure.NOT_ENABLED.takeIf { denied } ?: rejection { deletePair(key) }
         if (failure != null) return notSaved(failure, reply)
         val eventUtcMs = try {
@@ -193,7 +193,8 @@ internal class AndroidAnalysisController(
         if (state.pending) Failure.BUSY else if (state.ready) null else Failure.NOT_READY
 
     private fun submitManual(reply: (Reply) -> Unit, run: (Command) -> Unit) {
-        val savedGeneration = state.savedSnapshot?.control?.generation ?: state.generation
+        val saved = state.savedSnapshot
+        val savedGeneration = if (saved == null) state.generation else saved.control.generation
         submit(reply, applicableFault(savedGeneration, state.generation)?.failure, run)
     }
 
@@ -203,18 +204,18 @@ internal class AndroidAnalysisController(
         val command = Command(state.generation, reply, run)
         try {
             synchronized(coordination) {
-                pendingCommand = command
+                // 排程成功才留下命令，所以有等待中的命令時必定已排定立即執行
                 wakeLocked(0L)
+                pendingCommand = command
             }
         } catch (_: Throwable) {
-            synchronized(coordination) { pendingCommand = null }
             update { copy(captureEnabled = false, pending = false) }
             publishPermit()
             notSaved(Failure.ANALYSIS, reply)
         }
     }
 
-    private inline fun update(change: State.() -> State) {
+    private fun update(change: State.() -> State) {
         state = state.change()
     }
 
@@ -252,7 +253,7 @@ internal class AndroidAnalysisController(
             if (revoked()) return
             if (observations.size < 64) {
                 observations.addLast(Observation(lease.generation, key, eventUtcMs))
-            } else if (dropped < Long.MAX_VALUE) {
+            } else {
                 dropped++
             }
             wakeLocked(if (observations.size >= BATCH) 0L else 250L)
@@ -274,19 +275,18 @@ internal class AndroidAnalysisController(
             pendingCommand.also { pendingCommand = null }
         }
         if (command != null) runCommand(command)
-        val generation = records?.generation
-        fun healthy() = generation != null && applicableFault(generation, permit.get().generation) == null
+        val generation = (records ?: return).generation
+        fun healthy() = applicableFault(generation, permit.get().generation) == null
         if (healthy()) {
             val (events, loss) = takeBatch()
             saveBatch(events, loss)
         }
         try {
             synchronized(coordination) {
-                val waiting = observations.isNotEmpty() || dropped != 0L
-                if (pendingCommand != null || waiting && healthy()) wakeLocked(0L)
+                if (observations.isNotEmpty() && healthy()) wakeLocked(0L)
             }
         } catch (_: Throwable) {
-            failAnalysis(generation ?: permit.get().generation, Failure.ANALYSIS)
+            failAnalysis(generation, Failure.ANALYSIS)
         }
     }
 
@@ -346,9 +346,7 @@ internal class AndroidAnalysisController(
         var remaining = synchronized(coordination) { observations.size }
         do {
             val (events, loss) = takeBatch(remaining)
-            if (events.isEmpty() && loss == 0L) return
-            current.fold(events, loss)
-            current.prune(nowUtcMs())
+            if (current.fold(events, loss)) current.prune(nowUtcMs())
             remaining -= events.size
         } while (remaining > 0)
     }
@@ -371,9 +369,9 @@ internal class AndroidAnalysisController(
                 copy(
                     ready = true, pending = false, savedSnapshot = saved,
                     generation = if (resume) control.generation else revoked,
+                    // 沒有同意卻開啟的內容已被 AnalysisRecords 拒絕；達到世代上限時無法再撤銷，所以不繼續收集
                     captureEnabled = resume && unresolved == null && control.enabled &&
-                        control.consentVersion == 1 && control.generation < Long.MAX_VALUE,
-                    lastNotSaved = lastNotSaved ?: unresolved?.failure,
+                        control.generation < Long.MAX_VALUE,
                 )
             }
             publishPermit()
@@ -406,7 +404,7 @@ internal class AndroidAnalysisController(
 
     /** 清除前還沒讀過檔案時的世代；內容不完整或損壞仍可清除，其他讀取失敗則不可當作已清除。 */
     private fun storedGeneration(knownGeneration: Long): Long = try {
-        store.load()?.control?.generation ?: 1L
+        (store.load() ?: AnalysisSnapshot()).control.generation
     } catch (failure: AnalysisStore.StoreException) {
         if (reason(failure) != Failure.INCOMPLETE && reason(failure) != Failure.INVALID_CONTENT) throw failure
         knownGeneration
@@ -481,7 +479,7 @@ internal class AndroidAnalysisController(
     }
 
     private fun reason(failure: Throwable): Failure {
-        val name = (failure as? AnalysisStore.StoreException)?.failure?.name
+        val name = if (failure is AnalysisStore.StoreException) failure.failure.name else null
         return Failure.entries.find { it.name == name } ?: Failure.ANALYSIS
     }
 
