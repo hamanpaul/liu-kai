@@ -28,7 +28,7 @@ if (Test-Path -LiteralPath $work) {
 }
 [IO.Directory]::CreateDirectory($work) | Out-Null
 
-foreach ($name in @('doctor_event_tests', 'doctor_store_tests')) {
+foreach ($name in @('doctor_event_tests', 'doctor_store_tests', 'doctor_tamper_tests', 'doctor_fast_path_tests')) {
     $exe = Join-Path $work ($name + '.exe')
     & $compiler @windowsTargetFlags -std=c++17 -O2 -static `
         (Join-Path $native ('tests\' + $name + '.cpp')) `

@@ -617,10 +617,13 @@ private:
         const bool attach_doctor = holder_->status().collecting;
         const auto analysis_state = holder_->analysis_status();
         const bool attach_analysis = analysis_state.enabled && analysis_state.collecting;
-        if (!attach_doctor && !attach_analysis) return;
-        doctor_runtime_detail::for_each_process([&](DWORD process_id, std::uint64_t creation) {
-            if (attach_doctor) holder_->attach(process_id, creation);
-            if (attach_analysis) holder_->analysis_attach(process_id, creation);
+        if (!attach_doctor && !attach_analysis) return processes_.reset();
+        using Watch = doctor_runtime_detail::ProcessWatch;
+        processes_.visit([&](DWORD process_id, Watch::Process &process) {
+            if (attach_doctor && Watch::exists(process.doctor_mapping)) holder_->attach(process_id, process.creation);
+            // 接上之後一直留到程序結束，不必再試。
+            if (attach_analysis && !process.analysis_attached && Watch::exists(process.analysis_mapping))
+                process.analysis_attached = holder_->analysis_attach(process_id, process.creation);
         });
     }
 
@@ -902,6 +905,7 @@ private:
     std::atomic<bool> stop_after_pending_export_{false};
     std::atomic<bool> analysis_control_retry_pending_{false};
     std::uint64_t last_discovery_ms_ = 0;
+    doctor_runtime_detail::ProcessWatch processes_;
     std::atomic<std::uint64_t> last_activity_ms_{GetTickCount64()};
     std::atomic<bool> stop_{false};
 };
