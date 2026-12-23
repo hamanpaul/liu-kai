@@ -166,6 +166,18 @@ class DoctorSegmentIndexTest {
         }
     }
 
+    @Test fun `a segment that cannot be deleted does not keep the times of deleted ones`() {
+        val context = filled()
+        val store = context.open()
+        val (first, second) = context.doctorRecordFiles()
+        second.deleteExisting()
+        second.createDirectory()
+        context.clock.advance(small.maxAgeMs)
+        assertEquals(DoctorStoreFailure.IO_ERROR, store.refreshRetention().failure())
+        assertFalse(first.exists())
+        assertFalse(index(context).readText().contains(first.name))
+    }
+
     @Test fun `an index that cannot be rewritten is removed`() {
         val context = filled()
         val store = context.open()

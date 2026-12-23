@@ -542,6 +542,15 @@ class DoctorStore private constructor(
      * 收集中的段才不會每寫一批就整段重寫一次。
      */
     private fun cleanupRetention(exact: Boolean = true) {
+        try {
+            removeExpired(exact)
+        } finally {
+            // 保留期限也包含索引裡的時間：段被淘汰或修剪之後，就算後續步驟失敗，索引也不能留到下次換段才改。
+            if (indexed.any { (path, saved) -> summaries[path]?.oldestMs != saved.oldestMs }) saveIndex()
+        }
+    }
+
+    private fun removeExpired(exact: Boolean) {
         if (!existsAsDirectory(records)) {
             summaries.clear()
             return
@@ -584,8 +593,6 @@ class DoctorStore private constructor(
             deleteRecord(oldest)
             retainedGap += maxOf(summary.eventCount, 1)
         }
-        // 保留期限也包含索引裡的時間：段被淘汰或修剪之後，索引不能留到下次換段才改。
-        if (indexed.any { (path, saved) -> summaries[path]?.oldestMs != saved.oldestMs }) saveIndex()
         addSequenceGap(retainedGap)
         refreshTempBytes()
     }
