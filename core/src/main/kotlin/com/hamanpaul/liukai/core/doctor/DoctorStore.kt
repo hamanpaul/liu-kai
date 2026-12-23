@@ -262,7 +262,13 @@ class DoctorStore private constructor(
                 group += next
                 bytes += next.size
             }
-            write(target, rotating, group)
+            try {
+                write(target, group)
+            } catch (failure: IOException) {
+                if (group.size == 1) throw failure
+                // 整組寫不完時改為逐筆寫，寫得下的前幾筆仍要留下並計入。
+                return appendGroup(events.subList(0, 1), sizes)
+            }
             val times = events.subList(0, group.size).map { it.wallUtcMs }
             summaries[target] = DoctorRecordSummary(
                 previous.bytes + bytes,
@@ -270,8 +276,8 @@ class DoctorStore private constructor(
                 minOf(previous.oldestMs ?: Long.MAX_VALUE, times.min()),
                 maxOf(previous.newestMs ?: 0L, times.max()),
             )
-            cleanupRetention(exact = false)
             group.dropLast(1).mapTo(sizes) { it.size }
+            cleanupRetention(exact = false)
             addSequenceGap(events[group.size - 1].sequenceGap())
             if (recovering) updateControl(control.copy(failure = null))
             runtimeFailure = null
@@ -288,12 +294,35 @@ class DoctorStore private constructor(
     private fun fits(segment: DoctorRecordSummary, added: Int): Boolean =
         segment.bytes + added <= limits.maxRecordBytes && rawBytes + added <= limits.maxRawBytes
 
-    private fun write(target: Path, create: Boolean, lines: List<ByteArray>) {
+    /** 沒有完整落盤就截回原本的長度，之後的事件才不會接在半行後面；截不回去時由下一筆換段。 */
+    private fun write(target: Path, lines: List<ByteArray>) {
         val bytes = ByteArrayOutputStream().also { output -> lines.forEach(output::write) }.toByteArray()
         val options = setOf(WRITE, APPEND, NOFOLLOW_LINKS)
-        if (create) directoryForced = false
-        FileChannel.open(target, if (create) options + CREATE_NEW else options).writeDurably(bytes)
-        if (!directoryForced) force(records)
+        val known = summaries[target]
+        if (known == null) directoryForced = false
+        FileChannel.open(target, if (known == null) options + CREATE_NEW else options).use { channel ->
+            val start = channel.size()
+            try {
+                channel.writeFully(bytes)
+                if (!directoryForced) changeRecords {}
+            } catch (failure: IOException) {
+                val before = known ?: DoctorRecordSummary()
+                val restored = storeResult {
+                    channel.truncate(start)
+                    channel.force(true)
+                }
+                summaries[target] = if (restored is DoctorStoreResult.Ok) before
+                    else before.copy(bytes = start + bytes.size, damaged = true)
+                throw failure
+            }
+        }
+    }
+
+    /** 改動 records 目錄的內容並落盤；失敗時記得還欠一次 force，由下一次寫入補上。 */
+    private fun changeRecords(change: () -> Unit) {
+        directoryForced = false
+        change()
+        force(records)
         directoryForced = true
     }
 
@@ -489,8 +518,8 @@ class DoctorStore private constructor(
             injectedFailure(DELETE_OLD_RECORD)
             removeRecord(path)
         }
-        // 清除意圖已落盤，中途當機會整個重做，所以全部刪完再 force 一次就夠。
-        if (files.isNotEmpty()) force(records)
+        // 清除意圖已落盤，中途當機會整個重做，所以全部刪完再 force 一次就夠；重做時檔案可能已經不在，仍要 force。
+        if (existsAsDirectory(records)) changeRecords {}
         summaries.clear()
         savedIndex = ""
         indexed = emptyMap()
@@ -545,7 +574,9 @@ class DoctorStore private constructor(
                 deleteRecord(path)
             } else {
                 val bytes = scan.copy(retained)
+                directoryForced = false
                 atomicWrite(path, bytes)
+                directoryForced = true
                 summaries[path] = summarize(bytes.size, retained)
             }
         }
@@ -676,8 +707,7 @@ class DoctorStore private constructor(
     }
 
     private fun deleteRecord(path: Path) {
-        removeRecord(path)
-        force(records)
+        changeRecords { removeRecord(path) }
     }
 
     /** 刪除還沒有落盤；呼叫端要 force 目錄。 */
@@ -827,7 +857,7 @@ class DoctorStore private constructor(
         ioFaults.failureBefore(operation)?.let(::fail)
     }
 
-    private fun rememberingFailure(block: () -> Unit) {
+    private inline fun rememberingFailure(block: () -> Unit) {
         try {
             block()
         } catch (failure: Exception) {
@@ -1091,7 +1121,9 @@ private fun deleteDurably(path: Path) {
     force(path.parent)
 }
 
-fun FileChannel.writeDurably(bytes: ByteArray) = use {
+fun FileChannel.writeDurably(bytes: ByteArray) = use { writeFully(bytes) }
+
+private fun FileChannel.writeFully(bytes: ByteArray) {
     val buffer = ByteBuffer.wrap(bytes)
     while (buffer.hasRemaining()) write(buffer)
     force(true)
