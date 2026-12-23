@@ -12,6 +12,9 @@
 #include <utility>
 #include <vector>
 
+// 理由同 doctor_event.hpp。
+#pragma GCC push_options
+#pragma GCC optimize("O2")
 namespace boshiamy::doctor {
 
 inline constexpr std::uint32_t kDoctorPerformanceSchemaVersion = 1;
@@ -112,7 +115,13 @@ inline DoctorPerformanceFailure validate(const DoctorPerformanceSample& sample) 
     return DoctorPerformanceFailure::None;
 }
 
-inline DoctorPerformanceFailure decode_line(std::string_view text, DoctorPerformanceSample* sample) {
+/** canonical 回報這一行是不是 write_object 寫出的原樣。 */
+inline DoctorPerformanceFailure decode_line(
+    std::string_view text, DoctorPerformanceSample* sample, bool* canonical) {
+    *canonical = doctor_event_detail::read_canonical(text, sample_fields(*sample)) &&
+        validate(*sample) == DoctorPerformanceFailure::None;
+    if (*canonical) return DoctorPerformanceFailure::None;
+    *sample = {};
     bool supported = false;
     const auto failure = doctor_event_detail::read_object<DoctorPerformanceFailure>(
         text, sample_fields(*sample),
@@ -177,7 +186,8 @@ struct DoctorPerformanceCodec {
         return doctor_event_detail::decode_lines<DoctorPerformanceDecodeResult>(
             text, [&](std::string_view line, DoctorPerformanceDecodeResult& output) {
                 DoctorPerformanceSample sample;
-                auto failure = doctor_performance_detail::decode_line(line, &sample);
+                bool canonical = false;
+                auto failure = doctor_performance_detail::decode_line(line, &sample, &canonical);
                 if (failure == DoctorPerformanceFailure::None) failure = accept_sample(&tails, sample);
                 if (failure == DoctorPerformanceFailure::None) output.samples.push_back(sample);
                 return failure;
@@ -186,5 +196,6 @@ struct DoctorPerformanceCodec {
 };
 
 } // namespace boshiamy::doctor
+#pragma GCC pop_options
 
 #endif

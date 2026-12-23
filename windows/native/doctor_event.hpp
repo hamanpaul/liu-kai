@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <charconv>
 #include <cstdint>
+#include <cstring>
+#include <limits>
 #include <optional>
 #include <set>
 #include <string>
@@ -12,6 +14,9 @@
 #include <utility>
 #include <vector>
 
+// 發行版以 -Os 編譯，逐欄走訪在 -Os 下不會展開，解碼要多花約八成的時間。
+#pragma GCC push_options
+#pragma GCC optimize("O2")
 namespace boshiamy::doctor {
 
 inline constexpr std::uint32_t kDoctorSchemaVersion = 1;
@@ -154,8 +159,8 @@ inline bool valid_build(const DoctorBuildMetadata& build) {
         commit.find_first_not_of("0123456789abcdefABCDEF") == std::string::npos;
 }
 
-inline DoctorEventFailure validate(const DoctorBuildMetadata& build, const DoctorEventRecord& record) {
-    if (!valid_build(build)) return DoctorEventFailure::InvalidBuildMetadata;
+/** 版本資訊以外的欄位。 */
+inline DoctorEventFailure validate(const DoctorEventRecord& record) {
     if (record.producer_id <= 0 || record.session_id <= 0 ||
         std::min({record.epoch, record.operation_id, record.sequence, record.monotonic_ns, record.wall_utc_ms,
                   record.duration_us, record.gesture_token.value_or(0), record.drop_count.value_or(0),
@@ -203,6 +208,10 @@ inline DoctorEventFailure validate(const DoctorBuildMetadata& build, const Docto
     return consistent ? DoctorEventFailure::None : DoctorEventFailure::RestrictedInputEvent;
 }
 
+inline DoctorEventFailure validate(const DoctorBuildMetadata& build, const DoctorEventRecord& record) {
+    return valid_build(build) ? validate(record) : DoctorEventFailure::InvalidBuildMetadata;
+}
+
 template <class T> inline constexpr bool kOptional = false;
 template <class T> inline constexpr bool kOptional<std::optional<T>> = true;
 
@@ -240,7 +249,7 @@ auto event_fields(Build& build, Event& event) {
     };
 }
 
-/** 依序附加單層 JSON 物件的欄位；沒有值的選填欄位略過，結尾的 } 由呼叫端補上。 */
+/** 依序寫出單層 JSON 物件的欄位；沒有值的選填欄位略過，結尾的 } 由呼叫端補上。 */
 struct ObjectWriter {
     std::string& text;
 
@@ -256,11 +265,17 @@ struct ObjectWriter {
             if (value) (*this)(name, *value);
         } else {
             key(name);
-            if constexpr (std::is_same_v<T, std::string>) text += '"' + value + '"';
+            if constexpr (std::is_same_v<T, std::string>) ((text += '"') += value) += '"';
             else if constexpr (std::is_same_v<T, bool>) text += value ? "true" : "false";
-            else if constexpr (std::is_enum_v<T>) text += std::to_string(static_cast<std::uint32_t>(value));
-            else text += std::to_string(value);
+            else if constexpr (std::is_enum_v<T>) integer(static_cast<std::uint32_t>(value));
+            else integer(value);
         }
+    }
+
+    template <class T>
+    void integer(T value) const {
+        char digits[std::numeric_limits<T>::digits10 + 2];
+        text.append(digits, std::to_chars(digits, std::end(digits), value).ptr);
     }
 };
 
@@ -415,6 +430,123 @@ Failure read_object(std::string_view text, const Fields& fields, const Read& rea
     return missing ? Failure::InvalidJson : failure;
 }
 
+/** 走訪 write_object 寫出的原樣；欄位順序、空白或數字寫法稍有不同就失敗。 */
+struct CanonicalCursor {
+    const char* at;
+    const char* end;
+    char separator = '{';
+    bool ok = true;
+    bool text_changed = false;
+
+    bool accept(char character) {
+        if (at == end || *at != character) return false;
+        ++at;
+        return true;
+    }
+
+    template <std::size_t N>
+    bool key(const char (&name)[N]) {
+        constexpr std::size_t length = N - 1;
+        if (static_cast<std::size_t>(end - at) < length + 4 || at[0] != separator || at[1] != '"' ||
+            std::memcmp(at + 2, name, length) != 0 || at[length + 2] != '"' || at[length + 3] != ':')
+            return false;
+        at += length + 4;
+        separator = ',';
+        return true;
+    }
+
+    /** 不接受 -0 與多餘的開頭 0；19 位數以內不會超出無號 64 位元。 */
+    bool integer(std::int64_t* value) {
+        const bool negative = accept('-');
+        const char* const first = at;
+        std::uint64_t number = 0;
+        for (; at != end && static_cast<unsigned char>(*at - '0') < 10; ++at) number = number * 10 + (*at - '0');
+        const auto digits = at - first;
+        constexpr std::uint64_t maximum = std::numeric_limits<std::int64_t>::max();
+        if (digits == 0 || digits > 19 || number > maximum || (*first == '0' && (digits > 1 || negative)))
+            return false;
+        *value = negative ? -static_cast<std::int64_t>(number) : static_cast<std::int64_t>(number);
+        return true;
+    }
+
+    /** 內容和 value 相同時不重新配置。允許哪些字元由呼叫端驗證。 */
+    bool text(std::string* value) {
+        if (!accept('"')) return false;
+        const auto* close = static_cast<const char*>(std::memchr(at, '"', end - at));
+        if (!close) return false;
+        const std::string_view found(at, close - at);
+        if (*value != found) {
+            *value = found;
+            text_changed = true;
+        }
+        at = close + 1;
+        return true;
+    }
+};
+
+struct CanonicalReader {
+    CanonicalCursor& cursor;
+
+    template <std::size_t N, class T>
+    void operator()(const char (&name)[N], T& member) const {
+        if (!cursor.ok) return;
+        if constexpr (kOptional<T>) {
+            // 沒有值的選填欄位不會寫出來。
+            if (cursor.key(name)) cursor.ok = value(name, member.emplace());
+            else member.reset();
+        } else {
+            cursor.ok = cursor.key(name) && value(name, member);
+        }
+    }
+
+    template <class T>
+    bool value(std::string_view name, T& member) const {
+        if constexpr (std::is_same_v<T, std::string>) {
+            return cursor.text(&member);
+        } else if constexpr (std::is_same_v<T, bool>) {
+            const std::string_view rest(cursor.at, cursor.end - cursor.at);
+            member = rest.substr(0, 4) == "true";
+            const std::size_t length = member ? 4 : 5;
+            if (!member && rest.substr(0, length) != "false") return false;
+            cursor.at += length;
+            return true;
+        } else {
+            std::int64_t number = 0;
+            // schemaVersion 進來時已是支援的版本。
+            if (!cursor.integer(&number) || (name == "schemaVersion" && number != static_cast<std::int64_t>(member)))
+                return false;
+            member = static_cast<T>(number);
+            return static_cast<std::int64_t>(member) == number;
+        }
+    }
+};
+
+/** 快速讀回 write_object 的輸出。回傳 false 不代表內容有錯，要再由 read_object 判斷。 */
+template <class Fields>
+bool read_canonical(std::string_view text, const Fields& fields, bool* text_changed = nullptr) {
+    CanonicalCursor cursor{text.data(), text.data() + text.size()};
+    fields(CanonicalReader{cursor});
+    if (text_changed) *text_changed = cursor.text_changed;
+    return cursor.ok && cursor.accept('}') && cursor.at == cursor.end;
+}
+
+/** 逐行快速讀取事件。同一個版本連續出現時只驗證一次，因此 envelope 只能由 read 改寫。 */
+class CanonicalEvents {
+public:
+    const DoctorEventEnvelope& envelope() const noexcept { return envelope_; }
+
+    bool read(std::string_view line) {
+        bool build_changed = false;
+        const bool canonical = read_canonical(line, event_fields(envelope_.build, envelope_.event), &build_changed);
+        if (build_changed) build_valid_ = valid_build(envelope_.build);
+        return canonical && build_valid_ && validate(envelope_.event) == DoctorEventFailure::None;
+    }
+
+private:
+    DoctorEventEnvelope envelope_;
+    bool build_valid_ = false;
+};
+
 /** 取出下一行（不含換行字元）；沒有剩餘內容時回傳 false。 */
 inline bool next_line(std::string_view* text, std::string_view* line) {
     if (text->empty()) return false;
@@ -454,8 +586,13 @@ struct DoctorEventCodec {
     }
 
     static DoctorEventDecodeResult decode_jsonl(std::string_view text) {
+        doctor_event_detail::CanonicalEvents canonical;
         return doctor_event_detail::decode_lines<DoctorEventDecodeResult>(
-            text, [](std::string_view line, DoctorEventDecodeResult& output) {
+            text, [&](std::string_view line, DoctorEventDecodeResult& output) {
+                if (canonical.read(line)) {
+                    output.events.push_back(canonical.envelope());
+                    return DoctorEventFailure::None;
+                }
                 DoctorEventEnvelope envelope;
                 auto failure = doctor_event_detail::read_object(
                     line, doctor_event_detail::event_fields(envelope.build, envelope.event));
@@ -468,5 +605,6 @@ struct DoctorEventCodec {
 };
 
 } // namespace boshiamy::doctor
+#pragma GCC pop_options
 
 #endif

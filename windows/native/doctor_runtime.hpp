@@ -16,6 +16,7 @@
 #include <cstring>
 #include <filesystem>
 #include <limits>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <new>
@@ -70,6 +71,77 @@ bool for_each_process(const Visit &visit) {
     }
     return true;
 }
+
+/** 執行中程序的 PID；拿不到時為空。比 Toolhelp 便宜兩個數量級，但沒有其他資訊。 */
+inline std::vector<DWORD> running_process_ids() {
+    std::vector<DWORD> ids(1024);
+    DWORD bytes = 0;
+    while (K32EnumProcesses(ids.data(), static_cast<DWORD>(ids.size() * sizeof(DWORD)), &bytes) &&
+           bytes == ids.size() * sizeof(DWORD))
+        ids.resize(ids.size() * 2);
+    ids.resize(bytes / sizeof(DWORD));
+    return ids;
+}
+
+/**
+ * 反覆尋找輸入法程序時記住看過的程序：新出現的才查身分，其餘只要試著開啟它的共享記憶體。
+ * 控制代碼還開著時，系統不會把同一個 PID 給別的程序，所以清單裡還有這個 PID 就是同一個程序。
+ */
+class ProcessWatch {
+public:
+    struct Process {
+        win32::Handle handle;
+        std::uint64_t creation = 0;
+        std::wstring doctor_mapping;    // 空字串代表永遠接不上，例如別人的程序。
+        std::wstring analysis_mapping;
+        bool analysis_attached = false;
+    };
+
+    static bool exists(const std::wstring &mapping) {
+        win32::Handle handle;
+        return !mapping.empty() && SUCCEEDED(detail::open_mapping(mapping, &handle));
+    }
+
+    /** 交出每一個執行中的程序。 */
+    template <typename Visit>
+    void visit(const Visit &visit) {
+        // 剛開始與拿不到便宜的清單時才完整列舉。
+        auto ids = known_.empty() ? std::vector<DWORD>() : running_process_ids();
+        if (ids.empty()) for_each_process([&ids](DWORD process_id, std::uint64_t) { ids.push_back(process_id); });
+        std::map<DWORD, Process> running;
+        for (const DWORD process_id : ids) {
+            if (auto node = known_.extract(process_id)) {
+                running.insert(std::move(node));
+                continue;
+            }
+            Process process;
+            if (identify(process_id, &process)) running.emplace(process_id, std::move(process));
+        }
+        // 同時放掉已結束程序的控制代碼。
+        known_ = std::move(running);
+        for (auto &[process_id, process] : known_) visit(process_id, process);
+    }
+
+    void reset() { known_.clear(); }
+
+private:
+    /** 回傳 false 時不記住，下一次再查。 */
+    static bool identify(DWORD process_id, Process *process) {
+        process->handle.reset(
+            process_id ? OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, process_id) : nullptr);
+        if (!process->handle || !detail::creation_stamp(process->handle.get(), &process->creation)) return false;
+        detail::TargetMappingIdentity identity;
+        const HRESULT result = detail::process_target_mapping(process_id, process->creation, true, &identity);
+        if (FAILED(result)) return result == E_ACCESSDENIED;
+        process->doctor_mapping = std::move(identity.name);
+        // 輸入分析不收 AppContainer 裡的程序。
+        if (!identity.app_container)
+            process->analysis_mapping = analysis::analysis_mapping_name(process_id, process->creation);
+        return true;
+    }
+
+    std::map<DWORD, Process> known_;
+};
 
 /**
  * 物件的擁有者就是自己，而且擁有者與 DACL 都和 expected 一致，完整性標籤不低於中等。
@@ -375,14 +447,23 @@ public:
         }
         const auto now = clock_.monotonic_ns();
         if (now < 0) return fail_closed_locked(kOutOfBounds);
+        std::vector<PerfBaseline> before;
+        for (const auto &attachment : attachments_) before.push_back(attachment.perf);
+        DoctorStore::Batch batch(*store_);
+        DoctorStoreActionResult sampled;
         for (auto &attachment : attachments_) {
             if (!attachment.perf.current(state.epoch) || now < attachment.perf.monotonic_end_ns ||
                 now - attachment.perf.monotonic_end_ns < kPerformanceIntervalNs)
                 continue;
-            const auto sampled = sample_attachment_locked(attachment, state, now);
-            if (!sampled.ok()) return fail_closed_locked(sampled);
+            sampled = sample_attachment_locked(attachment, state, now);
+            if (!sampled.ok()) break;
         }
-        return {};
+        const auto written = batch.finish();
+        const auto &outcome = written.ok() ? sampled : written;
+        if (outcome.ok()) return outcome;
+        // 沒寫進磁碟的樣本不能用掉流水號；已寫入的會在重新開始收集時從磁碟得知。
+        for (std::size_t index = 0; index < before.size(); ++index) attachments_[index].perf = before[index];
+        return fail_closed_locked(outcome);
     }
 
     std::size_t attachment_count() {
@@ -528,7 +609,7 @@ private:
 
         invalidate_performance_baselines_locked();
         if (!state.enabled || state.pending_clear || attachments_.empty()) return {};
-        const auto persisted = store_->read_performance_samples(state.epoch).action();
+        const auto persisted = store_->read_performance_tails(state.epoch).action();
         return fail_closed_locked(persisted.ok() ? failure_of(state) : persisted);
     }
 
@@ -538,7 +619,7 @@ private:
         const auto *end = attachments + count;
         const auto stale = [&state](const Attachment &attachment) { return !attachment.perf.current(state.epoch); };
         if (std::none_of(attachments, attachments + count, stale)) return {};
-        const auto persisted = store_->read_performance_samples(state.epoch);
+        const auto persisted = store_->read_performance_tails(state.epoch);
         if (!persisted.ok()) return fail_closed_locked(persisted.action());
         const auto now = clock_.monotonic_ns();
         for (; attachments != end; ++attachments) {
@@ -590,19 +671,17 @@ private:
     }
 
     DoctorStoreActionResult initialize_perf_baseline_locked(
-        Attachment &attachment, const DoctorStoreState &state, const std::vector<DoctorPerformanceSample> &persisted,
-        std::int64_t now) {
+        Attachment &attachment, const DoctorStoreState &state,
+        const doctor_store_detail::StreamSpans &persisted, std::int64_t now) {
         if (now < 0) return kOutOfBounds;
         const auto producer_id = producer_id_locked(attachment, state);
         if (!producer_id) return kUnexpected;
         auto next_sequence = attachment.perf.epoch == state.epoch ? attachment.perf.next_sequence : 1;
         if (next_sequence == kInt64Max) return kOutOfBounds;
-        for (const auto &sample : persisted) {
-            if (sample.producer_id != producer_id || sample.session_id != attachment.session_id ||
-                sample.epoch != state.epoch)
-                continue;
-            if (sample.sequence == kInt64Max) return kOutOfBounds;
-            next_sequence = std::max(next_sequence, sample.sequence + 1);
+        const auto tail = persisted.find({state.epoch, producer_id, attachment.session_id});
+        if (tail != persisted.end()) {
+            if (tail->second.last == kInt64Max) return kOutOfBounds;
+            next_sequence = std::max(next_sequence, tail->second.last + 1);
         }
         attachment.perf = {std::nullopt, now, state.epoch, next_sequence};
         return {};
@@ -668,29 +747,41 @@ private:
     }
 
     DoctorStoreActionResult drain_locked() {
-        auto state = status_locked();
+        const auto state = status_locked();
         if (!state.collecting) {
             const auto discarded = stop_queues_locked();
             if (!discarded.ok() || !state.enabled || state.pending_clear) return discarded;
             return failure_of(state);
         }
+        DoctorStore::Batch batch(*store_);
+        const auto drained = drain_queues_locked(state.epoch);
+        // 排進去的事件比 drained 的失敗早發生，寫入失敗要先回報。
+        const auto written = batch.finish();
+        const auto &outcome = written.ok() ? drained : written;
+        return outcome.ok() ? outcome : fail_closed_locked(outcome);
+    }
+
+    DoctorStoreActionResult drain_queues_locked(std::int64_t epoch) {
+        std::optional<std::int32_t> timezone;
         for (auto &attachment : attachments_) {
-            if (!attachment.view->refresh_heartbeat()) return fail_closed_locked(kUnexpected);
+            if (!attachment.view->refresh_heartbeat()) return kUnexpected;
             for (std::size_t count = 0; count < kQueueCapacity * 2; ++count) {
                 EventRecord queued;
                 std::uint64_t queued_epoch = 0;
                 const auto read = attachment.view->read(&queued, &queued_epoch);
                 if (read == ReadResult::Empty) break;
-                if (read != ReadResult::Read) return fail_closed_locked(kUnexpected);
+                if (read != ReadResult::Read) return kUnexpected;
                 DoctorEventRecord event;
-                event.epoch = state.epoch;
-                if (queued_epoch != static_cast<std::uint64_t>(state.epoch) ||
+                event.epoch = epoch;
+                if (queued_epoch != static_cast<std::uint64_t>(epoch) ||
                     !convert_record_locked(attachment, queued, &event))
                     continue;
+                if (!timezone) timezone = timezone_offset_minutes();
+                event.timezone_offset_minutes = *timezone;
                 const auto appended = store_->append(event);
-                if (!appended.ok()) return fail_closed_locked(appended);
-                state = status_locked();
-                if (!state.collecting) return {};
+                if (!appended.ok()) return appended;
+                // 淘汰舊分段時可能發現檔案損壞而停止收集。
+                if (!store_->collecting()) return {};
             }
         }
         return {};
@@ -749,7 +840,7 @@ private:
         return std::clamp<LONG>(-zone.Bias, -12 * 60, 14 * 60);
     }
 
-    /** 驗證共享記憶體來的紀錄；任何不認得或不該收集的內容都整筆捨棄。event->epoch 由呼叫端填好。 */
+    /** 驗證共享記憶體來的紀錄；任何不認得或不該收集的內容都整筆捨棄。event 的世代與時區由呼叫端填好。 */
     bool convert_record_locked(
         const Attachment &attachment, const EventRecord &queued, DoctorEventRecord *event) const {
         const auto code = static_cast<Event>(queued.event_code);
@@ -790,7 +881,6 @@ private:
             if (event->wall_utc_ms < 0) return false;
         }
 
-        event->timezone_offset_minutes = timezone_offset_minutes();
         event->event_code = static_cast<DoctorEventCode>(queued.event_code);
         const auto rule = event_rule(code);
         const auto recorded = static_cast<DoctorCallbackSource>(queued.callback_source);
