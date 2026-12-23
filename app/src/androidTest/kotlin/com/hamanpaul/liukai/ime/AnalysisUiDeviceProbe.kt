@@ -439,12 +439,15 @@ internal object AnalysisUiDeviceProbe {
         }
 
         private fun closePicker() {
+            fun visible() = ui.rootInActiveWindow?.packageName?.toString()?.endsWith(".documentsui") == true
             for (step in 0 until 10) {
-                if (ui.rootInActiveWindow?.packageName?.toString()?.endsWith(".documentsui") != true) return
+                if (!visible()) return
                 check(ui.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)) { "stage=analysis_ui_export_picker_back" }
-                SystemClock.sleep(400L)
+                // 機器忙時選檔畫面會晚點才消失；太早再按一次返回會連底下的頁面一起關掉。
+                val deadline = SystemClock.uptimeMillis() + 3_000L
+                do SystemClock.sleep(400L) while (visible() && SystemClock.uptimeMillis() < deadline)
             }
-            check(ui.rootInActiveWindow?.packageName?.toString()?.endsWith(".documentsui") != true) {
+            check(!visible()) {
                 "stage=analysis_ui_export_picker_still_visible"
             }
         }
