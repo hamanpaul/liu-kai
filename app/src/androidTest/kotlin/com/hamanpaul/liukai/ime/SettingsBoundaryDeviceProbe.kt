@@ -209,7 +209,7 @@ internal object SettingsBoundaryDeviceProbe {
         ime.applySettings(KeyboardSettings(keyPreview = false))
 
         ime.render(state(InputMode.CHINESE))
-        check(find("key:symbols").performClick() && sent == listOf<SoftKey>(SoftKey.EnterSymbols))
+        check(find("key:symbols").performClick() && sent == listOf<SoftKey>(SoftKey.ToggleEnglish))
         ime.render(state(InputMode.ENGLISH))
         check(shows("key:symbols", "ABC"))
         check(find("key:symbols").performClick() && sent.last() == SoftKey.ToggleEnglish && sent.size == 2)

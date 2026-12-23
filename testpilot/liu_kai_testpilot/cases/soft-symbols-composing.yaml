@@ -1,0 +1,41 @@
+id: soft-symbols-composing
+name: 組字中按 ?123 保留字根，同音查詢仍取消
+description: 合成字表的 ab 有候選「天」。按 ?123 應留下小寫 ab，接著的符號直接上屏；同音查詢與按 En 一樣取消，不留下字根。
+topology:
+  devices:
+    EMU:
+      role: dut
+      transport: adb
+      note: Android 模擬器（testbed.yaml 的 serial）
+preconditions:
+  keyboard: soft
+  prefs:
+    auto_cap: 'false'
+steps:
+- {id: a, action: tap_key, target: EMU, key: a}
+- {id: b, action: tap_key, target: EMU, key: b}
+- {id: before, action: ime_state, target: EMU}
+- {id: symbols, action: tap_key, target: EMU, key: symbols}
+- {id: after, action: ime_state, target: EMU}
+- {id: roots, action: read_field, target: EMU, field: plain}
+- {id: at, action: tap_key, target: EMU, key: '@'}
+- {id: letters, action: tap_key, target: EMU, key: symbols}
+- {id: back, action: ime_state, target: EMU}
+- {id: homophone, action: tap_key, target: EMU, key: homophone}
+- {id: b2, action: tap_key, target: EMU, key: b}
+- {id: query, action: ime_state, target: EMU}
+- {id: symbols2, action: tap_key, target: EMU, key: symbols}
+- {id: cancelled, action: ime_state, target: EMU}
+- {id: one, action: tap_key, target: EMU, key: '1'}
+- {id: read, action: read_field, target: EMU, field: plain}
+pass_criteria:
+- {field: before.composing, operator: equals, value: ab}
+- {field: after.composing, operator: equals, value: ''}
+- {field: after.mode, operator: equals, value: ENGLISH}
+- {field: after.layer, operator: equals, value: symbols}
+- {field: roots.text, operator: equals, value: ab}
+- {field: back.mode, operator: equals, value: CHINESE}
+- {field: back.layer, operator: equals, value: letters}
+- {field: query.composing, operator: equals, value: b}
+- {field: cancelled.composing, operator: equals, value: ''}
+- {field: read.text, operator: equals, value: 'ab@1'}

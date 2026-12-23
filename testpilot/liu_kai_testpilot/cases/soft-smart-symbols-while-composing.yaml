@@ -1,6 +1,6 @@
 id: soft-smart-symbols-while-composing
-name: 組字中切到符號層取消組字並直出
-description: 智慧鍵盤開啟時，中文組字 q 後切到符號層也必須進英數並取消未完成組字；不提交 q，回字母層恢復中文。
+name: 組字中切到符號層直接輸出字根
+description: 智慧鍵盤開啟時，中文組字 q 後切到符號層也必須進英數，並直接輸出已按的字根 q，不留下組字；回字母層恢復中文。
 topology:
   devices:
     EMU:
@@ -47,7 +47,7 @@ pass_criteria:
   value: symbols
 - field: read.text
   operator: equals
-  value: ''
+  value: q
 - field: restored.mode
   operator: equals
   value: CHINESE

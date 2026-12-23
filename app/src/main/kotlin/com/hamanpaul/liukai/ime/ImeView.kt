@@ -695,13 +695,14 @@ class ImeView internal constructor(
         rebuildKeyboard()
     }
 
+    /** 進出 ?123 層；中文模式進入時暫切英文，已按的字根與按 En 一樣直接輸出。 */
     private fun toggleSymbols() {
         releaseShift()
         if (layer == Layer.LETTERS) {
             typedSymbol = false
             layer = Layer.SYMBOLS
             chineseBeforeSymbols = chinese
-            if (chinese) actions.onSoftKey(SoftKey.EnterSymbols)
+            if (chinese) actions.onSoftKey(SoftKey.ToggleEnglish)
         } else {
             showLetters()
         }
