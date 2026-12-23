@@ -149,37 +149,37 @@ class AnalysisActivity : Activity() {
             .show()
     }
 
-    private fun inspect(message: String? = null) = request<Reply.Viewed>(controller::inspect) { reply ->
-        showRecords(reply.snapshot)
+    private fun inspect(message: String? = null) = request(controller::inspect) { snapshot, _ ->
+        showRecords(snapshot)
         if (message != null) feedback = message
     }
 
-    private fun retryLoad() = request<Reply.Viewed>(controller::start) {
+    private fun retryLoad() = request(controller::start) { _, _ ->
         feedback = "已讀取輸入分析資料。"
         inspect()
     }
 
     private fun save(command: ((Reply) -> Unit) -> Unit, message: String) {
         feedback = ""
-        request<Reply.Saved>(command) { reply ->
-            if (reply.clearResult != null) {
+        request(command) { snapshot, clearResult ->
+            if (clearResult != null) {
                 wrong.text.clear()
                 correct.text.clear()
             }
-            showRecords(reply.snapshot)
-            val limited = reply.clearResult == ClearResult.CLEARED_AT_GENERATION_LIMIT
+            showRecords(snapshot)
+            val limited = clearResult == ClearResult.CLEARED_AT_GENERATION_LIMIT
             feedback = if (limited) "$message 已達設定更新上限。" else message
         }
     }
 
     private fun prepareExport() {
         feedback = ""
-        request<Reply.Viewed>(controller::inspect) { reply ->
-            showRecords(reply.snapshot)
+        request(controller::inspect) { snapshot, _ ->
+            showRecords(snapshot)
             feedback = "正在準備匯出預覽…"
-            runExportWork({ encodePreview(reply.snapshot) }) { preview ->
-                feedback = if (preview == null) "無法建立匯出預覽。請重試。" else ""
-                preview?.let(::showPreview)
+            runExportWork("無法建立匯出預覽。請重試。", { encodePreview(snapshot) }) { preview ->
+                feedback = ""
+                showPreview(preview)
             }
         }
     }
@@ -230,23 +230,21 @@ class AnalysisActivity : Activity() {
             else -> {
                 val resolver = applicationContext.contentResolver
                 feedback = "正在寫入輸入分析 TSV…"
-                runExportWork({
+                runExportWork("無法寫入輸入分析 TSV。請重新預覽。", {
                     val stream = resolver.openOutputStream(uri, "wt") ?: throw IOException()
                     stream.use { it.write(bytes) }
-                }) { saved ->
-                    feedback = if (saved != null) "已儲存輸入分析 TSV。" else "無法寫入輸入分析 TSV。請重新預覽。"
-                }
+                }) { feedback = "已儲存輸入分析 TSV。" }
             }
         }
         renderControls()
     }
 
-    /** 在背景執行 [work]（不可參考本頁）；失敗時以 null 呼叫 [finish]。 */
-    private fun <T : Any> runExportWork(work: () -> T, finish: AnalysisActivity.(T?) -> Unit) {
+    /** 在背景執行 [work]（不可參考本頁）；成功時以結果呼叫 [finish]，失敗時顯示 [failed]。 */
+    private fun <T : Any> runExportWork(failed: String, work: () -> T, finish: AnalysisActivity.(T) -> Unit) {
         val main = mainHandler
         val finished = whenOpen<T?> {
             exportWorking = false
-            finish(it)
+            if (it == null) feedback = failed else finish(it)
         }
         exportWorking = true
         exportWorker.value.execute {
@@ -260,13 +258,17 @@ class AnalysisActivity : Activity() {
         renderControls()
     }
 
-    /** 送出命令；失敗時顯示原因，成功時以該命令的回覆種類 [R] 呼叫 [finish]。 */
-    private inline fun <reified R : Reply> request(
+    /** 送出命令；失敗時顯示原因，成功時以回覆的快照與清除結果呼叫 [finish]。 */
+    private fun request(
         command: ((Reply) -> Unit) -> Unit,
-        crossinline finish: AnalysisActivity.(R) -> Unit,
+        finish: AnalysisActivity.(AnalysisSnapshot, ClearResult?) -> Unit,
     ) {
         command(whenOpen { reply ->
-            if (reply is Reply.NotSaved) feedback = reply.reason.message else finish(reply as R)
+            when (reply) {
+                is Reply.NotSaved -> feedback = reply.reason.message
+                is Reply.Viewed -> finish(reply.snapshot, null)
+                is Reply.Saved -> finish(reply.snapshot, reply.clearResult)
+            }
         })
         renderControls()
     }
@@ -274,9 +276,9 @@ class AnalysisActivity : Activity() {
     /** 回呼只以弱參考保留本頁；頁面已關閉時略過。 */
     private fun <T> ifOpen(finish: AnalysisActivity.(T) -> Unit): (T) -> Unit {
         val owner = WeakReference(this)
-        return callback@{ value ->
-            val activity = owner.get()?.takeUnless { it.isDestroyed || it.isFinishing } ?: return@callback
-            activity.finish(value)
+        return { value ->
+            val activity = owner.get()
+            if (activity != null && !activity.isDestroyed && !activity.isFinishing) activity.finish(value)
         }
     }
 
@@ -308,13 +310,15 @@ class AnalysisActivity : Activity() {
 
     private fun renderControls() {
         val state = controller.state
-        savedStatus.text = when (state.savedSnapshot?.control?.enabled) {
-            true -> "已儲存設定：開啟"
-            false -> "已儲存設定：關閉"
-            null -> if (state.ready) "尚未儲存設定（預設關閉）" else "尚未讀取已儲存的設定"
+        val saved = state.savedSnapshot
+        savedStatus.text = when {
+            saved != null -> if (saved.control.enabled) "已儲存設定：開啟" else "已儲存設定：關閉"
+            state.ready -> "尚未儲存設定（預設關閉）"
+            else -> "尚未讀取已儲存的設定"
         }
         captureStatus.text = if (state.captureEnabled) "目前收集：開啟" else "目前收集：已停止"
-        val warning = state.lastNotSaved?.message ?: if (state.pending) "正在處理…" else ""
+        val notSaved = state.lastNotSaved
+        val warning = if (notSaved != null) notSaved.message else if (state.pending) "正在處理…" else ""
         hint.text = warning
         feedbackView.text = if (feedback == warning) "" else feedback
         val canManage = state.ready && !state.pending
@@ -322,11 +326,12 @@ class AnalysisActivity : Activity() {
         retryLoadButton.visibility = if (state.ready) View.GONE else View.VISIBLE
         retryLoadButton.isEnabled = !state.pending
         refreshButton.isEnabled = canManage
-        previewButton.isEnabled = canManage && !exportWorking && preparedExport == null && !choosingLocation
-        val canEnterPair = state.ready && state.captureEnabled && state.savedSnapshot?.control?.consentVersion == 1
-        wrong.isEnabled = canEnterPair
-        correct.isEnabled = canEnterPair
-        confirmButton.isEnabled = canEnterPair && !state.pending
+        // 選擇儲存位置時仍保留預覽，所以只需檢查預覽
+        previewButton.isEnabled = canManage && !exportWorking && preparedExport == null
+        // 收集開啟時必有已儲存的同意
+        wrong.isEnabled = state.captureEnabled
+        correct.isEnabled = state.captureEnabled
+        confirmButton.isEnabled = state.captureEnabled && !state.pending
         rows.update(canManage = canManage)
         // Stop and clear remain available while the controller can revoke capture before replying BUSY.
     }
@@ -370,7 +375,8 @@ class AnalysisActivity : Activity() {
                     "刪除此配對" to { save({ controller.deletePair(item.key, it) }, "已刪除錯字配對。") },
                 )
                 is EngineObservation -> with(item.key) {
-                    val code = codeSnapshot?.let(::displayField) ?: unavailableReason!!.label
+                    val snapshot = codeSnapshot
+                    val code = if (snapshot != null) displayField(snapshot) else unavailableReason!!.label
                     row.show(
                         "${kind.label}：${reason.label}\n" +
                             "${codeKind.label}／${language.label}　輸入碼：$code\n" +
@@ -470,13 +476,12 @@ class AnalysisActivity : Activity() {
 
         fun displayField(value: String): String = "\"${escaped(value)}\""
 
-        /** 標出空白等不可見字元。 */
+        /** 標出空白、控制與格式字元等不可見字元；它們的類別編號相連。 */
         fun escaped(value: String): String = buildString {
             value.forEach { char ->
                 when {
                     char == '"' || char == '\\' -> append('\\').append(char)
-                    Character.isWhitespace(char) || Character.isSpaceChar(char) ||
-                        Character.isISOControl(char) || Character.getType(char) == Character.FORMAT.toInt() ->
+                    Character.getType(char) in Character.SPACE_SEPARATOR..Character.FORMAT ->
                         append("\\u").append(char.code.toString(16).uppercase(Locale.ROOT).padStart(4, '0'))
                     else -> append(char)
                 }

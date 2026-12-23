@@ -2,15 +2,25 @@ package com.hamanpaul.liukai.ime
 
 import android.accessibilityservice.AccessibilityService
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.Application
 import android.app.Instrumentation
 import android.app.UiAutomation
 import android.content.ActivityNotFoundException
+import android.content.ContentProvider
+import android.content.ContentResolver
+import android.content.ContentValues
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.DialogInterface
 import android.content.Intent
+import android.content.res.AssetFileDescriptor
 import android.content.res.Configuration
+import android.database.Cursor
 import android.graphics.Rect
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.Process
@@ -35,11 +45,15 @@ import android.widget.EditText
 import com.hamanpaul.liukai.BuildConfig
 import com.hamanpaul.liukai.analysis.AnalysisRuntime
 import com.hamanpaul.liukai.analysis.AnalysisStore
+import com.hamanpaul.liukai.analysis.AnalysisWorker
+import com.hamanpaul.liukai.analysis.AndroidAnalysisController
 import com.hamanpaul.liukai.analysis.AndroidAnalysisController.Reply
 import com.hamanpaul.liukai.core.analysis.AnalysisCodec
+import com.hamanpaul.liukai.core.analysis.AnalysisControl
 import com.hamanpaul.liukai.core.analysis.AnalysisSnapshot
 import com.hamanpaul.liukai.core.analysis.CodeKind
 import com.hamanpaul.liukai.core.analysis.CodeUnavailableReason
+import com.hamanpaul.liukai.core.analysis.ConfirmedPair
 import com.hamanpaul.liukai.core.analysis.EngineObservation
 import com.hamanpaul.liukai.core.analysis.ObservationKey
 import com.hamanpaul.liukai.core.analysis.ObservationKind
@@ -53,13 +67,16 @@ import com.hamanpaul.liukai.settings.AnalysisActivity
 import com.hamanpaul.liukai.settings.SettingsActivity
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.lang.ref.WeakReference
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.StandardOpenOption.CREATE_NEW
 import java.nio.file.StandardOpenOption.WRITE
 import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import org.json.JSONObject
 
@@ -186,6 +203,15 @@ internal object AnalysisUiDeviceProbe {
                         com.hamanpaul.liukai.analysis.AndroidAnalysisController.Failure.INVALID_COMMAND
                 } }) { "stage=analysis_ui_data_empty_pair_not_saved_state" }
                 Log.i(TAG, "stage=analysis_ui_data_empty_pair_rejected saved_bytes_preserved=true")
+                val invisiblePair = PairKey("a\u00A0b", "c\u200Bd")
+                fillPair(invisiblePair)
+                pageClick("data_invisible_pair_confirm", CONFIRM_PAIR)
+                awaitSnapshot("data_invisible_pair_persisted") { it.pairs.singleOrNull()?.key == invisiblePair }
+                seek("data_invisible_pair_visible") { nodes ->
+                    nodes.firstOrNull { it.text?.toString()?.startsWith("錯誤：\"a\\u00A0b\"\n正確：\"c\\u200Bd\"\n") == true }
+                }
+                pageClick("data_invisible_pair_remove", "刪除此配對")
+                awaitSnapshot("data_invisible_pair_removed") { it.pairs.isEmpty() && it.observations.isEmpty() }
                 val escapedPair = PairKey("a\"b", "c\\d")
                 var escapedFailure: Throwable? = null
                 try {
@@ -276,7 +302,7 @@ internal object AnalysisUiDeviceProbe {
                 return "Analysis UI data verified: exact_pair=true count=2 private_fields=2 positive_observation=1 " +
                     "ranked_delete=true off_edit_preserved_times=true off_delete=true clear_reset_consent=true. " +
                     "Analysis UI invalid pair verified: blank_pair_rejected=true prior_bytes_unchanged=true valid_pair_retry=true. " +
-                    "Analysis UI escaping verified: visible_quote_backslash=true persisted_original=true."
+                    "Analysis UI escaping verified: visible_quote_backslash=true persisted_original=true invisible_characters=2."
             } catch (caught: Throwable) {
                 failure = caught
                 throw caught
@@ -469,7 +495,7 @@ internal object AnalysisUiDeviceProbe {
         fun runExportErrors(): String {
             verifyFixture()
             prepareOffFixture()
-            return withPage("export_errors") {
+            return withInstances { instances -> withPage("export_errors") {
                 exportError("ok_null_intent", BAD_LOCATION) { Instrumentation.ActivityResult(Activity.RESULT_OK, null) }
                 exportError("ok_missing_uri", BAD_LOCATION) { Instrumentation.ActivityResult(Activity.RESULT_OK, Intent()) }
                 exportError("ok_file_uri", BAD_LOCATION) {
@@ -480,12 +506,157 @@ internal object AnalysisUiDeviceProbe {
                     val uri = Uri.parse("content://${context.packageName}.analysis-probe-no-provider/document/missing")
                     Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(uri))
                 }
+                val page = currentInstance(instances)
+                openingOnly(page, null) { opened ->
+                    exportError("provider_without_stream", "無法寫入輸入分析 TSV。請重新預覽。") {
+                        Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(DOCUMENT_URI))
+                    }
+                    check(opened.get() == 1) { "stage=analysis_ui_export_error_provider_not_asked" }
+                }
+                pickTwice(page, "cancelled", "已取消選擇匯出位置。") {
+                    Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null)
+                }
+                pickTwice(page, "unavailable", "無法開啟儲存位置。請重新預覽。") { throw ActivityNotFoundException() }
+                assertForeignResultIgnored(page)
+                assertReplacedDialogStillOwned(instances)
                 openPreview("export_errors_retry")
                 click("export_errors_retry_cancel", "取消")
                 await("export_errors_retry_returned") { find(PREVIEW_TITLE) == null && find(PREVIEW_EXPORT) != null }
-                "Analysis UI export errors verified: result_fixtures=3 launch_fixture=1 resolver_failure=1 unchanged=true retry=true."
+                "Analysis UI export errors verified: result_fixtures=3 launch_fixture=1 resolver_failure=1 unchanged=true retry=true. " +
+                    "Analysis UI export boundaries verified: missing_stream=true repeated_pick_once=true " +
+                    "foreign_result_ignored=true replaced_dialog_dismissed=true."
+            } }
+        }
+
+        /** 在同一輪訊息內連按兩次「選擇儲存位置」：兩次點擊都會送達，但只能開啟一次選檔畫面。 */
+        private fun pickTwice(page: AnalysisActivity, stage: String, expected: String, result: () -> Instrumentation.ActivityResult) {
+            openPreview("export_twice_$stage")
+            val baseline = ownedSnapshotBytes()
+            val launches = AtomicInteger()
+            picking({ launches.incrementAndGet(); result() }) {
+                onMain {
+                    val pick = reviewDialog(page).getButton(DialogInterface.BUTTON_POSITIVE)
+                    repeat(2) { check(pick.performClick()) { "stage=analysis_ui_export_twice_${stage}_click" } }
+                }
+                await("export_twice_${stage}_reported") { find(expected) != null }
+                inst.waitForIdleSync()
+                check(launches.get() == 1 && find(expected) != null && ownedSnapshotBytes().contentEquals(baseline)) {
+                    "stage=analysis_ui_export_twice_$stage launches=${launches.get()}"
+                }
             }
         }
+
+        /** 等待選檔結果時收到其他要求代碼的結果，不影響接著寫出的內容。 */
+        private fun assertForeignResultIgnored(page: AnalysisActivity) {
+            openPreview("export_foreign")
+            val reviewed = ownedSnapshotBytes()
+            val document = File.createTempFile("analysis-ui-export-", ".tsv", context.cacheDir)
+            try {
+                openingOnly(page, document) {
+                    picking({
+                        AnalysisActivity::class.java.getDeclaredMethod("onActivityResult",
+                            Integer.TYPE, Integer.TYPE, Intent::class.java).apply { isAccessible = true }
+                            .invoke(page, FOREIGN_REQUEST, Activity.RESULT_CANCELED, null)
+                        Instrumentation.ActivityResult(Activity.RESULT_OK, Intent().setData(DOCUMENT_URI))
+                    }) {
+                        click("export_foreign_choose", PICK_LOCATION)
+                        await("export_foreign_saved") { find("已儲存輸入分析 TSV。") != null }
+                    }
+                }
+                check(document.readBytes().contentEquals(reviewed)) { "stage=analysis_ui_export_foreign_bytes" }
+            } finally {
+                check(document.delete()) { "stage=analysis_ui_export_foreign_cleanup" }
+            }
+        }
+
+        /** 預覽關閉的通知晚於下一個對話框開啟時，頁面仍記得新的對話框，重建時會一併關閉。 */
+        private fun assertReplacedDialogStillOwned(instances: AnalysisInstances) {
+            openPreview("export_replaced")
+            val page = currentInstance(instances)
+            val before = checkNotNull(store.load())
+            val replacement = onMain {
+                check(reviewDialog(page).getButton(DialogInterface.BUTTON_NEGATIVE).performClick())
+                check(views(page.window.decorView).filterIsInstance<Button>()
+                    .single { it.text?.toString() == "清除並停用" }.performClick())
+                reviewDialog(page)
+            }
+            await("export_replaced_shown") { find("清除輸入分析資料？") != null && find(PREVIEW_TITLE) == null }
+            onMain {
+                check(reviewDialog(page) === replacement && replacement.isShowing) { "stage=analysis_ui_export_replaced_forgotten" }
+                page.recreate()
+            }
+            awaitReplacement("export_replaced_recreated", instances, page)
+            check(onMain { !replacement.isShowing } && store.load() == before) { "stage=analysis_ui_export_replaced_leaked" }
+            await("export_replaced_closed") { find("清除輸入分析資料？") == null && find(PREVIEW_EXPORT)?.isEnabled == true }
+        }
+
+        private fun reviewDialog(page: AnalysisActivity): AlertDialog = field(page, "dialog")
+
+        /** 執行 [action] 期間，開啟選檔畫面的要求改由 [result] 回答。 */
+        private fun picking(result: () -> Instrumentation.ActivityResult, action: () -> Unit) {
+            val monitor = object : Instrumentation.ActivityMonitor() {
+                override fun onStartActivity(intent: Intent) =
+                    if (intent.action == Intent.ACTION_CREATE_DOCUMENT) result() else null
+            }
+            inst.addMonitor(monitor)
+            try {
+                action()
+            } finally {
+                inst.removeMonitor(monitor)
+            }
+        }
+
+        /** 執行 [action] 期間，[page] 匯出時只會開啟 [document]；null 重現提供者沒有給出串流。 */
+        private fun openingOnly(page: AnalysisActivity, document: File?, action: (AtomicInteger) -> Unit) {
+            val opened = AtomicInteger()
+            val resolver = ContentResolver.wrap(object : ContentProvider() {
+                override fun openAssetFile(uri: Uri, mode: String): AssetFileDescriptor? {
+                    check(uri == DOCUMENT_URI) { "stage=analysis_ui_export_unexpected_document" }
+                    opened.incrementAndGet()
+                    return document?.let {
+                        AssetFileDescriptor(ParcelFileDescriptor.open(it, ParcelFileDescriptor.parseMode(mode)),
+                            0L, AssetFileDescriptor.UNKNOWN_LENGTH)
+                    }
+                }
+                override fun onCreate() = true
+                override fun query(uri: Uri, projection: Array<String>?, selection: String?,
+                                   selectionArgs: Array<String>?, sortOrder: String?): Cursor? = null
+                override fun getType(uri: Uri): String? = null
+                override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+                override fun delete(uri: Uri, selection: String?, selectionArgs: Array<String>?) = 0
+                override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<String>?) = 0
+            })
+            val application = object : ContextWrapper(page.applicationContext) {
+                override fun getContentResolver() = resolver
+            }
+            val original = page.baseContext
+            val base = ContextWrapper::class.java.getDeclaredField("mBase").apply { isAccessible = true }
+            onMain {
+                base.set(page, object : ContextWrapper(original) {
+                    override fun getApplicationContext(): Context = application
+                })
+            }
+            try {
+                action(opened)
+            } finally {
+                onMain { base.set(page, original) }
+            }
+        }
+
+        private fun <T> withInstances(action: (AnalysisInstances) -> T): T {
+            val application = context.applicationContext as Application
+            val instances = AnalysisInstances()
+            onMain { application.registerActivityLifecycleCallbacks(instances) }
+            try {
+                return action(instances)
+            } finally {
+                onMain { application.unregisterActivityLifecycleCallbacks(instances) }
+            }
+        }
+
+        @Suppress("UNCHECKED_CAST")
+        private fun <T> field(owner: Any, name: String): T =
+            owner.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(owner) as T
 
         private fun exportError(stage: String, expected: String, result: () -> Instrumentation.ActivityResult) {
             openPreview("export_error_$stage")
@@ -720,8 +891,8 @@ internal object AnalysisUiDeviceProbe {
             val baseline = ownedSnapshotBytes()
             val temp = File(context.filesDir, "analysis/snapshot.tsv.tmp")
             Files.createDirectory(temp.toPath())
-            try {
-                return withPage("cold") {
+            val recovered = try {
+                withPage("cold") {
                     await("cold_initial_load_fault") { find(READ_WRITE_FAILURE) != null && find("重試讀取")?.isEnabled == true &&
                         find("目前收集：已停止") != null && find("尚未讀取已儲存的設定") != null }
                     Log.i(TAG, "stage=analysis_ui_cold_initial_fault store_seeded=true load_failed=true")
@@ -764,6 +935,146 @@ internal object AnalysisUiDeviceProbe {
             } finally {
                 if (Files.exists(temp.toPath(), NOFOLLOW_LINKS)) removeOwnedEmptyDirectory(temp)
             }
+            return recovered + " " + runWaitingPages() + " " + runGenerationLimit()
+        }
+
+        /** 從未儲存過設定時，頁面等待讀取與等待回覆的情況；只在上面的合成資料已清空後執行。 */
+        private fun runWaitingPages(): String {
+            val cleared = checkNotNull(store.load())
+            check(cleared == AnalysisSnapshot(control = AnalysisControl(generation = cleared.control.generation))) {
+                "stage=analysis_ui_waiting_existing_data"
+            }
+            val controller = restartRuntime(null)
+
+            // 讀取遲遲沒有完成：每 50 毫秒更新畫面，五秒後不再輪詢，回到頁面時才重新檢查
+            var release = holdWorker(controller)
+            onMain { controller.inspect { } }
+            val opened = SystemClock.uptimeMillis()
+            val page = startAnalysisPage()
+            try {
+                await("waiting_unsaved_shown") { find("尚未儲存設定（預設關閉）") != null && find("正在處理…") != null }
+                val handler = field<Handler>(page, "mainHandler")
+                val refresh = field<Runnable>(page, "refreshDuringLoad")
+                fun polling() = onMain { handler.hasCallbacks(refresh) }
+                check(polling()) { "stage=analysis_ui_waiting_not_polling" }
+                await("waiting_poll_ended") { !polling() }
+                check(SystemClock.uptimeMillis() - opened >= 5_000L && onMain { controller.state.pending }) {
+                    "stage=analysis_ui_waiting_poll_ended_early"
+                }
+                release.countDown()
+                await("waiting_saved") { onMain { !controller.state.pending && controller.state.savedSnapshot != null } }
+                onMain {
+                    inst.callActivityOnStop(page)
+                    inst.callActivityOnStart(page)
+                }
+                await("waiting_returned") { find("已儲存設定：關閉") != null && find("正在處理…") == null }
+
+                // 回覆在頁面關閉途中送達：不再更新這一頁
+                release = holdWorker(controller)
+                onMain {
+                    refresh(page)
+                    page.finish()
+                    release.countDown()
+                    awaitWorker(controller)
+                    check(page.isFinishing && !page.isDestroyed) { "stage=analysis_ui_waiting_finishing" }
+                }
+                await("waiting_finishing_replied") { onMain { !controller.state.pending } }
+                check(onMain { field<String>(page, "feedback") } == "") { "stage=analysis_ui_waiting_finishing_updated" }
+                await("waiting_finished") { onMain { page.isDestroyed } }
+            } finally {
+                release.countDown()
+                onMain { page.finishAndRemoveTask() }
+            }
+
+            // 回覆在頁面關閉後才送達，不論頁面是否已被回收
+            for (collected in listOf(false, true)) {
+                val late = holdWorker(controller)
+                try {
+                    val closed = closeWhileWaiting()
+                    if (collected) {
+                        await("waiting_page_collected") {
+                            Runtime.getRuntime().gc()
+                            System.runFinalization()
+                            closed.get() == null
+                        }
+                    }
+                    val held = if (collected) null else closed.get()
+                    check(onMain { controller.state.pending }) { "stage=analysis_ui_waiting_closed_pending" }
+                    late.countDown()
+                    await("waiting_closed_replied") { onMain { !controller.state.pending } }
+                    check(held == null || onMain { field<String>(held, "feedback") } == "") {
+                        "stage=analysis_ui_waiting_closed_updated"
+                    }
+                } finally {
+                    late.countDown()
+                }
+            }
+            check(store.load() == AnalysisSnapshot()) { "stage=analysis_ui_waiting_store" }
+            return "Analysis UI waiting pages verified: unsaved_shown=true polling_ended=true " +
+                "finishing_skipped=true destroyed_skipped=true collected=true."
+        }
+
+        /** 世代已到上限時仍可清除，並告知之後無法再更新設定。 */
+        private fun runGenerationLimit(): String {
+            val limit = AnalysisSnapshot(control = AnalysisControl(generation = Long.MAX_VALUE))
+            restartRuntime(limit.copy(pairs = listOf(ConfirmedPair(OTHER_PAIR, PairCategory.UNKNOWN, 1L, 1L, System.currentTimeMillis()))))
+            val page = startAnalysisPage()
+            try {
+                pageClick("limit_clear", "清除並停用")
+                click("limit_confirm_clear", "清除")
+                await("limit_reported") { find("已清除資料並停用輸入分析。 已達設定更新上限。") != null }
+                check(store.load() == limit) { "stage=analysis_ui_limit_store" }
+            } finally {
+                onMain { page.finishAndRemoveTask() }
+            }
+            restartRuntime(null)
+            return "Analysis UI generation limit verified: cleared=true limit_reported=true."
+        }
+
+        /** 換掉共用的 controller，重現行程剛啟動時讀到 [stored]；null 為從未儲存過。只用於這裡產生的合成資料。 */
+        private fun restartRuntime(stored: AnalysisSnapshot?): AndroidAnalysisController {
+            check(File(context.filesDir, "analysis/snapshot.tsv").delete()) { "stage=analysis_ui_restart_store" }
+            if (stored != null) store.save(stored)
+            onMain { AnalysisRuntime::class.java.getDeclaredField("controller").apply { isAccessible = true }.set(null, null) }
+            val controller = onMain { AnalysisRuntime.get(context) }
+            await("restart_ready") { onMain { controller.state.let { it.ready && !it.pending } } }
+            check(onMain { controller.state.savedSnapshot == stored }) { "stage=analysis_ui_restart_runtime" }
+            return controller
+        }
+
+        /** 送出更新後關閉頁面；呼叫端只留下弱參考，頁面才能被回收。 */
+        private fun closeWhileWaiting(): WeakReference<AnalysisActivity> {
+            val page = startAnalysisPage()
+            onMain { page.finishAndRemoveTask() }
+            await("waiting_closed") { onMain { page.isDestroyed } }
+            return WeakReference(page)
+        }
+
+        private fun startAnalysisPage() = inst.startActivitySync(Intent(context, AnalysisActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK)) as AnalysisActivity
+
+        private fun refresh(page: AnalysisActivity) {
+            check(views(page.window.decorView).filterIsInstance<Button>()
+                .single { it.text?.toString() == "重新整理" }.performClick()) { "stage=analysis_ui_waiting_refresh" }
+        }
+
+        /** 擋住輸入分析的背景工作，讓命令停在等待回覆的狀態，直到回傳的門閂放開。 */
+        private fun holdWorker(controller: AndroidAnalysisController): CountDownLatch {
+            val held = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            field<AnalysisWorker>(controller, "worker").schedule(0L) {
+                held.countDown()
+                release.await(4 * TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            }
+            check(held.await(TIMEOUT_MS, TimeUnit.MILLISECONDS)) { "stage=analysis_ui_waiting_worker_not_held" }
+            return release
+        }
+
+        /** 等到背景工作做完目前排定的事，此時回覆已送往主執行緒。 */
+        private fun awaitWorker(controller: AndroidAnalysisController) {
+            val done = CountDownLatch(1)
+            field<AnalysisWorker>(controller, "worker").schedule(0L) { done.countDown() }
+            check(done.await(TIMEOUT_MS, TimeUnit.MILLISECONDS)) { "stage=analysis_ui_waiting_worker" }
         }
 
         private fun awaitFaultedStop(stage: String) {
@@ -1149,6 +1460,8 @@ internal object AnalysisUiDeviceProbe {
     private const val PREVIEW_TITLE = "輸入分析匯出預覽"
     private const val PICK_LOCATION = "選擇儲存位置"
     private const val BAD_LOCATION = "未取得有效儲存位置。請重新預覽。"
+    private const val FOREIGN_REQUEST = 999
+    private val DOCUMENT_URI = Uri.parse("content://com.hamanpaul.liukai.analysis-probe/document/export")
     private const val READ_WRITE_FAILURE = "讀寫失敗，操作未儲存。請重試操作。"
     private val REPAIR_MODE = OsConstants.S_IRUSR or OsConstants.S_IWUSR
     private const val WRONG_FIELD = "錯誤文字"
