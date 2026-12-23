@@ -152,7 +152,7 @@ run_probe() {
 }
 
 mapfile -t probes <<'PROBES'
-analysis-unit|120s|Analysis ART verified: tests=94 ignored=0 successful=true
+analysis-unit|120s|Analysis ART verified: tests=101 ignored=0 successful=true
 analysis-doctor-cold-controller|120s|Doctor cold Controller and active-pin Clear verified: pre-core rejected, initialized OFF lease valid, exact-H report pin cleared, stale draft destination untouched, real consent unchanged, owned cache removed.
 analysis-service|180s|Analysis Service hardware verified: cases=5 observations=2 pairs=0 dropped=0.|Analysis Service soft and scope verified: cases=3 total_observations=3 rows=2 cleared=true.
 analysis-doctor-exclusion|240s|Analysis Doctor exclusion verified: actual_zip=true entries=3 doctor_positive=true analysis_pairs=1 analysis_content_absent=true snapshot_unchanged=true cleanup_analysis_off=true cleanup_doctor_restored=true original_doctor_enabled=

@@ -383,6 +383,59 @@ class DoctorLocalReportSessionAdditionalTest {
         }
     }
 
+    @Test
+    fun `save before pin and pin after save are refused and leave the draft usable`() = withFixture { f ->
+        f.appendFailedCommit(101L, 102L)
+        val session = f.session(f.build)
+        val draft = session.offerManualFailure(f.manual().handle, DoctorStoreFailure.IO_ERROR, f.clock.wall).ok()
+        val early = MemoryTarget()
+
+        assertEquals(DoctorStoreResult.Error(DoctorStoreFailure.INVALID_SNAPSHOT), session.save(draft.draftId, early))
+        assertEquals(0, early.touches, "nothing may reach the destination before the report is pinned")
+
+        val pinned = session.pin(draft.draftId).ok()
+        val saved = session.save(pinned.draftId, MemoryTarget()).ok()
+        assertTrue(saved.saved)
+        assertEquals(DoctorStoreResult.Error(DoctorStoreFailure.INVALID_REQUEST), session.pin(saved.draftId))
+        assertEquals(saved, session.snapshot())
+    }
+
+    @Test
+    fun `runtime preparation rejects a preview that differs from the one the writer owns`() = withFixture { f ->
+        f.appendFailedCommit(101L, 102L)
+        val session = f.session(f.build)
+        val draft = session.beginRuntime(f.cause()).ok()
+        val prepared = f.writer.prepareReportExport(f.writer.markIssue(f.clock.wall).ok()).ok()
+        val altered = prepared.copy(preview = prepared.preview.copy(recordCount = prepared.preview.recordCount + 1))
+
+        assertEquals(DoctorStoreResult.Error(DoctorStoreFailure.INVALID_SNAPSHOT),
+            session.finishRuntimePreparation(draft.draftId, DoctorStoreResult.Ok(altered)))
+        assertNull(assertNotNull(session.snapshot()).sourcePrepared)
+        assertFalse(f.writer.hasPreparedExport(), "the rejected snapshot must be released")
+    }
+
+    @Test
+    fun `runtime preparation from after a clear cannot be attached to the older draft`() = withFixture { f ->
+        val session = f.session(f.build)
+        val draft = session.beginRuntime(f.cause()).ok()
+        f.writer.clear().ok()
+        f.writer.enable().ok()
+        f.appendFailedCommit(101L, 102L)
+        val prepared = f.writer.prepareReportExport(f.writer.markIssue(f.clock.wall).ok()).ok()
+
+        assertEquals(DoctorStoreResult.Error(DoctorStoreFailure.EPOCH_MISMATCH),
+            session.finishRuntimePreparation(draft.draftId, DoctorStoreResult.Ok(prepared)))
+        assertFalse(f.writer.hasPreparedExport())
+    }
+
+    @Test
+    fun `security refusals are reported as permission denied rather than a generic IO error`() {
+        assertEquals(DoctorStoreResult.Error(DoctorStoreFailure.PERMISSION_DENIED),
+            doctorResult<Unit> { throw SecurityException("synthetic") })
+        assertEquals(DoctorStoreResult.Error(DoctorStoreFailure.IO_ERROR),
+            doctorResult<Unit> { throw IllegalStateException("synthetic") })
+    }
+
     private class Fixture(val root: Path) {
         val reports: Path = root.resolve("reports")
         val build = DoctorBuildMetadata("0.0.0-test", "1234567")

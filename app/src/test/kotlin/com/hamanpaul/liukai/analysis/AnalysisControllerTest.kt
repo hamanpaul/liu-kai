@@ -1682,6 +1682,126 @@ class AnalysisControllerTest {
         assertEquals(initial.observations.single().count + 1L, h.read().observations.single().count)
     }
 
+    @Test
+    fun `operations before the first load report NOT READY without scheduling work or creating a file`() {
+        val h = harness()
+        val key = PairKey("wrong", "correct")
+        val operations = listOf<((Reply) -> Unit) -> Unit>(
+            { h.controller.enable(1, it) },
+            { h.controller.inspect(it) },
+            { h.controller.confirmPair(key, it) },
+            { h.controller.editCategory(key, PairCategory.TYPO, it) },
+            { h.controller.deletePair(key, it) },
+            { h.controller.deleteObservation(REJECTION, it) },
+        )
+
+        for (operation in operations) {
+            var reply: Reply? = null
+            operation { reply = it }
+            assertEquals(Reply.NotSaved(Failure.NOT_READY), reply)
+        }
+
+        assertEquals(0, h.worker.pendingCount)
+        assertFalse(h.directory.exists())
+    }
+
+    @Test
+    fun `inspect after a fresh start works without any previously saved snapshot`() {
+        val h = harness().also { it.start() }
+        assertNull(h.controller.state.savedSnapshot)
+        var reply: Reply? = null
+
+        h.controller.inspect { reply = it }
+        h.settle()
+
+        val viewed = assertIs<Reply.Viewed>(reply).snapshot
+        assertEquals(emptyList(), viewed.pairs)
+        assertEquals(emptyList(), viewed.observations)
+        assertFalse(viewed.control.enabled)
+        assertEquals(viewed, h.controller.state.savedSnapshot)
+        assertFalse(h.controller.state.pending)
+    }
+
+    @Test
+    fun `clear before start with no file saves an empty OFF state`() {
+        val h = harness()
+        var reply: Reply? = null
+
+        h.controller.clearAndDisable { reply = it }
+        h.settle()
+
+        val saved = assertIs<Reply.Saved>(reply).snapshot
+        assertFalse(saved.control.enabled)
+        assertEquals(emptyList(), saved.pairs)
+        assertEquals(emptyList(), saved.observations)
+        assertEquals(saved, h.read())
+    }
+
+    @Test
+    fun `a negative event time stops collection without changing input or durable content`() {
+        val h = harness(enabledSnapshot()).also { it.start() }
+        h.controller.editorChanged(ORDINARY, true)
+        val before = h.finalFile.readBytes()
+        h.nowUtcMs = -1L
+
+        Trace(h).reject()
+        h.nowUtcMs = EVENT_TIME
+        h.flush()
+
+        assertFalse(h.controller.state.captureEnabled)
+        assertEquals(Failure.ANALYSIS, h.controller.state.lastNotSaved)
+        assertContentEquals(before, h.finalFile.readBytes())
+    }
+
+    @Test
+    fun `leaving the field while an observation is being accepted discards that observation`() {
+        val h = ClockHarness(File(temporary.newFolder(), "analysis"))
+        h.controller.editorChanged(ORDINARY, true)
+        h.onClock = { h.controller.finishInput() }
+
+        ControlledTrace(h.controller).reject()
+        h.onClock = null
+        h.flush()
+
+        assertEquals(emptyList(), h.read().observations)
+        assertTrue(h.controller.state.captureEnabled, "leaving a field must not turn the saved consent off")
+        assertNull(h.controller.state.lastNotSaved)
+    }
+
+    @Test
+    fun `disable requested during an automatic save still runs and keeps the accepted observation`() {
+        val h = ClockHarness(File(temporary.newFolder(), "analysis"))
+        h.controller.editorChanged(ORDINARY, true)
+        ControlledTrace(h.controller).reject()
+        var reply: Reply? = null
+        h.onClock = { h.controller.disable { reply = it } }
+
+        h.flush()
+
+        val saved = assertIs<Reply.Saved>(reply).snapshot
+        assertFalse(saved.control.enabled)
+        assertEquals(listOf(REJECTION), saved.observations.map { it.key })
+        assertEquals(1L, saved.observations.single().count)
+        assertEquals(saved, h.read())
+        assertFalse(h.controller.state.captureEnabled)
+    }
+
+    @Test
+    fun `a pair cannot be confirmed once the worker has failed even before main hears about it`() {
+        val h = phaseHarness().also { it.start() }
+        h.controller.editorChanged(ORDINARY, true)
+        ControlledTrace(h.controller).reject()
+        assertTrue(h.finalFile.delete() && h.finalFile.mkdir())
+        h.worker.advanceBy(250L)
+        assertTrue(h.controller.state.captureEnabled, "the failure notice must still be waiting on main")
+        var reply: Reply? = null
+
+        h.controller.confirmPair(PairKey("wrong", "correct")) { reply = it }
+
+        assertEquals(Reply.NotSaved(Failure.NOT_ENABLED), reply)
+        assertEquals(0, h.worker.pendingCount)
+    }
+
     private fun phaseHarness(): PhaseHarness {
         val directory = File(temporary.newFolder(), "analysis")
         AnalysisStore(directory).save(enabledSnapshot())
@@ -1827,6 +1947,23 @@ class AnalysisControllerTest {
         fun start() { controller.start {}; settle() }
         fun settle() { worker.runDue(); main.runAll() }
         fun read() = assertNotNull(AnalysisStore(directory).load())
+    }
+
+    /** 讀取時鐘時先執行一次 [onClock]，用來重現操作與背景工作交錯的時機。 */
+    private class ClockHarness(directory: File) {
+        val worker = ManualWorker()
+        val main = ManualMain()
+        var onClock: (() -> Unit)? = null
+        private val store = AnalysisStore(directory).also { it.save(enabledSnapshot()) }
+        val controller = AndroidAnalysisController(store, main, worker) {
+            val action = onClock
+            onClock = null
+            action?.invoke()
+            EVENT_TIME
+        }.also { it.start {} }
+        init { worker.runDue(); main.runAll() }
+        fun flush() { worker.advanceBy(250L); main.runAll() }
+        fun read() = assertNotNull(store.load())
     }
 
     private class ControlledTrace(private val controller: AndroidAnalysisController) {

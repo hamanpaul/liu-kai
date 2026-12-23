@@ -3,15 +3,19 @@ package com.hamanpaul.liukai.doctor
 import com.hamanpaul.liukai.core.doctor.DoctorBuildMetadata
 import com.hamanpaul.liukai.core.doctor.DoctorCallbackSource
 import com.hamanpaul.liukai.core.doctor.DoctorClock
+import com.hamanpaul.liukai.core.doctor.DoctorEventCode
 import com.hamanpaul.liukai.core.doctor.DoctorEventMode
+import com.hamanpaul.liukai.core.doctor.DoctorEventPhase
+import com.hamanpaul.liukai.core.doctor.DoctorEventRecord
 import com.hamanpaul.liukai.core.doctor.DoctorExportWindow
 import com.hamanpaul.liukai.core.doctor.DoctorInputScope
 import com.hamanpaul.liukai.core.doctor.DoctorIoFaults
 import com.hamanpaul.liukai.core.doctor.DoctorIoOperation
 import com.hamanpaul.liukai.core.doctor.DoctorIssueMark
+import com.hamanpaul.liukai.core.doctor.DoctorResultCode
 import com.hamanpaul.liukai.core.doctor.DoctorStore
-import com.hamanpaul.liukai.core.doctor.DoctorStoreLimits
 import com.hamanpaul.liukai.core.doctor.DoctorStoreFailure
+import com.hamanpaul.liukai.core.doctor.DoctorStoreLimits
 import com.hamanpaul.liukai.core.doctor.DoctorStoreResult
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -1425,6 +1429,32 @@ class DoctorWriterCoreTest {
                 assertEquals(DoctorStoreResult.Ok(Unit), fixture.writer.cancelReportExport(prepared.handle))
                 assertFalse(fixture.writer.hasPreparedExport())
                 assertEquals(records, fixture.records())
+            }
+        }
+    }
+
+    @Test
+    fun `failed commit lookup matches only a refused commit inside the preview window`() {
+        val variants = listOf<Pair<String, (DoctorEventRecord) -> DoctorEventRecord>>(
+            "before the window" to { it.copy(wallUtcMs = it.wallUtcMs - 600_000L) },
+            "another phase" to { it.copy(phase = DoctorEventPhase.COMPOSITION) },
+            "accepted" to { it.copy(handled = true, resultCode = DoctorResultCode.OK) },
+        )
+        for ((name, change) in variants) {
+            withFixture { fixture ->
+                fixture.writer.enable().okValue()
+                val refused = DoctorEventRecord(
+                    101L, 102L, fixture.writer.state().epoch, 7L, 1L, 1_000_000L, fixture.clock.wall, 0,
+                    DoctorEventCode.EDIT_APPLIED, DoctorCallbackSource.DISPATCH, DoctorInputScope.ORDINARY,
+                    DoctorEventMode.LIU, DoctorEventPhase.COMMIT, true, false, DoctorResultCode.REJECTED, 10L,
+                )
+                fixture.store.append(change(refused)).okValue()
+                fixture.store.append(refused.copy(operationId = 8L, sequence = 2L)).okValue()
+                val prepared = fixture.writer
+                    .prepareReportExport(fixture.writer.markIssue(fixture.clock.wall).okValue()).okValue()
+
+                assertEquals(DoctorStoreResult.Ok(false), fixture.writer.hasFailedCommit(prepared, 7L), name)
+                assertEquals(DoctorStoreResult.Ok(true), fixture.writer.hasFailedCommit(prepared, 8L), name)
             }
         }
     }

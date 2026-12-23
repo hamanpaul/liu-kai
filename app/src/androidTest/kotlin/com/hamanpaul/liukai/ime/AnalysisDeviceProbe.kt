@@ -241,11 +241,11 @@ internal object AnalysisDeviceProbe {
                 AnalysisControllerTest::class.java,
                 AnalysisWorkerTest::class.java,
             )
-            check(result.runCount == 94 && result.ignoreCount == 0 && result.wasSuccessful()) {
+            check(result.runCount == 101 && result.ignoreCount == 0 && result.wasSuccessful()) {
                 "stage=analysis_unit tests=${result.runCount} ignored=${result.ignoreCount} failed=${result.failureCount}: " +
                     result.failures.joinToString("; ") { "${it.description.displayName}: ${it.exception.javaClass.simpleName}" }
             }
-            return "Analysis ART verified: tests=94 ignored=0 successful=true uid=${Process.myUid()} pid=${Process.myPid()}."
+            return "Analysis ART verified: tests=101 ignored=0 successful=true uid=${Process.myUid()} pid=${Process.myPid()}."
         } finally {
             if (previous == null) System.clearProperty("java.io.tmpdir") else System.setProperty("java.io.tmpdir", previous)
             // JUnit owns its temporary folders. Leave this owned child; never recursively clean cache.
