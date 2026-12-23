@@ -53,6 +53,20 @@ int test_fresh_sample_outside_window() {
     return 0;
 }
 
+/** 很久以前寫好的分段再附加一筆之後，又變回剛寫過的檔案。 */
+int test_old_segment_appended_again() {
+    Fixture fixture;
+    CHECK(fixture.start() && fixture.fill(3));
+    fixture.store.reset();
+    age_records(fixture.temporary.path());
+    fixture.open();
+    fixture.clock.advance(1'000);
+    CHECK(fixture.store->append(sample_at(fixture.clock, 4)).ok());
+    CHECK(tamper_quietly(fixture.record("doctor-performance-1.jsonl"), "\"schemaVersion\":1", "\"schemaVersion\":7"));
+    CHECK(fixture.prepare_later(60'000).failure == DoctorStoreFailure::InvalidSchema);
+    return 0;
+}
+
 int test_fresh_event_outside_window() {
     for (const auto change : {tamper, tamper_quietly}) {
         Fixture fixture;
@@ -179,6 +193,7 @@ int test_export_changed_between_steps() {
 
 constexpr TestCase kTests[] = {
     {"fresh-sample-outside-window", test_fresh_sample_outside_window},
+    {"old-segment-appended-again", test_old_segment_appended_again},
     {"fresh-event-outside-window", test_fresh_event_outside_window},
     {"fresh-sealed-segment-with-restored-time", test_fresh_sealed_segment_with_restored_time},
     {"settled-segment-changed-later", test_settled_segment_changed_later},

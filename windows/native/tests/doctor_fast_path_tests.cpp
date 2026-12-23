@@ -186,6 +186,43 @@ int test_batch_reports_blocked_write() {
     return 0;
 }
 
+/** 合併的寫入做到一半才失敗（後面一段被別人鎖住）時改回逐行寫，寫得下的前幾行要留下。 */
+int test_merged_write_falls_back_to_single_lines() {
+    Store fixture;
+    fixture.open();
+    CHECK(fixture.store->enable().ok() && fixture.fill(1, 1));
+    const auto path = fixture.record("doctor-record-1.jsonl");
+    const auto line = static_cast<DWORD>(fs::file_size(path));
+    auto other = boshiamy::win32::open_file(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, OPEN_EXISTING);
+    CHECK(other && LockFile(other.get(), line * 3 + line / 2, 0, line * 10, 0));
+    {
+        DoctorStore::Batch batch(*fixture.store);
+        for (int index = 2; index <= 6; ++index) CHECK(fixture.store->append(event_at(fixture.clock, index)).ok());
+        CHECK(!batch.finish().ok());
+    }
+    other.reset();
+    CHECK(!fixture.store->status().collecting);
+    CHECK(fixture.store->read_records().value.size() == 3);
+    return 0;
+}
+
+/** 一次附加的量就超過容量上限時，寫完仍不能超過。 */
+int test_batch_respects_the_cap() {
+    Store fixture;
+    fixture.limits.max_record_bytes = 1'200;
+    fixture.limits.max_raw_bytes = 3'600;
+    fixture.open();
+    CHECK(fixture.store->enable().ok());
+    {
+        DoctorStore::Batch batch(*fixture.store);
+        for (int index = 1; index <= 60; ++index) CHECK(fixture.store->append(event_at(fixture.clock, index)).ok());
+        CHECK(batch.finish().ok());
+    }
+    CHECK(fixture.store->status().raw_bytes <= fixture.limits.max_raw_bytes);
+    CHECK(fixture.store->status().sequence_gap > 0);
+    return 0;
+}
+
 int test_unfinished_batch_leaves_nothing() {
     Store fixture;
     fixture.open();
@@ -513,6 +550,8 @@ constexpr TestCase kTests[] = {
     {"mutated-lines-decode-the-same", test_mutated_lines_decode_the_same},
     {"batch-matches-single-appends", test_batch_matches_single_appends},
     {"batch-reports-blocked-write", test_batch_reports_blocked_write},
+    {"merged-write-falls-back-to-single-lines", test_merged_write_falls_back_to_single_lines},
+    {"batch-respects-the-cap", test_batch_respects_the_cap},
     {"unfinished-batch-leaves-nothing", test_unfinished_batch_leaves_nothing},
     {"index-spares-sealed-segments", test_index_spares_sealed_segments},
     {"damaged-index-is-ignored", test_damaged_index_is_ignored},
