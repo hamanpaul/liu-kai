@@ -9,38 +9,27 @@ import sys
 import xml.etree.ElementTree as ET
 
 
-def gaps(path: str) -> tuple[int, int, int, int]:
+def report(path: str) -> bool:
     root = ET.parse(path).getroot()
-    total = {"LINE": [0, 0], "BRANCH": [0, 0]}
-    for counter in root.findall("counter"):
-        kind = counter.get("type")
-        if kind in total:
-            total[kind] = [int(counter.get("missed")), int(counter.get("covered"))]
-    for package in root.findall("package"):
-        for source in package.findall("sourcefile"):
-            missed_lines = [ln.get("nr") for ln in source.findall("line") if int(ln.get("mi")) > 0]
-            missed_branches = [
-                f"{ln.get('nr')}({ln.get('mb')}/{int(ln.get('mb')) + int(ln.get('cb'))})"
-                for ln in source.findall("line")
-                if int(ln.get("mb")) > 0
-            ]
+    for package in root.iterfind("package"):
+        for source in package.iterfind("sourcefile"):
+            lines = [(line.get("nr"), *(int(line.get(key)) for key in ("mi", "mb", "cb")))
+                     for line in source.iterfind("line")]
+            missed_lines = [number for number, missed, _, _ in lines if missed > 0]
+            missed_branches = [f"{number}({missed}/{missed + covered})"
+                               for number, _, missed, covered in lines if missed > 0]
             if missed_lines or missed_branches:
-                name = f"{package.get('name')}/{source.get('name')}"
-                print(f"{name}\n  lines: {' '.join(missed_lines) or '-'}\n  branches: {' '.join(missed_branches) or '-'}")
-    (lm, lc), (bm, bc) = total["LINE"], total["BRANCH"]
-    return lm, lc, bm, bc
-
-
-def main() -> int:
-    ok = True
-    for path in sys.argv[1:]:
-        lm, lc, bm, bc = gaps(path)
-        line_pct = 100.0 * lc / max(lm + lc, 1)
-        branch_pct = 100.0 * bc / max(bm + bc, 1)
-        print(f"== {path}: LINE {line_pct:.1f}% ({lm} missed)  BRANCH {branch_pct:.1f}% ({bm} missed)")
-        ok = ok and lm == 0 and bm == 0
-    return 0 if ok else 1
+                print(f"{package.get('name')}/{source.get('name')}\n  lines: {' '.join(missed_lines) or '-'}\n"
+                      f"  branches: {' '.join(missed_branches) or '-'}")
+    totals = {counter.get("type"): (int(counter.get("missed")), int(counter.get("covered")))
+              for counter in root.iterfind("counter")}
+    summaries = []
+    for kind in ("LINE", "BRANCH"):
+        missed, covered = totals.setdefault(kind, (0, 0))
+        summaries.append(f"{kind} {100.0 * covered / max(missed + covered, 1):.1f}% ({missed} missed)")
+    print(f"== {path}: {'  '.join(summaries)}")
+    return totals["LINE"][0] == totals["BRANCH"][0] == 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(not all([report(path) for path in sys.argv[1:]]))

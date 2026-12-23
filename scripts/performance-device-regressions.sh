@@ -9,16 +9,18 @@ runner=com.hamanpaul.liukai.test/com.hamanpaul.liukai.ime.TouchDiagnosticsFramew
 completed=0
 mkdir -p "$out"
 
+device() { "$adb_exe" -s "$serial" "$@" </dev/null; }
+
 run_probe() {
   local mode=$1 marker=$2 result code native
   case "$mode" in
     performance-writer|performance-writer-pending|performance-writer-recovery|performance-chain|performance-chain-delay|performance-matrix|performance-export-input|performance-view-lifecycle)
       # Component barriers need one producer. Chain probes import their fixture before
       # enabling a fresh Service, rather than racing a binding retained from the prior probe.
-      "$adb_exe" -s "$serial" shell ime disable "$package/.ime.LiuKaiImeService" </dev/null >/dev/null
+      device shell ime disable "$package/.ime.LiuKaiImeService" >/dev/null
       ;;
   esac
-  "$adb_exe" -s "$serial" shell run-as "$package" rm -f files/coverage.ec </dev/null
+  device shell run-as "$package" rm -f files/coverage.ec
   set +e
   result=$(timeout -k 5s 120s "$adb_exe" -s "$serial" shell am instrument -w -r -e mode "$mode" "$runner" </dev/null 2>&1 | tr -d '\r')
   code=$?
@@ -30,7 +32,7 @@ run_probe() {
     printf 'Performance device regression failed: %s (exit=%s, native=%s)\n' "$mode" "$code" "$native" >&2
     return 1
   fi
-  "$adb_exe" -s "$serial" exec-out run-as "$package" cat files/coverage.ec </dev/null > "$out/$mode.ec"
+  device exec-out run-as "$package" cat files/coverage.ec > "$out/$mode.ec"
   [ -s "$out/$mode.ec" ] || { printf 'Missing coverage: %s\n' "$mode" >&2; return 1; }
   completed=$((completed + 1))
   printf 'PASS %s\n' "$mode"
@@ -68,6 +70,6 @@ PROBES
 # A real failed clear survives the instrumented app process ending. Force-stop only this test
 # app before the second phase; do not restart the emulator, host or any other application.
 run_probe performance-writer-pending 'Input performance COMPONENT pending-clear restart phase 1 persisted; both producers blocked.'
-"$adb_exe" -s "$serial" shell am force-stop "$package"
+device shell am force-stop "$package"
 run_probe performance-writer-recovery 'Input performance COMPONENT pending-clear restart phase 2 blocked enable/input then cleared both stores and resumed.'
 [ "$completed" -eq 26 ] || { printf 'Expected 26 probes, ran %s\n' "$completed" >&2; exit 1; }

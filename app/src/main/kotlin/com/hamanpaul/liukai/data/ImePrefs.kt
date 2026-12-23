@@ -3,11 +3,22 @@ package com.hamanpaul.liukai.data
 import android.content.Context
 import com.hamanpaul.liukai.core.engine.Language
 
-/** 按鍵高度（官方「按鍵高度設定」五段）。 */
-enum class KeyHeight(val label: String) { HIGH("高"), SLIGHTLY_HIGH("稍高"), MEDIUM("適中"), SLIGHTLY_LOW("稍低"), LOW("低") }
+/**
+ * 按鍵高度（官方「按鍵高度設定」五段）與各段直式、橫式的排高（dp），量測官方（非 PRO 2.6.8 與 PRO 3.0.9 相同）：
+ * 直式排距 188／172／157／141／125px，橫式 144／132／120／108／96px（420dpi，1dp＝2.625px）。
+ */
+enum class KeyHeight(val label: String, val portraitDp: Float, val landscapeDp: Float) {
+    HIGH("高", 71.62f, 54.86f),
+    SLIGHTLY_HIGH("稍高", 65.52f, 50.29f),
+    MEDIUM("適中", 59.81f, 45.71f),
+    SLIGHTLY_LOW("稍低", 53.71f, 41.14f),
+    LOW("低", 47.62f, 36.57f),
+}
 
-/** 按鍵字體大小（官方五段）。 */
-enum class FontSize(val label: String) { LARGE("大"), SLIGHTLY_LARGE("稍大"), MEDIUM("適中"), SLIGHTLY_SMALL("稍小"), SMALL("小") }
+/** 按鍵字體大小（官方五段）與相對「適中」的比例，量測官方字形高度。 */
+enum class FontSize(val label: String, val scale: Float) {
+    LARGE("大", 1.2f), SLIGHTLY_LARGE("稍大", 1.09f), MEDIUM("適中", 1f), SLIGHTLY_SMALL("稍小", 0.92f), SMALL("小", 0.8f),
+}
 
 /** 語音輸入（官方「語音輸入」）：麥克風放在主鍵盤、符號鍵盤或關閉；summary 為設定頁說明列。 */
 enum class VoiceMode(val label: String, val summary: String) {
@@ -52,7 +63,6 @@ data class KeyboardSettings(
 
 /** 輸入法的使用者偏好（app 私有 SharedPreferences，值一律存成字串）。 */
 object ImePrefs {
-    private const val FILE = "liukai"
     const val LANGUAGE = "language"
     const val VIBRATE = "vibrate"
     const val SOUND = "sound"
@@ -70,35 +80,37 @@ object ImePrefs {
     const val SHOW_KEYS = "show_keys"
     const val IDLE_STRIP = "idle_strip"
 
-    private fun prefs(context: Context) = context.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+    private fun prefs(context: Context) = context.getSharedPreferences("liukai", Context.MODE_PRIVATE)
 
     private fun get(context: Context, key: String, default: Any): String =
         prefs(context).getString(key, default.toString())!!
 
+    private inline fun <reified E : Enum<E>> choice(context: Context, key: String, default: E): E =
+        enumValueOf(get(context, key, default))
+
     /** 語言模式（中文模式左右滑動空白鍵選的 嘸／无／台／日），預設繁中。 */
-    fun language(context: Context): Language = Language.valueOf(get(context, LANGUAGE, Language.TRADITIONAL))
+    fun language(context: Context): Language = choice(context, LANGUAGE, Language.TRADITIONAL)
 
     fun setLanguage(context: Context, language: Language) = set(context, LANGUAGE, language.name)
 
-    fun settings(context: Context): KeyboardSettings {
-        val d = KeyboardSettings()
+    fun settings(context: Context): KeyboardSettings = with(KeyboardSettings()) {
         fun bool(key: String, default: Boolean) = get(context, key, default).toBoolean()
-        return KeyboardSettings(
-            vibrate = bool(VIBRATE, d.vibrate),
-            sound = bool(SOUND, d.sound),
-            keyPreview = bool(KEY_PREVIEW, d.keyPreview),
-            autoReturn = bool(AUTO_RETURN, d.autoReturn),
-            doneKey = bool(DONE_KEY, d.doneKey),
-            autoCap = bool(AUTO_CAP, d.autoCap),
-            smartKeyboard = bool(SMART_KEYBOARD, d.smartKeyboard),
-            voice = VoiceMode.valueOf(get(context, VOICE, d.voice)),
-            portraitHeight = KeyHeight.valueOf(get(context, PORTRAIT_HEIGHT, d.portraitHeight)),
-            portraitFont = FontSize.valueOf(get(context, PORTRAIT_FONT, d.portraitFont)),
-            landscapeHeight = KeyHeight.valueOf(get(context, LANDSCAPE_HEIGHT, d.landscapeHeight)),
-            landscapeFont = FontSize.valueOf(get(context, LANDSCAPE_FONT, d.landscapeFont)),
-            theme = KeyboardTheme.valueOf(get(context, THEME, d.theme)),
-            showKeys = bool(SHOW_KEYS, d.showKeys),
-            idleStrip = bool(IDLE_STRIP, d.idleStrip),
+        KeyboardSettings(
+            bool(VIBRATE, vibrate),
+            bool(SOUND, sound),
+            bool(KEY_PREVIEW, keyPreview),
+            bool(AUTO_RETURN, autoReturn),
+            bool(DONE_KEY, doneKey),
+            bool(AUTO_CAP, autoCap),
+            bool(SMART_KEYBOARD, smartKeyboard),
+            choice(context, VOICE, voice),
+            choice(context, PORTRAIT_HEIGHT, portraitHeight),
+            choice(context, PORTRAIT_FONT, portraitFont),
+            choice(context, LANDSCAPE_HEIGHT, landscapeHeight),
+            choice(context, LANDSCAPE_FONT, landscapeFont),
+            choice(context, THEME, theme),
+            bool(SHOW_KEYS, showKeys),
+            bool(IDLE_STRIP, idleStrip),
         )
     }
 

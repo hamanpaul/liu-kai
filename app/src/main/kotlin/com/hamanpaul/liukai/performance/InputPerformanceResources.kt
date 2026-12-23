@@ -7,12 +7,13 @@ internal class InputPerformanceResources(
     private val currentLease: () -> InputPerformanceRecorder.ResourceLease?,
 ) {
     data class Readings(
-        val cpuMs: Long?,
-        val pssKb: Long?,
-        val gcCount: Long?,
-        val gcTimeMs: Long?,
+        val cpuMs: Long? = null,
+        val pssKb: Long? = null,
+        val gcCount: Long? = null,
+        val gcTimeMs: Long? = null,
     )
 
+    /** missingMask 的位元依 cpuMs、pssKb、gcCount、gcTimeMs 的順序標示缺值。 */
     data class Sample(
         val lease: InputPerformanceRecorder.ResourceLease,
         val sequence: Long,
@@ -28,7 +29,7 @@ internal class InputPerformanceResources(
         val gapPolls: Long,
     )
 
-    private data class Baseline(
+    private class Baseline(
         val lease: InputPerformanceRecorder.ResourceLease,
         val values: Readings,
         val readStartNs: Long,
@@ -36,71 +37,61 @@ internal class InputPerformanceResources(
     )
 
     private var baseline: Baseline? = null
-    private var lastReadStartNs: Long? = null
-    private var lastClockNs: Long? = null
+    private var lastReadStartNs = NEVER_NS
+    private var lastClockNs = 0L
     private var sequence = 0L
 
     fun poll(): Sample? {
         val lease = currentLease()
-        if (lease == null) {
-            baseline = null
-            return null
-        }
-        if (baseline?.lease != lease) baseline = null
+        val previous = baseline?.takeIf { it.lease == lease }
+        // Every early exit but the throttle forgets the baseline.
+        baseline = null
+        if (lease == null) return null
         val start = clockNs()
-        if (start < 0L || lastClockNs?.let { start < it } == true) {
-            baseline = null
-            return null
-        }
+        if (start < lastClockNs) return null
         lastClockNs = start
         // This global throttle also survives scope changes; changing fields cannot cause a burst.
-        if (lastReadStartNs?.let { start - it < POLL_INTERVAL_NS } == true) return null
-        if (currentLease() != lease) {
-            baseline = null
+        if (lastReadStartNs != NEVER_NS && start - lastReadStartNs < POLL_INTERVAL_NS) {
+            baseline = previous
             return null
         }
+        if (currentLease() != lease) return null
         lastReadStartNs = start
-        val raw = try { readings() } catch (_: Exception) { Readings(null, null, null, null) }
+        val values = try {
+            readings()
+        } catch (_: Exception) {
+            Readings()
+        }
         val end = clockNs()
-        if (end < start || end < 0L) {
-            baseline = null
-            return null
-        }
+        if (end < start) return null
         lastClockNs = end
-        if (currentLease() != lease) {
-            baseline = null
-            return null
-        }
-        val values = Readings(valid(raw.cpuMs), valid(raw.pssKb), valid(raw.gcCount), valid(raw.gcTimeMs))
-        val previous = baseline
+        if (currentLease() != lease) return null
         baseline = Baseline(lease, values, start, end)
         // A fresh lease never exports cumulative counters or a cross-scope interval/gap.
-        if (previous == null || sequence == Long.MAX_VALUE) return null
-        val cpu = delta(previous.values.cpuMs, values.cpuMs)
+        if (previous == null) return null
+        val cpuMs = delta(previous.values.cpuMs, values.cpuMs)
+        val pssKb = values.pssKb?.takeIf { it >= 0L }
         val gcCount = delta(previous.values.gcCount, values.gcCount)
-        val gcTime = delta(previous.values.gcTimeMs, values.gcTimeMs)
-        val mask = (if (cpu == null) CPU_MISSING else 0L) or
-            (if (values.pssKb == null) PSS_MISSING else 0L) or
-            (if (gcCount == null) GC_COUNT_MISSING else 0L) or
-            (if (gcTime == null) GC_TIME_MISSING else 0L)
-        val gap = ((start - previous.readStartNs) / POLL_INTERVAL_NS - 1L).coerceAtLeast(0L)
+        val gcTimeMs = delta(previous.values.gcTimeMs, values.gcTimeMs)
+        val missingMask = listOf(cpuMs, pssKb, gcCount, gcTimeMs).foldIndexed(0L) { bit, mask, value ->
+            if (value == null) mask or (1L shl bit) else mask
+        }
+        val gapPolls = ((start - previous.readStartNs) / POLL_INTERVAL_NS - 1L).coerceAtLeast(0L)
         sequence++
-        return Sample(lease, sequence, previous.readEndNs, end, start, end,
-            cpu, values.pssKb, gcCount, gcTime, mask, gap)
+        return Sample(
+            lease, sequence, previous.readEndNs, end, start, end, cpuMs, pssKb, gcCount, gcTimeMs, missingMask,
+            gapPolls,
+        )
     }
 
     /** The writer must recheck immediately before persisting this same-round result. */
     fun isCurrent(sample: Sample): Boolean = currentLease() == sample.lease
 
-    private fun valid(value: Long?): Long? = value?.takeIf { it >= 0L }
     private fun delta(before: Long?, after: Long?): Long? =
-        if (before != null && after != null && after >= before) after - before else null
+        if (before != null && after != null && before in 0L..after) after - before else null
 
     companion object {
         private const val POLL_INTERVAL_NS = 1_000_000_000L
-        private const val CPU_MISSING = 1L
-        private const val PSS_MISSING = 2L
-        private const val GC_COUNT_MISSING = 4L
-        private const val GC_TIME_MISSING = 8L
+        private const val NEVER_NS = -1L
     }
 }

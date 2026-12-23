@@ -1,6 +1,5 @@
 package com.hamanpaul.liukai.analysis
 
-import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.ThreadFactory
 import java.util.concurrent.TimeUnit
@@ -14,44 +13,21 @@ internal interface AnalysisWorker {
     }
 }
 
-/** Serial background scheduling for analysis work. */
+/** Serial background scheduling for analysis work. The executor starts its thread on the first task. */
 internal class ScheduledAnalysisWorker(
-    private val threadFactory: ThreadFactory = ThreadFactory { action ->
+    threadFactory: ThreadFactory = ThreadFactory { action ->
         Thread(action, "liu-kai-analysis").apply { isDaemon = true }
     },
 ) : AnalysisWorker, AutoCloseable {
-    private val lifecycleLock = Any()
-    private var closed = false
-    private var executor: ScheduledThreadPoolExecutor? = null
+    private val executor = ScheduledThreadPoolExecutor(1, threadFactory).apply { removeOnCancelPolicy = true }
 
     override fun schedule(delayMs: Long, action: () -> Unit): AnalysisWorker.Cancellation {
         require(delayMs >= 0) { "delayMs must be non-negative" }
-
-        val future = synchronized(lifecycleLock) {
-            if (closed) throw RejectedExecutionException("analysis worker is closed")
-            executorLocked().schedule(Runnable { action() }, delayMs, TimeUnit.MILLISECONDS)
-        }
-        return AnalysisWorker.Cancellation {
-            future.cancel(false)
-            Unit
-        }
+        val future = executor.schedule(action, delayMs, TimeUnit.MILLISECONDS)
+        return AnalysisWorker.Cancellation { future.cancel(false) }
     }
 
     override fun close() {
-        val ownedExecutor = synchronized(lifecycleLock) {
-            if (closed) {
-                null
-            } else {
-                closed = true
-                executor
-            }
-        }
-        ownedExecutor?.shutdownNow()
-    }
-
-    private fun executorLocked(): ScheduledThreadPoolExecutor {
-        return executor ?: ScheduledThreadPoolExecutor(1, threadFactory).apply {
-            removeOnCancelPolicy = true
-        }.also { executor = it }
+        executor.shutdownNow()
     }
 }

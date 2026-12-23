@@ -1,13 +1,13 @@
 #pragma once
-
-#include <windows.h>
+#include "registration_support.hpp"
 #include <cstdint>
-#include <string>
-#include <vector>
+#include <tuple>
 
+/** 設定檔顯示名稱的資料：TSF 執行期欄位、設定檔登錄值，以及兩個登錄檢視裡的原始名稱值。 */
 namespace boshiamy::profile_display {
+using namespace setup;
 
-inline constexpr wchar_t kDisplayDescription[] = L"嘸．改";
+inline constexpr wchar_t kKnownOldDescription[] = L"嘸＋改 Liu-Kai";
 
 struct ProfileMetadata {
     std::wstring description;
@@ -42,98 +42,48 @@ struct ProfileSnapshot {
     std::vector<GUID> categories;
 };
 
-class ProfileDisplayBackend {
-public:
-    virtual ~ProfileDisplayBackend() = default;
-    virtual HRESULT read(ProfileSnapshot* snapshot) = 0;
-    // The adapter must pass the captured icon path/index and all profile
-    // metadata required by RegisterProfile; only the description may change.
-    virtual HRESULT write_description(const ProfileSnapshot& captured,
-                                      const std::wstring& description) = 0;
+/** 所有欄位，依 PDS1 快照的寫入順序；順序是格式的一部分，不能調換。 */
+template <class Snapshot> auto profile_fields(Snapshot& snapshot) {
+    auto& registry = snapshot.registry;
+    return std::tie(snapshot.profile_type, snapshot.language, snapshot.service, snapshot.profile, snapshot.category,
+        snapshot.capabilities, snapshot.flags, snapshot.substitute_hkl, snapshot.hkl, snapshot.api_description,
+        registry.description, registry.icon_file, registry.icon_index, registry.enabled_by_default,
+        registry.hidden_in_settings, registry.subitem_in_settings, snapshot.enabled, snapshot.active_result,
+        snapshot.active_language, snapshot.active_profile, snapshot.default_result, snapshot.default_service,
+        snapshot.default_profile, snapshot.categories);
+}
+inline bool operator==(const ProfileSnapshot& a, const ProfileSnapshot& b) {
+    return profile_fields(a) == profile_fields(b);
+}
+inline bool same_except_descriptions(const ProfileSnapshot& a, ProfileSnapshot b) {
+    b.api_description = a.api_description;
+    b.registry.description = a.registry.description;
+    return a == b;
+}
+
+inline bool known_description(const std::wstring& value) {
+    return value == kKnownOldDescription || value == kDisplayDescription;
+}
+inline bool usable_icon_path(const std::wstring& path) { return absolute_path(path, MAX_PATH - 1); }
+
+struct RawRegistryValue {
+    LONG status = ERROR_FILE_NOT_FOUND;
+    DWORD type = 0;
+    std::vector<BYTE> bytes;
+    bool operator==(const RawRegistryValue& other) const {
+        return status == other.status && type == other.type && bytes == other.bytes;
+    }
+};
+struct DisplayNameBinding {
+    RawRegistryValue registry64;
+    RawRegistryValue registry32;
+    bool operator==(const DisplayNameBinding& other) const {
+        return registry64 == other.registry64 && registry32 == other.registry32;
+    }
 };
 
-struct UpdateResult {
-    HRESULT operation = E_NOTIMPL;
-    HRESULT cleanup = S_OK;
-    bool rollback_attempted = false;
-    HRESULT rollback = S_FALSE;
-    bool rollback_verified = false;
-};
-
-namespace detail {
-inline bool guid_equal(const GUID& a,const GUID& b) { return IsEqualGUID(a,b)!=FALSE; }
-inline bool same_except_descriptions(const ProfileSnapshot& a,const ProfileSnapshot& b) {
-    if(a.profile_type!=b.profile_type||a.language!=b.language||
-       !guid_equal(a.service,b.service)||!guid_equal(a.profile,b.profile)||
-       !guid_equal(a.category,b.category)||a.capabilities!=b.capabilities||a.flags!=b.flags||
-       a.substitute_hkl!=b.substitute_hkl||a.hkl!=b.hkl||
-       a.registry.icon_file!=b.registry.icon_file||a.registry.icon_index!=b.registry.icon_index||
-       a.registry.enabled_by_default!=b.registry.enabled_by_default||
-       a.registry.hidden_in_settings!=b.registry.hidden_in_settings||
-       a.registry.subitem_in_settings!=b.registry.subitem_in_settings||
-       a.enabled!=b.enabled||a.active_result!=b.active_result||
-       a.active_language!=b.active_language||!guid_equal(a.active_profile,b.active_profile)||
-       a.default_result!=b.default_result||!guid_equal(a.default_service,b.default_service)||
-       !guid_equal(a.default_profile,b.default_profile)||a.categories.size()!=b.categories.size())return false;
-    for(size_t i=0;i<a.categories.size();++i)if(!guid_equal(a.categories[i],b.categories[i]))return false;
-    return true;
-}
-inline bool same_snapshot(const ProfileSnapshot& a,const ProfileSnapshot& b) {
-    return a.api_description==b.api_description&&
-           a.registry.description==b.registry.description&&same_except_descriptions(a,b);
-}
-inline bool usable_expected(const ProfileSnapshot& s) {
-    return s.profile_type!=0&&s.language!=0&&!guid_equal(s.service,CLSID_NULL)&&
-           !guid_equal(s.profile,GUID_NULL)&&!guid_equal(s.category,GUID_NULL)&&
-           !s.registry.icon_file.empty()&&s.api_description==s.registry.description;
-}
-inline bool only_our_description_write(const ProfileSnapshot& before,const ProfileSnapshot& after,
-                                       const std::wstring& target) {
-    if(!same_except_descriptions(before,after))return false;
-    const bool api_known=after.api_description==before.api_description||after.api_description==target;
-    const bool registry_known=after.registry.description==before.registry.description||
-                              after.registry.description==target;
-    return api_known&&registry_known;
-}
-}
-
-inline UpdateResult update_description(ProfileDisplayBackend& backend,const ProfileSnapshot& expected,
-                                       const std::wstring& description=kDisplayDescription) {
-    if(description!=kDisplayDescription||!detail::usable_expected(expected))
-        return {E_INVALIDARG,S_OK,false,S_FALSE,false};
-    ProfileSnapshot before{};
-    HRESULT status=backend.read(&before);
-    if(FAILED(status))return {status,S_OK,false,S_FALSE,false};
-    if(!detail::same_snapshot(before,expected))
-        return {HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH),S_OK,false,S_FALSE,false};
-    if(before.api_description==description&&before.registry.description==description)
-        return {S_FALSE,S_OK,false,S_FALSE,false};
-
-    const HRESULT write_status=backend.write_description(before,description);
-    ProfileSnapshot after{};
-    const HRESULT read_status=backend.read(&after);
-    if(FAILED(read_status))
-        return {FAILED(write_status)?write_status:read_status,read_status,false,S_FALSE,false};
-
-    const bool desired_state=detail::same_except_descriptions(before,after)&&
-        after.api_description==description&&after.registry.description==description;
-    if(SUCCEEDED(write_status)&&desired_state)return {S_OK,S_OK,false,S_FALSE,false};
-
-    const HRESULT operation=FAILED(write_status)?write_status:
-        HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH);
-    if(detail::same_snapshot(before,after))return {operation,S_OK,false,S_FALSE,false};
-    if(!detail::only_our_description_write(before,after,description))
-        return {operation,HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH),false,S_FALSE,false};
-
-    const HRESULT rollback=backend.write_description(after,before.api_description);
-    ProfileSnapshot restored{};
-    const HRESULT restore_read=backend.read(&restored);
-    if(FAILED(restore_read))
-        return {operation,restore_read,true,rollback,false};
-    const bool verified=detail::same_snapshot(before,restored);
-    const HRESULT cleanup=verified?S_OK:
-        (FAILED(rollback)?rollback:HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH));
-    return {operation,cleanup,true,rollback,verified};
+namespace resource_name {
+using setup::exact_path_equal;
 }
 
 } // namespace boshiamy::profile_display

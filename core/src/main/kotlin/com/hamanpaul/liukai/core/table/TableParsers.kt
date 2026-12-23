@@ -8,26 +8,27 @@ private fun String.stripBom(): String = removePrefix("﻿")
 private fun splitColumns(line: String): List<String> =
     if ('\t' in line) line.split('\t').map { it.trim() } else line.trim().split(WHITESPACE)
 
+/** 資料列；缺字碼或輸出字時為 null。 */
+private fun entryOf(line: String): TableEntry? {
+    val cols = splitColumns(line)
+    if (cols.size < 2 || cols[0].isEmpty() || cols[1].isEmpty()) return null
+    return TableEntry(cols[0], cols[1], cols.getOrNull(2)?.toLongOrNull() ?: 0)
+}
+
 /**
  * SCIM／IBus table 文字格式：只讀 BEGIN_TABLE 與 END_TABLE 之間的資料列，
  * 欄位為 code、phrase、freq（freq 可省略）。
  */
 object IbusTableParser {
     fun parse(lines: Sequence<String>): List<TableEntry> {
-        var inTable = false
         val out = ArrayList<TableEntry>()
+        var inTable = false
         for (raw in lines) {
-            val line = raw.stripBom().trimEnd('\r')
-            when {
-                line.trim() == "BEGIN_TABLE" -> inTable = true
-                line.trim() == "END_TABLE" -> inTable = false
-                !inTable || line.isBlank() || line.startsWith("###") -> Unit
-                else -> {
-                    val cols = splitColumns(line)
-                    if (cols.size >= 2 && cols[0].isNotEmpty() && cols[1].isNotEmpty()) {
-                        out += TableEntry(cols[0], cols[1], cols.getOrNull(2)?.toLongOrNull() ?: 0)
-                    }
-                }
+            val line = raw.stripBom()
+            when (line.trim()) {
+                "BEGIN_TABLE" -> inTable = true
+                "END_TABLE" -> inTable = false
+                else -> if (inTable && !line.startsWith("###")) entryOf(line)?.let(out::add)
             }
         }
         return out
@@ -52,56 +53,40 @@ data class CinSection(
  * - 其餘非 `%`、非 `#` 的非空行都視為「字碼 輸出字」資料列（`%chardef begin/end` 只是標記）。
  */
 object CinParser {
+    private val EMPTY = CinSection(null, null, emptyList())
+
     fun parse(lines: Sequence<String>): List<CinSection> {
         val sections = ArrayList<CinSection>()
-        var cname: String? = null
-        var ename: String? = null
+        var names = EMPTY
         var entries = ArrayList<TableEntry>()
         var keynames = ArrayList<TableEntry>()
         var inKeyname = false
 
-        fun flush() {
-            if (entries.isNotEmpty() || cname != null || ename != null) {
-                sections += CinSection(cname, ename, entries, keynames)
-            }
-            cname = null
-            ename = null
-            entries = ArrayList()
-            keynames = ArrayList()
-        }
-
         for (raw in lines) {
-            val line = raw.stripBom().trimEnd('\r')
+            val line = raw.stripBom()
             val trimmed = line.trim()
-            if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
-            if (inKeyname) {
+            val directive = trimmed.split(' ', '\t', limit = 2)
+            val arg = directive.getOrElse(1) { "" }.trim()
+            when {
+                trimmed.isEmpty() || trimmed.startsWith("#") -> Unit
                 // 區塊內任何 %keyname 指令（正常為 %keyname end）都結束區塊
-                if (trimmed.startsWith("%keyname")) {
-                    inKeyname = false
-                } else {
-                    val cols = splitColumns(line)
-                    if (cols.size >= 2) keynames += TableEntry(cols[0], cols[1])
+                inKeyname && trimmed.startsWith("%keyname") -> inKeyname = false
+                inKeyname -> splitColumns(line).let { if (it.size >= 2) keynames += TableEntry(it[0], it[1]) }
+                directive[0] == "%gen_inp" -> if (entries.isNotEmpty()) {
+                    sections += names.copy(entries = entries, keynames = keynames)
+                    names = EMPTY
+                    entries = ArrayList()
+                    keynames = ArrayList()
                 }
-                continue
-            }
-            if (trimmed.startsWith("%")) {
-                val directive = trimmed.substringBefore(' ').substringBefore('\t')
-                val arg = trimmed.substring(directive.length).trim()
-                when (directive) {
-                    "%gen_inp" -> if (entries.isNotEmpty()) flush()
-                    "%cname" -> cname = arg
-                    "%ename" -> ename = arg
-                    "%keyname" -> if (arg == "begin") inKeyname = true
-                    else -> Unit
-                }
-                continue
-            }
-            val cols = splitColumns(line)
-            if (cols.size >= 2 && cols[0].isNotEmpty() && cols[1].isNotEmpty()) {
-                entries += TableEntry(cols[0], cols[1])
+                directive[0] == "%cname" -> names = names.copy(cname = arg)
+                directive[0] == "%ename" -> names = names.copy(ename = arg)
+                directive[0] == "%keyname" -> inKeyname = arg == "begin"
+                !trimmed.startsWith("%") -> entryOf(line)?.let { entries += it.copy(freq = 0) }
             }
         }
-        flush()
+        // 最後一段連名稱與資料都沒有時不算一段
+        val last = names.copy(entries = entries)
+        if (last != EMPTY) sections += last.copy(keynames = keynames)
         return sections
     }
 }

@@ -1,119 +1,150 @@
 #pragma once
+#include "../tsf/windows_profile_display_update.hpp"
 #include "profile_display_backend.hpp"
-#include "profile_display_mutation.hpp"
-#include "profile_display_registry.hpp"
+#include <functional>
 
 namespace boshiamy::installer::profile_display_windows {
-using Snapshot = profile_display_state::DisplaySnapshot;
-using Authority = std::function<HRESULT(const Snapshot&, const Snapshot&)>;
-using Health = std::function<HRESULT(const Snapshot&)>;
-// Handles and profile reader are borrowed. The composition root must bind the
-// hive/view/key, shared-key policy, writer mutex, authority and resource health
-// to the same validated profile/package. This adapter never infers HKLM
-// authority from a per-user COM registration and never opens product keys.
-class WindowsDisplayAccess final : public profile_display_backend::DisplayAccess,
-                                   private profile_display_mutation::RawAccess {
-    profile_display::ProfileDisplayBackend& profiles_;
-    HKEY views_[2];
-    bool shared_;
-    std::wstring writer_mutex_;
+using namespace setup;
+using profile_display::RawRegistryValue;
+using profile_display_state::DisplaySnapshot;
+using profile_display_state::kNamedBindings;
+
+inline constexpr size_t kMaximumBytes = 65536;
+
+inline RawRegistryValue read_raw(HKEY key, const wchar_t* name) {
+    RawRegistryValue value;
+    const LSTATUS status = win32::read_value(key, name, &value.bytes, &value.type);
+    if (status == ERROR_FILE_NOT_FOUND) return {};
+    demand_win32(status);
+    demand_that(value.bytes.size() <= kMaximumBytes, kInvalidData);
+    value.status = ERROR_SUCCESS;
+    return value;
+}
+// Per-value compare-before-write only: Windows does not make this CAS atomic.
+// Caller must authorize/open the exact hive/view/key, serialize writers and supply
+// whole-snapshot ownership checks, durable journal, recovery and rollback ordering.
+// HKCU COM ownership grants no authority over HKLM metadata. No pair/view atomicity.
+inline void conditional_write(HKEY key, const wchar_t* name, const RawRegistryValue& expected,
+                              const RawRegistryValue& desired) {
+    const RawRegistryValue current = read_raw(key, name);
+    demand_that(current == expected, kConflict);
+    if (current == desired) return;
+    demand_win32(desired.status == ERROR_FILE_NOT_FOUND
+        ? RegDeleteValueW(key, name)
+        : RegSetValueExW(key, name, 0, desired.type, desired.bytes.data(), static_cast<DWORD>(desired.bytes.size())));
+    demand_that(read_raw(key, name) == desired, kConflict);
+}
+
+using Authority = std::function<HRESULT(const DisplaySnapshot&, const DisplaySnapshot&)>;
+using Health = std::function<HRESULT(const DisplaySnapshot&)>;
+// The profile reader is borrowed. The composition root must bind authority and
+// resource health to the same validated profile/package. This adapter opens only
+// the fixed HKLM product profile and never infers HKLM authority from a per-user
+// COM registration; without an authority it is read-only.
+class WindowsDisplayAccess final : public profile_display_backend::DisplayAccess {
+    profile_display::WindowsProfileDisplayBackend& profiles_;
     Authority authority_;
     Health health_;
-    static HRESULT error(DWORD status) { return status ? HRESULT_FROM_WIN32(status) : E_FAIL; }
-    HRESULT read_values(Snapshot* out) {
-        Snapshot value;
-        HRESULT status = profile_display_registry::read(views_[0], profile_display_registry::DisplayValue::Description,
-                                                        &value.descriptions.registry64);
-        if (status != S_OK) return status;
-        status = profile_display_registry::read(views_[1], profile_display_registry::DisplayValue::Description,
-                                               &value.descriptions.registry32);
-        if (status != S_OK) return status;
-        status = profile_display_registry::read(views_[0], profile_display_registry::DisplayValue::DisplayDescription,
-                                               &value.display_binding.registry64);
-        if (status != S_OK) return status;
-        status = profile_display_registry::read(views_[1], profile_display_registry::DisplayValue::DisplayDescription,
-                                               &value.display_binding.registry32);
-        if (status != S_OK) return status;
-        out->descriptions = std::move(value.descriptions);
-        out->display_binding = std::move(value.display_binding);
-        return S_OK;
-    }
-    bool shared_views() const override { return shared_; }
-    HRESULT conditional_write(profile_display_mutation::Field field,
-                              const profile_display_mutation::RawValue& expected,
-                              const profile_display_mutation::RawValue& target) override {
-        const bool view32 = field == profile_display_mutation::Field::description32 ||
-                            field == profile_display_mutation::Field::binding32;
-        const bool binding = field == profile_display_mutation::Field::binding64 ||
-                             field == profile_display_mutation::Field::binding32;
-        return profile_display_registry::conditional_write(views_[view32 ? 1 : 0], binding
-            ? profile_display_registry::DisplayValue::DisplayDescription
-            : profile_display_registry::DisplayValue::Description, expected, target);
-    }
-    struct WriterLock {
-        HANDLE handle = nullptr;
-        bool acquired = false;
-        ~WriterLock() {
-            if (acquired) ReleaseMutex(handle);
-            if (handle) CloseHandle(handle);
+    RegistryKey view64_, view32_;
+
+    DisplaySnapshot capture_once() {
+        DisplaySnapshot snapshot;
+        demand(profiles_.read(&snapshot.profile));
+        for (const auto& [name, binding] : kNamedBindings) {
+            (snapshot.*binding).registry64 = read_raw(view64_.get(), name);
+            (snapshot.*binding).registry32 = read_raw(view32_.get(), name);
         }
-    };
+        return snapshot;
+    }
+    DisplaySnapshot capture_stable() {
+        const DisplaySnapshot first = capture_once();
+        DisplaySnapshot second = capture_once();
+        demand_that(first == second, kConflict);
+        return second;
+    }
+    // CTF TIP keys are shared across WOW64 views. Never infer aliasing from data.
+    static bool writable(const DisplaySnapshot& snapshot) {
+        for (const auto& [name, binding] : kNamedBindings) {
+            const auto& [value, alias] = snapshot.*binding;
+            const bool valid = value.status == ERROR_SUCCESS
+                ? value.bytes.size() <= kMaximumBytes : value == RawRegistryValue{};
+            if (!valid || !(value == alias)) return false;
+        }
+        return true;
+    }
 public:
-    WindowsDisplayAccess(profile_display::ProfileDisplayBackend& profiles, HKEY view64, HKEY view32,
-                         bool shared, std::wstring writer_mutex, Authority authority = {}, Health health = {})
-        : profiles_(profiles), views_{view64, view32}, shared_(shared), writer_mutex_(std::move(writer_mutex)),
-          authority_(std::move(authority)), health_(std::move(health)) {}
-    WindowsDisplayAccess(const WindowsDisplayAccess&) = delete;
-    WindowsDisplayAccess& operator=(const WindowsDisplayAccess&) = delete;
-    HRESULT capture(Snapshot* out) override {
+    explicit WindowsDisplayAccess(profile_display::WindowsProfileDisplayBackend& profiles, Authority authority = {},
+                                  Health health = {})
+        : profiles_(profiles), authority_(std::move(authority)), health_(std::move(health)) {}
+
+    HRESULT open(REGSAM access) {
+        const std::wstring path = profile_display::windows_detail::profile_key_path();
+        const LSTATUS status = open_key(HKEY_LOCAL_MACHINE, path, access | KEY_WOW64_64KEY, &view64_);
+        return from_win32(status ? status :
+            open_key(HKEY_LOCAL_MACHINE, path, access | KEY_WOW64_32KEY, &view32_));
+    }
+    HRESULT capture(DisplaySnapshot* out) override {
         if (!out) return E_POINTER;
         *out = {};
-        try {
-            Snapshot first, second;
-            HRESULT status = profiles_.read(&first.profile);
-            if (status != S_OK) return status;
-            status = read_values(&first);
-            if (status != S_OK) return status;
-            status = profiles_.read(&second.profile);
-            if (status != S_OK) return status;
-            status = read_values(&second);
-            if (status != S_OK) return status;
-            if (!profile_display_state::equal(first, second)) return HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH);
-            *out = std::move(second);
-            return S_OK;
-        } catch (const std::bad_alloc&) { return E_OUTOFMEMORY; }
+        return outcome([&] { *out = capture_stable(); });
     }
-    HRESULT authorize(const Snapshot& expected, const Snapshot& target) override {
+    HRESULT authorize(const DisplaySnapshot& expected, const DisplaySnapshot& target) override {
         return authority_ ? authority_(expected, target) : E_ACCESSDENIED;
     }
-    HRESULT exchange(const Snapshot& expected, const Snapshot& target) override {
-        if (writer_mutex_.empty() || writer_mutex_.find(L'\0') != std::wstring::npos || writer_mutex_.size() >= MAX_PATH)
-            return E_INVALIDARG;
-        WriterLock lock;
-        lock.handle = CreateMutexW(nullptr, FALSE, writer_mutex_.c_str());
-        if (!lock.handle) return error(GetLastError());
-        const DWORD waited = WaitForSingleObject(lock.handle, 0);
-        if (waited == WAIT_ABANDONED) {
-            ReleaseMutex(lock.handle);
-            return HRESULT_FROM_WIN32(ERROR_INVALID_STATE); // Require recovery inspection first.
-        }
-        if (waited != WAIT_OBJECT_0) return waited == WAIT_TIMEOUT ? HRESULT_FROM_WIN32(ERROR_BUSY) : error(GetLastError());
-        lock.acquired = true;
-        return profile_display_mutation::exchange(*this, expected, target);
+    // The lifecycle mutex serializes cooperating writers. Each value uses
+    // compare-before-write/readback, not an atomic Windows CAS.
+    // This operation never compensates an unknown or foreign state automatically;
+    // the outer transaction retains its complete snapshots and durable intent.
+    HRESULT exchange(const DisplaySnapshot& expected, const DisplaySnapshot& target) override {
+        return outcome([&] {
+            RegistrationLifecycleLock lock;
+            demand(lock.acquire());
+            demand_that(same_except_descriptions(expected.profile, target.profile) && writable(expected) &&
+                writable(target), E_INVALIDARG);
+            demand_that(capture_stable() == expected, kConflict);
+            // Prove both directions before the first write. The permission check
+            // describes endpoints; it must not assume the inverse is already live.
+            demand(authorize(expected, target));
+            demand(authorize(target, expected));
+            DisplaySnapshot phase = expected, current;
+            const auto in_phase = [&] {
+                return renamed_between(current, expected, target) && same_bindings(current, phase);
+            };
+            bool attempted = false;
+            for (const auto& [name, binding] : kNamedBindings) {
+                current = capture_stable();
+                if (attempted) demand_that(in_phase(), kInvalidData);
+                else demand_that(current == expected, kConflict);
+                const auto& wanted = (target.*binding).registry64;
+                auto& written = (phase.*binding).registry64;
+                if (written == wanted) continue;
+                demand(authorize(expected, target));
+                attempted = true;
+                const HRESULT write =
+                    outcome([&, name = name] { conditional_write(view64_.get(), name, written, wanted); });
+                const HRESULT readback = capture(&current);
+                // Preserve even a positive unexpected operation result. A failed
+                // getter does not turn that result into success or permit more writes.
+                demand(write);
+                demand(readback);
+                phase.*binding = target.*binding;
+                demand_that(in_phase(), kInvalidData);
+            }
+            demand_that(capture_stable() == target, kInvalidData);
+        });
     }
-    HRESULT verify_target(const Snapshot& target) override {
-        Snapshot observed;
-        HRESULT status = capture(&observed);
-        if (status != S_OK) return status;
-        if (!profile_display_state::equal(observed, target)) return HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH);
-        status = authorize(target, target);
-        if (status != S_OK) return status;
-        if (!health_) return E_NOTIMPL;
-        const HRESULT health = health_(target);
-        const HRESULT readback = capture(&observed);
-        if (health != S_OK) return health;
-        if (readback != S_OK) return readback;
-        return profile_display_state::equal(observed, target) ? S_OK : HRESULT_FROM_WIN32(ERROR_REVISION_MISMATCH);
+    HRESULT verify_target(const DisplaySnapshot& target) override {
+        return outcome([&] {
+            DisplaySnapshot observed = capture_stable();
+            demand_that(observed == target, kConflict);
+            demand(authorize(target, target));
+            const HRESULT health = health_(target);
+            const HRESULT readback = capture(&observed);
+            demand(health);
+            demand(readback);
+            demand_that(observed == target, kConflict);
+        });
     }
 };
-}
+
+} // namespace boshiamy::installer::profile_display_windows

@@ -1,40 +1,35 @@
 package com.hamanpaul.liukai.data
 
 import android.content.Context
-import com.hamanpaul.liukai.core.engine.Language
-import com.hamanpaul.liukai.core.engine.languageTables
 import com.hamanpaul.liukai.core.reading.Readings
-import com.hamanpaul.liukai.core.table.CompiledTable
-import com.hamanpaul.liukai.core.table.ImportResult
-import com.hamanpaul.liukai.core.table.NamedBytes
-import com.hamanpaul.liukai.core.table.SectionKind
-import com.hamanpaul.liukai.core.table.TableBundle
-import com.hamanpaul.liukai.core.table.TableImporter
-import com.hamanpaul.liukai.core.table.UserPhrases
-import java.io.ByteArrayInputStream
+import com.hamanpaul.liukai.core.table.*
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import java.nio.file.Files
-import java.nio.file.StandardCopyOption
+import java.nio.file.StandardCopyOption.*
 
-/** 已載入並編譯好的字表，給 IME 使用。 */
-class LoadedTables(
-    val bundle: TableBundle,
-    val traditional: CompiledTable,
-    /** 繁中以外的語言模式字表（无／台／日）。 */
-    val others: Map<Language, CompiledTable>,
-    val readings: Readings,
-    /** 目前字表來自 APK 內建（尚未匯入其他字表）。 */
-    val bundled: Boolean,
-)
+/**
+ * 已載入的字表，給 IME 與設定頁使用。[bundled]：目前字表來自 APK 內建（尚未匯入其他字表）；
+ * [stamp]：編譯時字表檔與自訂字詞的變更戳記。
+ */
+class LoadedTables(val image: TableImage, val bundled: Boolean, internal val stamp: Long)
 
-/** 讀完整個串流後關閉。 */
-fun InputStream.readAllAndClose(): ByteArray {
-    val bytes = readBytes()
-    close()
-    return bytes
+/** 讀完整個串流後關閉；讀取失敗也會關閉。 */
+fun InputStream.readAllAndClose(): ByteArray = use { it.readBytes() }
+
+/**
+ * 先寫到同目錄的暫存檔，再以原子搬移（ATOMIC_MOVE＋REPLACE_EXISTING）取代目標檔：寫入途中當機或被結束時
+ * 原檔不受影響；搬移失敗時丟出例外（不像 renameTo 只回傳 false、各裝置覆蓋行為不一）。
+ */
+internal fun writeAtomically(target: File, bytes: ByteArray) {
+    val tmp = File(target.path + ".tmp")
+    tmp.writeBytes(bytes)
+    Files.move(tmp.toPath(), target.toPath(), REPLACE_EXISTING, ATOMIC_MOVE)
 }
+
+/** 檔案的變更戳記；沒有檔案時為 0。 */
+internal fun stamp(file: File): Long = file.lastModified() xor file.length()
 
 /**
  * 字表存放於 app 私有目錄 `files/table.liutb`（不備份、不外流）。
@@ -45,89 +40,70 @@ fun InputStream.readAllAndClose(): ByteArray {
  * 建置時沒有字表（例如 CI）就沒有內建字表，複製失敗即略過，需在設定頁匯入。
  */
 object TableStore {
-    private const val FILE_NAME = "table.liutb"
-    private const val BUNDLED_ASSET = "bundled.liutable"
+    private const val TABLE = "table.liutb"
     /** 已套用過內建字表的標記：有這個標記就不再自動套用（清除字表時一併刪除）。 */
     private const val SEEDED_MARKER = "table.seeded"
     /** 目前字表來自內建的標記（匯入其他字表時刪除）。 */
     private const val BUNDLED_FLAG = "table.bundled"
 
-    @Volatile private var cached: LoadedTables? = null
-    @Volatile private var cachedStamp: Long = -1
-    private val readings: Readings by lazy { Readings.loadBundled() }
+    private var cached: LoadedTables? = null
 
-    private fun file(context: Context) = File(context.filesDir, FILE_NAME)
+    private fun file(context: Context, name: String) = File(context.filesDir, name)
+
+    /** 字表檔編譯後的索引；可隨時刪除。 */
+    private fun image(context: Context) = File(context.cacheDir, "table.image")
 
     /** 依匯入的來源檔建立字表並以原子搬移存檔，回傳匯入報告。失敗時丟出 TableImportException。 */
     fun import(context: Context, files: List<NamedBytes>): ImportResult {
         val result = TableImporter.import(files)
-        writeAtomically(file(context), ByteArrayOutputStream().also { result.bundle.write(it) }.toByteArray())
-        File(context.filesDir, BUNDLED_FLAG).delete()
-        invalidate()
+        writeAtomically(file(context, TABLE), ByteArrayOutputStream().also(result.bundle::write).toByteArray())
+        file(context, BUNDLED_FLAG).delete()
+        invalidate(context)
         return result
     }
 
     /** 清除匯入的字表；下次載入時改回內建字表。 */
     fun clear(context: Context) {
-        file(context).delete()
-        File(context.filesDir, SEEDED_MARKER).delete()
-        File(context.filesDir, BUNDLED_FLAG).delete()
-        invalidate()
+        listOf(TABLE, SEEDED_MARKER, BUNDLED_FLAG).forEach { file(context, it).delete() }
+        invalidate(context)
     }
 
-    /**
-     * 先寫到同目錄的暫存檔，再以原子搬移（ATOMIC_MOVE＋REPLACE_EXISTING）取代字表檔：寫入途中當機或被結束時
-     * 原字表檔不受影響；搬移失敗時丟出例外（不像 renameTo 只回傳 false、各裝置覆蓋行為不一）。
-     */
-    private fun writeAtomically(target: File, bytes: ByteArray) {
-        val tmp = File(target.parentFile, "$FILE_NAME.tmp")
-        tmp.writeBytes(bytes)
-        Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-    }
-
-    /** 還沒有字表、也還沒套用過內建字表時，把 APK 內建的字表複製為目前字表。 */
-    private fun seedBundled(context: Context, target: File) {
-        val marker = File(context.filesDir, SEEDED_MARKER)
+    /** 還沒有字表、也還沒套用過內建字表時，把 APK 內建的字表複製為目前字表；成功才留下標記，失敗時下次載入再試。 */
+    internal fun seedBundled(dir: File, open: () -> InputStream) {
+        val target = File(dir, TABLE)
+        val marker = File(dir, SEEDED_MARKER)
         if (target.exists() || marker.exists()) return
-        marker.writeText("")
         runCatching {
-            writeAtomically(target, context.assets.open(BUNDLED_ASSET).readAllAndClose())
-            File(context.filesDir, BUNDLED_FLAG).writeText("")
+            writeAtomically(target, open().readAllAndClose())
+            File(dir, BUNDLED_FLAG).writeText("")
+            marker.writeText("")
         }
     }
 
     /** 沒有字表時回傳 null；字表檔損毀或缺少繁中區段時丟出例外。 */
     @Synchronized
     fun load(context: Context): LoadedTables? {
-        val f = file(context)
-        seedBundled(context, f)
-        if (!f.exists()) {
-            invalidate()
+        val table = file(context, TABLE)
+        seedBundled(context.filesDir) { context.assets.open("bundled.liutable") }
+        if (!table.exists()) {
+            cached = null
             return null
         }
         // 字表檔或自訂字詞（加字加詞）有變更時重新編譯
-        val stamp = (f.lastModified() xor f.length()) * 31 + UserPhraseStore.stamp(context)
-        val hit = cached
-        if (hit != null && stamp == cachedStamp) return hit
-        val bundle = TableBundle.read(ByteArrayInputStream(f.readBytes()))
-        val loaded = LoadedTables(
-            bundle = bundle,
-            // 自訂字詞排在同碼候選前面
-            traditional = CompiledTable.build(
-                UserPhrases.merge(bundle.section(SectionKind.TRADITIONAL)!!.entries, UserPhraseStore.load(context)),
-            ),
-            others = bundle.languageTables(),
-            readings = readings,
-            bundled = File(context.filesDir, BUNDLED_FLAG).exists(),
-        )
-        cached = loaded
-        cachedStamp = stamp
-        return loaded
+        val stamp = stamp(table) * 31 + UserPhraseStore.stamp(context)
+        cached?.let { if (it.stamp == stamp) return it }
+        // 編譯結果存在快取目錄，下次啟動直接對應到記憶體；app 更新（APK 檔變更）後重新編譯
+        val imageStamp = stamp * 31 + File(context.packageCodePath).lastModified()
+        val image = TableImage.open(image(context), imageStamp) {
+            val bundle = TableBundle.read(table.readBytes().inputStream())
+            TableImage.compile(bundle, UserPhraseStore.load(context), Readings.loadBundled())
+        }
+        return LoadedTables(image, file(context, BUNDLED_FLAG).exists(), stamp).also { cached = it }
     }
 
     @Synchronized
-    private fun invalidate() {
+    private fun invalidate(context: Context) {
         cached = null
-        cachedStamp = -1
+        image(context).delete()
     }
 }

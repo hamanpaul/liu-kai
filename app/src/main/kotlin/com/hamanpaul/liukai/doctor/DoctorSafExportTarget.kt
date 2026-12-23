@@ -1,36 +1,22 @@
 package com.hamanpaul.liukai.doctor
 
-import android.content.ContentResolver
 import android.content.Context
-import android.database.Cursor
 import android.net.Uri
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import java.io.OutputStream
 
-internal class DoctorSafExportTarget(
-    context: Context,
-    private val uri: Uri,
-) : DoctorExportTarget {
+internal class DoctorSafExportTarget(context: Context, private val uri: Uri) : DoctorExportTarget {
     private val appContext = context.applicationContext
-    private val resolver: ContentResolver = appContext.contentResolver
+    private val resolver = appContext.contentResolver
 
     override fun validate(): Boolean {
         if (!DocumentsContract.isDocumentUri(appContext, uri)) return false
-        var cursor: Cursor? = null
+        val columns = arrayOf(OpenableColumns.DISPLAY_NAME, DocumentsContract.Document.COLUMN_FLAGS)
         return try {
-            cursor = resolver.query(
-                uri,
-                arrayOf(OpenableColumns.DISPLAY_NAME, DocumentsContract.Document.COLUMN_FLAGS),
-                null,
-                null,
-                null,
-            )
-            cursor != null && cursor.moveToFirst()
+            resolver.query(uri, columns, null, null, null)?.use { it.moveToFirst() } ?: false
         } catch (_: SecurityException) {
             false
-        } finally {
-            cursor?.close()
         }
     }
 

@@ -1,51 +1,45 @@
 #ifndef BOSHIAMY_CP950_HPP
 #define BOSHIAMY_CP950_HPP
-
-#ifndef _WIN32
-#error Strict CP950 eligibility requires the Windows NLS API.
-#endif
-
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <windows.h>
-
-#include <limits>
-#include <string>
+#include "utf8.hpp"
+#include <bitset>
+#include <memory>
 
 namespace boshiamy {
-
-// Exact UTF-8 -> Windows CP950 -> UTF-16 roundtrip. A default-character or
-// best-fit substitution is not eligible for the official legacy text list.
-inline bool strict_cp950_roundtrip_utf8(const std::string& utf8) {
-    if (utf8.empty() || utf8.size() > static_cast<std::size_t>((std::numeric_limits<int>::max)()))
-        return false;
-    const int size = static_cast<int>(utf8.size());
-    const int wide_size = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
-        utf8.data(), size, nullptr, 0);
-    if (wide_size <= 0) return false;
-    std::wstring wide(static_cast<std::size_t>(wide_size), L'\0');
-    if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, utf8.data(), size,
-            &wide[0], wide_size) != wide_size) return false;
-
-    BOOL used_default = FALSE;
-    const int encoded_size = WideCharToMultiByte(950, WC_NO_BEST_FIT_CHARS,
-        wide.data(), wide_size, nullptr, 0, nullptr, &used_default);
-    if (encoded_size <= 0 || used_default) return false;
-    std::string encoded(static_cast<std::size_t>(encoded_size), '\0');
-    used_default = FALSE;
-    if (WideCharToMultiByte(950, WC_NO_BEST_FIT_CHARS, wide.data(), wide_size,
-            &encoded[0], encoded_size, nullptr, &used_default) != encoded_size || used_default)
-        return false;
-
-    const int decoded_size = MultiByteToWideChar(950, MB_ERR_INVALID_CHARS,
-        encoded.data(), encoded_size, nullptr, 0);
-    if (decoded_size <= 0) return false;
-    std::wstring decoded(static_cast<std::size_t>(decoded_size), L'\0');
-    return MultiByteToWideChar(950, MB_ERR_INVALID_CHARS, encoded.data(),
-        encoded_size, &decoded[0], decoded_size) == decoded_size && decoded == wide;
+// Text whose every character survives UTF-16 -> CP950 -> UTF-16 unchanged.
+// Only characters CP950 can decode to qualify, so one bulk decode finds them.
+inline bool cp950_roundtrips(std::string_view text) {
+    static const auto eligible = [] {
+        auto set = std::make_unique<std::bitset<0x10000>>();
+        const auto check = [&](const char* bytes, int size) {
+            wchar_t decoded[2], again[2];
+            char encoded[4];
+            BOOL replaced = FALSE;
+            const int units = MultiByteToWideChar(950, MB_ERR_INVALID_CHARS, bytes, size, decoded, 2);
+            if (units != 1) return;
+            const int length = WideCharToMultiByte(950, WC_NO_BEST_FIT_CHARS, decoded, 1, encoded, 4, nullptr, &replaced);
+            if (length > 0 && !replaced &&
+                MultiByteToWideChar(950, MB_ERR_INVALID_CHARS, encoded, length, again, 2) == 1 && again[0] == decoded[0])
+                set->set(decoded[0]);
+        };
+        for (int lead = 0; lead < 256; ++lead) {
+            const char single = static_cast<char>(lead);
+            check(&single, 1);
+            if (IsDBCSLeadByteEx(950, static_cast<BYTE>(lead)))
+                for (int trail = 0x40; trail < 0xff; ++trail) {
+                    const char pair[2] = {single, static_cast<char>(trail)};
+                    check(pair, 2);
+                }
+        }
+        return set;
+    }();
+    char32_t scalar = 0;
+    for (std::size_t at = 0; at < text.size();)
+        if (!decode_utf8_scalar(text, at, scalar) || scalar > 0xffff || !eligible->test(scalar)) return false;
+    return !text.empty();
 }
-
 } // namespace boshiamy
-
 #endif

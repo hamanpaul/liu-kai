@@ -19,56 +19,58 @@ TABLE_SHA256 = "eb6cd2c28724a992a7864e33e6bf6b123a87f2aa3281a80053287d856786db28
 SIGNER_SHA256 = "a61ee662f83fd693890e1272e4d150d9797915d00f2655a2b4a32ff5c5eee222"
 
 
+def require(condition, message):
+    if not condition:
+        raise SystemExit(message)
+
+
+def output(*command):
+    return subprocess.check_output(command, text=True)
+
+
 def build_tools():
     sdk = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
-    if not sdk:
-        raise SystemExit("Set ANDROID_HOME or ANDROID_SDK_ROOT to the Android SDK directory")
+    require(sdk, "Set ANDROID_HOME or ANDROID_SDK_ROOT to the Android SDK directory")
     root = Path(sdk) / "build-tools"
-    usable = [directory for directory in root.glob("*")
-              if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", directory.name)
-              and all(tool.is_file() and os.access(tool, os.X_OK)
-                      for tool in (directory / "apksigner", directory / "aapt"))]
-    if not usable:
-        raise SystemExit(f"No stable Android build-tools with apksigner and aapt under {root}")
-    return max(usable, key=lambda path: (path.name == "35.0.0", tuple(map(int, path.name.split(".")))))
+    usable = [directory for directory in root.glob("*") if re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", directory.name)
+              and all((directory / tool).is_file() and os.access(directory / tool, os.X_OK)
+                      for tool in ("apksigner", "aapt"))]
+    require(usable, f"No stable Android build-tools with apksigner and aapt under {root}")
+    return max(usable, key=lambda path: (path.name == "35.0.0", [*map(int, path.name.split("."))]))
 
 
 def check_signer(certs):
     lines = [line.strip() for line in certs.splitlines() if line.lstrip().lower().startswith("signer")]
-    if any(not line.startswith("Signer #1 ") for line in lines):
-        raise SystemExit("Unexpected APK signer in apksigner output")
-    prefix = "Signer #1 certificate SHA-256 digest: "
-    digests = [line.removeprefix(prefix).lower() for line in lines if line.startswith("Signer #1 certificate SHA-256")]
-    if len(digests) != 1 or digests[0] not in (SIGNER_SHA256, bytes.fromhex(SIGNER_SHA256).hex(":")):
-        raise SystemExit("APK signer differs from the installed application")
+    require(all(line.startswith("Signer #1 ") for line in lines), "Unexpected APK signer in apksigner output")
+    digests = [line.removeprefix("Signer #1 certificate SHA-256 digest: ").lower()
+               for line in lines if line.startswith("Signer #1 certificate SHA-256")]
+    require(digests in ([SIGNER_SHA256], [bytes.fromhex(SIGNER_SHA256).hex(":")]),
+            "APK signer differs from the installed application")
 
 
 def verify(apk):
     with zipfile.ZipFile(apk) as archive:
         table = "assets/bundled.liutable"
-        if archive.namelist().count(table) != 1:
-            raise SystemExit("Expected exactly one bundled dictionary in the distribution APK")
-        if sha256(archive.read(table)).hexdigest() != TABLE_SHA256:
-            raise SystemExit("Packaged dictionary differs from the approved release dictionary")
+        require(archive.namelist().count(table) == 1, "Expected exactly one bundled dictionary in the distribution APK")
+        require(sha256(archive.read(table)).hexdigest() == TABLE_SHA256,
+                "Packaged dictionary differs from the approved release dictionary")
     tools = build_tools()
-    certs = subprocess.check_output([tools / "apksigner", "verify", "--print-certs", apk], text=True)
-    check_signer(certs)
-    manifest = subprocess.check_output(
-        [tools / "aapt", "dump", "xmltree", apk, "AndroidManifest.xml"], text=True)
-    if re.search(r'A: android:debuggable\([^)]*\)=\(type 0x12\)0x(?:f+|1)\b', manifest):
-        raise SystemExit("Refusing a debuggable APK for distribution")
-    if ('A: package="com.hamanpaul.liukai"' not in manifest
-            or not re.search(r'A: android:versionName\([^)]*\)="' + re.escape(VERSION) + '"', manifest)
-            or not re.search(r'A: android:versionCode\([^)]*\)=\(type 0x10\)0x' + f'{VERSION_CODE:x}' + r'\s', manifest)):
-        raise SystemExit("APK package or install version differs from the release configuration")
+    check_signer(output(tools / "apksigner", "verify", "--print-certs", apk))
+    manifest = output(tools / "aapt", "dump", "xmltree", apk, "AndroidManifest.xml")
+    require(not re.search(r"A: android:debuggable\([^)]*\)=\(type 0x12\)0x(?:f+|1)\b", manifest),
+            "Refusing a debuggable APK for distribution")
+    require('A: package="com.hamanpaul.liukai"' in manifest
+            and re.search(rf'A: android:versionName\([^)]*\)="{re.escape(VERSION)}"', manifest)
+            and re.search(rf"A: android:versionCode\([^)]*\)=\(type 0x10\)0x{VERSION_CODE:x}\s", manifest),
+            "APK package or install version differs from the release configuration")
     return sha256(apk.read_bytes()).hexdigest()
 
 
 def build(output_dir):
-    if subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT, text=True).strip():
-        raise SystemExit("Build the distribution APK from a clean source checkout")
-    if not (Path.home() / ".android/debug.keystore").is_file():
-        raise SystemExit("Existing Android distribution signing identity is missing")
+    require(not output("git", "-C", ROOT, "status", "--porcelain").strip(),
+            "Build the distribution APK from a clean source checkout")
+    require((Path.home() / ".android/debug.keystore").is_file(),
+            "Existing Android distribution signing identity is missing")
     subprocess.run([ROOT / "gradlew", "--no-daemon", ":app:assembleRelease", "-Pliukai.signForDistribution=true"],
                    cwd=ROOT, check=True)
     apk = ROOT / "app/build/outputs/apk/release/app-release.apk"
@@ -77,7 +79,7 @@ def build(output_dir):
     deliverable = output_dir / f"liu-kai-android-{VERSION}.apk"
     shutil.copyfile(apk, deliverable)
     (output_dir / "SHA256SUMS.txt").write_text(f"{digest}  {deliverable.name}\n", encoding="utf-8")
-    commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    commit = output("git", "-C", ROOT, "rev-parse", "HEAD").strip()
     (output_dir / "SOURCE.txt").write_text(
         f"source_commit={commit}\ntag=android-v{VERSION}\npackage_version={VERSION}\n"
         f"version_code={VERSION_CODE}\nsigner_sha256={SIGNER_SHA256}\ndictionary_sha256={TABLE_SHA256}\n",
@@ -86,13 +88,18 @@ def build(output_dir):
     print(deliverable)
 
 
-if __name__ == "__main__":
+def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("build", help="build, sign and validate the distributable APK").add_argument("output_dir", type=Path)
+    commands.add_parser("build", help="build, sign and validate the distributable APK"
+                        ).add_argument("output_dir", type=Path)
     commands.add_parser("verify", help="validate a newly built or downloaded APK").add_argument("apk", type=Path)
     args = parser.parse_args()
     if args.command == "build":
         build(args.output_dir)
     else:
         print(f"{verify(args.apk)}  {args.apk.name}")
+
+
+if __name__ == "__main__":
+    main()

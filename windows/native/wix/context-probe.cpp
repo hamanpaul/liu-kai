@@ -1,42 +1,34 @@
-#include <windows.h>
+#include "../win32.hpp"
 #include <msi.h>
 #include <msiquery.h>
-#include <sddl.h>
-#include <string>
-#include <vector>
 
-// Read-only MSI custom-action diagnostic. Never writes registry or changes TSF.
+/** 唯讀的 MSI 自訂動作診斷：不寫登錄，也不更動 TSF。 */
 extern "C" __declspec(dllexport) UINT __stdcall ProbeContext(MSIHANDLE install) {
-    HANDLE token=nullptr;
-    bool impersonating=true;
-    if(!OpenThreadToken(GetCurrentThread(),TOKEN_QUERY,TRUE,&token)) {
-        if(GetLastError()!=ERROR_NO_TOKEN)return ERROR_INSTALL_FAILURE;
-        impersonating=false;
-        if(!OpenProcessToken(GetCurrentProcess(),TOKEN_QUERY,&token))return ERROR_INSTALL_FAILURE;
-    }
-    DWORD bytes=0;GetTokenInformation(token,TokenUser,nullptr,0,&bytes);
-    if(!bytes){CloseHandle(token);return ERROR_INSTALL_FAILURE;}
-    std::vector<unsigned char> buffer(bytes);
-    if(!GetTokenInformation(token,TokenUser,buffer.data(),bytes,&bytes)){CloseHandle(token);return ERROR_INSTALL_FAILURE;}
-    LPWSTR sid=nullptr;
-    if(!ConvertSidToStringSidW(reinterpret_cast<TOKEN_USER*>(buffer.data())->User.Sid,&sid)){CloseHandle(token);return ERROR_INSTALL_FAILURE;}
-    TOKEN_ELEVATION elevation{};DWORD size=0;
-    const BOOL gotElevation=GetTokenInformation(token,TokenElevation,&elevation,sizeof(elevation),&size);
-    DWORD tokenSession=0;DWORD tokenSessionSize=0;
-    const BOOL gotTokenSession=GetTokenInformation(token,TokenSessionId,&tokenSession,sizeof(tokenSession),&tokenSessionSize);
-    DWORD session=0;const BOOL gotSession=ProcessIdToSessionId(GetCurrentProcessId(),&session);
-    CloseHandle(token);
-    if(!gotElevation||!gotTokenSession||!gotSession){LocalFree(sid);return ERROR_INSTALL_FAILURE;}
-    HKEY key=nullptr;
-    const LONG found=RegOpenKeyExW(HKEY_CURRENT_USER,L"Software\\LiuKai\\Installer\\{5D7C4291-2B34-4CE8-8A11-39627105C42E}\\Profile",0,KEY_READ,&key);
-    if(key)RegCloseKey(key);
-    if(found!=ERROR_SUCCESS&&found!=ERROR_FILE_NOT_FOUND&&found!=ERROR_PATH_NOT_FOUND){LocalFree(sid);return ERROR_INSTALL_FAILURE;}
-    std::wstring line=L"LiuKai MSI context: token="+std::wstring(impersonating?L"thread":L"process")+L" sid="+std::wstring(sid)+L" elevated="+(elevation.TokenIsElevated?L"true":L"false")+
-        L" token_session="+std::to_wstring(tokenSession)+L" process_session="+std::to_wstring(session)+L" hkcu_marker="+(found==ERROR_SUCCESS?L"present":L"absent");
-    LocalFree(sid);
-    MSIHANDLE record=MsiCreateRecord(1);if(!record)return ERROR_INSTALL_FAILURE;
-    UINT result=MsiRecordSetStringW(record,0,line.c_str());
-    if(result==ERROR_SUCCESS)MsiProcessMessage(install,INSTALLMESSAGE_INFO,record);
-    MsiCloseHandle(record);
-    return result==ERROR_SUCCESS?ERROR_SUCCESS:ERROR_INSTALL_FAILURE;
+    namespace win32 = boshiamy::win32;
+    HANDLE raw = nullptr;
+    const bool impersonating = OpenThreadToken(GetCurrentThread(), TOKEN_QUERY, TRUE, &raw);
+    if (!impersonating && (GetLastError() != ERROR_NO_TOKEN ||
+                           !OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw))) return ERROR_INSTALL_FAILURE;
+    const win32::Handle token(raw);
+    const auto user = win32::token_information(raw, TokenUser);
+    const auto sid = user.empty() ? L"" : win32::sid_text(reinterpret_cast<const TOKEN_USER*>(user.data())->User.Sid);
+    TOKEN_ELEVATION elevation{};
+    DWORD size = 0, token_session = 0, session = 0;
+    if (sid.empty() || !GetTokenInformation(raw, TokenElevation, &elevation, sizeof(elevation), &size) ||
+        !GetTokenInformation(raw, TokenSessionId, &token_session, sizeof(token_session), &size) ||
+        !ProcessIdToSessionId(GetCurrentProcessId(), &session)) return ERROR_INSTALL_FAILURE;
+    HKEY marker = nullptr;
+    const auto path = L"Software\\LiuKai\\Installer\\{5D7C4291-2B34-4CE8-8A11-39627105C42E}\\Profile";
+    const LSTATUS found = RegOpenKeyExW(HKEY_CURRENT_USER, path, 0, KEY_READ, &marker);
+    const win32::Key key(marker);
+    if (found != ERROR_SUCCESS && found != ERROR_FILE_NOT_FOUND && found != ERROR_PATH_NOT_FOUND)
+        return ERROR_INSTALL_FAILURE;
+    const auto line = std::wstring(L"LiuKai MSI context: token=") + (impersonating ? L"thread" : L"process") + L" sid=" +
+        sid + L" elevated=" + (elevation.TokenIsElevated ? L"true" : L"false") + L" token_session=" +
+        std::to_wstring(token_session) + L" process_session=" + std::to_wstring(session) + L" hkcu_marker=" +
+        (found == ERROR_SUCCESS ? L"present" : L"absent");
+    PMSIHANDLE record = MsiCreateRecord(1);
+    if (!record || MsiRecordSetStringW(record, 0, line.c_str()) != ERROR_SUCCESS) return ERROR_INSTALL_FAILURE;
+    MsiProcessMessage(install, INSTALLMESSAGE_INFO, record);
+    return ERROR_SUCCESS;
 }

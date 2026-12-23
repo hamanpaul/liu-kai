@@ -1,36 +1,135 @@
 #ifndef BOSHIAMY_SETTINGS_HPP
 #define BOSHIAMY_SETTINGS_HPP
 #include "engine.hpp"
-#include <windows.h>
+#include "win32.hpp"
+
+#include <atomic>
 #include <filesystem>
 #include <fstream>
-#include <sstream>
+#include <map>
 #include <stdexcept>
 #include <string>
-#include <map>
-#include <atomic>
-#include <vector>
-#include <sstream>
+#include <tuple>
+
 namespace boshiamy {
+/** 使用者設定；檔案每行一個「鍵=值」，鍵必須剛好是 kKeys 這幾個。 */
 struct Settings {
- bool default_english=true; Mode default_language=Mode::Traditional; bool inherit_system=true; bool shift_toggle=true; bool show_extensions=true; bool shift_uppercase=false; bool shift_lower_symbols=false;
- ReverseMode reverse_mode=ReverseMode::Recommended; bool speed_hint_only=false; bool related_enter_space=false;
- bool operator==(const Settings&o)const{return default_english==o.default_english&&default_language==o.default_language&&inherit_system==o.inherit_system&&shift_toggle==o.shift_toggle&&show_extensions==o.show_extensions&&shift_uppercase==o.shift_uppercase&&shift_lower_symbols==o.shift_lower_symbols&&reverse_mode==o.reverse_mode&&speed_hint_only==o.speed_hint_only&&related_enter_space==o.related_enter_space;}
- bool operator!=(const Settings&o)const{return !(*this==o);}
- static Settings load(const std::filesystem::path& path) {
-  Settings d; std::ifstream f(path,std::ios::binary); if(!f){if(!std::filesystem::exists(path))return d;throw std::runtime_error("Cannot read settings file");}
-  std::string s((std::istreambuf_iterator<char>(f)),{});if(f.bad())throw std::runtime_error("Cannot read settings file");std::istringstream in(s);std::map<std::string,std::string> m;std::string line;
-  while(std::getline(in,line)){if(!line.empty()&&line.back()=='\r')line.pop_back();auto n=line.find('=');if(n==std::string::npos||n==0||n+1==line.size()||!m.emplace(line.substr(0,n),line.substr(n+1)).second)throw std::runtime_error("Invalid settings file");}
-  const char* keys[]={"version","default_english","default_language","inherit_system","shift_toggle","show_extensions","shift_uppercase","shift_lower_symbols","reverse_mode","speed_hint_only","related_enter_space"};if(m.size()!=11)throw std::runtime_error("Invalid settings keys");for(auto k:keys)if(!m.count(k))throw std::runtime_error("Missing settings key");if(m["version"]!="1")throw std::runtime_error("Unsupported version");
-  auto b=[&](const char*k){if(m[k]!="0"&&m[k]!="1")throw std::runtime_error("Invalid boolean");return m[k]=="1";};d.default_english=b("default_english");auto l=m["default_language"];if(l=="Traditional")d.default_language=Mode::Traditional;else if(l=="Simplified")d.default_language=Mode::Simplified;else if(l=="TradToSimplified")d.default_language=Mode::TradToSimplified;else if(l=="Japanese")d.default_language=Mode::Japanese;else throw std::runtime_error("Invalid language");d.inherit_system=b("inherit_system");d.shift_toggle=b("shift_toggle");d.show_extensions=b("show_extensions");d.shift_uppercase=b("shift_uppercase");d.shift_lower_symbols=b("shift_lower_symbols");auto r=m["reverse_mode"];if(r=="Recommended")d.reverse_mode=ReverseMode::Recommended;else if(r=="Shortest")d.reverse_mode=ReverseMode::Shortest;else if(r=="All")d.reverse_mode=ReverseMode::All;else if(r=="Associated")d.reverse_mode=ReverseMode::Associated;else throw std::runtime_error("Invalid reverse mode");d.speed_hint_only=b("speed_hint_only");d.related_enter_space=b("related_enter_space");return d;
- }
- void save(const std::filesystem::path& path) const {
-  const char* mode="";switch(default_language){case Mode::Traditional:mode="Traditional";break;case Mode::Simplified:mode="Simplified";break;case Mode::TradToSimplified:mode="TradToSimplified";break;case Mode::Japanese:mode="Japanese";break;default:throw std::runtime_error("Invalid language");}const char* rev="";switch(reverse_mode){case ReverseMode::Recommended:rev="Recommended";break;case ReverseMode::Shortest:rev="Shortest";break;case ReverseMode::All:rev="All";break;case ReverseMode::Associated:rev="Associated";break;default:throw std::runtime_error("Invalid reverse mode");}
-  std::ostringstream out;out<<"version=1\ndefault_english="<<default_english<<"\ndefault_language="<<mode<<"\ninherit_system="<<inherit_system<<"\nshift_toggle="<<shift_toggle<<"\nshow_extensions="<<show_extensions<<"\nshift_uppercase="<<shift_uppercase<<"\nshift_lower_symbols="<<shift_lower_symbols<<"\nreverse_mode="<<rev<<"\nspeed_hint_only="<<speed_hint_only<<"\nrelated_enter_space="<<related_enter_space<<"\n";const std::string bytes=out.str();
-  if(!path.parent_path().empty())std::filesystem::create_directories(path.parent_path());static std::atomic<unsigned long long> sequence{0};std::filesystem::path temp;HANDLE file=INVALID_HANDLE_VALUE;for(unsigned attempt=0;attempt<128&&file==INVALID_HANDLE_VALUE;++attempt){std::wostringstream suffix;suffix<<path.filename().wstring()<<L".tmp."<<GetCurrentProcessId()<<L"."<<GetTickCount64()<<L"."<<sequence.fetch_add(1);temp=path.parent_path()/suffix.str();file=CreateFileW(temp.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_TEMPORARY,nullptr);if(file==INVALID_HANDLE_VALUE&&GetLastError()!=ERROR_FILE_EXISTS&&GetLastError()!=ERROR_ALREADY_EXISTS)throw std::runtime_error("Cannot create temporary settings file");}if(file==INVALID_HANDLE_VALUE)throw std::runtime_error("Cannot reserve temporary settings file");
-  bool owned=true;try{size_t offset=0;while(offset<bytes.size()){DWORD chunk=(DWORD)std::min<size_t>(bytes.size()-offset,0x7fffffff);DWORD written=0;if(!WriteFile(file,bytes.data()+offset,chunk,&written,nullptr)||written!=chunk)throw std::runtime_error("Cannot write temporary settings file");offset+=written;}if(!FlushFileBuffers(file))throw std::runtime_error("Cannot flush temporary settings file");if(!CloseHandle(file)){file=INVALID_HANDLE_VALUE;throw std::runtime_error("Cannot close temporary settings file");}file=INVALID_HANDLE_VALUE;if(!MoveFileExW(temp.c_str(),path.c_str(),MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH))throw std::runtime_error("Cannot replace settings file");owned=false;}catch(...){if(file!=INVALID_HANDLE_VALUE)CloseHandle(file);if(owned)DeleteFileW(temp.c_str());throw;}
- }
+    bool default_english = true;
+    Mode default_language = Mode::Traditional;
+    bool inherit_system = true;
+    bool shift_toggle = true;
+    bool show_extensions = true;
+    bool shift_uppercase = false;
+    bool shift_lower_symbols = false;
+    ReverseMode reverse_mode = ReverseMode::Recommended;
+    bool speed_hint_only = false;
+    bool related_enter_space = false;
+
+private:
+    // 除 version 外，順序與 fields() 相同，也就是檔案內的順序。
+    static constexpr const char* kKeys[] = {
+        "version", "default_english", "default_language", "inherit_system", "shift_toggle", "show_extensions",
+        "shift_uppercase", "shift_lower_symbols", "reverse_mode", "speed_hint_only", "related_enter_space",
+    };
+    template <class Self> static auto fields(Self& self) {
+        return std::tie(self.default_english, self.default_language, self.inherit_system, self.shift_toggle,
+                        self.show_extensions, self.shift_uppercase, self.shift_lower_symbols, self.reverse_mode,
+                        self.speed_hint_only, self.related_enter_space);
+    }
+
+    /** 各型別在檔案中的文字，以數值為索引。 */
+    struct Names { const char *error, *values[4]; };
+    static constexpr Names names(bool) { return {"Invalid boolean", {"0", "1"}}; }
+    static constexpr Names names(Mode) {
+        return {"Invalid language", {"Traditional", "Simplified", "TradToSimplified", "Japanese"}};
+    }
+    static constexpr Names names(ReverseMode) {
+        return {"Invalid reverse mode", {"Recommended", "Shortest", "All", "Associated"}};
+    }
+    template <class Value> static const char* name(Value value) {
+        const auto index = static_cast<std::size_t>(value);
+        if (index >= std::size(Names{}.values)) throw std::runtime_error(names(value).error);
+        return names(value).values[index];
+    }
+    template <class Value> static void parse(const std::string& text, Value& value) {
+        int index = 0;
+        for (const char* known : names(value).values) {
+            if (known && text == known) {
+                value = static_cast<Value>(index);
+                return;
+            }
+            ++index;
+        }
+        throw std::runtime_error(names(value).error);
+    }
+
+public:
+    bool operator==(const Settings& other) const { return fields(*this) == fields(other); }
+    bool operator!=(const Settings& other) const { return !(*this == other); }
+
+    static Settings load(const std::filesystem::path& path) {
+        Settings settings;
+        std::ifstream file(path, std::ios::binary);
+        if (!file && !std::filesystem::exists(path)) return settings;
+        std::map<std::string, std::string> values;
+        for (std::string line; std::getline(file, line);) {
+            if (!line.empty() && line.back() == '\r') line.pop_back();
+            const auto equals = line.find('=');
+            if (equals == line.npos || equals == 0 || equals + 1 == line.size() ||
+                !values.emplace(line.substr(0, equals), line.substr(equals + 1)).second)
+                throw std::runtime_error("Invalid settings file");
+        }
+        if (!file.is_open() || file.bad()) throw std::runtime_error("Cannot read settings file");
+        if (values.size() != std::size(kKeys)) throw std::runtime_error("Invalid settings keys");
+        for (const char* key : kKeys)
+            if (!values.count(key)) throw std::runtime_error("Missing settings key");
+        if (values["version"] != "1") throw std::runtime_error("Unsupported version");
+        const char* const* key = kKeys;
+        std::apply([&](auto&... field) { (parse(values[*++key], field), ...); }, fields(settings));
+        return settings;
+    }
+
+    /** 先寫完同目錄的暫存檔再換名，讀取端只會看到舊檔或完整的新檔。 */
+    void save(const std::filesystem::path& path) const {
+        std::string bytes = "version=1\n";
+        const char* const* key = kKeys;
+        std::apply(
+            [&](const auto&... field) { (bytes.append(*++key).append("=").append(name(field)).append("\n"), ...); },
+            fields(*this));
+        if (!path.parent_path().empty()) std::filesystem::create_directories(path.parent_path());
+
+        static std::atomic<unsigned long long> sequence{0};
+        std::filesystem::path temporary;
+        win32::Handle file;
+        for (int attempt = 0; !file; ++attempt) {
+            if (attempt == 128) throw std::runtime_error("Cannot reserve temporary settings file");
+            temporary = path;
+            temporary += L".tmp." + std::to_wstring(GetCurrentProcessId()) + L"." + std::to_wstring(GetTickCount64()) +
+                L"." + std::to_wstring(sequence++);
+            file = win32::open_file(temporary, GENERIC_WRITE, 0, CREATE_NEW, FILE_ATTRIBUTE_TEMPORARY);
+            const DWORD error = GetLastError();
+            if (!file && error != ERROR_FILE_EXISTS && error != ERROR_ALREADY_EXISTS)
+                throw std::runtime_error("Cannot create temporary settings file");
+        }
+        try {
+            if (win32::write_all(file.get(), bytes)) throw std::runtime_error("Cannot write temporary settings file");
+            if (!FlushFileBuffers(file.get())) throw std::runtime_error("Cannot flush temporary settings file");
+            if (!CloseHandle(file.release())) throw std::runtime_error("Cannot close temporary settings file");
+            if (!MoveFileExW(temporary.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+                throw std::runtime_error("Cannot replace settings file");
+        } catch (...) {
+            file.reset();
+            DeleteFileW(temporary.c_str());
+            throw;
+        }
+    }
 };
-inline std::filesystem::path settings_file_path(){DWORD n=GetEnvironmentVariableW(L"LOCALAPPDATA",nullptr,0);if(!n)throw std::runtime_error("LOCALAPPDATA unavailable");std::wstring b(n,L' ');DWORD got=GetEnvironmentVariableW(L"LOCALAPPDATA",b.data(),n);if(!got||got>=n)throw std::runtime_error("LOCALAPPDATA unavailable");b.resize(got);return std::filesystem::path(b)/L"LiuKai"/L"settings.conf";}
+
+inline std::filesystem::path settings_file_path() {
+    std::wstring base(32767, L'\0'); // 環境變數的長度上限。
+    base.resize(GetEnvironmentVariableW(L"LOCALAPPDATA", base.data(), base.size()));
+    if (base.empty()) throw std::runtime_error("LOCALAPPDATA unavailable");
+    return std::filesystem::path(base) / L"LiuKai" / L"settings.conf";
 }
+} // namespace boshiamy
 #endif

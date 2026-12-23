@@ -5,95 +5,50 @@ data class ZhuyinKey(val physicalKey: Char, val glyph: String, internal val cate
 
 /** Physical-key mapping and reading composition shared by input routing and the soft keyboard. */
 object ZhuyinKeyboard {
-    private const val PHYSICAL_SYMBOL_KEYS = "1qaz2wsxedcrfv5tgbyhnujm8ik,9ol.0p;/-"
-    private val symbols = listOf(
-        "ㄅ", "ㄆ", "ㄇ", "ㄈ", "ㄉ", "ㄊ", "ㄋ", "ㄌ", "ㄍ", "ㄎ", "ㄏ", "ㄐ",
-        "ㄑ", "ㄒ", "ㄓ", "ㄔ", "ㄕ", "ㄖ", "ㄗ", "ㄘ", "ㄙ", "ㄧ", "ㄨ", "ㄩ",
-        "ㄚ", "ㄛ", "ㄜ", "ㄝ", "ㄞ", "ㄟ", "ㄠ", "ㄡ", "ㄢ", "ㄣ", "ㄤ", "ㄥ", "ㄦ",
-    )
-    private val symbolLayout = PHYSICAL_SYMBOL_KEYS.toList().zip(symbols).mapIndexed { index, (key, glyph) ->
-        ZhuyinKey(key, glyph, categoryAt(index))
-    }
-    private val symbolByKey = symbolLayout.associate { it.physicalKey to it.glyph }
-    private val categoryByKey = symbolLayout.associate { it.physicalKey to it.category }
-    private val toneGlyphs = mapOf('6' to "ˊ", '3' to "ˇ", '4' to "ˋ", '7' to "˙")
-    private val toneLayout = toneGlyphs.map { (key, glyph) -> ZhuyinKey(key, glyph, 3) }
+    private const val INITIAL = 0
+    private const val MEDIAL = 1
+    private const val FINAL = 2
+    private const val TONE = 3
 
-    /** All physical symbols and tone keys from the pinned Windows layout. */
-    val layout: List<ZhuyinKey> = symbolLayout + toneLayout
+    /** All physical symbols and tone keys from the pinned Windows layout; ㄦ is edited in the initial-class slot. */
+    val layout: List<ZhuyinKey> = keys(INITIAL, "1qaz2wsxedcrfv5tgbyhn", "ㄅㄆㄇㄈㄉㄊㄋㄌㄍㄎㄏㄐㄑㄒㄓㄔㄕㄖㄗㄘㄙ") +
+        keys(MEDIAL, "ujm", "ㄧㄨㄩ") + keys(FINAL, "8ik,9ol.0p;/", "ㄚㄛㄜㄝㄞㄟㄠㄡㄢㄣㄤㄥ") +
+        keys(INITIAL, "-", "ㄦ") + keys(TONE, "6347", "ˊˇˋ˙")
 
-    fun glyphForKey(key: Char): String? {
-        val normalized = normalize(key)
-        return when {
-            normalized == ' ' -> "ˉ"
-            normalized in toneGlyphs -> toneGlyphs[normalized]
-            else -> symbolByKey[normalized]
-        }
-    }
+    private val byKey = layout.associateBy { it.physicalKey }
 
-    fun isTone(key: Char): Boolean = normalize(key) in toneGlyphs
+    private fun keys(category: Int, physicalKeys: String, glyphs: String) =
+        physicalKeys.zip(glyphs) { key, glyph -> ZhuyinKey(key, glyph.toString(), category) }
 
-    fun isSymbol(key: Char): Boolean = normalize(key) in symbolByKey
+    private fun find(key: Char): ZhuyinKey? = byKey[key.lowercaseChar()]
 
-    /** Add a physical key while keeping one symbol per category in initial/medial/final order. */
+    fun glyphForKey(key: Char): String? = if (key == ' ') "ˉ" else find(key)?.glyph
+
+    fun isTone(key: Char): Boolean = find(key)?.category == TONE
+
+    fun isSymbol(key: Char): Boolean = find(key) != null && !isTone(key)
+
+    /** Add a physical key while keeping one symbol per category in initial/medial/final/tone order. */
     fun appendCanonical(input: String, key: Char): String {
-        val normalized = normalize(key)
-        if (isTone(normalized)) {
-            val existingTone = input.indexOfFirst(::isTone)
-            return if (existingTone < 0) input + normalized else input.replaceRange(existingTone, existingTone + 1, normalized.toString())
-        }
-        if (!isSymbol(normalized)) return input
-
-        val target = category(normalized)
-        val existing = input.indexOfFirst { !isTone(it) && category(it) == target }
-        if (existing >= 0) return input.replaceRange(existing, existing + 1, normalized.toString())
-
-        val insertion = input.indexOfFirst { isTone(it) || category(it) > target }.let { if (it < 0) input.length else it }
-        return input.substring(0, insertion) + normalized + input.substring(insertion)
+        val added = find(key) ?: return input
+        var at = 0
+        while (at < input.length && find(input[at])!!.category < added.category) at++
+        val replaces = at < input.length && find(input[at])!!.category == added.category
+        return input.substring(0, at) + added.physicalKey + input.substring(if (replaces) at + 1 else at)
     }
 
     /** Render canonical physical keys as Zhuyin glyphs. Neutral tone displays after the syllable. */
-    fun display(input: String): String = input.toList()
-        .sortedBy { if (isTone(it)) 3 else categoryByKey[normalize(it)] ?: 3 }
-        .joinToString("") { glyphForKey(it).orEmpty() }
+    fun display(input: String): String = buildString {
+        for (key in input) append(glyphForKey(key).orEmpty())
+    }
 
     /** Convert a canonical physical-key sequence to its normalized reading index key. */
     fun reading(input: String): String? {
-        var hasTone = false
-        var lastCategory = -1
-        var tone = ""
-        val body = StringBuilder()
-
-        for (rawKey in input) {
-            val key = normalize(rawKey)
-            if (isTone(key)) {
-                if (hasTone) return null
-                hasTone = true
-                tone = toneGlyphs.getValue(key)
-                continue
-            }
-            if (hasTone || !isSymbol(key)) return null
-
-            val category = categoryByKey.getValue(key)
-            if (category <= lastCategory) return null
-            lastCategory = category
-            body.append(symbolByKey.getValue(key))
-        }
-
-        if (body.isEmpty()) return null
-        val syllable = body.toString()
-        return if (tone == "˙") tone + syllable else syllable + tone
+        val keys = input.map { find(it) ?: return null }
+        val ordered = keys.zipWithNext().all { (left, right) -> left.category < right.category }
+        if (keys.isEmpty() || keys[0].category == TONE || !ordered) return null
+        val glyphs = keys.joinToString("") { it.glyph }
+        // 輕聲寫在讀音前面
+        return if (glyphs.endsWith("˙")) "˙" + glyphs.dropLast(1) else glyphs
     }
-
-    private fun category(key: Char): Int = categoryByKey.getValue(normalize(key))
-
-    // In physical-key order the 21 initials come first, then three medials,
-    // twelve finals, and ㄦ in its editable initial-class slot at index 36.
-    private fun categoryAt(index: Int): Int = when {
-        index <= 20 || index == 36 -> 0
-        index <= 23 -> 1
-        else -> 2
-    }
-
-    private fun normalize(key: Char): Char = if (key in 'A'..'Z') key + ('a' - 'A') else key
 }

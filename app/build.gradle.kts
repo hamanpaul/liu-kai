@@ -59,10 +59,14 @@ android {
             enableAndroidTestCoverage = true
         }
         release {
-            isMinifyEnabled = false
+            // 移除未使用的程式與 Kotlin 標準函式庫；效能量測版由另一個 APK 直接呼叫 app 類別，須保留原名
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            if (releasePerformanceTests) proguardFiles("performance-rules.pro")
             // Public APKs use this historical signing identity for in-place upgrades.
             // The release entry point verifies the public certificate before distribution.
-            if (providers.gradleProperty("liukai.signForDistribution").isPresent) {
+            if (distributionBuild.isPresent) {
                 signingConfig = signingConfigs.getByName("debug")
             }
         }
@@ -172,41 +176,14 @@ androidComponents {
     }
 }
 
-jacoco {
-    toolVersion = "0.8.15"
-}
-
 // app 覆蓋率：TestPilot 案例在模擬器上執行後匯出的 .ec（放在 build/outputs/e2e-coverage/）。
-// 門檻為行與分支 100%（見 docs/superpowers/plans/2026-09-26-testpilot-full-coverage.md）。
-val e2eCoverageData = fileTree(layout.buildDirectory.dir("outputs/e2e-coverage")) { include("*.ec") }
-val e2eClasses = fileTree(layout.buildDirectory.dir("tmp/kotlin-classes/debug")) {
-    exclude("**/R.class", "**/R$*.class", "**/BuildConfig.class")
-}
-
-val jacocoE2eReport by tasks.registering(JacocoReport::class) {
-    executionData.setFrom(e2eCoverageData)
-    classDirectories.setFrom(e2eClasses)
+// 門檻與報告格式和其他模組相同，設定在根目錄的 build.gradle.kts。
+tasks.withType<JacocoReportBase>().configureEach {
+    executionData.setFrom(fileTree(layout.buildDirectory.dir("outputs/e2e-coverage")) { include("*.ec") })
+    classDirectories.setFrom(fileTree(layout.buildDirectory.dir("tmp/kotlin-classes/debug")) {
+        exclude("**/R.class", "**/R$*.class", "**/BuildConfig.class")
+    })
     sourceDirectories.setFrom(files("src/main/kotlin", "src/debug/kotlin"))
-    reports {
-        xml.required.set(true)
-        html.required.set(true)
-    }
 }
-
-val jacocoE2eCoverageVerification by tasks.registering(JacocoCoverageVerification::class) {
-    executionData.setFrom(e2eCoverageData)
-    classDirectories.setFrom(e2eClasses)
-    sourceDirectories.setFrom(files("src/main/kotlin", "src/debug/kotlin"))
-    violationRules {
-        rule {
-            limit {
-                counter = "LINE"
-                minimum = "1.0".toBigDecimal()
-            }
-            limit {
-                counter = "BRANCH"
-                minimum = "1.0".toBigDecimal()
-            }
-        }
-    }
-}
+tasks.register<JacocoReport>("jacocoE2eReport")
+tasks.register<JacocoCoverageVerification>("jacocoE2eCoverageVerification")

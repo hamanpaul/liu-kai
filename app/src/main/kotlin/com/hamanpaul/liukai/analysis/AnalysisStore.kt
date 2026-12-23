@@ -11,12 +11,8 @@ import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.NoSuchFileException
 import java.nio.file.Path
-import java.nio.file.StandardCopyOption.ATOMIC_MOVE
-import java.nio.file.StandardCopyOption.REPLACE_EXISTING
-import java.nio.file.StandardOpenOption.CREATE
-import java.nio.file.StandardOpenOption.READ
-import java.nio.file.StandardOpenOption.TRUNCATE_EXISTING
-import java.nio.file.StandardOpenOption.WRITE
+import java.nio.file.StandardCopyOption.*
+import java.nio.file.StandardOpenOption.*
 import java.nio.file.attribute.BasicFileAttributes
 
 internal class AnalysisStore(directory: File) {
@@ -26,24 +22,15 @@ internal class AnalysisStore(directory: File) {
     private val pendingFile = this.directory.resolve("snapshot.pending")
 
     fun load(): AnalysisSnapshot? = withIoFailure {
-        if (!checkDirectory()) return@withIoFailure null
-        if (!hasCompleteSnapshot()) return@withIoFailure null
+        if (!checkDirectory() || !hasCompleteSnapshot()) return@withIoFailure null
         val bytes = readBounded()
-        val snapshot = try {
-            AnalysisCodec.decode(bytes)
-        } catch (_: IllegalArgumentException) {
-            fail(Failure.INVALID_CONTENT)
-        }
+        val snapshot = checked(Failure.INVALID_CONTENT) { AnalysisCodec.decode(bytes) }
         if (!checkDirectory() || !hasCompleteSnapshot()) fail(Failure.IO)
         snapshot
     }
 
     fun save(snapshot: AnalysisSnapshot) {
-        val bytes = try {
-            AnalysisCodec.encode(snapshot)
-        } catch (_: IllegalArgumentException) {
-            fail(Failure.INVALID_SNAPSHOT)
-        }
+        val bytes = checked(Failure.INVALID_SNAPSHOT) { AnalysisCodec.encode(snapshot) }
         withIoFailure {
             if (!checkDirectory()) {
                 Files.createDirectories(directory)
@@ -51,7 +38,7 @@ internal class AnalysisStore(directory: File) {
             }
             inspectOwnedPaths()
             // 先強制保存未完成標記，之後的失敗不清除它，以免舊同意狀態被當作成功。
-            writeForced(pendingFile, "PENDING\n".toByteArray(Charsets.UTF_8))
+            writeForced(pendingFile, "PENDING\n".toByteArray())
             writeForced(temporaryFile, bytes)
             val ready = inspectOwnedPaths()
             if (temporaryFile !in ready || pendingFile !in ready) fail(Failure.IO)
@@ -68,14 +55,10 @@ internal class AnalysisStore(directory: File) {
         return true
     }
 
-    private fun inspectOwnedPaths(): Set<Path> {
-        val present = HashSet<Path>(3)
-        for (path in listOf(snapshotFile, temporaryFile, pendingFile)) {
-            val attributes = attributes(path) ?: continue
-            if (!attributes.isRegularFile) fail(Failure.UNSAFE_PATH)
-            present.add(path)
-        }
-        return present
+    private fun inspectOwnedPaths(): List<Path> = listOf(snapshotFile, temporaryFile, pendingFile).filter { path ->
+        val attributes = attributes(path)
+        if (attributes != null && !attributes.isRegularFile) fail(Failure.UNSAFE_PATH)
+        attributes != null
     }
 
     private fun hasCompleteSnapshot(): Boolean {
@@ -109,6 +92,12 @@ internal class AnalysisStore(directory: File) {
             while (buffer.hasRemaining()) channel.write(buffer)
             channel.force(true)
         }
+    }
+
+    private inline fun <T> checked(failure: Failure, convert: () -> T): T = try {
+        convert()
+    } catch (_: IllegalArgumentException) {
+        fail(failure)
     }
 
     private inline fun <T> withIoFailure(action: () -> T): T = try {

@@ -23,86 +23,60 @@ struct OperationResult {
     HRESULT cleanup = S_OK;
 };
 
-namespace detail {
-struct KeySpec {
-    Key id;
-    GUID command;
-    TF_PRESERVEDKEY key;
-    const wchar_t* description;
-    ULONG description_length;
-};
-
-inline const KeySpec& spec(int index) {
-    static const KeySpec entries[] = {
-        {Key::language_toggle, kLanguageToggleCommand,
-         {VK_SPACE, TF_MOD_CONTROL}, L"切換中英文", 5},
-        {Key::shape_toggle, kShapeToggleCommand,
-         {VK_SPACE, TF_MOD_SHIFT}, L"切換全半形", 5},
-    };
-    return entries[index];
-}
-}
-
 class PreservedKeys final {
-    bool owned_[2] = {false, false};
+    struct Entry {
+        const GUID& command;
+        TF_PRESERVEDKEY key;
+        const wchar_t* description;
+    };
+    // 依 Key 的順序。
+    static inline const Entry entries_[] = {
+        {kLanguageToggleCommand, {VK_SPACE, TF_MOD_CONTROL}, L"切換中英文"},
+        {kShapeToggleCommand, {VK_SPACE, TF_MOD_SHIFT}, L"切換全半形"},
+    };
+    bool owned_[2]{};
 
-    bool& owned(Key key) { return owned_[key == Key::language_toggle ? 0 : 1]; }
-    bool owned(Key key) const { return owned_[key == Key::language_toggle ? 0 : 1]; }
-
-    template<class KeyApi>
-    static HRESULT remove_owned(KeyApi& api, const detail::KeySpec& entry, bool& owns_key) {
-        if (!owns_key) return S_FALSE;
-        const HRESULT hr = api.UnpreserveKey(entry.command, &entry.key);
-        if (hr == S_OK || hr == CONNECT_E_NOCONNECTION) {
-            owns_key = false;
-            return S_OK;
-        }
+    template <class KeyApi>
+    HRESULT remove(KeyApi& api, int index) {
+        const HRESULT hr = api.UnpreserveKey(entries_[index].command, &entries_[index].key);
+        owned_[index] = hr != S_OK && hr != CONNECT_E_NOCONNECTION;
+        if (!owned_[index]) return S_OK;
         return FAILED(hr) ? hr : E_UNEXPECTED;
     }
 
 public:
-    template<class KeyApi>
+    template <class KeyApi>
     OperationResult register_all(KeyApi& api, TfClientId client) {
-        OperationResult result{};
-        bool added_here[2] = {false, false};
-        for (int i = 0; i < 2; ++i) {
-            const auto& entry = detail::spec(i);
-            if (owned(entry.id)) continue;
-            const HRESULT hr = api.PreserveKey(client, entry.command, &entry.key,
-                                               entry.description, entry.description_length);
+        OperationResult result{S_FALSE};
+        bool added_first = false;
+        for (int index = 0; index < 2; ++index) {
+            if (owned_[index]) continue;
+            const Entry& entry = entries_[index];
+            const HRESULT hr = api.PreserveKey(client, entry.command, &entry.key, entry.description, 5);
             if (hr != S_OK) {
                 result.operation = FAILED(hr) ? hr : E_UNEXPECTED;
-                for (int rollback = i - 1; rollback >= 0; --rollback) {
-                    if (!added_here[rollback]) continue;
-                    const auto& previous = detail::spec(rollback);
-                    const HRESULT remove_hr = remove_owned(api, previous, owned(previous.id));
-                    if (FAILED(remove_hr) && SUCCEEDED(result.cleanup)) result.cleanup = remove_hr;
-                }
-                return result;
+                if (added_first) result.cleanup = remove(api, 0);
+                break;
             }
-            owned(entry.id) = true;
-            added_here[i] = true;
+            owned_[index] = true;
+            added_first = index == 0;
+            result.operation = S_OK;
         }
-        if (!added_here[0] && !added_here[1]) result.operation = S_FALSE;
         return result;
     }
 
-    template<class KeyApi>
+    template <class KeyApi>
     OperationResult clear(KeyApi& api) {
-        OperationResult result{};
-        bool attempted = false;
-        for (int i = 1; i >= 0; --i) {
-            const auto& entry = detail::spec(i);
-            if (!owned(entry.id)) continue;
-            attempted = true;
-            const HRESULT hr = remove_owned(api, entry, owned(entry.id));
-            if (FAILED(hr) && SUCCEEDED(result.operation)) result.operation = hr;
+        OperationResult result{S_FALSE};
+        for (int index = 1; index >= 0; --index) {
+            if (!owned_[index]) continue;
+            const HRESULT hr = remove(api, index);
+            if (SUCCEEDED(result.operation)) result.operation = hr;
         }
-        if (!attempted) result.operation = S_FALSE;
         return result;
     }
 
-    bool owns(Key key) const { return owned(key); }
+    bool owns(Key key) const { return owned_[static_cast<int>(key)]; }
 };
 
 } // namespace boshiamy::preserved_keys

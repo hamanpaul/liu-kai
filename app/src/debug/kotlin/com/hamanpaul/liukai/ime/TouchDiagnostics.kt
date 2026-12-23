@@ -9,303 +9,182 @@ import android.widget.FrameLayout
 
 /** Debug-build-only touch trace. It deliberately records key ids and geometry, never composing text. */
 internal object TouchDiagnostics {
-    private const val TAG = "LiuKaiTouch"
     private var lastDispatchEventTimeMs = 0L
 
-    internal fun dispatchEvent(event: MotionEvent, root: View, keyboard: View, keys: Map<String, View>) =
-        recordDispatch(event, root, keyboard, keys)
+    private fun log(message: String) {
+        Log.d("LiuKaiTouch", "phase=$message")
+    }
 
-    internal fun startDispatch(): Long = SystemClock.elapsedRealtimeNanos()
+    private fun MotionEvent.name() = MotionEvent.actionToString(actionMasked)
 
-    internal fun endDispatch(event: MotionEvent, startedNs: Long, handled: Boolean) =
-        recordDispatchEnd(event, startedNs, handled)
+    private fun MotionEvent.pointers(describe: (Int) -> String) =
+        (0 until pointerCount).joinToString(";") { "id=${getPointerId(it)}${describe(it)}" }
 
-    internal fun slotForward(
-        key: String,
-        slot: View,
-        keyView: View,
-        event: MotionEvent,
-        startedNs: Long,
-        handled: Boolean,
-    ) = recordSlotForward(key, slot, keyView, event, startedNs, handled)
+    fun startDispatch(): Long = SystemClock.elapsedRealtimeNanos()
 
-    internal fun beginKeyAction(key: String, blank: Boolean): Long = recordKeyStart(key, blank)
+    private fun elapsedMs(startedNs: Long) = (SystemClock.elapsedRealtimeNanos() - startedNs) / 1_000_000.0
 
-    internal fun endKeyAction(key: String, blank: Boolean, startedNs: Long, handled: Boolean) =
-        recordKeyEnd(key, blank, startedNs, handled)
+    fun dispatchEvent(event: MotionEvent, root: View, keyboard: View, keys: Map<String, View>) {
+        val now = SystemClock.uptimeMillis()
+        lastDispatchEventTimeMs = event.eventTime
+        val keyboardBounds = Bounds(keyboard)
+        val pointers = event.pointers {
+            val rawX = event.getRawX(it)
+            val rawY = event.getRawY(it)
+            " local=(${event.getX(it)},${event.getY(it)}) raw=($rawX,$rawY) " +
+                "visual${hit(rawX, rawY, keyboardBounds, keys)}"
+        }
+        log(
+            "dispatch action=${event.name()} actionIndex=${event.actionIndex} " +
+                "eventTimeMs=${event.eventTime} uptimeMs=$now eventAgeMs=${now - event.eventTime} " +
+                "pointerCount=${event.pointerCount} window=${Bounds(root)} keyboard=$keyboardBounds " +
+                "pointers=[$pointers]",
+        )
+    }
 
-    internal fun beginRebuild(layer: String, force: Boolean, touching: Boolean, pending: Boolean): Long =
-        recordRebuildStart(layer, force, touching, pending)
+    fun endDispatch(event: MotionEvent, startedNs: Long, handled: Boolean) = log(
+        "dispatch_result action=${event.name()} eventTimeMs=${event.eventTime} handled=$handled " +
+            "dispatchMs=${elapsedMs(startedNs)}",
+    )
 
-    internal fun endRebuild(layer: String, startedNs: Long, keyCount: Int, pending: Boolean) =
-        recordRebuildEnd(layer, startedNs, keyCount, pending)
+    /** 記錄位置格轉送給按鍵的結果，並原樣回傳 [handled]。 */
+    fun slotForward(
+        key: String, slot: View, keyView: View, event: MotionEvent, startedNs: Long, handled: Boolean,
+    ): Boolean {
+        val elapsedMs = elapsedMs(startedNs)
+        val pointers = event.pointers {
+            " slotLocal=(${event.getX(it)},${event.getY(it)}) " +
+                "keyLocal=(${event.getX(it) - keyView.left},${event.getY(it) - keyView.top}) " +
+                "raw=(${event.getRawX(it)},${event.getRawY(it)})"
+        }
+        log(
+            "slot_forward target=key:$key action=${event.name()} actionIndex=${event.actionIndex} " +
+                "eventTimeMs=${event.eventTime} pointers=[$pointers] slot=${Bounds(slot)} key=${Bounds(keyView)} " +
+                "handled=$handled slotDispatchMs=$elapsedMs",
+        )
+        return handled
+    }
 
-    internal fun gesture(key: String, phase: String, detail: String) = recordGesture(key, phase, detail)
+    /** 執行按鍵的點擊；留白的鍵不會有動作，丟出例外時記為沒有處理。 */
+    inline fun keyAction(key: String, blank: Boolean, action: () -> Unit) {
+        val startedNs = startDispatch()
+        log(
+            "click key=$key lastDispatchEventTimeMs=$lastDispatchEventTimeMs " +
+                "uptimeMs=${SystemClock.uptimeMillis()} blank=$blank",
+        )
+        var handled = false
+        try {
+            action()
+            handled = !blank
+        } finally {
+            log(
+                "key_action key=$key lastDispatchEventTimeMs=$lastDispatchEventTimeMs blank=$blank handled=$handled " +
+                    "actionMs=${elapsedMs(startedNs)}",
+            )
+        }
+    }
 
-    internal fun candidateTap(index: Int, target: View, scroller: android.widget.HorizontalScrollView) =
-        recordCandidateTap(index, target, scroller)
+    fun beginRebuild(layer: String, force: Boolean, touching: Boolean, pending: Boolean): Long {
+        val startedNs = startDispatch()
+        log(
+            "rebuild_begin layer=$layer force=$force touching=$touching pending=$pending " +
+                "uptimeMs=${SystemClock.uptimeMillis()}",
+        )
+        return startedNs
+    }
 
-    internal fun keyFrame(context: Context, key: String): FrameLayout = TracedKeyFrame(context, key)
+    fun endRebuild(layer: String, startedNs: Long, keyCount: Int, pending: Boolean) = log(
+        "rebuild_end layer=$layer keyCount=$keyCount pending=$pending rebuildMs=${elapsedMs(startedNs)} " +
+            "uptimeMs=${SystemClock.uptimeMillis()}",
+    )
 
-    internal fun describeCaller(stackTrace: Array<StackTraceElement>): String {
+    fun gesture(key: String, phase: String, detail: String) = log(
+        "key_gesture key=$key gesture=$phase lastDispatchEventTimeMs=$lastDispatchEventTimeMs " +
+            "uptimeMs=${SystemClock.uptimeMillis()} $detail",
+    )
+
+    fun candidateTap(index: Int, target: View, scroller: View) = log(
+        "candidate_tap index=$index bounds=${Bounds(target)} scrollBounds=${Bounds(scroller)} " +
+            "scrollX=${scroller.scrollX} canScrollLeft=${scroller.canScrollHorizontally(-1)} " +
+            "canScrollRight=${scroller.canScrollHorizontally(1)} uptimeMs=${SystemClock.uptimeMillis()}",
+    )
+
+    fun keyFrame(context: Context, key: String): FrameLayout = TracedKeyFrame(context, key)
+
+    fun describeCaller(stackTrace: Array<StackTraceElement>): String {
         if (stackTrace.size < 2) return "unknown"
         val caller = stackTrace[1]
         return caller.className + "." + caller.methodName
     }
 
-    @PublishedApi
-    internal fun recordKeyViewTouch(
-        key: String,
-        action: String,
-        actionIndex: Int,
-        eventTimeMs: Long,
-        pointerSummary: String,
-        pressedBefore: Boolean,
-        pressedAfter: Boolean,
-        focusable: Boolean,
-        focusableInTouchMode: Boolean,
-        handled: Boolean,
-    ) {
-        Log.d(
-            TAG,
-            "phase=key_touch key=$key action=$action actionIndex=$actionIndex eventTimeMs=$eventTimeMs " +
-                "uptimeMs=${SystemClock.uptimeMillis()} pointers=[$pointerSummary] " +
-                "pressedBefore=$pressedBefore pressedAfter=$pressedAfter focusable=$focusable " +
-                "focusableInTouchMode=$focusableInTouchMode handled=$handled",
-        )
-    }
+    private class TracedKeyFrame(context: Context, private val key: String) : KeyFrame(context) {
+        private var lastEvent = "action=NONE eventTimeMs=0 pointerIds=[]"
+        private var activeTouch = false
+        private var dispatchingTouch = false
 
-    @PublishedApi
-    internal fun recordKeyPressed(
-        key: String,
-        from: Boolean,
-        requested: Boolean,
-        to: Boolean,
-        action: String,
-        eventTimeMs: Long,
-        pointerIds: String,
-        source: String,
-    ) {
-        Log.d(
-            TAG,
-            "phase=key_pressed key=$key from=$from requested=$requested to=$to " +
-                "action=$action eventTimeMs=$eventTimeMs " +
-                "pointerIds=[$pointerIds] source=$source uptimeMs=${SystemClock.uptimeMillis()}",
-        )
-    }
+        override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+            val action = event.actionMasked
+            if (action == MotionEvent.ACTION_DOWN) activeTouch = true
+            if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) activeTouch = false
+            val previousDispatching = dispatchingTouch
+            dispatchingTouch = true
+            val pressedBefore = isPressed
+            val ids = (0 until event.pointerCount).joinToString(";") { event.getPointerId(it).toString() }
+            lastEvent = "action=${event.name()} eventTimeMs=${event.eventTime} pointerIds=[$ids]"
+            val pointers = event.pointers { " local=(${event.getX(it)},${event.getY(it)})" }
+            val handled = try {
+                super.dispatchTouchEvent(event)
+            } finally {
+                dispatchingTouch = previousDispatching
+            }
+            log(
+                "key_touch key=$key action=${event.name()} actionIndex=${event.actionIndex} " +
+                    "eventTimeMs=${event.eventTime} uptimeMs=${SystemClock.uptimeMillis()} pointers=[$pointers] " +
+                    "pressedBefore=$pressedBefore pressedAfter=$isPressed focusable=$isFocusable " +
+                    "focusableInTouchMode=$isFocusableInTouchMode handled=$handled",
+            )
+            return handled
+        }
 
-    @PublishedApi
-    internal fun recordDispatch(event: MotionEvent, root: View, keyboard: View, keys: Map<String, View>) {
-        val now = SystemClock.uptimeMillis()
-        lastDispatchEventTimeMs = event.eventTime
-        val rootBounds = bounds(root)
-        val keyboardBounds = bounds(keyboard)
-        val pointers = (0 until event.pointerCount).joinToString(";") { index ->
-            val rawX = event.getRawX(index)
-            val rawY = event.getRawY(index)
-            val hit = hit(rawX, rawY, keyboardBounds, keys)
-            "id=${event.getPointerId(index)} local=(${event.getX(index)},${event.getY(index)}) " +
-                "raw=($rawX,$rawY) visual$hit"
-        }
-        Log.d(
-            TAG,
-            "phase=dispatch action=${MotionEvent.actionToString(event.actionMasked)} actionIndex=${event.actionIndex} " +
-                "eventTimeMs=${event.eventTime} uptimeMs=$now eventAgeMs=${now - event.eventTime} " +
-                "pointerCount=${event.pointerCount} window=$rootBounds keyboard=$keyboardBounds pointers=[$pointers]",
-        )
-    }
-
-private class TracedKeyFrame(context: Context, key: String) : KeyFrame(context) {
-    private val diagnosticKey: String = key
-    private var lastAction = "NONE"
-    private var lastEventTimeMs = 0L
-    private var lastPointerIds = ""
-    private var activeTouch = false
-    private var dispatchingTouch = false
-
-    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        when (event.actionMasked) {
-            MotionEvent.ACTION_DOWN -> activeTouch = true
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> activeTouch = false
-        }
-        val previousDispatching = dispatchingTouch
-        dispatchingTouch = true
-        val keyId = diagnosticKey
-        val pressedBefore = isPressed
-        lastAction = MotionEvent.actionToString(event.actionMasked)
-        lastEventTimeMs = event.eventTime
-        val pointers = (0 until event.pointerCount).joinToString(";") { index ->
-            "id=${event.getPointerId(index)} local=(${event.getX(index)},${event.getY(index)})"
-        }
-        lastPointerIds = (0 until event.pointerCount).joinToString(";") { index -> event.getPointerId(index).toString() }
-        val handled = try {
-            super.dispatchTouchEvent(event)
-        } finally {
-            dispatchingTouch = previousDispatching
-        }
-        TouchDiagnostics.recordKeyViewTouch(
-            keyId,
-            lastAction,
-            event.actionIndex,
-            event.eventTime,
-            pointers,
-            pressedBefore,
-            isPressed,
-            isFocusable,
-            isFocusableInTouchMode,
-            handled,
-        )
-        return handled
-    }
-
-    override fun setPressed(pressed: Boolean) {
-        val keyId = diagnosticKey
-        val before = isPressed
-        val traceCaller = if (!pressed && activeTouch && !dispatchingTouch) {
-            TouchDiagnostics.describeCaller(Throwable().stackTrace)
-        } else {
-            "direct"
-        }
-        super.setPressed(pressed)
-        val after = isPressed
-        if (before != after || pressed != after) {
-            TouchDiagnostics.recordKeyPressed(
-                keyId,
-                before,
-                pressed,
-                after,
-                lastAction,
-                lastEventTimeMs,
-                lastPointerIds,
-                traceCaller,
+        override fun setPressed(pressed: Boolean) {
+            val before = isPressed
+            val stale = !pressed && activeTouch && !dispatchingTouch
+            val source = if (stale) describeCaller(Throwable().stackTrace) else "direct"
+            super.setPressed(pressed)
+            val after = isPressed
+            if (before == after && pressed == after) return
+            log(
+                "key_pressed key=$key from=$before requested=$pressed to=$after $lastEvent source=$source " +
+                    "uptimeMs=${SystemClock.uptimeMillis()}",
             )
         }
     }
-}
-
-    @PublishedApi
-    internal fun recordDispatchEnd(event: MotionEvent, startedNs: Long, handled: Boolean) {
-        val elapsedMs = (SystemClock.elapsedRealtimeNanos() - startedNs) / 1_000_000.0
-        Log.d(
-            TAG,
-            "phase=dispatch_result action=${MotionEvent.actionToString(event.actionMasked)} " +
-                "eventTimeMs=${event.eventTime} handled=$handled dispatchMs=$elapsedMs",
-        )
-    }
-
-    @PublishedApi
-    internal fun recordSlotForward(
-        key: String,
-        slot: View,
-        keyView: View,
-        event: MotionEvent,
-        startedNs: Long,
-        handled: Boolean,
-    ) {
-        val elapsedMs = (SystemClock.elapsedRealtimeNanos() - startedNs) / 1_000_000.0
-        val slotBounds = bounds(slot)
-        val keyBounds = bounds(keyView)
-        val pointers = (0 until event.pointerCount).joinToString(";") { index ->
-            "id=${event.getPointerId(index)} slotLocal=(${event.getX(index)},${event.getY(index)}) " +
-                "keyLocal=(${event.getX(index) - keyView.left},${event.getY(index) - keyView.top}) " +
-                "raw=(${event.getRawX(index)},${event.getRawY(index)})"
-        }
-        Log.d(
-            TAG,
-            "phase=slot_forward target=key:$key action=${MotionEvent.actionToString(event.actionMasked)} " +
-                "actionIndex=${event.actionIndex} eventTimeMs=${event.eventTime} pointers=[$pointers] " +
-                "slot=$slotBounds key=$keyBounds handled=$handled slotDispatchMs=$elapsedMs",
-        )
-    }
-
-    @PublishedApi
-    internal fun recordKeyStart(key: String, blank: Boolean): Long {
-        val started = SystemClock.elapsedRealtimeNanos()
-        Log.d(TAG, "phase=click key=$key lastDispatchEventTimeMs=$lastDispatchEventTimeMs uptimeMs=${SystemClock.uptimeMillis()} blank=$blank")
-        return started
-    }
-
-    @PublishedApi
-    internal fun recordKeyEnd(key: String, blank: Boolean, startedNs: Long, handled: Boolean) {
-        val elapsedMs = (SystemClock.elapsedRealtimeNanos() - startedNs) / 1_000_000.0
-        Log.d(
-            TAG,
-            "phase=key_action key=$key lastDispatchEventTimeMs=$lastDispatchEventTimeMs blank=$blank handled=$handled actionMs=$elapsedMs",
-        )
-    }
-
-    @PublishedApi
-    internal fun recordRebuildStart(layer: String, force: Boolean, touching: Boolean, pending: Boolean): Long {
-        val started = SystemClock.elapsedRealtimeNanos()
-        Log.d(
-            TAG,
-            "phase=rebuild_begin layer=$layer force=$force touching=$touching pending=$pending " +
-                "uptimeMs=${SystemClock.uptimeMillis()}",
-        )
-        return started
-    }
-
-    @PublishedApi
-    internal fun recordRebuildEnd(layer: String, startedNs: Long, keyCount: Int, pending: Boolean) {
-        val elapsedMs = (SystemClock.elapsedRealtimeNanos() - startedNs) / 1_000_000.0
-        Log.d(
-            TAG,
-            "phase=rebuild_end layer=$layer keyCount=$keyCount pending=$pending rebuildMs=$elapsedMs " +
-                "uptimeMs=${SystemClock.uptimeMillis()}",
-        )
-    }
-
-    @PublishedApi
-    internal fun recordGesture(key: String, phase: String, detail: String) {
-        Log.d(
-            TAG,
-            "phase=key_gesture key=$key gesture=$phase lastDispatchEventTimeMs=$lastDispatchEventTimeMs " +
-                "uptimeMs=${SystemClock.uptimeMillis()} $detail",
-        )
-    }
-
-    @PublishedApi
-    internal fun recordCandidateTap(index: Int, target: View, scroller: android.widget.HorizontalScrollView) {
-        Log.d(
-            TAG,
-            "phase=candidate_tap index=$index bounds=${bounds(target)} scrollBounds=${bounds(scroller)} " +
-                "scrollX=${scroller.scrollX} " +
-                "canScrollLeft=${scroller.canScrollHorizontally(-1)} canScrollRight=${scroller.canScrollHorizontally(1)} " +
-                "uptimeMs=${SystemClock.uptimeMillis()}",
-        )
-    }
-
-    private fun bounds(view: View): Bounds {
-        val location = IntArray(2)
-        view.getLocationOnScreen(location)
-        return Bounds(location[0], location[1], location[0] + view.width, location[1] + view.height)
-    }
 
     private fun hit(x: Float, y: Float, keyboard: Bounds, keys: Map<String, View>): String {
-        val boxes = keys.map { (id, view) -> KeyBounds(id, bounds(view)) }
-        val target = boxes.firstOrNull { it.bounds.contains(x, y) }
-        if (target != null) return "Hit=key:${target.id} bounds=${target.bounds}"
+        val boxes = keys.mapValues { Bounds(it.value) }.entries
+        val target = boxes.firstOrNull { it.value.contains(x, y) }
+        if (target != null) return "Hit=key:${target.key} bounds=${target.value}"
         if (!keyboard.contains(x, y)) return "Hit=outside-keyboard bounds=$keyboard"
 
-        val row = boxes.filter { it.bounds.top <= y && y < it.bounds.bottom }
+        val row = boxes.filter { it.value.top <= y && y < it.value.bottom }
         if (row.isEmpty()) return "Hit=keyboard-gap bounds=$keyboard"
-        val left = row.minBy { it.bounds.left }
-        val right = row.maxBy { it.bounds.right }
-        return when {
-            x < left.bounds.left -> "Hit=screen-side-left bounds=${left.id}${left.bounds}"
-            x >= right.bounds.right -> "Hit=screen-side-right bounds=${right.id}${right.bounds}"
-            else -> {
-                val before = row.filter { it.bounds.right <= x }.maxBy { it.bounds.right }
-                val after = row.filter { it.bounds.left > x }.minBy { it.bounds.left }
-                "Hit=inner-key-gap bounds=${before.id}${before.bounds}|${after.id}${after.bounds}"
-            }
-        }
+        val left = row.minBy { it.value.left }
+        val right = row.maxBy { it.value.right }
+        if (x < left.value.left) return "Hit=screen-side-left bounds=${left.key}${left.value}"
+        if (x >= right.value.right) return "Hit=screen-side-right bounds=${right.key}${right.value}"
+        val before = row.filter { it.value.right <= x }.maxBy { it.value.right }
+        val after = row.filter { it.value.left > x }.minBy { it.value.left }
+        return "Hit=inner-key-gap bounds=${before.key}${before.value}|${after.key}${after.value}"
     }
 
-    private data class Bounds(val left: Int, val top: Int, val right: Int, val bottom: Int) {
-        fun contains(x: Float, y: Float): Boolean = x >= left && x < right && y >= top && y < bottom
-        override fun toString(): String = "[$left,$top,$right,$bottom]"
-    }
+    private class Bounds(view: View) {
+        private val location = IntArray(2).also(view::getLocationOnScreen)
+        val left = location[0]
+        val top = location[1]
+        val right = left + view.width
+        val bottom = top + view.height
 
-    private data class KeyBounds(val id: String, val bounds: Bounds)
+        fun contains(x: Float, y: Float) = x >= left && x < right && y >= top && y < bottom
+        override fun toString() = "[$left,$top,$right,$bottom]"
+    }
 }

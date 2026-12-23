@@ -19,55 +19,55 @@ data class TableBundle(
 ) {
     fun section(kind: SectionKind): TableSection? = sections.firstOrNull { it.kind == kind }
 
-    fun write(out: OutputStream) {
-        val d = DataOutputStream(BufferedOutputStream(out))
-        d.write(MAGIC)
-        d.writeInt(VERSION)
-        d.writeInt(sources.size)
-        for (s in sources) {
-            d.writeUTF(s.name)
-            d.writeUTF(s.sha256)
+    /** 給使用者看的匯入報告：來源檔與載入的區段。 */
+    fun report(): String = buildString {
+        append("來源：\n")
+        for (s in sources) append("  ${s.name}\n  sha256 ${s.sha256.take(16)}…\n")
+        append("載入區段：\n")
+        for (s in stats) append("  ${s.kind}：${s.uniquePairs} 組、${s.uniqueCodes} 碼、${s.uniqueTexts} 字（原始 ${s.rawRows} 列）\n")
+    }
+
+    fun write(out: OutputStream) = with(DataOutputStream(BufferedOutputStream(out))) {
+        write(MAGIC)
+        writeInt(VERSION)
+        writeInt(sources.size)
+        for ((name, sha256) in sources) {
+            writeUTF(name)
+            writeUTF(sha256)
         }
-        d.writeInt(sections.size)
-        sections.forEachIndexed { i, sec ->
-            d.writeUTF(sec.kind.name)
-            d.writeUTF(sec.name ?: "")
-            val st = stats[i]
-            d.writeInt(st.rawRows)
-            d.writeInt(sec.entries.size)
-            for (e in sec.entries) {
-                d.writeUTF(e.code)
-                d.writeUTF(e.text)
-                d.writeLong(e.freq)
+        writeInt(sections.size)
+        sections.zip(stats) { section, stats ->
+            writeUTF(section.kind.name)
+            writeUTF(section.name.orEmpty())
+            writeInt(stats.rawRows)
+            writeInt(section.entries.size)
+            for ((code, text, freq) in section.entries) {
+                writeUTF(code)
+                writeUTF(text)
+                writeLong(freq)
             }
         }
-        d.flush()
+        flush()
     }
 
     companion object {
-        private val MAGIC = "LIUKAITB".toByteArray(Charsets.US_ASCII)
+        private val MAGIC = "LIUKAITB".toByteArray()
         private const val VERSION = 1
 
-        fun read(input: InputStream): TableBundle {
-            val d = DataInputStream(BufferedInputStream(input))
-            val magic = ByteArray(MAGIC.size)
-            d.readFully(magic)
+        fun read(input: InputStream): TableBundle = with(DataInputStream(BufferedInputStream(input))) {
+            val magic = ByteArray(MAGIC.size).also(::readFully)
             require(magic.contentEquals(MAGIC)) { "不是 liu-kai 字表檔" }
-            val version = d.readInt()
+            val version = readInt()
             require(version == VERSION) { "不支援的字表檔版本 $version" }
-            val sources = List(d.readInt()) { SourceFile(d.readUTF(), d.readUTF()) }
-            val sections = ArrayList<TableSection>()
-            val stats = ArrayList<SectionStats>()
-            repeat(d.readInt()) {
-                val kind = SectionKind.valueOf(d.readUTF())
-                val name = d.readUTF().ifEmpty { null }
-                val rawRows = d.readInt()
-                val entries = List(d.readInt()) { TableEntry(d.readUTF(), d.readUTF(), d.readLong()) }
-                val sec = TableSection(kind, name, entries)
-                sections += sec
-                stats += TableNormalizer.stats(sec, rawRows)
-            }
-            return TableBundle(sections, sources, stats)
+            val sources = List(readInt()) { SourceFile(readUTF(), readUTF()) }
+            val (sections, stats) = List(readInt()) {
+                val kind = SectionKind.valueOf(readUTF())
+                val name = readUTF().ifEmpty { null }
+                val rawRows = readInt()
+                val section = TableSection(kind, name, List(readInt()) { TableEntry(readUTF(), readUTF(), readLong()) })
+                section to TableNormalizer.stats(section, rawRows)
+            }.unzip()
+            TableBundle(sections, sources, stats)
         }
     }
 }

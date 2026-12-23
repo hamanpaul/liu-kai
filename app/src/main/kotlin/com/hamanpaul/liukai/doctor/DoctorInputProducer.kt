@@ -1,39 +1,33 @@
 package com.hamanpaul.liukai.doctor
 
-import com.hamanpaul.liukai.core.doctor.DoctorCallbackSource
-import com.hamanpaul.liukai.core.doctor.DoctorClock
-import com.hamanpaul.liukai.core.doctor.DoctorEventCode
-import com.hamanpaul.liukai.core.doctor.DoctorEventMode
-import com.hamanpaul.liukai.core.doctor.DoctorEventPhase
-import com.hamanpaul.liukai.core.doctor.DoctorInputScope
-import com.hamanpaul.liukai.core.doctor.DoctorResultCode
+import com.hamanpaul.liukai.core.doctor.*
 import com.hamanpaul.liukai.performance.InputPerformanceRecorder.DoctorLink
 import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 internal class DoctorInputProducer(
-    internal val ring: DoctorSpscRing,
+    private val ring: DoctorSpscRing,
     private val metrics: DoctorInstrumentation,
     private val clock: DoctorClock,
     private val producerThreadId: Long,
     private val wakeWriter: () -> Unit,
     private val combinedClearPending: AtomicBoolean,
 ) {
-    constructor(ring: DoctorSpscRing, metrics: DoctorInstrumentation, clock: DoctorClock,
-        producerThreadId: Long, wakeWriter: () -> Unit) :
-        this(ring, metrics, clock, producerThreadId, wakeWriter, AtomicBoolean(false))
+    constructor(
+        ring: DoctorSpscRing,
+        metrics: DoctorInstrumentation,
+        clock: DoctorClock,
+        producerThreadId: Long,
+        wakeWriter: () -> Unit,
+    ) : this(ring, metrics, clock, producerThreadId, wakeWriter, AtomicBoolean())
 
-    private val collecting = AtomicBoolean(false)
-    private val epoch = AtomicLong(0L)
-    private val producerId = AtomicLong(0L)
-    private val sessionId = AtomicLong(0L)
-    private val timezoneOffsetMinutes = AtomicInteger(0)
-    private val scope = AtomicInteger(DoctorInputScope.UNKNOWN.ordinal)
-    private val mode = AtomicInteger(DoctorEventMode.NONE.ordinal)
-    private val focus = AtomicBoolean(false)
+    @Volatile private var collecting = false
+    @Volatile private var epoch = 0L
+    @Volatile private var producerId = 0L
+    @Volatile private var sessionId = 0L
+    @Volatile private var timezoneOffsetMinutes = 0
     private val pendingDrops = AtomicLong()
-    private val pendingGap = AtomicLong()
+    private val pendingGap = AtomicBoolean()
     private val sequence = AtomicLong()
     private val closeGeneration = AtomicLong()
     private val staged = Array(STAGED_CHAIN_CAPACITY) { DoctorQueueSlot() }
@@ -42,96 +36,65 @@ internal class DoctorInputProducer(
     private var stagedEpoch = 0L
     private var stagedCloseGeneration = 0L
     private var operation = 0L
-    private var activeOperation = 0L
-    private var activeGestureToken = 0L
-    private var activePointerCount = 0
-    private var activePressed = false
+
+    @Volatile var inputScope = DoctorInputScope.UNKNOWN
+        private set
+    @Volatile var inputMode = DoctorEventMode.NONE
+        private set
+    @Volatile var inputFocus = false
+        private set
+    var activeOperationId = 0L
+        private set
+    var activeGesture = 0L
+        private set
+    var activePointers = 0
+        private set
+    var activeIsPressed = false
+        private set
 
     val isCollecting: Boolean
-        get() = collecting.get() && !combinedClearPending.get()
+        get() = collecting && !combinedClearPending.get()
 
     val isOrdinaryCollecting: Boolean
-        get() = isCollecting &&
-            producerId.get() > 0L &&
-            sessionId.get() > 0L &&
-            scope.get() == DoctorInputScope.ORDINARY.ordinal
-
-    val activeOperationId: Long
-        get() = activeOperation
+        get() = isCollecting && inputScope == DoctorInputScope.ORDINARY
 
     /** An immutable link to the actual anonymous operation group, never a fabricated ID. */
     fun performanceLink(operationId: Long): DoctorLink? {
-        if (operationId <= 0L || !isProducerThread() || !isOrdinaryCollecting || !focus.get()) return null
+        if (operationId <= 0L || !isProducerThread() || !isOrdinaryCollecting || !inputFocus) return null
         val generation = closeGeneration.get()
-        val currentEpoch = epoch.get()
-        val currentProducer = producerId.get()
-        val currentSession = sessionId.get()
-        if (!isOrdinaryCollecting || !focus.get() || generation != closeGeneration.get() ||
-            currentEpoch != epoch.get() || currentProducer <= 0L || currentSession <= 0L) return null
-        return DoctorLink(currentProducer, currentSession, currentEpoch, operationId)
+        val link = DoctorLink(producerId, sessionId, epoch, operationId)
+        return link.takeIf { isOrdinaryCollecting && generation == closeGeneration.get() && link.epoch == epoch }
     }
 
-    val activeGesture: Long
-        get() = activeGestureToken
-
-    val activePointers: Int
-        get() = activePointerCount
-
-    val activeIsPressed: Boolean
-        get() = activePressed
-
-    val inputScope: DoctorInputScope
-        get() = DoctorInputScope.entries[
-            scope.get().coerceIn(0, DoctorInputScope.entries.lastIndex)
-        ]
-
-    val inputMode: DoctorEventMode
-        get() = DoctorEventMode.entries[
-            mode.get().coerceIn(0, DoctorEventMode.entries.lastIndex)
-        ]
-
-    val inputFocus: Boolean
-        get() = focus.get()
-
-    fun activate(
-        epoch: Long,
-        producerId: Long,
-        sessionId: Long,
-        timezoneOffsetMinutes: Int,
-    ) {
-        if (combinedClearPending.get()) { close(); return }
-        if (epoch < 0L || producerId <= 0L || sessionId <= 0L) {
-            close()
-            return
-        }
-        if (this.epoch.get() != epoch) {
+    fun activate(epoch: Long, producerId: Long, sessionId: Long, timezoneOffsetMinutes: Int) {
+        if (combinedClearPending.get() || epoch < 0L || producerId <= 0L || sessionId <= 0L) return close()
+        if (this.epoch != epoch) {
             sequence.set(0L)
             pendingDrops.set(0L)
-            pendingGap.set(0L)
+            pendingGap.set(false)
         }
-        this.epoch.set(epoch)
-        this.producerId.set(producerId)
-        this.sessionId.set(sessionId)
-        this.timezoneOffsetMinutes.set(timezoneOffsetMinutes)
-        collecting.set(true)
+        this.epoch = epoch
+        this.producerId = producerId
+        this.sessionId = sessionId
+        this.timezoneOffsetMinutes = timezoneOffsetMinutes
+        collecting = true
         if (combinedClearPending.get()) close()
     }
 
     fun close() {
         // The writer only invalidates generation; staging remains producer-thread-owned.
-        collecting.set(false)
+        collecting = false
         closeGeneration.incrementAndGet()
     }
 
     fun setInputState(inputScope: DoctorInputScope, inputMode: DoctorEventMode, focus: Boolean) {
-        scope.set(inputScope.ordinal)
-        mode.set(inputMode.ordinal)
-        this.focus.set(focus)
+        this.inputScope = inputScope
+        this.inputMode = inputMode
+        inputFocus = focus
     }
 
     fun beginOperation(): Long {
-        if (!isOrdinaryCollecting) return 0L
-        if (!isProducerThread()) return 0L
+        if (!isOrdinaryCollecting || !isProducerThread()) return 0L
         operation = if (operation == Long.MAX_VALUE) 1L else operation + 1L
         metrics.recordOperationStarted()
         return operation
@@ -145,87 +108,44 @@ internal class DoctorInputProducer(
         source: DoctorCallbackSource,
         handled: Boolean,
         durationUs: Long,
-    ): Boolean {
-        if (operationId <= 0L || gestureToken < 0L || pointerCount < 0) return false
-        if (!isOrdinaryCollecting || !isProducerThread()) return false
-        return enqueue(ordinaryDrop = true) { slot ->
-            slot.eventCode = DoctorEventCode.TOUCH
-            slot.callbackSource = source
-            slot.phase = DoctorEventPhase.TOUCH
-            slot.operationId = operationId
-            slot.gestureToken = gestureToken
-            slot.hasGestureToken = true
-            slot.pointerCount = pointerCount
-            slot.hasPointerCount = true
-            slot.pressed = pressed
-            slot.hasPressed = true
-            slot.focus = focus.get()
-            slot.handled = handled
-            slot.resultCode = if (handled) DoctorResultCode.OK else DoctorResultCode.REJECTED
-            slot.durationUs = durationUs.coerceAtLeast(0L)
-        }
-    }
+    ): Boolean = gestureToken >= 0L && pointerCount >= 0 && canRecord(operationId) && enqueue(
+        DoctorEventCode.TOUCH, source, DoctorEventPhase.TOUCH, operationId, handled, touchResult(handled), durationUs,
+        true, gestureToken, pointerCount, pressed,
+    )
 
-    fun beginTouchChain(
-        operationId: Long,
-        gestureToken: Long,
-        pointerCount: Int,
-        pressed: Boolean,
-    ): Boolean {
-        if (operationId <= 0L || !isOrdinaryCollecting || !isProducerThread()) return false
-        if (staging) {
-            if (stagedCloseGeneration == closeGeneration.get()) {
-                metrics.recordProducerViolation()
-                return false
-            }
-            clearStaging()
+    fun beginTouchChain(operationId: Long, gestureToken: Long, pointerCount: Int, pressed: Boolean): Boolean {
+        if (!canRecord(operationId)) return false
+        if (staging && stagedCloseGeneration == closeGeneration.get()) {
+            metrics.recordProducerViolation()
+            return false
         }
         staging = true
         stagedCount = 0
-        stagedEpoch = epoch.get()
+        stagedEpoch = epoch
         stagedCloseGeneration = closeGeneration.get()
         val started = recordTouch(
-            operationId = operationId,
-            gestureToken = gestureToken,
-            pointerCount = pointerCount,
-            pressed = pressed,
-            source = DoctorCallbackSource.DISPATCH,
-            handled = false,
-            durationUs = 0L,
+            operationId, gestureToken, pointerCount, pressed, DoctorCallbackSource.DISPATCH, false, 0L,
         )
-        if (!started) clearStaging()
+        if (!started) staging = false
         return started
     }
 
     fun finishTouchChain(handled: Boolean, durationUs: Long) {
         if (!staging) return
-        val active = isCollecting &&
-            stagedEpoch == epoch.get() &&
-            stagedCloseGeneration == closeGeneration.get() &&
-            scope.get() == DoctorInputScope.ORDINARY.ordinal
-        if (stagedCount > 0) {
-            val dispatch = staged[0]
-            dispatch.handled = handled
-            dispatch.resultCode =
-                if (handled) DoctorResultCode.OK else DoctorResultCode.REJECTED
-            dispatch.durationUs = durationUs.coerceAtLeast(0L)
-        }
         staging = false
-        var published = 0
-        if (active) {
-            while (published < stagedCount && publishPrepared(staged[published])) {
-                published += 1
-            }
-            while (published < stagedCount) {
-                if (staged[published].scope == DoctorInputScope.ORDINARY) {
-                    pendingDrops.incrementAndGet()
-                    metrics.recordDrop()
-                }
-                published += 1
-            }
-            if (published > 0) wakeWriter()
+        if (!isOrdinaryCollecting || stagedEpoch != epoch || stagedCloseGeneration != closeGeneration.get()) return
+        val dispatch = staged[0]
+        dispatch.handled = handled
+        dispatch.resultCode = touchResult(handled)
+        dispatch.durationUs = durationUs.coerceAtLeast(0L)
+        var accepted = true
+        for (index in 0 until stagedCount) {
+            val slot = staged[index]
+            // 一旦滿了就整段捨棄後續事件，不讓寫入端中途騰出的空槽打亂順序。
+            accepted = accepted && ring.claim() != null
+            if (accepted) staged[index] = publish(slot) else recordLoss(slot.scope)
         }
-        stagedCount = 0
+        wakeWriter()
     }
 
     fun recordStage(
@@ -235,47 +155,16 @@ internal class DoctorInputProducer(
         handled: Boolean,
         resultCode: DoctorResultCode,
         durationUs: Long,
-    ): Boolean {
-        if (operationId <= 0L || !isOrdinaryCollecting || !isProducerThread()) return false
-        return enqueue(ordinaryDrop = true) { slot ->
-            slot.eventCode = eventCode
-            slot.callbackSource = DoctorCallbackSource.KEY_ACTION
-            slot.phase = phase
-            slot.operationId = operationId
-            slot.focus = focus.get()
-            slot.handled = handled
-            slot.resultCode = resultCode
-            slot.durationUs = durationUs.coerceAtLeast(0L)
-        }
-    }
+    ): Boolean = canRecord(operationId) &&
+        enqueue(eventCode, DoctorCallbackSource.KEY_ACTION, phase, operationId, handled, resultCode, durationUs)
 
-    fun recordLifecycle(eventCode: DoctorEventCode): Boolean {
-        if (!isCollecting || !isProducerThread()) return false
-        return enqueue(ordinaryDrop = scope.get() == DoctorInputScope.ORDINARY.ordinal) {
-            it.eventCode = eventCode
-            it.callbackSource = DoctorCallbackSource.NONE
-            it.phase = DoctorEventPhase.LIFECYCLE
-            it.operationId = 0L
-            it.focus = focus.get()
-            it.handled = true
-            it.resultCode = DoctorResultCode.OK
-            it.durationUs = 0L
-        }
-    }
+    fun recordLifecycle(eventCode: DoctorEventCode): Boolean = recordMarker(eventCode, DoctorEventPhase.LIFECYCLE)
 
-    fun recordHealth(): Boolean {
-        if (!isCollecting || !isProducerThread()) return false
-        return enqueue(ordinaryDrop = scope.get() == DoctorInputScope.ORDINARY.ordinal) {
-            it.eventCode = DoctorEventCode.HEALTH
-            it.callbackSource = DoctorCallbackSource.NONE
-            it.phase = DoctorEventPhase.HEALTH
-            it.operationId = 0L
-            it.focus = focus.get()
-            it.handled = true
-            it.resultCode = DoctorResultCode.OK
-            it.durationUs = 0L
-        }
-    }
+    fun recordHealth(): Boolean = recordMarker(DoctorEventCode.HEALTH, DoctorEventPhase.HEALTH)
+
+    private fun recordMarker(eventCode: DoctorEventCode, phase: DoctorEventPhase) =
+        isCollecting && isProducerThread() &&
+            enqueue(eventCode, DoctorCallbackSource.NONE, phase, 0L, true, DoctorResultCode.OK, 0L)
 
     inline fun <T> withOperation(
         operationId: Long,
@@ -284,144 +173,111 @@ internal class DoctorInputProducer(
         pressed: Boolean,
         block: () -> T,
     ): T {
-        val previousOperation = activeOperation
-        val previousGesture = activeGestureToken
-        val previousPointerCount = activePointerCount
-        val previousPressed = activePressed
-        activeOperation = operationId
-        activeGestureToken = gestureToken
-        activePointerCount = pointerCount
-        activePressed = pressed
+        val previousOperation = activeOperationId
+        val previousGesture = activeGesture
+        val previousPointers = activePointers
+        val previousPressed = activeIsPressed
+        activeOperationId = operationId
+        activeGesture = gestureToken
+        activePointers = pointerCount
+        activeIsPressed = pressed
         return try {
             block()
         } finally {
-            activeOperation = previousOperation
-            activeGestureToken = previousGesture
-            activePointerCount = previousPointerCount
-            activePressed = previousPressed
+            activeOperationId = previousOperation
+            activeGesture = previousGesture
+            activePointers = previousPointers
+            activeIsPressed = previousPressed
         }
     }
 
     fun recordDiscarded(ordinary: Long, hasSequenceGap: Boolean, resetEpoch: Boolean) {
-        repeatLong(ordinary) {
-            metrics.recordDrop()
-        }
+        metrics.recordDrop(ordinary)
         if (resetEpoch) {
-            pendingGap.set(0L)
+            pendingGap.set(false)
             pendingDrops.set(0L)
         } else if (hasSequenceGap) {
-            pendingGap.incrementAndGet()
+            pendingGap.set(true)
         }
     }
 
-    private inline fun enqueue(
-        ordinaryDrop: Boolean,
-        write: (DoctorQueueSlot) -> Unit,
+    private fun enqueue(
+        eventCode: DoctorEventCode,
+        source: DoctorCallbackSource,
+        phase: DoctorEventPhase,
+        operationId: Long,
+        handled: Boolean,
+        resultCode: DoctorResultCode,
+        durationUs: Long,
+        touch: Boolean = false,
+        gestureToken: Long = 0L,
+        pointerCount: Int = 0,
+        pressed: Boolean = false,
     ): Boolean {
-        if (!isCollecting || producerId.get() <= 0L || sessionId.get() <= 0L) return false
-        if (staging && stagedCloseGeneration != closeGeneration.get()) {
-            clearStaging()
+        if (stagedCloseGeneration != closeGeneration.get()) staging = false
+        val slot = if (staging) staged.getOrNull(stagedCount) else ring.claim()
+        if (slot == null) {
+            recordLoss(inputScope)
+            return false
         }
-        if (staging) {
-            if (stagedCount >= staged.size) {
-                if (ordinaryDrop) {
-                    pendingDrops.incrementAndGet()
-                    metrics.recordDrop()
-                }
-                return false
-            }
-            val slot = staged[stagedCount]
-            prepare(slot)
-            write(slot)
-            stagedCount += 1
-            return true
-        }
-        val accepted = ring.tryWrite { slot ->
-            prepare(slot)
-            write(slot)
-            annotateAndPublish(slot)
-        }
-        if (!accepted && ordinaryDrop) {
-            pendingDrops.incrementAndGet()
-            metrics.recordDrop()
-        }
-        if (accepted) wakeWriter()
-        return accepted
-    }
-
-    private fun publishPrepared(source: DoctorQueueSlot): Boolean =
-        ring.tryWrite { slot ->
-            slot.copyFrom(source)
-            annotateAndPublish(slot)
-        }
-
-    private fun annotateAndPublish(slot: DoctorQueueSlot) {
-        val sequenceValue = sequence.getAndIncrement()
-        slot.sequence = sequenceValue
-        if (slot.scope == DoctorInputScope.ORDINARY) {
-            val drops = pendingDrops.getAndSet(0L)
-            if (drops > 0L) {
-                slot.dropCount = drops
-                slot.hasDropCount = true
-            } else {
-                slot.hasDropCount = false
-            }
-            val gap = pendingGap.getAndSet(0L)
-            if (gap > 0L) {
-                slot.gapFromSequence = sequenceValue - 1L
-                slot.hasGapFromSequence = true
-            } else {
-                slot.hasGapFromSequence = false
-            }
-        }
-        metrics.recordEnqueued()
-    }
-
-    private fun prepare(slot: DoctorQueueSlot) {
-        slot.epoch = epoch.get()
-        slot.operationId = 0L
-        slot.sequence = 0L
+        slot.epoch = epoch
+        slot.operationId = operationId
         slot.monotonicNs = clock.monotonicNs().coerceAtLeast(0L)
         slot.wallUtcMs = clock.wallUtcMs().coerceAtLeast(0L)
-        slot.timezoneOffsetMinutes = timezoneOffsetMinutes.get()
-        slot.eventCode = DoctorEventCode.HEALTH
-        slot.callbackSource = DoctorCallbackSource.NONE
-        slot.scope = DoctorInputScope.entries[scope.get().coerceIn(0, DoctorInputScope.entries.lastIndex)]
-        slot.mode = DoctorEventMode.entries[mode.get().coerceIn(0, DoctorEventMode.entries.lastIndex)]
-        slot.phase = DoctorEventPhase.HEALTH
-        slot.focus = false
-        slot.handled = false
-        slot.resultCode = DoctorResultCode.NONE
-        slot.durationUs = 0L
-        slot.gestureToken = 0L
-        slot.hasGestureToken = false
-        slot.pointerCount = 0
-        slot.hasPointerCount = false
-        slot.pressed = false
-        slot.hasPressed = false
-        slot.dropCount = 0L
+        slot.timezoneOffsetMinutes = timezoneOffsetMinutes
+        slot.eventCode = eventCode
+        slot.callbackSource = source
+        slot.scope = inputScope
+        slot.mode = inputMode
+        slot.phase = phase
+        slot.focus = inputFocus
+        slot.handled = handled
+        slot.resultCode = resultCode
+        slot.durationUs = durationUs.coerceAtLeast(0L)
+        slot.gestureToken = gestureToken
+        slot.hasGestureToken = touch
+        slot.pointerCount = pointerCount
+        slot.hasPointerCount = touch
+        slot.pressed = pressed
+        slot.hasPressed = touch
         slot.hasDropCount = false
-        slot.gapFromSequence = 0L
         slot.hasGapFromSequence = false
+        if (staging) {
+            stagedCount += 1
+        } else {
+            publish(slot)
+            wakeWriter()
+        }
+        return true
     }
+
+    /** 序號與遺失註記只在真正發布時配發，因此暫存中的事件不會佔用序號。 */
+    private fun publish(slot: DoctorQueueSlot): DoctorQueueSlot {
+        slot.sequence = sequence.getAndIncrement()
+        if (slot.scope == DoctorInputScope.ORDINARY) {
+            slot.dropCount = pendingDrops.getAndSet(0L)
+            slot.hasDropCount = slot.dropCount > 0L
+            slot.gapFromSequence = slot.sequence - 1L
+            slot.hasGapFromSequence = pendingGap.getAndSet(false)
+        }
+        metrics.recordEnqueued()
+        return ring.publish(slot)
+    }
+
+    private fun recordLoss(scope: DoctorInputScope) {
+        if (scope != DoctorInputScope.ORDINARY) return
+        pendingDrops.incrementAndGet()
+        metrics.recordDrop()
+    }
+
+    private fun canRecord(operationId: Long) = operationId > 0L && isOrdinaryCollecting && isProducerThread()
+
+    private fun touchResult(handled: Boolean) = if (handled) DoctorResultCode.OK else DoctorResultCode.REJECTED
 
     private fun isProducerThread(): Boolean {
-        if (Thread.currentThread().id == producerThreadId) return true
-        metrics.recordProducerViolation()
-        return false
-    }
-
-    private fun repeatLong(count: Long, action: () -> Unit) {
-        var remaining = count
-        while (remaining > 0L) {
-            action()
-            remaining -= 1L
-        }
-    }
-
-    private fun clearStaging() {
-        staging = false
-        stagedCount = 0
+        val owned = Thread.currentThread().id == producerThreadId
+        if (!owned) metrics.recordProducerViolation()
+        return owned
     }
 
     companion object {

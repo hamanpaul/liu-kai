@@ -1,30 +1,14 @@
 package com.hamanpaul.liukai.settings
 
-import android.app.Activity
-import android.app.AlertDialog
-import android.app.DatePickerDialog
-import android.app.TimePickerDialog
+import android.app.*
 import android.content.Intent
 import android.os.Bundle
 import android.text.InputType
-import android.widget.Button
-import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.TextView
+import android.widget.*
 import com.hamanpaul.liukai.core.doctor.DoctorExportPreview
 import com.hamanpaul.liukai.core.doctor.DoctorStoreFailure
-import com.hamanpaul.liukai.doctor.AndroidDoctorController
-import com.hamanpaul.liukai.doctor.DoctorExportHandle
-import com.hamanpaul.liukai.doctor.DoctorPreparedExport
-import com.hamanpaul.liukai.doctor.DoctorLocalReportDraft
-import com.hamanpaul.liukai.doctor.DoctorReportResult
-import com.hamanpaul.liukai.doctor.DoctorReportOperation
-import com.hamanpaul.liukai.doctor.DoctorRuntimeListener
-import com.hamanpaul.liukai.doctor.DoctorRuntimeStatus
-import com.hamanpaul.liukai.doctor.DoctorSafExportTarget
-import com.hamanpaul.liukai.doctor.DoctorSettingsPresentation
-import com.hamanpaul.liukai.doctor.DoctorUiOperation
-import com.hamanpaul.liukai.doctor.DoctorUiResult
+import com.hamanpaul.liukai.doctor.*
+import com.hamanpaul.liukai.doctor.DoctorUiOperation.*
 import java.util.Calendar
 
 /** Existing settings UI, backed by the same process writer as the IME. */
@@ -34,61 +18,49 @@ internal class DoctorSettingsSection(
     savedState: Bundle?,
 ) : DoctorRuntimeListener {
     private val controller = AndroidDoctorController.get(activity)
-    private val summary = TextView(activity)
-    private val message = TextView(activity).apply { setTextIsSelectable(true) }
-    private val actions = mutableListOf<Button>()
+    private val saved = savedState?.getBundle(STATE)
     private var enabled = false
-    private var busy = false
-    private var prepared: DoctorPreparedExport? = restore(savedState?.getBundle(STATE))
-    private var choosingDestination = savedState?.getBundle(STATE)?.getBoolean("choosing") == true
+    private var prepared = saved?.let(::restore)
+    private var choosingDestination = saved?.getBoolean("choosing") == true
     private var dialog: AlertDialog? = null
-    private lateinit var performanceSettings: PerformanceSettingsSection
-    private lateinit var localReports: DoctorLocalReportSection
-    private val toggle: Button
     private val subscription = controller.subscribe(this)
+    private val summary: TextView
+    private val message: TextView
+    private val actions: List<Button>
+    private val localReports: DoctorLocalReportSection
+    private val performanceSettings: PerformanceSettingsSection
 
     init {
-        root.addView(TextView(activity).apply { text = "Doctor 診斷"; textSize = 18f })
-        root.addView(summary)
-        root.addView(TextView(activity).apply {
-            text = "只在本機保留狀態、匿名耗時與程序 CPU／PSS 記憶體／GC 統計，不記錄輸入文字、按鍵內容或座標。密碼、私密與未知欄位不保留逐鍵事件或程序資源樣本。Doctor 原始記錄最多 32 MiB，效能記錄另限 8 MiB，皆最長 7 天；沒有自動上傳。"
-        })
-        toggle = button(root, "開啟 Doctor 診斷") {
-            if (enabled) request { controller.setEnabled(false, subscription) }
-            else AlertDialog.Builder(activity).setTitle("開啟本機診斷？")
-                .setMessage("在可安全辨識的一般欄位收集狀態、匿名耗時，以及程序 CPU、PSS 記憶體、GC 次數與耗時；不含輸入文字、字碼或座標，沒有自動上傳。啟用後會記住選擇，輸入法重新開啟後續記。你可以隨時停用、分別預覽匯出 Doctor／效能資料或清除記錄。")
-                .setNegativeButton("取消", null)
-                .setPositiveButton("開啟") { _, _ -> request { controller.setEnabled(true, subscription) } }
-                .show()
-        }
-        button(root, "標記剛才的問題", ::mark)
-        button(root, "預覽與匯出") {
-            if (prepared != null) preview()
-            else request { controller.prepareExport(subscription) }
-        }
-        button(root, "清除診斷記錄") {
-            AlertDialog.Builder(activity).setTitle("清除診斷記錄？")
-                .setMessage("刪除本機原始記錄及待確認的匯出；你已另存的 ZIP 由你自行管理。")
-                .setNegativeButton("取消", null)
-                .setPositiveButton("清除") { _, _ -> request { controller.clear(subscription) } }.show()
-        }
-        root.addView(message)
+        root.label("Doctor 診斷", 18f)
+        summary = root.label()
+        root.label("只在本機保留狀態、匿名耗時與程序 CPU／PSS 記憶體／GC 統計，不記錄輸入文字、按鍵內容或座標。密碼、私密與未知欄位不保留逐鍵事件或程序資源樣本。Doctor 原始記錄最多 32 MiB，效能記錄另限 8 MiB，皆最長 7 天；沒有自動上傳。")
+        actions = listOf(
+            root.button("開啟 Doctor 診斷") {
+                if (enabled) request { controller.setEnabled(false, subscription) }
+                else activity.dialog("開啟本機診斷？", "開啟", ENABLE_NOTICE) {
+                    request { controller.setEnabled(true, subscription) }
+                }.show()
+            },
+            root.button("標記剛才的問題", ::mark),
+            root.button("預覽與匯出") {
+                if (prepared != null) preview() else request { controller.prepareExport(subscription) }
+            },
+            root.button("清除診斷記錄") {
+                activity.dialog("清除診斷記錄？", "清除", "刪除本機原始記錄及待確認的匯出；你已另存的 ZIP 由你自行管理。") {
+                    request { controller.clear(subscription) }
+                }.show()
+            },
+        )
+        message = root.label()
+        message.setTextIsSelectable(true)
         localReports = DoctorLocalReportSection(activity, root, savedState, controller, subscription)
         performanceSettings = PerformanceSettingsSection(activity, root, savedState)
         if (prepared != null && !choosingDestination) root.post { preview() }
     }
 
-    private fun button(root: LinearLayout, label: String, action: () -> Unit): Button =
-        Button(activity).apply {
-            text = label
-            setOnClickListener { action() }
-            actions += this
-            root.addView(this)
-        }
-
+    /** 等待 [onDoctorResult] 期間停用所有按鈕。 */
     private fun request(action: () -> Unit) {
-        if (busy) return
-        busy = true
+        if (!actions[0].isEnabled) return
         actions.forEach { it.isEnabled = false }
         message.text = "處理中…"
         action()
@@ -96,7 +68,7 @@ internal class DoctorSettingsSection(
 
     override fun onDoctorStatus(status: DoctorRuntimeStatus) {
         enabled = status.enabled
-        toggle.text = if (enabled) "關閉 Doctor 診斷" else "開啟 Doctor 診斷"
+        actions[0].text = if (enabled) "關閉 Doctor 診斷" else "開啟 Doctor 診斷"
         val condition = when {
             status.pendingClear -> "清除未完成"
             status.interrupted -> "收集已中斷"
@@ -114,72 +86,72 @@ internal class DoctorSettingsSection(
     }
 
     override fun onDoctorResult(result: DoctorUiResult) {
-        busy = false
         actions.forEach { it.isEnabled = true }
         localReports.refresh()
+        val operation = result.operation
         if (!result.success) {
             message.text = DoctorSettingsPresentation.failure(result.failure)
-            if (result.operation == DoctorUiOperation.SAVE) {
-                // Destination failures keep the same preview available for an explicit retry.
-                when (result.failure) {
-                    DoctorStoreFailure.EPOCH_MISMATCH,
-                    DoctorStoreFailure.INVALID_SNAPSHOT,
-                    DoctorStoreFailure.EXPORT_EXPIRED -> prepared = null
-                    else -> Unit
-                }
-            }
+            // Destination failures keep the same preview available for an explicit retry.
+            if (operation == SAVE && result.failure in STALE_PREVIEW) prepared = null
             return
         }
-        message.text = when (result.operation) {
-            DoctorUiOperation.ENABLE -> "已開啟本機診斷。"
-            DoctorUiOperation.DISABLE -> "已停止新記錄，既有記錄仍保留。"
-            DoctorUiOperation.MARK -> "已標記問題時間與區間，可以預覽匯出。"
-            DoctorUiOperation.CLEAR -> { prepared = null; performanceSettings.diagnosticsCleared(); "診斷記錄已清除。" }
-            DoctorUiOperation.SAVE -> { prepared = null; "診斷 ZIP 已儲存。" }
-            DoctorUiOperation.CANCEL_EXPORT -> "已取消匯出。"
-            DoctorUiOperation.PREPARE -> {
+        message.text = when (operation) {
+            ENABLE -> "已開啟本機診斷。"
+            DISABLE -> "已停止新記錄，既有記錄仍保留。"
+            MARK -> "已標記問題時間與區間，可以預覽匯出。"
+            CLEAR -> "診斷記錄已清除。"
+            SAVE -> "診斷 ZIP 已儲存。"
+            CANCEL_EXPORT -> "已取消匯出。"
+            PREPARE -> "預覽已建立。"
+        }
+        when (operation) {
+            CLEAR -> {
+                prepared = null
+                performanceSettings.diagnosticsCleared()
+            }
+            SAVE -> prepared = null
+            PREPARE -> {
                 prepared = result.export
                 preview()
-                "預覽已建立。"
             }
+            else -> Unit
         }
     }
 
     override fun onLocalReportChanged(draft: DoctorLocalReportDraft?) {
-        if (draft?.reportOwned == true && draft.sourcePrepared?.handle == prepared?.handle) prepared = null
+        if (draft?.reportOwned == true) release(draft.sourcePrepared)
         localReports.changed(draft)
     }
 
     override fun onDoctorReportResult(result: DoctorReportResult) {
-        if (result.operation == DoctorReportOperation.HANDOFF && result.prepared?.handle == prepared?.handle) prepared = null
+        if (result.operation == DoctorReportOperation.HANDOFF) release(result.prepared)
         localReports.result(result)
     }
 
+    /** 快照已移交給本機回報：不再由這一頁匯出或取消。 */
+    private fun release(handedOff: DoctorPreparedExport?) {
+        if (handedOff?.handle == prepared?.handle) prepared = null
+    }
+
     private fun mark() {
-        var selected = System.currentTimeMillis()
-        val form = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
-        val issue = TextView(activity).apply { text = "問題時間：${DoctorSettingsPresentation.time(selected)}" }
-        form.addView(issue)
-        Button(activity).apply {
-            text = "改選問題時間"
-            setOnClickListener {
-                val date = Calendar.getInstance().apply { timeInMillis = selected }
-                DatePickerDialog(activity, { _, year, month, day ->
-                    date.set(year, month, day)
-                    TimePickerDialog(activity, { _, hour, minute ->
-                        date.set(Calendar.HOUR_OF_DAY, hour)
-                        date.set(Calendar.MINUTE, minute)
-                        date.set(Calendar.SECOND, 0)
-                        date.set(Calendar.MILLISECOND, 0)
-                        selected = date.timeInMillis
-                        issue.text = "問題時間：${DoctorSettingsPresentation.time(selected)}"
-                    }, date.get(Calendar.HOUR_OF_DAY), date.get(Calendar.MINUTE), true).show()
-                }, date.get(Calendar.YEAR), date.get(Calendar.MONTH), date.get(Calendar.DAY_OF_MONTH)).show()
-            }
-            form.addView(this)
+        val issueTime = Calendar.getInstance()
+        val form = activity.column()
+        val issue = form.label()
+        fun showIssueTime() {
+            issue.text = "問題時間：${DoctorSettingsPresentation.time(issueTime.timeInMillis)}"
+        }
+        showIssueTime()
+        form.button("改選問題時間") {
+            DatePickerDialog(activity, { _, year, month, day ->
+                TimePickerDialog(activity, { _, hour, minute ->
+                    issueTime.set(year, month, day, hour, minute, 0)
+                    issueTime.set(Calendar.MILLISECOND, 0)
+                    showIssueTime()
+                }, issueTime[Calendar.HOUR_OF_DAY], issueTime[Calendar.MINUTE], true).show()
+            }, issueTime[Calendar.YEAR], issueTime[Calendar.MONTH], issueTime[Calendar.DAY_OF_MONTH]).show()
         }
         fun duration(label: String, initial: String): EditText {
-            form.addView(TextView(activity).apply { text = label })
+            form.label(label)
             return EditText(activity).apply {
                 inputType = InputType.TYPE_CLASS_NUMBER
                 setText(initial)
@@ -189,39 +161,33 @@ internal class DoctorSettingsSection(
         }
         val before = duration("問題前幾分鐘", "5")
         val after = duration("問題後幾秒", "30")
-        val error = TextView(activity).also(form::addView)
-        val markDialog = AlertDialog.Builder(activity).setTitle("標記問題")
-            .setView(form).setNegativeButton("取消", null).setPositiveButton("標記", null).create()
-        markDialog.setOnShowListener {
-            markDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val window = DoctorSettingsPresentation.window(before.text.toString(), after.text.toString())
-                if (window == null || selected < 0) error.text = "請輸入有效的非負時間。"
-                else {
-                    request {
-                        cancelPrepared()
-                        controller.markIssue(selected, subscription, window)
-                    }
-                    markDialog.dismiss()
+        val error = form.label()
+        val markDialog = activity.dialog("標記問題", "標記", view = form).show()
+        // 取代預設的按鈕處理：輸入無效時不關閉對話框
+        markDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            val window = DoctorSettingsPresentation.window(before.text.toString(), after.text.toString())
+            val selected = issueTime.timeInMillis
+            if (window == null || selected < 0) error.text = "請輸入有效的非負時間。"
+            else {
+                request {
+                    cancelPrepared()
+                    controller.markIssue(selected, subscription, window)
                 }
+                markDialog.dismiss()
             }
         }
         dialog = markDialog
-        markDialog.show()
     }
 
     private fun preview() {
         val snapshot = prepared ?: return
-        dialog = AlertDialog.Builder(activity).setTitle("診斷 ZIP 預覽")
-            .setMessage(DoctorSettingsPresentation.preview(snapshot.preview))
-            .setNegativeButton("取消") { _, _ -> cancelPrepared(reportResult = true) }
-            .setPositiveButton("選擇儲存位置") { _, _ ->
-                choosingDestination = true
-                activity.startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
-                    addCategory(Intent.CATEGORY_OPENABLE)
-                    type = "application/zip"
-                    putExtra(Intent.EXTRA_TITLE, "liu-kai-doctor.zip")
-                }, EXPORT_REQUEST)
-            }.setOnCancelListener { cancelPrepared(reportResult = true) }.show()
+        dialog = activity.dialog(
+            "診斷 ZIP 預覽", "選擇儲存位置", DoctorSettingsPresentation.preview(snapshot.preview),
+            cancel = { cancelPrepared(reportResult = true) },
+        ) {
+            choosingDestination = true
+            activity.createDocument("liu-kai-doctor.zip", EXPORT_REQUEST)
+        }.show()
     }
 
     fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
@@ -232,8 +198,7 @@ internal class DoctorSettingsSection(
         val snapshot = prepared
         val uri = data?.data
         if (resultCode != Activity.RESULT_OK || uri == null) {
-            if (snapshot == null) message.text = "已取消選擇儲存位置。"
-            else cancelPrepared(reportResult = true)
+            if (snapshot == null) message.text = "已取消選擇儲存位置。" else cancelPrepared(reportResult = true)
         } else if (snapshot == null) {
             message.text = "預覽已失效，請重新建立預覽。"
         } else {
@@ -243,26 +208,45 @@ internal class DoctorSettingsSection(
     }
 
     private fun cancelPrepared(reportResult: Boolean = false) {
-        val snapshot = prepared
+        val handle = prepared?.handle ?: return
         prepared = null
-        if (snapshot != null) {
-            if (reportResult) request { controller.cancelExport(snapshot.handle, subscription) }
-            else controller.cancelExport(snapshot.handle, null)
-        }
+        if (reportResult) request { controller.cancelExport(handle, subscription) }
+        else controller.cancelExport(handle, null)
     }
 
     fun saveState(out: Bundle) {
         localReports.saveState(out)
         performanceSettings.saveState(out)
         val snapshot = prepared ?: return
-        val p = snapshot.preview
-        out.putBundle(STATE, Bundle().apply {
-            putLong("token", snapshot.handle.token); putLong("epoch", snapshot.handle.epoch)
-            putLong("expires", snapshot.handle.expiresAtMs); putBoolean("choosing", choosingDestination)
-            putInt("count", p.recordCount); putLong("start", p.windowStartMs); putLong("end", p.windowEndMs)
-            putLong("oldest", p.oldestRetainedMs ?: -1); putLong("newest", p.newestRetainedMs ?: -1)
-            putLong("ignored", p.ignoredLines); putLong("gap", p.sequenceGap)
-        })
+        val state = Bundle()
+        with(snapshot.handle) {
+            state.putLong("token", token)
+            state.putLong("epoch", epoch)
+            state.putLong("expires", expiresAtMs)
+        }
+        with(snapshot.preview) {
+            state.putInt("count", recordCount)
+            state.putLong("start", windowStartMs)
+            state.putLong("end", windowEndMs)
+            state.putLong("oldest", oldestRetainedMs ?: -1)
+            state.putLong("newest", newestRetainedMs ?: -1)
+            state.putLong("ignored", ignoredLines)
+            state.putLong("gap", sequenceGap)
+        }
+        state.putBoolean("choosing", choosingDestination)
+        out.putBundle(STATE, state)
+    }
+
+    private fun restore(state: Bundle): DoctorPreparedExport = with(state) {
+        val epoch = getLong("epoch")
+        fun time(key: String) = getLong(key).takeIf { it >= 0 }
+        DoctorPreparedExport(
+            DoctorExportHandle(getLong("token"), epoch, getLong("expires")),
+            DoctorExportPreview(
+                epoch, getInt("count"), getLong("start"), getLong("end"), time("oldest"), time("newest"),
+                getLong("ignored"), getLong("gap"),
+            ),
+        )
     }
 
     fun refreshPerformance() = performanceSettings.refresh()
@@ -275,17 +259,13 @@ internal class DoctorSettingsSection(
         if (!changingConfiguration && !choosingDestination) cancelPrepared()
     }
 
-    private fun restore(bundle: Bundle?): DoctorPreparedExport? {
-        if (bundle == null) return null
-        val epoch = bundle.getLong("epoch")
-        return DoctorPreparedExport(DoctorExportHandle(bundle.getLong("token"), epoch, bundle.getLong("expires")),
-            DoctorExportPreview(epoch, bundle.getInt("count"), bundle.getLong("start"), bundle.getLong("end"),
-                bundle.getLong("oldest").takeIf { it >= 0 }, bundle.getLong("newest").takeIf { it >= 0 },
-                bundle.getLong("ignored"), bundle.getLong("gap")))
-    }
-
-    companion object {
-        private const val EXPORT_REQUEST = 2
-        private const val STATE = "doctor-export"
+    private companion object {
+        const val EXPORT_REQUEST = 2
+        const val STATE = "doctor-export"
+        const val ENABLE_NOTICE =
+            "在可安全辨識的一般欄位收集狀態、匿名耗時，以及程序 CPU、PSS 記憶體、GC 次數與耗時；不含輸入文字、字碼或座標，沒有自動上傳。啟用後會記住選擇，輸入法重新開啟後續記。你可以隨時停用、分別預覽匯出 Doctor／效能資料或清除記錄。"
+        val STALE_PREVIEW = setOf(
+            DoctorStoreFailure.EPOCH_MISMATCH, DoctorStoreFailure.INVALID_SNAPSHOT, DoctorStoreFailure.EXPORT_EXPIRED,
+        )
     }
 }

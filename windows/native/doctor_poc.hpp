@@ -1,235 +1,122 @@
 #ifndef BOSHIAMY_WINDOWS_DOCTOR_POC_HPP
 #define BOSHIAMY_WINDOWS_DOCTOR_POC_HPP
 
-#include "tsf/doctor_transport.hpp"
+#include "doctor_event.hpp"
 #include "doctor_runtime.hpp"
+#include "tsf/doctor_transport.hpp"
+#include "win32.hpp"
 
 #include <algorithm>
-#include <cstdio>
 #include <filesystem>
-#include <fstream>
-#include <iterator>
+#include <limits>
 #include <memory>
 #include <set>
-#include <sstream>
 #include <string>
 #include <utility>
 #include <vector>
 
 namespace boshiamy::doctor::poc {
 
+using Path = std::filesystem::path;
+
 inline constexpr std::uint64_t kMaxEventFileBytes = 4 * 1024 * 1024;
 inline constexpr std::uint64_t kStatusIntervalMs = 250;
 inline constexpr std::uint64_t kAttachRefreshIntervalMs = 1000;
 
-inline bool write_all(HANDLE file, const std::string &bytes) noexcept {
-    if (file == INVALID_HANDLE_VALUE) return false;
-    std::size_t offset = 0;
-    while (offset < bytes.size()) {
-        const auto chunk = static_cast<DWORD>(
-            bytes.size() - offset > 0x7fffffff ?
-                0x7fffffff : bytes.size() - offset);
-        DWORD written = 0;
-        if (!WriteFile(file, bytes.data() + offset, chunk, &written, nullptr) ||
-            written != chunk)
-            return false;
-        offset += written;
-    }
-    return true;
+using CollectorOwnership = DoctorRuntimeOwnership;
+
+/** 先寫到同一資料夾的暫存檔再換上，讀取端不會看到寫到一半的內容。 */
+inline bool atomic_write(const Path& path, const std::string& bytes) {
+    namespace files = doctor_store_detail;
+    const Path temporary = path.native() + L".tmp." + std::to_wstring(GetCurrentProcessId());
+    return files::write_file_exact(temporary, bytes, true) &&
+        files::commit_stage(temporary, path, MOVEFILE_REPLACE_EXISTING);
 }
 
-inline bool atomic_write(const std::filesystem::path &path,
-    const std::string &bytes) noexcept {
-    std::filesystem::path temporary;
-    HANDLE file = INVALID_HANDLE_VALUE;
-    try {
-        temporary = path;
-        temporary += L".tmp.";
-        temporary += std::to_wstring(GetCurrentProcessId());
-        file = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr,
-            CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    } catch (...) {
-        return false;
-    }
-    if (file == INVALID_HANDLE_VALUE) return false;
-    const bool ok = write_all(file, bytes) && FlushFileBuffers(file);
-    if (!CloseHandle(file)) {
-        DeleteFileW(temporary.c_str());
-        return false;
-    }
-    if (!ok || !MoveFileExW(temporary.c_str(), path.c_str(),
-        MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-        DeleteFileW(temporary.c_str());
-        return false;
-    }
-    return true;
+inline bool read_file(const Path& path, std::string* bytes) {
+    return win32::read_file(path, std::numeric_limits<std::uint64_t>::max(), bytes) == ERROR_SUCCESS;
 }
 
-inline bool read_file(const std::filesystem::path &path,
-    std::string *bytes) {
-    if (!bytes) return false;
-    std::ifstream input(path, std::ios::binary);
-    if (!input) return false;
-    bytes->assign(std::istreambuf_iterator<char>(input),
-        std::istreambuf_iterator<char>());
-    return !input.bad();
+inline std::string event_json(const EventRecord& record, std::uint64_t epoch) {
+    return doctor_event_detail::write_object([&](const auto& write) {
+        write("schemaVersion", record.schema_version);
+        write("epoch", epoch);
+        write("producerId", record.producer_id);
+        write("operationId", record.operation_id);
+        write("sequence", record.sequence);
+        write("monotonicNs", record.monotonic_ns);
+        write("eventCode", record.event_code);
+        write("callbackSource", record.callback_source);
+        write("scope", record.scope);
+        write("resultCode", record.result_code);
+        write("durationUs", record.duration_us);
+        write("flags", record.flags);
+        write("reserved", record.reserved);
+    }) + '\n';
 }
 
-class CollectorOwnership {
-public:
-    CollectorOwnership() = default;
-    CollectorOwnership(const CollectorOwnership &) = delete;
-    CollectorOwnership &operator=(const CollectorOwnership &) = delete;
-
-    bool try_acquire() { return ownership_.try_acquire(); }
-    bool recovered_abandoned() const noexcept {
-        return ownership_.recovered_abandoned();
-    }
-    HRESULT result() const noexcept { return ownership_.result(); }
-
-private:
-    DoctorRuntimeOwnership ownership_;
-};
-
-struct CollectorCounters {
-    std::uint64_t events_read = 0;
-    std::uint64_t collector_dropped = 0;
-    std::uint64_t event_file_bytes = 0;
-    std::uint32_t mapping_access_denied = 0;
-    std::int32_t event_file_hr = static_cast<std::int32_t>(S_OK);
-};
-
-struct Attachment {
-    DWORD process_id = 0;
-    std::uint64_t process_creation = 0;
-    std::unique_ptr<ProcessCollectorView> view;
-};
-
-inline std::string event_json(const EventRecord &record,
-    std::uint64_t epoch) {
-    char line[768]{};
-    const int length = std::snprintf(line, sizeof(line),
-        "{\"schemaVersion\":%u,\"epoch\":%llu,\"producerId\":%llu,"
-        "\"operationId\":%llu,\"sequence\":%llu,\"monotonicNs\":%llu,"
-        "\"eventCode\":%u,\"callbackSource\":%u,\"scope\":%u,"
-        "\"resultCode\":%d,\"durationUs\":%u,\"flags\":%u,\"reserved\":%u}\n",
-        record.schema_version, static_cast<unsigned long long>(epoch),
-        static_cast<unsigned long long>(record.producer_id),
-        static_cast<unsigned long long>(record.operation_id),
-        static_cast<unsigned long long>(record.sequence),
-        static_cast<unsigned long long>(record.monotonic_ns),
-        record.event_code, record.callback_source, record.scope,
-        record.result_code, record.duration_us, record.flags, record.reserved);
-    return length > 0 && static_cast<std::size_t>(length) < sizeof(line)
-        ? std::string(line, static_cast<std::size_t>(length)) : std::string();
-}
-
-inline std::string status_json(
-    std::uint64_t epoch,
-    const CollectorCounters &counters,
-    const std::vector<Attachment> &attachments,
-    bool owner_recovered,
-    bool alive) {
-    std::uint64_t total_queue_dropped = 0;
-    for (const auto &attachment : attachments) {
-        if (!attachment.view) continue;
-        const auto snapshot = attachment.view->snapshot();
-        if (snapshot.valid) total_queue_dropped += snapshot.dropped;
-    }
-    std::ostringstream output;
-    output << "{\"schemaVersion\":1,\"phase\":\"p0\",\"epoch\":"
-        << epoch << ",\"collectorPid\":" << GetCurrentProcessId()
-        << ",\"collectorAlive\":" << (alive ? 1 : 0)
-        << ",\"ownerRecovered\":" << (owner_recovered ? 1 : 0)
-        << ",\"eventsRead\":" << counters.events_read
-        << ",\"collectorDropped\":" << counters.collector_dropped
-        << ",\"queueDropped\":" << total_queue_dropped
-        << ",\"eventFileBytes\":" << counters.event_file_bytes
-        << ",\"eventFileHr\":" << counters.event_file_hr
-        << ",\"mappingAccessDenied\":" << counters.mapping_access_denied
-        << ",\"producers\":[";
-    bool first = true;
-    for (const auto &attachment : attachments) {
-        if (!attachment.view) continue;
-        const auto snapshot = attachment.view->snapshot();
-        if (!snapshot.valid) continue;
-        if (!first) output << ',';
-        first = false;
-        output << "{\"pid\":" << snapshot.process_id
-            << ",\"processCreation\":" << snapshot.process_creation
-            << ",\"producerId\":" << snapshot.producer_id
-            << ",\"hostKind\":" << snapshot.host_kind
-            << ",\"integrityLevelRid\":" << snapshot.integrity_rid
-            << ",\"isAppContainer\":" << snapshot.app_container
-            << ",\"tokenQueryHr\":" << snapshot.token_result_hr
-            << ",\"scopeQueryHr\":" << snapshot.scope_query_hr
-            << ",\"scopeAppPropertyHr\":" << snapshot.scope_app_property_hr
-            << ",\"scopeRequestOuterHr\":" << snapshot.scope_request_outer_hr
-            << ",\"scopeRequestInnerHr\":" << snapshot.scope_request_inner_hr
-            << ",\"scopeRangeHr\":" << snapshot.scope_range_hr
-            << ",\"scopePropertyValueHr\":" << snapshot.scope_property_value_hr
-            << ",\"scopeUnpackHr\":" << snapshot.scope_unpack_hr
-            << ",\"scopeVariantType\":" << snapshot.scope_variant_type
-            << ",\"scopeClass\":" << snapshot.scope_class
-            << ",\"scopeTokenCount\":" << snapshot.scope_token_count
-            << ",\"scopeTruncated\":" << snapshot.scope_truncated
-            << ",\"scopeTokens\":[";
+inline std::string producer_json(const ProcessCollectorView& view, const QueueSnapshot& snapshot) {
+    return doctor_event_detail::write_object([&](const auto& write) {
+        write("pid", snapshot.process_id);
+        write("processCreation", snapshot.process_creation);
+        write("producerId", snapshot.producer_id);
+        write("hostKind", snapshot.host_kind);
+        write("integrityLevelRid", snapshot.integrity_rid);
+        write("isAppContainer", snapshot.app_container);
+        write("tokenQueryHr", snapshot.token_result_hr);
+        write("scopeQueryHr", snapshot.scope_query_hr);
+        write("scopeAppPropertyHr", snapshot.scope_app_property_hr);
+        write("scopeRequestOuterHr", snapshot.scope_request_outer_hr);
+        write("scopeRequestInnerHr", snapshot.scope_request_inner_hr);
+        write("scopeRangeHr", snapshot.scope_range_hr);
+        write("scopePropertyValueHr", snapshot.scope_property_value_hr);
+        write("scopeUnpackHr", snapshot.scope_unpack_hr);
+        write("scopeVariantType", snapshot.scope_variant_type);
+        write("scopeClass", snapshot.scope_class);
+        write("scopeTokenCount", snapshot.scope_token_count);
+        write("scopeTruncated", snapshot.scope_truncated);
+        write.key("scopeTokens");
+        write.text += '[';
         for (std::size_t i = 0; i < snapshot.scope_token_count; ++i) {
-            if (i) output << ',';
-            output << snapshot.scope_raw_tokens[i];
+            if (i) write.text += ',';
+            write.text += std::to_string(snapshot.scope_raw_tokens[i]);
         }
-        output << "],\"targetValidationHr\":"
-            << static_cast<std::int32_t>(attachment.view->target_hr())
-            << ",\"queueOpenHr\":"
-            << static_cast<std::int32_t>(attachment.view->mapping_open_hr())
-            << ",\"ownerValidationHr\":"
-            << static_cast<std::int32_t>(attachment.view->owner_hr())
-            << ",\"eventsWritten\":"
-            << snapshot.events_written
-            << ",\"queueDropped\":" << snapshot.dropped
-            << ",\"queued\":" << snapshot.queued
-            << ",\"heartbeatAgeMs\":";
+        write.text += ']';
+        write("targetValidationHr", view.target_hr());
+        write("queueOpenHr", view.mapping_open_hr());
+        write("ownerValidationHr", view.owner_hr());
+        write("eventsWritten", snapshot.events_written);
+        write("queueDropped", snapshot.dropped);
+        write("queued", snapshot.queued);
         const auto now = GetTickCount64();
-        output << (now >= snapshot.heartbeat_ms ? now - snapshot.heartbeat_ms : 0)
-            << '}';
-    }
-    output << "]}";
-    return output.str();
+        write("heartbeatAgeMs", now - std::min(now, snapshot.heartbeat_ms));
+    });
 }
 
 class Collector {
 public:
-    explicit Collector(std::filesystem::path output)
-        : output_(std::move(output)) {}
+    explicit Collector(Path output) : output_(std::move(output)) {}
 
     int run() noexcept {
         try {
             if (!output_.is_absolute()) return 2;
-            if (!CreateDirectoryW(output_.c_str(), nullptr)) {
-                if (GetLastError() != ERROR_ALREADY_EXISTS) return 2;
-                return 3;
-            }
-            if (!ownership_.try_acquire()) {
-                if (ownership_.result() == HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS)) return 4;
-                return 5;
-            }
+            if (!CreateDirectoryW(output_.c_str(), nullptr))
+                return GetLastError() == ERROR_ALREADY_EXISTS ? 3 : 2;
+            if (!ownership_.try_acquire())
+                return ownership_.result() == HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS) ? 4 : 5;
 
             std::uint64_t creation = 0;
             if (!detail::process_creation_stamp(&creation))
                 creation = static_cast<std::uint64_t>(GetCurrentProcessId()) << 32;
-            epoch_ = detail::random_producer_id(creation, GetCurrentProcessId()) ^
-                GetTickCount64();
+            epoch_ = detail::random_producer_id(creation, GetCurrentProcessId()) ^ GetTickCount64();
             if (epoch_ == 0) epoch_ = 1;
 
-            events_ = CreateFileW((output_ / L"events.jsonl").c_str(),
-                GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_NEW,
-                FILE_ATTRIBUTE_NORMAL, nullptr);
-            if (events_ == INVALID_HANDLE_VALUE) return 3;
+            events_ = win32::open_file(output_ / L"events.jsonl", GENERIC_WRITE, FILE_SHARE_READ, CREATE_NEW);
+            if (!events_) return 3;
 
             std::uint64_t last_status = 0;
             std::uint64_t last_refresh = 0;
-            while (GetFileAttributesW((output_ / L"stop.request").c_str()) ==
-                INVALID_FILE_ATTRIBUTES) {
+            while (GetFileAttributesW((output_ / L"stop.request").c_str()) == INVALID_FILE_ATTRIBUTES) {
                 const auto now = GetTickCount64();
                 if (now - last_refresh >= kAttachRefreshIntervalMs) {
                     refresh_attachments();
@@ -242,161 +129,143 @@ public:
                 }
                 Sleep(25);
             }
-            for (const auto &attachment : attachments_)
-                if (attachment.view) attachment.view->disable();
+            disable_all();
             drain();
-            if (events_ != INVALID_HANDLE_VALUE) {
-                if (!FlushFileBuffers(events_))
-                    counters_.event_file_hr =
-                        static_cast<std::int32_t>(detail::hresult_from_last_error());
-                CloseHandle(events_);
-                events_ = INVALID_HANDLE_VALUE;
-            }
+            if (!FlushFileBuffers(events_.get())) event_file_hr_ = win32::last_hresult();
+            events_.reset();
             return write_status(false) ? 0 : 6;
         } catch (...) {
-            close();
+            disable_all();
             return 7;
         }
     }
 
 private:
+    /** 程序代號會重複使用，連同建立時間才能認出同一個程序。 */
+    using ProcessKey = std::pair<DWORD, std::uint64_t>;
+
+    struct Attachment {
+        ProcessKey process;
+        std::unique_ptr<ProcessCollectorView> view;
+    };
+
     void refresh_attachments() {
-        HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        if (snapshot == INVALID_HANDLE_VALUE) return;
-        std::set<std::pair<DWORD, std::uint64_t>> current;
-        PROCESSENTRY32W entry{};
-        entry.dwSize = sizeof(entry);
-        if (Process32FirstW(snapshot, &entry)) {
-            do {
-                std::uint64_t creation = 0;
-                if (!detail::process_creation_stamp(entry.th32ProcessID, &creation))
-                    continue;
-                current.emplace(entry.th32ProcessID, creation);
-                const bool known = std::any_of(attachments_.begin(), attachments_.end(),
-                    [&](const Attachment &attachment) {
-                        return attachment.process_id == entry.th32ProcessID &&
-                            attachment.process_creation == creation;
-                    });
-                if (known) continue;
+        std::set<ProcessKey> current;
+        const bool listed = doctor_runtime_detail::for_each_process([&](DWORD process_id, std::uint64_t creation) {
+            const ProcessKey process{process_id, creation};
+            current.insert(process);
+            if (std::any_of(attachments_.begin(), attachments_.end(),
+                            [&](const Attachment& attachment) { return attachment.process == process; }))
+                return;
+            auto view = std::make_unique<ProcessCollectorView>(process_id, creation);
+            if (!view->open()) mapping_access_denied_ += view->last_hr() == HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED);
+            else if (view->initialize(epoch_, true)) attachments_.push_back({process, std::move(view)});
+        });
+        if (!listed) return;
 
-                auto view = std::make_unique<ProcessCollectorView>(
-                    entry.th32ProcessID, creation);
-                if (!view->open()) {
-                    if (view->last_hr() == HRESULT_FROM_WIN32(ERROR_ACCESS_DENIED))
-                        ++counters_.mapping_access_denied;
-                    continue;
-                }
-                if (!view->initialize(epoch_, true)) continue;
-                attachments_.push_back({entry.th32ProcessID, creation,
-                    std::move(view)});
-            } while (Process32NextW(snapshot, &entry));
-        }
-        CloseHandle(snapshot);
-
-        attachments_.erase(
-            std::remove_if(attachments_.begin(), attachments_.end(),
-                [&](const Attachment &attachment) {
-                    const bool current_attachment = current.count(
-                        {attachment.process_id, attachment.process_creation}) != 0;
-                    if (!current_attachment && attachment.view)
-                        attachment.view->disable();
-                    return !current_attachment;
-                }),
-            attachments_.end());
+        const auto ended = std::remove_if(attachments_.begin(), attachments_.end(), [&](const Attachment& attachment) {
+            if (current.count(attachment.process)) return false;
+            attachment.view->disable();
+            return true;
+        });
+        attachments_.erase(ended, attachments_.end());
     }
 
     void drain() {
-        for (const auto &attachment : attachments_) {
-            if (!attachment.view) continue;
+        for (const auto& attachment : attachments_) {
             attachment.view->refresh_heartbeat();
+            EventRecord record{};
+            std::uint64_t epoch = 0;
             for (std::size_t limit = 0; limit < kQueueCapacity * 2; ++limit) {
-                EventRecord record{};
-                std::uint64_t event_epoch = 0;
-                const auto result = attachment.view->read(&record, &event_epoch);
-                if (result != ReadResult::Read) break;
-                ++counters_.events_read;
-                const auto encoded = event_json(record, event_epoch);
-                if (encoded.empty()) {
-                    ++counters_.collector_dropped;
-                    continue;
+                if (attachment.view->read(&record, &epoch) != ReadResult::Read) break;
+                ++events_read_;
+                const auto line = event_json(record, epoch);
+                DWORD error = ERROR_FILE_TOO_LARGE;
+                if (event_file_bytes_ + line.size() <= kMaxEventFileBytes) {
+                    error = win32::write_all(events_.get(), line);
+                    if (error != ERROR_SUCCESS) event_file_hr_ = HRESULT_FROM_WIN32(error);
                 }
-                if (counters_.event_file_bytes + encoded.size() > kMaxEventFileBytes) {
-                    ++counters_.collector_dropped;
-                    continue;
-                }
-                if (!write_all(events_, encoded)) {
-                    counters_.event_file_hr =
-                        static_cast<std::int32_t>(detail::hresult_from_last_error());
-                    ++counters_.collector_dropped;
-                    continue;
-                }
-                counters_.event_file_bytes += encoded.size();
+                if (error == ERROR_SUCCESS) event_file_bytes_ += line.size();
+                else ++collector_dropped_;
             }
         }
     }
 
-    bool write_status(bool alive) {
-        const auto json = status_json(epoch_, counters_, attachments_,
-            ownership_.recovered_abandoned(), alive);
-        return atomic_write(output_ / L"status.json", json);
-    }
-
-    void close() noexcept {
-        for (const auto &attachment : attachments_)
-            if (attachment.view) attachment.view->disable();
-        if (events_ != INVALID_HANDLE_VALUE) {
-            CloseHandle(events_);
-            events_ = INVALID_HANDLE_VALUE;
+    bool write_status(bool alive) const {
+        std::uint64_t queue_dropped = 0;
+        std::string producers;
+        for (const auto& attachment : attachments_) {
+            const auto snapshot = attachment.view->snapshot();
+            if (!snapshot.valid) continue;
+            queue_dropped += snapshot.dropped;
+            producers += (producers.empty() ? "" : ",") + producer_json(*attachment.view, snapshot);
         }
+        return atomic_write(output_ / L"status.json", doctor_event_detail::write_object([&](const auto& write) {
+            write("schemaVersion", 1);
+            write("phase", std::string("p0"));
+            write("epoch", epoch_);
+            write("collectorPid", GetCurrentProcessId());
+            write("collectorAlive", int{alive});
+            write("ownerRecovered", int{ownership_.recovered_abandoned()});
+            write("eventsRead", events_read_);
+            write("collectorDropped", collector_dropped_);
+            write("queueDropped", queue_dropped);
+            write("eventFileBytes", event_file_bytes_);
+            write("eventFileHr", event_file_hr_);
+            write("mappingAccessDenied", mapping_access_denied_);
+            write.key("producers");
+            write.text += '[' + producers + ']';
+        }));
     }
 
-    std::filesystem::path output_;
+    void disable_all() noexcept {
+        for (const auto& attachment : attachments_) attachment.view->disable();
+    }
+
+    Path output_;
     CollectorOwnership ownership_;
     std::uint64_t epoch_ = 0;
-    HANDLE events_ = INVALID_HANDLE_VALUE;
+    win32::Handle events_;
     std::vector<Attachment> attachments_;
-    CollectorCounters counters_;
+    std::uint64_t events_read_ = 0;
+    std::uint64_t collector_dropped_ = 0;
+    std::uint64_t event_file_bytes_ = 0;
+    std::uint32_t mapping_access_denied_ = 0;
+    HRESULT event_file_hr_ = S_OK;
 };
 
-inline int snapshot(const std::filesystem::path &directory) {
+inline int snapshot(const Path& directory) {
     if (!directory.is_absolute()) return 2;
     std::string bytes;
     if (!read_file(directory / L"status.json", &bytes)) return 3;
     return atomic_write(directory / L"snapshot.json", bytes) ? 0 : 4;
 }
 
-inline int stop(const std::filesystem::path &directory) noexcept {
+inline int stop(const Path& directory) {
     if (!directory.is_absolute()) return 2;
-    HANDLE file = CreateFileW((directory / L"stop.request").c_str(),
-        GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (file == INVALID_HANDLE_VALUE) return 3;
-    CloseHandle(file);
-    return 0;
+    return win32::open_file(directory / L"stop.request", GENERIC_WRITE, 0, CREATE_ALWAYS) ? 0 : 3;
 }
 
 inline int access_check(DWORD process_id, std::uint64_t process_creation,
-    const std::filesystem::path &output) noexcept {
+                        const Path& output) noexcept {
     try {
         if (!output.is_absolute()) return 2;
         ProcessCollectorView view(process_id, process_creation, false);
         const bool opened = view.open();
-        const auto open_hr = view.last_hr();
         const auto state = view.snapshot();
-        std::ostringstream json;
-        json << "{\"schemaVersion\":1,\"phase\":\"acl-probe\",\"pid\":"
-            << process_id << ",\"processCreation\":" << process_creation
-            << ",\"openHr\":" << static_cast<std::int32_t>(open_hr)
-            << ",\"targetValidationHr\":"
-            << static_cast<std::int32_t>(view.target_hr())
-            << ",\"mappingOpenHr\":"
-            << static_cast<std::int32_t>(view.mapping_open_hr())
-            << ",\"ownerValidationHr\":"
-            << static_cast<std::int32_t>(view.owner_hr())
-            << ",\"opened\":" << (opened ? 1 : 0)
-            << ",\"producerId\":"
-            << (state.valid ? state.producer_id : 0)
-            << '}';
-        return atomic_write(output, json.str()) ? 0 : 3;
+        const auto json = doctor_event_detail::write_object([&](const auto& write) {
+            write("schemaVersion", 1);
+            write("phase", std::string("acl-probe"));
+            write("pid", process_id);
+            write("processCreation", process_creation);
+            write("openHr", view.last_hr());
+            write("targetValidationHr", view.target_hr());
+            write("mappingOpenHr", view.mapping_open_hr());
+            write("ownerValidationHr", view.owner_hr());
+            write("opened", int{opened});
+            write("producerId", state.valid ? state.producer_id : 0);
+        });
+        return atomic_write(output, json) ? 0 : 3;
     } catch (...) {
         return 4;
     }
@@ -406,59 +275,50 @@ enum class CommandKind { None, Collect, Snapshot, Stop, AccessCheck };
 
 struct Command {
     CommandKind kind = CommandKind::None;
-    std::filesystem::path output;
+    Path output;
     DWORD process_id = 0;
     std::uint64_t process_creation = 0;
 };
 
-inline bool is_doctor_argument(const std::wstring &argument) {
-    return argument == L"--doctor-collector" ||
-        argument == L"--doctor-once" || argument == L"--doctor-probe";
+inline bool is_doctor_argument(const std::wstring& argument) {
+    return argument == L"--doctor-collector" || argument == L"--doctor-once" || argument == L"--doctor-probe";
 }
 
-inline Command parse(int argc, wchar_t **argv) {
-    if (argc < 2 || !is_doctor_argument(argv[1])) return {};
-    std::wstring mode = argv[1];
-    int operation_index = 2;
+inline Command parse(int argc, wchar_t** argv) {
+    constexpr std::pair<const wchar_t*, CommandKind> operations[] = {
+        {L"collect", CommandKind::Collect},
+        {L"snapshot", CommandKind::Snapshot},
+        {L"status", CommandKind::Snapshot},
+        {L"stop", CommandKind::Stop},
+        {L"access-check", CommandKind::AccessCheck},
+    };
+    const std::vector<std::wstring> arguments(argv, argv + argc);
+    if (argc < 2 || !is_doctor_argument(arguments[1])) return {};
     Command command;
-    if (mode == L"--doctor-collector") {
-        command.kind = CommandKind::Collect;
-    } else {
-        if (argc < 3) return {};
-        const std::wstring operation = argv[operation_index++];
-        if (operation == L"collect")
-            command.kind = CommandKind::Collect;
-        else if (operation == L"snapshot" || operation == L"status")
-            command.kind = CommandKind::Snapshot;
-        else if (operation == L"stop")
-            command.kind = CommandKind::Stop;
-        else if (operation == L"access-check")
-            command.kind = CommandKind::AccessCheck;
-        else
-            return {};
+    std::size_t next = 2;
+    if (arguments[1] == L"--doctor-collector") command.kind = CommandKind::Collect;
+    else if (argc > 2) {
+        for (const auto& [name, kind] : operations)
+            if (arguments[2] == name) command.kind = kind;
+        ++next;
     }
-    for (int i = operation_index; i < argc; ++i) {
-        const std::wstring argument = argv[i];
-        if ((argument == L"--output" || argument == L"--output-dir") &&
-            i + 1 < argc) {
-            command.output = argv[++i];
-        } else if (argument == L"--pid" && i + 1 < argc) {
-            command.process_id = static_cast<DWORD>(std::stoul(argv[++i], nullptr, 0));
-        } else if (argument == L"--process-creation" && i + 1 < argc) {
-            command.process_creation =
-                std::stoull(argv[++i], nullptr, 0);
-        } else {
-            return {};
-        }
+    if (command.kind == CommandKind::None) return {};
+    for (; next < arguments.size(); next += 2) {
+        if (next + 1 == arguments.size()) return {};
+        const auto& option = arguments[next];
+        const auto& value = arguments[next + 1];
+        if (option == L"--output" || option == L"--output-dir") command.output = value;
+        else if (option == L"--pid") command.process_id = std::stoul(value, nullptr, 0);
+        else if (option == L"--process-creation") command.process_creation = std::stoull(value, nullptr, 0);
+        else return {};
     }
     if (command.output.empty() ||
-        (command.kind == CommandKind::AccessCheck &&
-            (!command.process_id || !command.process_creation)))
+        (command.kind == CommandKind::AccessCheck && (!command.process_id || !command.process_creation)))
         command.kind = CommandKind::None;
     return command;
 }
 
-inline int run(int argc, wchar_t **argv) noexcept {
+inline int run(int argc, wchar_t** argv) noexcept {
     try {
         const auto command = parse(argc, argv);
         switch (command.kind) {
@@ -469,8 +329,7 @@ inline int run(int argc, wchar_t **argv) noexcept {
         case CommandKind::Stop:
             return stop(command.output);
         case CommandKind::AccessCheck:
-            return access_check(command.process_id,
-                command.process_creation, command.output);
+            return access_check(command.process_id, command.process_creation, command.output);
         default:
             return 2;
         }

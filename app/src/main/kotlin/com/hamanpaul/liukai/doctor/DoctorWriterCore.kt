@@ -1,52 +1,13 @@
 package com.hamanpaul.liukai.doctor
 
-import com.hamanpaul.liukai.core.doctor.DoctorBuildMetadata
-import com.hamanpaul.liukai.core.doctor.DoctorEventCodec
-import com.hamanpaul.liukai.core.doctor.DoctorEventEncode
-import com.hamanpaul.liukai.core.doctor.DoctorEventRecord
-import com.hamanpaul.liukai.core.doctor.DoctorExportPreview
-import com.hamanpaul.liukai.core.doctor.DoctorExportSnapshot
-import com.hamanpaul.liukai.core.doctor.DoctorExportWindow
-import com.hamanpaul.liukai.core.doctor.DoctorIssueMark
-import com.hamanpaul.liukai.core.doctor.DoctorStore
-import com.hamanpaul.liukai.core.doctor.DoctorStoreFailure
-import com.hamanpaul.liukai.core.doctor.DoctorStoreResult
-import java.io.IOException
-import java.io.OutputStream
-import java.nio.file.Files
+import com.hamanpaul.liukai.core.doctor.*
+import com.hamanpaul.liukai.core.doctor.DoctorStoreFailure.*
 
-internal data class DoctorWriterState(
-    val enabled: Boolean,
-    val collecting: Boolean,
-    val interrupted: Boolean,
-    val pendingClear: Boolean,
-    val epoch: Long,
-    val failure: DoctorStoreFailure?,
-    val rawBytes: Long,
-    val tempBytes: Long,
-    val sequenceGap: Long,
-    val ignoredLines: Long,
-    val oldestRetainedMs: Long?,
-    val newestRetainedMs: Long?,
-)
+internal typealias DoctorRuntimeStatus = DoctorStoreState
 
-internal data class DoctorExportHandle(
-    val token: Long,
-    val epoch: Long,
-    val expiresAtMs: Long,
-)
+internal data class DoctorExportHandle(val token: Long, val epoch: Long, val expiresAtMs: Long)
 
-internal data class DoctorPreparedExport(
-    val handle: DoctorExportHandle,
-    val preview: DoctorExportPreview,
-)
-
-internal interface DoctorExportTarget {
-    fun validate(): Boolean
-    fun open(): OutputStream?
-    fun complete() = Unit
-    fun discard()
-}
+internal data class DoctorPreparedExport(val handle: DoctorExportHandle, val preview: DoctorExportPreview)
 
 internal class DoctorWriterCore(
     private val store: DoctorStore,
@@ -58,49 +19,25 @@ internal class DoctorWriterCore(
     private val timezoneOffsetMinutes: Int,
     private val build: DoctorBuildMetadata,
 ) {
-    private var state = emptyState()
+    private var state = DoctorRuntimeStatus()
     private var lastMark: DoctorIssueMark? = null
     private var prepared: OwnedExport? = null
     private var nextHandle = 0L
-    private var observedFailure: DoctorStoreFailure? = null
+    private var observedFailure = store.cancelPendingExports().failure
     private var collectionFailed = false
-    private val copyBuffer = ByteArray(COPY_BUFFER_BYTES)
 
     init {
-        val recovery = store.cancelPendingExports()
-        if (recovery is DoctorStoreResult.Error) observedFailure = recovery.reason
-        refreshState(refreshRetention = true)
-        if (state.collecting) activateProducer()
+        refresh()
     }
 
-    fun state(): DoctorWriterState = state.copy()
+    fun state(): DoctorRuntimeStatus = state
 
-    fun enable(): DoctorStoreResult<Unit> {
-        val result = store.enable()
-        if (result is DoctorStoreResult.Ok) {
-            collectionFailed = false
-            observedFailure = null
-        }
-        refreshState()
-        if (result is DoctorStoreResult.Ok && state.collecting) {
-            activateProducer()
-        } else {
-            producer.close()
-        }
-        return result
-    }
+    fun enable(): DoctorStoreResult<Unit> = applyControl(store.enable())
 
     fun disable(): DoctorStoreResult<Unit> {
         producer.close()
         discardQueued()
-        val result = store.disable()
-        if (result is DoctorStoreResult.Ok) {
-            collectionFailed = false
-            observedFailure = null
-        }
-        refreshState()
-        producer.close()
-        return result
+        return applyControl(store.disable())
     }
 
     fun clear(): DoctorStoreResult<Unit> {
@@ -108,297 +45,181 @@ internal class DoctorWriterCore(
         invalidatePrepared()
         discardQueued()
         lastMark = null
-        val result = store.clear()
-        if (result is DoctorStoreResult.Ok) {
-            collectionFailed = false
-            observedFailure = null
-        }
-        refreshState(refreshRetention = true)
-        if (result is DoctorStoreResult.Ok && state.collecting) {
-            activateProducer()
-        } else {
-            producer.close()
-        }
-        return result
+        return applyControl(store.clear(), refreshRetention = true)
     }
 
     fun pumpOneBatch(limit: Int = DEFAULT_BATCH_SIZE): Int {
         var processed = 0
-        var failedThisBatch = false
-        while (processed < limit && !collectionFailed && ring.poll { slot ->
-            val ordinary = slot.scope == com.hamanpaul.liukai.core.doctor.DoctorInputScope.ORDINARY
-            val event = slot.toEventRecord(producerId, sessionId)
-            val encodedBytes = encodedLineBytes(build, event)
-            when (val result = store.append(event)) {
-                is DoctorStoreResult.Ok -> {
-                    metrics.recordWritten(bytes = encodedBytes)
-                }
-                is DoctorStoreResult.Error -> {
-                    if (ordinary) metrics.recordDrop()
-                    observedFailure = result.reason
-                    collectionFailed = true
-                    failedThisBatch = true
-                    producer.close()
-                }
-            }
-        }) {
-            processed += 1
+        while (processed < limit && !collectionFailed && ring.poll(::append)) processed += 1
+        if (processed > 0) {
+            if (collectionFailed) discardQueued()
+            refreshState()
         }
-        if (failedThisBatch) discardQueued()
-        if (processed > 0) refreshState()
         return processed
     }
 
-    private fun encodedLineBytes(
-        build: DoctorBuildMetadata,
-        event: DoctorEventRecord,
-    ): Long =
-        when (val encoded = DoctorEventCodec.encodeLine(build, event)) {
-            is DoctorEventEncode.Accepted ->
-                (encoded.line.toByteArray(Charsets.UTF_8).size + 1).toLong()
-            is DoctorEventEncode.Rejected -> 0L
+    /** 佇列中的事件不再寫入；下一筆一般事件會註記遺失與序號缺口。 */
+    fun discardQueued(): Int {
+        var count = 0
+        var ordinary = 0L
+        ring.discard {
+            count += 1
+            if (it.scope == DoctorInputScope.ORDINARY) ordinary += 1L
         }
+        producer.recordDiscarded(ordinary, count > 0, resetEpoch = false)
+        return count
+    }
 
     fun markIssue(
         selectedIssueTimeMs: Long,
         window: DoctorExportWindow = DoctorExportWindow.DEFAULT,
-    ): DoctorStoreResult<DoctorIssueMark> {
-        val result = store.markIssue(selectedIssueTimeMs, window)
-        if (result is DoctorStoreResult.Ok) lastMark = result.value
-        return result
+    ): DoctorStoreResult<DoctorIssueMark> = doctorResult {
+        store.markIssue(selectedIssueTimeMs, window).orRefuse().also { lastMark = it }
     }
 
-    fun prepareExport(): DoctorStoreResult<DoctorPreparedExport> {
-        if (prepared?.purpose == ExportPurpose.REPORT) {
-            return DoctorStoreResult.Error(DoctorStoreFailure.EXPORT_EXISTS)
-        }
-        val mark = lastMark ?: return DoctorStoreResult.Error(DoctorStoreFailure.INVALID_REQUEST)
+    fun prepareExport(): DoctorStoreResult<DoctorPreparedExport> = doctorResult {
+        if (prepared?.report == true) fail(EXPORT_EXISTS)
+        val mark = lastMark ?: fail(INVALID_REQUEST)
         invalidatePrepared()
-        return prepareExport(mark, ExportPurpose.MANUAL)
+        prepare(mark, report = false)
     }
 
-    fun prepareReportExport(mark: DoctorIssueMark): DoctorStoreResult<DoctorPreparedExport> {
-        if (prepared != null) {
-            return DoctorStoreResult.Error(DoctorStoreFailure.EXPORT_EXISTS)
-        }
-        return prepareExport(mark, ExportPurpose.REPORT)
-    }
+    fun prepareReportExport(mark: DoctorIssueMark): DoctorStoreResult<DoctorPreparedExport> = prepareReport { mark }
 
     fun prepareReportExport(
         selectedIssueTimeMs: Long,
         window: DoctorExportWindow,
-    ): DoctorStoreResult<DoctorPreparedExport> {
-        if (prepared != null) return DoctorStoreResult.Error(DoctorStoreFailure.EXPORT_EXISTS)
-        return when (val mark = store.markIssue(selectedIssueTimeMs, window)) {
-            is DoctorStoreResult.Error -> mark
-            is DoctorStoreResult.Ok -> prepareReportExport(mark.value)
-        }
-    }
+    ): DoctorStoreResult<DoctorPreparedExport> =
+        prepareReport { store.markIssue(selectedIssueTimeMs, window).orRefuse() }
 
     fun hasPreparedExport(): Boolean = prepared != null
 
     fun validateManualExport(handle: DoctorExportHandle): DoctorStoreResult<DoctorPreparedExport> =
-        validateExport(handle, ExportPurpose.MANUAL)
+        doctorResult { preview(owned(handle, report = false)) }
 
     fun validateReportExport(handle: DoctorExportHandle): DoctorStoreResult<DoctorPreparedExport> =
-        validateExport(handle, ExportPurpose.REPORT)
+        doctorResult { preview(owned(handle, report = true)) }
 
-    private fun validateExport(
-        handle: DoctorExportHandle,
-        purpose: ExportPurpose,
-    ): DoctorStoreResult<DoctorPreparedExport> = when (val result = requireOwnedExport(handle, purpose)) {
-        is DoctorStoreResult.Ok -> previewOwnedExport(result.value)
-        is DoctorStoreResult.Error -> result
-    }
-
-    private fun previewOwnedExport(owned: OwnedExport): DoctorStoreResult<DoctorPreparedExport> =
-        when (val result = store.previewExport(owned.snapshot)) {
-            is DoctorStoreResult.Ok -> DoctorStoreResult.Ok(DoctorPreparedExport(owned.handle, result.value))
-            is DoctorStoreResult.Error -> {
-                refreshState()
-                result
-            }
-        }
-
-    fun hasFailedCommit(prepared: DoctorPreparedExport, operationId: Long): DoctorStoreResult<Boolean> {
-        val verified = when (val result = validateReportExport(prepared.handle)) {
-            is DoctorStoreResult.Ok -> result.value
-            is DoctorStoreResult.Error -> return result
-        }
-        if (verified != prepared || operationId <= 0L) {
-            return DoctorStoreResult.Error(DoctorStoreFailure.INVALID_SNAPSHOT)
-        }
-        return when (val result = store.readRecords(prepared.handle.epoch)) {
-            is DoctorStoreResult.Error -> result
-            is DoctorStoreResult.Ok -> DoctorStoreResult.Ok(result.value.any { event ->
-                event.producerId == producerId && event.sessionId == sessionId &&
-                    event.epoch == prepared.handle.epoch && event.operationId == operationId &&
-                    event.wallUtcMs in prepared.preview.windowStartMs..prepared.preview.windowEndMs &&
-                    event.scope == com.hamanpaul.liukai.core.doctor.DoctorInputScope.ORDINARY &&
-                    event.eventCode == com.hamanpaul.liukai.core.doctor.DoctorEventCode.EDIT_APPLIED &&
-                    event.phase == com.hamanpaul.liukai.core.doctor.DoctorEventPhase.COMMIT && !event.handled
-            })
+    fun hasFailedCommit(prepared: DoctorPreparedExport, operationId: Long): DoctorStoreResult<Boolean> = doctorResult {
+        val verified = validateReportExport(prepared.handle).orRefuse()
+        if (verified != prepared || operationId <= 0L) fail(INVALID_SNAPSHOT)
+        store.readRecords(prepared.handle.epoch).orRefuse().any { event ->
+            event.producerId == producerId && event.sessionId == sessionId && event.operationId == operationId &&
+                event.wallUtcMs in prepared.preview.windowStartMs..prepared.preview.windowEndMs &&
+                event.scope == DoctorInputScope.ORDINARY && event.eventCode == DoctorEventCode.EDIT_APPLIED &&
+                event.phase == DoctorEventPhase.COMMIT && !event.handled
         }
     }
 
-    fun handoffManualExportToReport(handle: DoctorExportHandle): DoctorStoreResult<DoctorPreparedExport> {
-        val owned = when (val result = requireOwnedExport(handle, ExportPurpose.MANUAL)) {
-            is DoctorStoreResult.Ok -> result.value
-            is DoctorStoreResult.Error -> return result
+    fun handoffManualExportToReport(handle: DoctorExportHandle): DoctorStoreResult<DoctorPreparedExport> =
+        doctorResult {
+            val owned = owned(handle, report = false)
+            preview(owned).also { prepared = owned.copy(report = true) }
         }
-        val validated = when (val result = previewOwnedExport(owned)) {
-            is DoctorStoreResult.Ok -> result.value
-            is DoctorStoreResult.Error -> return result
-        }
-        prepared = owned.copy(purpose = ExportPurpose.REPORT)
-        return DoctorStoreResult.Ok(validated)
-    }
 
-    private fun prepareExport(
-        mark: DoctorIssueMark,
-        purpose: ExportPurpose,
-    ): DoctorStoreResult<DoctorPreparedExport> {
-        val snapshot = when (val result = store.prepareExport(mark)) {
-            is DoctorStoreResult.Ok -> result.value
-            is DoctorStoreResult.Error -> return result
-        }
-        val preview = when (val result = store.previewExport(snapshot)) {
-            is DoctorStoreResult.Ok -> result.value
-            is DoctorStoreResult.Error -> {
-                store.cancelExport(snapshot)
-                refreshState()
-                return result
-            }
-        }
-        nextHandle = if (nextHandle == Long.MAX_VALUE) 1L else nextHandle + 1L
-        val handle = DoctorExportHandle(nextHandle, snapshot.epoch, snapshot.expiresAtMs)
-        prepared = OwnedExport(handle, snapshot, purpose)
-        refreshState()
-        return DoctorStoreResult.Ok(DoctorPreparedExport(handle, preview))
-    }
+    fun saveReportExport(handle: DoctorExportHandle, target: DoctorExportTarget): DoctorStoreResult<Unit> =
+        save(handle, target, report = true)
 
-    fun saveReportExport(
-        handle: DoctorExportHandle,
-        target: DoctorExportTarget,
-    ): DoctorStoreResult<Unit> = saveExport(handle, target, ExportPurpose.REPORT)
+    fun saveExport(handle: DoctorExportHandle, target: DoctorExportTarget): DoctorStoreResult<Unit> =
+        save(handle, target, report = false)
 
-    fun cancelReportExport(handle: DoctorExportHandle): DoctorStoreResult<Unit> =
-        cancelExport(handle, ExportPurpose.REPORT)
+    fun cancelReportExport(handle: DoctorExportHandle): DoctorStoreResult<Unit> = cancel(handle, report = true)
 
-    fun saveExport(
-        handle: DoctorExportHandle,
-        target: DoctorExportTarget,
-    ): DoctorStoreResult<Unit> = saveExport(handle, target, ExportPurpose.MANUAL)
-
-    private fun saveExport(
-        handle: DoctorExportHandle,
-        target: DoctorExportTarget,
-        purpose: ExportPurpose,
-    ): DoctorStoreResult<Unit> {
-        val owned = when (val result = requireOwnedExport(handle, purpose)) {
-            is DoctorStoreResult.Ok -> result.value
-            is DoctorStoreResult.Error -> return result
-        }
-        if (store.previewExport(owned.snapshot) !is DoctorStoreResult.Ok) {
-            invalidatePrepared()
-            return DoctorStoreResult.Error(DoctorStoreFailure.EXPORT_EXPIRED)
-        }
-        var copied = false
-        try {
-            if (!target.validate()) {
-                return DoctorStoreResult.Error(DoctorStoreFailure.INVALID_REQUEST)
-            }
-            Files.newInputStream(owned.snapshot.archive).use { input ->
-                val output = target.open() ?: throw IOException("SAF target unavailable")
-                output.use {
-                    var read = input.read(copyBuffer)
-                    while (read >= 0) {
-                        if (read > 0) it.write(copyBuffer, 0, read)
-                        read = input.read(copyBuffer)
-                    }
-                    it.flush()
-                }
-            }
-            target.complete()
-            copied = true
-            val cleanup = store.cancelExport(owned.snapshot)
-            if (cleanup !is DoctorStoreResult.Ok) return cleanup
-            prepared = null
-            refreshState()
-            return DoctorStoreResult.Ok(Unit)
-        } catch (failure: SecurityException) {
-            observedFailure = DoctorStoreFailure.PERMISSION_DENIED
-            return DoctorStoreResult.Error(observedFailure!!)
-        } catch (failure: IOException) {
-            observedFailure = DoctorStoreFailure.IO_ERROR
-            return DoctorStoreResult.Error(observedFailure!!)
-        } catch (failure: RuntimeException) {
-            // A failed external document provider must not terminate the IME process.
-            observedFailure = DoctorStoreFailure.IO_ERROR
-            return DoctorStoreResult.Error(observedFailure!!)
-        } finally {
-            if (!copied) {
-                target.discard()
-            }
-        }
-    }
-
-    fun cancelExport(handle: DoctorExportHandle): DoctorStoreResult<Unit> =
-        cancelExport(handle, ExportPurpose.MANUAL)
-
-    private fun cancelExport(
-        handle: DoctorExportHandle,
-        purpose: ExportPurpose,
-    ): DoctorStoreResult<Unit> {
-        val owned = when (val result = requireOwnedExport(handle, purpose)) {
-            is DoctorStoreResult.Ok -> result.value
-            is DoctorStoreResult.Error -> return result
-        }
-        val result = store.cancelExport(owned.snapshot)
-        if (result is DoctorStoreResult.Ok) prepared = null
-        refreshState()
-        return result
-    }
-
-    private fun requireOwnedExport(
-        handle: DoctorExportHandle,
-        purpose: ExportPurpose,
-    ): DoctorStoreResult<OwnedExport> {
-        val status = store.status()
-        if (handle.epoch != status.epoch) {
-            return DoctorStoreResult.Error(DoctorStoreFailure.EPOCH_MISMATCH)
-        }
-        val owned = prepared
-        if (owned == null || owned.handle != handle || owned.purpose != purpose) {
-            return DoctorStoreResult.Error(DoctorStoreFailure.INVALID_SNAPSHOT)
-        }
-        return DoctorStoreResult.Ok(owned)
-    }
+    fun cancelExport(handle: DoctorExportHandle): DoctorStoreResult<Unit> = cancel(handle, report = false)
 
     fun refresh() {
         refreshState(refreshRetention = true)
-        if (state.collecting) activateProducer() else producer.close()
+        syncProducer()
     }
 
-    private fun activateProducer() {
-        producer.activate(
-            epoch = state.epoch,
-            producerId = producerId,
-            sessionId = sessionId,
-            timezoneOffsetMinutes = timezoneOffsetMinutes,
-        )
-    }
-
-    private fun discardQueued() {
-        var ordinary = 0L
-        var sequenceGap = false
-        ring.discard {
-            if (it.scope == com.hamanpaul.liukai.core.doctor.DoctorInputScope.ORDINARY) {
-                ordinary += 1L
-            }
-            sequenceGap = true
+    private fun applyControl(
+        result: DoctorStoreResult<Unit>,
+        refreshRetention: Boolean = false,
+    ): DoctorStoreResult<Unit> {
+        if (result.failure == null) {
+            collectionFailed = false
+            observedFailure = null
         }
-        producer.recordDiscarded(ordinary, sequenceGap, resetEpoch = false)
+        refreshState(refreshRetention)
+        syncProducer(result.failure == null)
+        return result
+    }
+
+    private fun syncProducer(allowed: Boolean = true) {
+        if (allowed && state.collecting) {
+            producer.activate(state.epoch, producerId, sessionId, timezoneOffsetMinutes)
+        } else {
+            producer.close()
+        }
+    }
+
+    private fun append(slot: DoctorQueueSlot) {
+        val event = slot.toEventRecord(producerId, sessionId)
+        val encoded = DoctorEventCodec.encodeLine(build, event)
+        val failure = store.append(event).failure
+        if (failure == null) {
+            // 儲存成功代表同一份編碼已被接受；多出的一個位元組是換行。
+            metrics.recordWritten((encoded as DoctorEventEncode.Accepted).line.toByteArray().size + 1L)
+            return
+        }
+        if (event.scope == DoctorInputScope.ORDINARY) metrics.recordDrop()
+        observedFailure = failure
+        collectionFailed = true
+        producer.close()
+    }
+
+    private fun prepareReport(mark: () -> DoctorIssueMark) = doctorResult {
+        if (prepared != null) fail(EXPORT_EXISTS)
+        prepare(mark(), report = true)
+    }
+
+    private fun prepare(mark: DoctorIssueMark, report: Boolean): DoctorPreparedExport {
+        val snapshot = store.prepareExport(mark).orRefuse()
+        nextHandle += 1L
+        val owned = OwnedExport(DoctorExportHandle(nextHandle, snapshot.epoch, snapshot.expiresAtMs), snapshot, report)
+        prepared = owned
+        val result = doctorResult { preview(owned) }
+        if (result.failure == null) refreshState() else invalidatePrepared()
+        return result.orRefuse()
+    }
+
+    private fun preview(owned: OwnedExport): DoctorPreparedExport {
+        val preview = store.previewExport(owned.snapshot)
+        if (preview.failure != null) refreshState()
+        return DoctorPreparedExport(owned.handle, preview.orRefuse())
+    }
+
+    private fun save(handle: DoctorExportHandle, target: DoctorExportTarget, report: Boolean) = doctorResult {
+        val snapshot = owned(handle, report).snapshot
+        if (store.previewExport(snapshot).failure != null) {
+            invalidatePrepared()
+            fail(EXPORT_EXPIRED)
+        }
+        val failure = target.write(snapshot.archive) { input, output ->
+            output.use {
+                input.copyTo(it)
+                it.flush()
+            }
+        }
+        if (failure != null) {
+            if (failure != INVALID_REQUEST) observedFailure = failure
+            fail(failure)
+        }
+        store.cancelExport(snapshot).orRefuse()
+        prepared = null
+        refreshState()
+    }
+
+    private fun cancel(handle: DoctorExportHandle, report: Boolean) = doctorResult {
+        val result = store.cancelExport(owned(handle, report).snapshot)
+        if (result.failure == null) prepared = null
+        refreshState()
+        result.orRefuse()
+    }
+
+    private fun owned(handle: DoctorExportHandle, report: Boolean): OwnedExport {
+        if (handle.epoch != store.status().epoch) fail(EPOCH_MISMATCH)
+        return prepared?.takeIf { it.handle == handle && it.report == report } ?: fail(INVALID_SNAPSHOT)
     }
 
     private fun invalidatePrepared() {
@@ -409,61 +230,23 @@ internal class DoctorWriterCore(
     }
 
     private fun refreshState(refreshRetention: Boolean = false) {
-        var refreshFailure = observedFailure
-        if (refreshRetention) {
-            when (val records = store.readRecords()) {
-                is DoctorStoreResult.Ok -> Unit
-                is DoctorStoreResult.Error -> refreshFailure = records.reason
-            }
-        }
+        val retentionFailure = if (refreshRetention) store.readRecords().failure else null
         val status = store.status()
-        val failure = refreshFailure ?: status.failure
         val collecting = status.collecting && !collectionFailed
-        state = DoctorWriterState(
-            enabled = status.enabled,
-            collecting = collecting,
-            interrupted = collectionFailed || status.pendingClear ||
-                status.failure == DoctorStoreFailure.EPOCH_COMMIT_FAILED ||
-                (status.enabled && !collecting),
-            pendingClear = status.pendingClear,
-            epoch = status.epoch,
-            failure = failure,
-            rawBytes = status.rawBytes,
-            tempBytes = status.tempBytes,
-            sequenceGap = status.sequenceGap,
-            ignoredLines = status.ignoredLines,
-            oldestRetainedMs = status.oldestRetainedMs,
-            newestRetainedMs = status.newestRetainedMs,
-        )
-        if (state.collecting) observedFailure = null
+        val interrupted = collectionFailed || status.pendingClear || status.failure == EPOCH_COMMIT_FAILED ||
+            (status.enabled && !collecting)
+        val failure = retentionFailure ?: observedFailure ?: status.failure
+        state = status.copy(collecting = collecting, interrupted = interrupted, failure = failure)
+        if (collecting) observedFailure = null
     }
-
-    private fun emptyState() =
-        DoctorWriterState(
-            enabled = false,
-            collecting = false,
-            interrupted = false,
-            pendingClear = false,
-            epoch = 0L,
-            failure = null,
-            rawBytes = 0L,
-            tempBytes = 0L,
-            sequenceGap = 0L,
-            ignoredLines = 0L,
-            oldestRetainedMs = null,
-            newestRetainedMs = null,
-        )
-
-    private enum class ExportPurpose { MANUAL, REPORT }
 
     private data class OwnedExport(
         val handle: DoctorExportHandle,
         val snapshot: DoctorExportSnapshot,
-        val purpose: ExportPurpose,
+        val report: Boolean,
     )
 
     companion object {
         private const val DEFAULT_BATCH_SIZE = 32
-        private const val COPY_BUFFER_BYTES = 8192
     }
 }

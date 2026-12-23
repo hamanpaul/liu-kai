@@ -1,88 +1,61 @@
 #ifndef LIUKAI_DICTIONARY_HPP
 #define LIUKAI_DICTIONARY_HPP
 #include "engine.hpp"
-#include <array>
-#include <istream>
-#include <map>
-#include <stdexcept>
-#include <string>
-#include <vector>
 
 namespace boshiamy {
-inline bool read_tsv_record(std::istream& input, std::vector<std::string>& fields) {
-    fields.clear();
-    std::string field;
-    bool quoted = false, closed = false, any = false;
-    for (;;) {
-        int next = input.get();
-        if (next == std::char_traits<char>::eof()) {
-            if (quoted) throw std::runtime_error("unterminated quoted TSV field");
-            if (!any) return false;
-            fields.push_back(field);
-            return true;
-        }
-        any = true;
-        char ch = static_cast<char>(next);
-        if (quoted) {
-            if (ch == '"') {
-                if (input.peek() == '"') { input.get(); field.push_back('"'); }
-                else { quoted = false; closed = true; }
-            } else field.push_back(ch);
-        } else if (ch == '\t') {
-            fields.push_back(field); field.clear(); closed = false;
-        } else if (ch == '\n' || ch == '\r') {
-            if (ch == '\r' && input.peek() == '\n') input.get();
-            fields.push_back(field); return true;
-        } else if (closed) throw std::runtime_error("characters after quoted TSV field");
-        else if (ch == '"' && field.empty()) quoted = true;
-        else if (ch == '"') throw std::runtime_error("unexpected quote in TSV field");
-        else field.push_back(ch);
-    }
-}
-
 struct Dictionary {
-    std::map<Mode, std::map<std::string, std::vector<std::string>>> sections;
+    Engine::Sections sections;
     std::size_t entries = 0;
-    Engine make_engine() const {
-        Engine engine;
-        for (const auto& section : sections)
-            for (const auto& code : section.second)
-                engine.add(code.first, code.second, section.first);
-        return engine;
-    }
+    Engine make_engine() const { return Engine(sections); }
 };
 
-inline Dictionary load_dictionary(std::istream& input) {
-    std::vector<std::string> columns;
-    if (!read_tsv_record(input, columns) || columns != std::vector<std::string>{"section", "code", "text", "freq", "order"})
-        throw std::runtime_error("unsupported dictionary TSV header");
-    const std::map<std::string, Mode> modes = {
-        {"TRADITIONAL", Mode::Traditional}, {"SIMPLIFIED", Mode::Simplified},
-        {"TW_SIMPLIFIED", Mode::TradToSimplified}, {"JAPANESE", Mode::Japanese}};
-    Dictionary result;
-    std::size_t number = 1;
-    while (read_tsv_record(input, columns)) {
-        ++number;
-        if (columns.size() != 5)
-            throw std::runtime_error("invalid dictionary columns at row " + std::to_string(number));
-        auto mode = modes.find(columns[0]);
-        if (mode == modes.end() || columns[1].empty() || columns[2].empty())
-            throw std::runtime_error("invalid dictionary entry at row " + std::to_string(number));
-        for (std::size_t col = 3; col < 5; ++col) {
-            std::size_t consumed = 0;
-            try {
-                if (columns[col].empty() || columns[col][0] == '-') throw std::invalid_argument("negative or empty");
-                std::stoull(columns[col], &consumed);
-                if (consumed != columns[col].size()) throw std::invalid_argument("trailing characters");
-            } catch (const std::exception&) {
-                throw std::runtime_error("invalid dictionary integer at row " + std::to_string(number));
-            }
+// With `only`, other sections stay empty and unchecked, and reading stops
+// once that section ends (the rows of a section are contiguous).
+inline Dictionary load_dictionary(const ByteSource& source, std::optional<std::size_t> only = {}) {
+    static constexpr std::string_view header[] = {"section", "code", "text", "freq", "order"};
+    const auto number = [](std::string_view value) {
+        bool digits = !value.empty() && value.size() < 20;
+        for (const char c : value) digits &= c >= '0' && c <= '9';
+        return digits;
+    };
+    std::array<CodeTable, section_count> tables;
+    std::array<std::size_t, section_count> rows{};
+    std::size_t line = 0, section = 0;
+    bool done = false;
+    const auto unread = [&](char* data, std::size_t size) { return done ? 0 : source(data, size); };
+    each_tsv_row<5>(unread, [&](std::string_view* fields, std::size_t count) {
+        if (done) return; // What is left of the last block may end inside a row.
+        ++line;
+        const auto invalid = [&] { throw std::runtime_error("invalid dictionary row " + std::to_string(line)); };
+        if (count == 5) fields[4] = without_cr(fields[4]);
+        if (line == 1) {
+            if (count != 5 || !std::equal(fields, fields + 5, header))
+                throw std::runtime_error("unsupported dictionary TSV header");
+            return;
         }
-        result.sections[mode->second][columns[1]].push_back(columns[2]);
-        ++result.entries;
+        if (fields[0] != section_names[section]) section = section_named(fields[0]);
+        if (section == section_count) invalid();
+        if (only && section != *only) {
+            done = rows[*only] != 0;
+            return;
+        }
+        if (count != 5 || fields[1].empty() || fields[2].empty() || !number(fields[3]) || !number(fields[4])) invalid();
+        if (fields[1][0] == '"' || fields[2][0] == '"') invalid(); // Quoted fields are not part of the format.
+        auto& table = tables[section];
+        // Fits the shipped sections.
+        if (!rows[section]++) table.reserve(section ? 15000 : 30000, section ? 100000 : 200000);
+        table.push(fields[1], fields[2]);
+    });
+    if (!line) throw std::runtime_error("unsupported dictionary TSV header");
+    Dictionary result;
+    for (std::size_t at = 0; at < section_count; ++at) {
+        result.entries += rows[at];
+        result.sections[at] = LazyTable<CodeTable>(std::move(tables[at]));
     }
-    if (!input.eof()) throw std::runtime_error("dictionary input read failed");
     return result;
+}
+inline Dictionary load_dictionary(std::istream& input) {
+    return load_dictionary(source_of(input));
 }
 } // namespace boshiamy
 #endif
