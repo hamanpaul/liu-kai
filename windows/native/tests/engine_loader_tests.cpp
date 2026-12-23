@@ -82,5 +82,13 @@ int main() {
     bool rejected = false;
     try { load_engine_from(damaged); } catch (const std::runtime_error&) { rejected = true; }
     CHECK(rejected);
+
+    // 只有標頭、沒有繁中資料列也一樣；字表補齊後可以重新載入。
+    write(damaged / "dictionary.tsv", "section\tcode\ttext\tfreq\torder\n");
+    CHECK(!load_engine_from(damaged));
+    write(damaged / "dictionary.tsv", "section\tcode\ttext\tfreq\torder\nSIMPLIFIED\ta\t\xe7\xae\x80\t1\t0\n");
+    CHECK(!load_engine_from(damaged));
+    write_tables(damaged);
+    CHECK(load_engine_from(damaged));
     std::cout << "engine_loader_tests passed\n";
 }

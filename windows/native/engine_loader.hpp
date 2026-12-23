@@ -66,7 +66,8 @@ inline std::unique_ptr<Engine> load_engine_from(const std::filesystem::path& dir
         const auto later = [&](std::size_t name) {
             return [path = directory / names[name]] { return installed_source(path); };
         };
-        auto sections = load_dictionary(dictionary, 0).sections;
+        auto [sections, entries] = load_dictionary(dictionary, 0);
+        if (!entries) return nullptr;
         for (std::size_t at = 1; at < sections.size(); ++at)
             sections[at] = LazyTable<CodeTable>(
                 [open = later(0), at] { return load_dictionary(open(), at).sections[at].get(); });
