@@ -1,6 +1,7 @@
 package com.hamanpaul.liukai.core.doctor
 
 import java.io.ByteArrayOutputStream
+import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.attribute.FileTime
 import java.util.Random
@@ -122,6 +123,52 @@ class DoctorSegmentIndexTest {
         assertFalse(index(context).exists())
         index(context).writeText(stale)
         assertTrue(context.open().readRecords().success().isEmpty())
+    }
+
+    @Test fun `expired records leave the index together with their segment`() {
+        val steps = listOf<(DoctorStoreTestContext, DoctorStore) -> Unit>(
+            { _, store -> store.refreshRetention().success() },
+            { context, store -> store.append(context.touchEvent(store, 900)).success() },
+            { context, _ -> context.open() },
+        )
+        for ((at, step) in steps.withIndex()) {
+            val context = filled()
+            val text = index(context).readText()
+            fun kept() = index(context).takeIf { it.exists() }?.readText()?.lines()?.drop(1)?.dropLast(1).orEmpty()
+            assertEquals(context.doctorRecordFiles().size, kept().size)
+            val store = context.open()
+            // 最舊的一筆是 11 秒前寫的；每次前進一秒就有一筆到期。
+            context.clock.advance(small.maxAgeMs - 11_000)
+            repeat(14) {
+                context.clock.advance(1_000)
+                step(context, store)
+                for (line in kept()) {
+                    val fields = line.split(' ')
+                    assertTrue(context.root.resolve("records").resolve(fields[0]).exists(), "$at/$it $line")
+                    assertTrue(fields[4].toLong() + small.maxAgeMs >= context.clock.wallUtcMs(), "$at/$it $line")
+                }
+            }
+            // 刪除分段之後、改寫索引之前當機，以及留下的索引本來就毀損。
+            context.clock.advance(small.maxAgeMs)
+            for (left in listOf(text, text.dropLast(1))) {
+                index(context).writeText(left)
+                context.open()
+                assertFalse(index(context).exists(), "$at")
+            }
+        }
+    }
+
+    @Test fun `an index that cannot be rewritten is removed`() {
+        val context = filled()
+        val store = context.open()
+        val outside = temporary.newFile().toPath().also { it.writeText("outside") }
+        index(context).deleteExisting()
+        index(context).createSymbolicLinkPointingTo(outside)
+        context.clock.advance(small.maxAgeMs - 8_000)
+        store.refreshRetention().success()
+        assertTrue(context.doctorRecordFiles().isNotEmpty())
+        assertFalse(index(context).exists(LinkOption.NOFOLLOW_LINKS))
+        assertEquals("outside", outside.readText())
     }
 
     @Test fun `writes remove expired records at once and rewrite a segment at most once per early trim period`() {

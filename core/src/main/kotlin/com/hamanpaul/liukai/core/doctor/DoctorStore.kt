@@ -150,6 +150,9 @@ class DoctorStore private constructor(
     private val exports = root.resolve("temp")
     private val indexFile = root.resolve(INDEX_NAME)
     private var savedIndex = ""
+
+    /** 磁碟上的索引記載的段。 */
+    private var indexed = emptyMap<Path, DoctorRecordSummary>()
     private var control = DoctorControlState()
     private var runtimeFailure: DoctorStoreFailure? = null
     private var diagnosticFailure: DoctorStoreFailure? = null
@@ -274,7 +277,10 @@ class DoctorStore private constructor(
             runtimeFailure = null
             refreshTempBytes()
             sizes += group.last().size
-            if (rotating) saveIndex()
+            if (rotating) {
+                settleSummaries()
+                saveIndex()
+            }
         }
         refusal?.let { rememberingFailure { throw it } }
     }
@@ -469,6 +475,7 @@ class DoctorStore private constructor(
         cleanupExpiredExports()
         cleanupRetention()
         refreshTempBytes()
+        settleSummaries()
         saveIndex()
     }
 
@@ -486,6 +493,7 @@ class DoctorStore private constructor(
         if (files.isNotEmpty()) force(records)
         summaries.clear()
         savedIndex = ""
+        indexed = emptyMap()
         indexFile.deleteIfExists()
         updateControl(control.copy(pendingClear = false, failure = null))
         runtimeFailure = null
@@ -547,6 +555,8 @@ class DoctorStore private constructor(
             deleteRecord(oldest)
             retainedGap += maxOf(summary.eventCount, 1)
         }
+        // 保留期限也包含索引裡的時間：段被淘汰或修剪之後，索引不能留到下次換段才改。
+        if (indexed.any { (path, saved) -> summaries[path]?.oldestMs != saved.oldestMs }) saveIndex()
         addSequenceGap(retainedGap)
         refreshTempBytes()
     }
@@ -610,31 +620,37 @@ class DoctorStore private constructor(
             val (bytes, modifiedNs, count, oldestMs, newestMs) = fields.drop(1).map { it.toLong() }
             records.resolve(fields[0]) to DoctorRecordSummary(
                 bytes, count.toInt(), oldestMs, newestMs, stamp = DoctorStamp(bytes, modifiedNs))
-        }
+        }.also { indexed = it }
     } catch (_: Exception) {
         emptyMap()
     }
 
-    private fun saveIndex() {
+    /** 剛結束的段在下次換段時已經靜止；那時補讀一次，下次啟動就不必重讀。 */
+    private fun settleSummaries() {
         storeResult {
-            // 剛結束的段在下次換段時已經靜止；那時補讀一次，下次啟動就不必重讀。
             for ((path, known) in summaries.toList()) {
                 if (known.stamp != null || settledStamp(path) == null) continue
                 val summary = readRecord(path).first
                 // 內容和已知的不同時留給正常的重掃回報，索引不影響狀態。
                 if (summary.copy(stamp = null) == known) summaries[path] = summary
             }
-            val lines = summaries.mapNotNull { (path, summary) ->
-                summary.stamp?.let {
-                    "${path.name} ${it.bytes} ${it.modifiedNs} ${summary.eventCount} " +
-                        "${summary.oldestMs} ${summary.newestMs}"
-                }
-            }
-            val text = indexText(lines)
-            if (lines.isEmpty() || text == savedIndex) return
-            Files.write(indexFile, text.toByteArray(), CREATE, TRUNCATE_EXISTING, WRITE, NOFOLLOW_LINKS)
-            savedIndex = text
         }
+    }
+
+    /** 沒有段可記、或寫不出去時就刪除，不留下舊的內容。 */
+    private fun saveIndex() {
+        val settled = summaries.filterValues { it.stamp != null }
+        val text = if (settled.isEmpty()) "" else indexText(settled.map { (path, summary) ->
+            "${path.name} ${summary.bytes} ${summary.stamp!!.modifiedNs} ${summary.eventCount} " +
+                "${summary.oldestMs} ${summary.newestMs}"
+        })
+        if (text == savedIndex) return
+        val written = text.isNotEmpty() && storeResult {
+            Files.write(indexFile, text.toByteArray(), CREATE, TRUNCATE_EXISTING, WRITE, NOFOLLOW_LINKS)
+        } is DoctorStoreResult.Ok
+        savedIndex = if (written) text else ""
+        indexed = if (written) settled else emptyMap()
+        if (!written) storeResult { indexFile.deleteIfExists() }
     }
 
     /** 換 epoch 後舊索引整份失效；結尾的檢查碼排除只寫到一半的檔案。 */
