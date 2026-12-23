@@ -52,8 +52,11 @@ internal class DoctorWriterCore(
     val queued: Long
         get() = if (collectionFailed) 0L else ring.depth
 
-    /** 返回時，接受的事件都已落盤。 */
-    fun pumpOneBatch(limit: Int = DEFAULT_BATCH_SIZE): Int {
+    /**
+     * 返回時，接受的事件都已落盤。預設把呼叫當時佇列裡的事件一次寫完，之後才到的留給下一批，
+     * 所以等候中的命令最多等一次佇列容量的寫入。
+     */
+    fun pumpOneBatch(limit: Int = ring.depth.toInt()): Int {
         if (collectionFailed) return 0
         val batch = ArrayList<DoctorEventRecord>()
         while (batch.size < limit && ring.poll { batch += it.toEventRecord(producerId, sessionId) }) Unit
@@ -245,8 +248,4 @@ internal class DoctorWriterCore(
         val snapshot: DoctorExportSnapshot,
         val report: Boolean,
     )
-
-    companion object {
-        private const val DEFAULT_BATCH_SIZE = 32
-    }
 }

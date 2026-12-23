@@ -70,6 +70,25 @@ class DoctorDiskFailureTest {
         }
     }
 
+    @Test fun `a full disk stops a long batch after a few writes`() {
+        val context = context()
+        val store = context.open()
+        store.enable().success()
+        val events = context.events(store, 1_000, 1_024)
+        val line = (DoctorEventCodec.encodeLine(DOCTOR_TEST_BUILD, events[0]) as DoctorEventEncode.Accepted).line.length + 1L
+        disk.free = line * 1_000 + line / 2
+        disk.forced.clear()
+        val result = store.appendAll(events)
+        assertEquals(1_000, result.sizes.size)
+        assertEquals(DoctorStoreFailure.IO_ERROR, result.failure)
+        assertEquals(line * 1_000, context.doctorRecordFiles().sumOf { it.fileSize() })
+        // 一筆一筆重試會落盤兩千次，寫入端在這段時間內不能處理停用或清除。
+        val forces = disk.forced.count { it.startsWith("doctor-record-") }
+        assertTrue(forces < 100, "$forces forces")
+        disk.free = Long.MAX_VALUE
+        assertEquals((1_000L..1_999L).toList(), context.open().readRecords().success().map { it.sequence })
+    }
+
     @Test fun `a partial line that cannot be removed is never continued`() {
         val context = context()
         val store = context.open()

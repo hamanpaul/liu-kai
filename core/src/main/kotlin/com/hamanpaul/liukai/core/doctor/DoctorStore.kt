@@ -209,7 +209,13 @@ class DoctorStore private constructor(
     fun appendAll(events: List<DoctorEventRecord>): DoctorAppendResult {
         val sizes = mutableListOf<Int>()
         val result = storeResult {
-            while (sizes.size < events.size) appendGroup(events.subList(sizes.size, events.size), sizes)
+            var limit = events.size
+            while (sizes.size < events.size) {
+                val written = sizes.size
+                appendGroup(events.subList(written, minOf(written + limit, events.size)), sizes)
+                // 整組寫不完時從一筆開始逐次加倍：寫得下的前幾筆仍要留下並計入，又不必每筆各落盤一次。
+                limit = if (sizes.size == written) 1 else minOf(limit * 2, events.size)
+            }
         }
         return DoctorAppendResult(sizes, (result as? DoctorStoreResult.Error)?.reason)
     }
@@ -230,7 +236,7 @@ class DoctorStore private constructor(
         }
     }
 
-    /** 寫入 [events] 開頭能合成一次寫入的幾筆，並把接受的大小加進 [sizes]。 */
+    /** 寫入 [events] 開頭能合成一次寫入的幾筆，並把接受的大小加進 [sizes]；多筆的寫入失敗時一筆也不加。 */
     private fun appendGroup(events: List<DoctorEventRecord>, sizes: MutableList<Int>) {
         val group = mutableListOf(encode(events[0]))
         var refusal: Exception? = null
@@ -266,8 +272,7 @@ class DoctorStore private constructor(
                 write(target, previous, rotating, group)
             } catch (failure: IOException) {
                 if (group.size == 1) throw failure
-                // 整組寫不完時改為逐筆寫，寫得下的前幾筆仍要留下並計入。
-                return appendGroup(events.subList(0, 1), sizes)
+                return
             }
             val times = events.subList(0, group.size).map { it.wallUtcMs }
             summaries[target] = DoctorRecordSummary(

@@ -44,6 +44,23 @@ class DoctorWriterBatchTest {
     }
 
     @Test
+    fun `a full queue is one batch and leaves what one event at a time leaves`() {
+        for (failAt in listOf(Int.MAX_VALUE, 90)) {
+            val writers = List(2) { Fixture(failAt, maxRecordBytes = 20_000L, capacity = 128) }
+            for (fixture in writers) {
+                repeat(128) { fixture.enqueue(DoctorInputScope.ORDINARY) }
+                assertEquals(128L, fixture.writer.queued)
+            }
+            assertEquals(minOf(failAt, 128), writers[0].writer.pumpOneBatch())
+            assertEquals(minOf(failAt, 128), writers[1].pumpOneByOne())
+            val left = writers.map { fixture ->
+                listOf(fixture.writer.state(), fixture.ring.depth, fixture.metrics.snapshot(), fixture.files())
+            }
+            assertEquals(left[1], left[0])
+        }
+    }
+
+    @Test
     fun `only events behind the first refused one leave a sequence gap`() {
         for (behind in 0..2) {
             val fixture = Fixture(failAt = 1)
@@ -96,7 +113,11 @@ class DoctorWriterBatchTest {
         if (handled) DoctorResultCode.OK else DoctorResultCode.REJECTED, 1L,
     )
 
-    private inner class Fixture(private val failAt: Int = Int.MAX_VALUE, maxRecordBytes: Long = 2_000L) {
+    private inner class Fixture(
+        private val failAt: Int = Int.MAX_VALUE,
+        maxRecordBytes: Long = 2_000L,
+        capacity: Int = 8,
+    ) {
         val root: Path = Files.createTempDirectory("doctor-writer-batch").also(roots::add)
         val clock = Clock()
         var appends = 0
@@ -105,7 +126,7 @@ class DoctorWriterBatchTest {
         ) { operation ->
             DoctorStoreFailure.IO_ERROR.takeIf { operation == DoctorIoOperation.APPEND_RECORD && ++appends == failAt }
         }
-        val ring = DoctorSpscRing(8)
+        val ring = DoctorSpscRing(capacity)
         val metrics = DoctorInstrumentation()
         val producer = DoctorInputProducer(ring, metrics, clock, Thread.currentThread().id) {}
         val writer = DoctorWriterCore(store, ring, producer, metrics, 101L, 102L, 0, BUILD)
