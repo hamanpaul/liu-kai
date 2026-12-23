@@ -1310,31 +1310,35 @@ internal object DoctorActionsDeviceProbe {
                     flags = originalUiAutomationFlags
                 }
                 try {
-                    if (
-                        ownsSafPicker &&
-                        inst.uiAutomation.rootInActiveWindow
-                            ?.packageName
-                            ?.toString() == "com.google.android.documentsui"
-                    ) {
-                        DeviceUiActions.closePicker(inst)
-                    }
-                    originalAlwaysFinishActivities?.let { original ->
-                        if (original == "null") {
-                            shellText(
-                                "settings delete global always_finish_activities",
-                            )
-                        } else {
-                            shellText(
-                                "settings put global always_finish_activities $original",
-                            )
+                    try {
+                        if (
+                            ownsSafPicker &&
+                            inst.uiAutomation.rootInActiveWindow
+                                ?.packageName
+                                ?.toString() == "com.google.android.documentsui"
+                        ) {
+                            DeviceUiActions.closePicker(inst)
                         }
-                        val restored =
-                            shellText(
-                                "settings get global always_finish_activities",
-                            )
-                        check(restored == original) {
-                            "could not restore always_finish_activities: " +
-                                "expected=$original actual=$restored"
+                    } finally {
+                        // 關不掉選檔畫面也要還原系統設定，否則會留給之後的每一次執行。
+                        originalAlwaysFinishActivities?.let { original ->
+                            if (original == "null") {
+                                shellText(
+                                    "settings delete global always_finish_activities",
+                                )
+                            } else {
+                                shellText(
+                                    "settings put global always_finish_activities $original",
+                                )
+                            }
+                            val restored =
+                                shellText(
+                                    "settings get global always_finish_activities",
+                                )
+                            check(restored == original) {
+                                "could not restore always_finish_activities: " +
+                                    "expected=$original actual=$restored"
+                            }
                         }
                     }
                 } finally {
