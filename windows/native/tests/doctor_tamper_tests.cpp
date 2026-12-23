@@ -54,15 +54,17 @@ int test_fresh_sample_outside_window() {
 }
 
 int test_fresh_event_outside_window() {
-    Fixture fixture;
-    CHECK(fixture.start() && fixture.fill(3));
-    CHECK(tamper(fixture.record("doctor-record-1.jsonl"), "\"schemaVersion\":1", "\"schemaVersion\":7"));
-    CHECK(fixture.prepare_later(60'000).ok());
-    const auto status = fixture.store->status();
-    CHECK(status.failure == DoctorStoreFailure::InvalidSchema);
-    CHECK(status.ignored_lines == 1);
-    CHECK(status.sequence_gap == 1);
-    CHECK(fixture.store->read_records().value.size() == 2);
+    for (const auto change : {tamper, tamper_quietly}) {
+        Fixture fixture;
+        CHECK(fixture.start() && fixture.fill(3));
+        CHECK(change(fixture.record("doctor-record-1.jsonl"), "\"schemaVersion\":1", "\"schemaVersion\":7"));
+        CHECK(fixture.prepare_later(60'000).ok());
+        const auto status = fixture.store->status();
+        CHECK(status.failure == DoctorStoreFailure::InvalidSchema);
+        CHECK(status.ignored_lines == 1);
+        CHECK(status.sequence_gap == 1);
+        CHECK(fixture.store->read_records().value.size() == 2);
+    }
     return 0;
 }
 
