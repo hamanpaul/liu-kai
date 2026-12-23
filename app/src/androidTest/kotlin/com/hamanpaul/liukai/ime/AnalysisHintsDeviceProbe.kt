@@ -233,14 +233,14 @@ internal object AnalysisHintsDeviceProbe {
     private val PAIRS = listOf(
         PairKey("甲", "乙") to "推測：選錯候選（兩字同碼 a）",
         PairKey("中", "忠") to "推測：漏打（少按一鍵：q → qa）",
-        PairKey("天水", "人") to "推測：錯字（多按空白鍵：ab\\u0020c → abc）",
-        PairKey("天", "天 ") to "推測：漏打（少了「\\u0020」）",
+        PairKey("天水", "人") to "推測：錯字（多按空白鍵：ab c → abc）",
+        PairKey("天", "天 ") to "推測：漏打（少了「 」）",
         PairKey("合成甲乙丙丁", "全然不同的字") to null,
         CLASSIFIED to null,
     )
     private val OBSERVATIONS = listOf(
         observation(ObservationReason.NO_MATCH_AT_CONFIRMATION, "abb") to
-            "推測想打：天（ab）、天木（ab\\u0020b）、地（abv）、人（abc）",
+            "推測想打：天（ab）、天木（ab b）、地（abv）、人（abc）",
         observation(ObservationReason.NO_MATCH_AT_CONFIRMATION, "xx", CodeKind.HOMOPHONE) to "推測想打：雲（x,）",
         observation(ObservationReason.MAX_CODE_LENGTH, "abcd") to "推測想打：人（abc）、和（abcd）",
         observation(ObservationReason.NO_MATCH_AT_CONFIRMATION, "zz") to null,

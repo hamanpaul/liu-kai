@@ -142,7 +142,7 @@ bool test_hints_follow_the_original_text(Host& host) {
     CHECK(pump_until([&] { return page.cell(kPairs, 0, 4) != L"UNKNOWN"; }));
     CloseHandle(release);
 
-    CHECK(page.cell(kPairs, 0, 4) == L"UNKNOWN；推測：選錯候選（兩字同碼 qw）");
+    CHECK(page.cell(kPairs, 0, 4) == L"UNKNOWN；推測：候選選擇（兩字同碼 qw）");
     CHECK(page.cell(kPairs, 1, 4) == L"錯字");
     CHECK(page.cell(kPairs, 2, 4) == L"UNKNOWN");
     CHECK(page.cell(kObservations, 0, 0) == L"ASDG");
@@ -165,7 +165,7 @@ bool test_selection_shows_the_whole_hint(Host& host) {
     CHECK(page.open());
     CHECK(pump_until([&] { return page.cell(kPairs, 0, 4) != L"UNKNOWN"; }));
     page.select(kPairs, 0);
-    CHECK(page.result() == L"推測：漏打（少了「&」）");
+    CHECK(page.result() == L"推測：漏輸入（少了「&」）");
     const auto style = GetWindowLongPtrW(page.window.control(SettingsWindow::ID_ANALYSIS_RESULT), GWL_STYLE);
     CHECK(style & SS_NOPREFIX);
     page.select(kObservations, 0);

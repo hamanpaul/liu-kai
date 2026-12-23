@@ -405,10 +405,13 @@ class AnalysisActivity : Activity() {
             if (current == null) return emptyMap()
             val hints = AnalysisHints(current.image.traditional, current.image.readings)
             for (record in records) texts.getOrPut(record.key) {
-                hints.describe(record, ::escaped)?.let { "\n$it" }.orEmpty()
+                hints.describe(record, ::readable)?.let { "\n$it" }.orEmpty()
             }
             return texts.filterValues { it.isNotEmpty() }
         }
+
+        /** 推測是給人看的說明，字碼之間的一般空格照原樣顯示。 */
+        private fun readable(text: String) = text.split(' ').joinToString(" ", transform = ::escaped)
     }
 
     private class ExportPreview(val bytes: ByteArray, val lines: List<String>)

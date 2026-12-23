@@ -355,17 +355,17 @@ inline bool wants_hint(const EngineObservation& observation) {
 
 /** 給使用者看的推測；沒有可說的就是空字串。 */
 inline std::string hint_text(const HintTable& table, const ConfirmedPair& pair) {
-    // 以 PairCause 的數值為索引。
+    // 以 PairCause 的數值為索引；分類用這一頁選單上的名稱。
     static constexpr struct {
         const char* before;
         bool shows_actual, shows_expected;
         const char* after = "）";
     } texts[] = {
-        {"選錯候選（兩字同碼 ", false, true},
+        {"候選選擇（兩字同碼 ", false, true},
         {"錯字（按鍵順序相反：", true, true},
         {"錯字（空白鍵按太早：", true, true},
         {"錯字（空白鍵按太晚：", true, true},
-        {"漏打（少按一鍵：", true, true},
+        {"漏輸入（少按一鍵：", true, true},
         {"錯字（重複按鍵：", true, true},
         {"錯字（多按一鍵：", true, true},
         {"錯字（同音：", false, true},
@@ -373,8 +373,8 @@ inline std::string hint_text(const HintTable& table, const ConfirmedPair& pair) 
         {"錯字（按錯一鍵：", true, true},
         {"錯字（音近：", false, true},
         {"錯字（多按空白鍵：", true, true},
-        {"漏打（少按空白鍵：", true, true},
-        {"漏打（少了「", false, true, "」）"},
+        {"漏輸入（少按空白鍵：", true, true},
+        {"漏輸入（少了「", false, true, "」）"},
         {"錯字（多了「", true, false, "」）"},
         {"錯字（文字順序相反", false, false},
     };

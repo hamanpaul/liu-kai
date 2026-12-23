@@ -257,6 +257,7 @@ private:
     std::wstring refresh_failure_;
     const std::shared_ptr<Loading> loading_ = std::make_shared<Loading>();
     AnalysisHints hints_;
+    mutable std::map<std::pair<int, int>, std::wstring> guesses_; // 清單與列對應的推測；每次重畫都會用到。
     bool hints_requested_ = false;
     bool hint_shown_ = false; // 結果文字目前是某一列的推測。
 
@@ -440,8 +441,12 @@ private:
     /** 那一列的推測；沒有字表或看不出來時是空的。 */
     std::wstring hint(int list, int row) const {
         if (!hints_) return {};
-        return win32::to_wide(list == ID_ANALYSIS_PAIR_LIST ? analysis::hint_text(*hints_, rows_.pairs[row])
-                                                            : analysis::hint_text(*hints_, rows_.observations[row]));
+        const auto [found, added] = guesses_.try_emplace({list, row});
+        if (added)
+            found->second = win32::to_wide(list == ID_ANALYSIS_PAIR_LIST
+                    ? analysis::hint_text(*hints_, rows_.pairs[row])
+                    : analysis::hint_text(*hints_, rows_.observations[row]));
+        return found->second;
     }
     std::wstring with_hint(const wchar_t* text, int list, int row) const {
         const std::wstring guess = hint(list, row);
@@ -486,6 +491,7 @@ private:
         for (const int list : {ID_ANALYSIS_PAIR_LIST, ID_ANALYSIS_OBSERVATION_LIST})
             send_message(control(list), LVM_DELETEALLITEMS);
         rows_ = std::move(rows);
+        guesses_.clear();
         rows_known_ = true;
         send_message(control(ID_ANALYSIS_PAIR_LIST), LVM_SETITEMCOUNT, rows_.pairs.size());
         send_message(control(ID_ANALYSIS_OBSERVATION_LIST), LVM_SETITEMCOUNT, rows_.observations.size());

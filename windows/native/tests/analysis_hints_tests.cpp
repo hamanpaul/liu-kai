@@ -101,12 +101,12 @@ bool test_pair_wording(const Golden& golden) {
     const auto text = [&](const char* wrong, const char* correct) {
         return hint_text(*golden.table, confirmed(wrong, correct));
     };
-    CHECK(text("甲", "乙") == "推測：選錯候選（兩字同碼 qw）");
+    CHECK(text("甲", "乙") == "推測：候選選擇（兩字同碼 qw）");
     CHECK(text("乙", "丙") == "推測：錯字（按鍵順序相反：qw → wq）");
     CHECK(text("丑子", "辛癸") == "推測：錯字（空白鍵按太早：g hj → gh j）");
     CHECK(text("辛癸", "丑子") == "推測：錯字（空白鍵按太晚：gh j → g hj）");
-    CHECK(text("丁", "戊") == "推測：漏打（少按一鍵：asd → asdf）");
-    CHECK(text("天", "人日") == "推測：漏打（少按空白鍵：m,. → m ,.）");
+    CHECK(text("丁", "戊") == "推測：漏輸入（少按一鍵：asd → asdf）");
+    CHECK(text("天", "人日") == "推測：漏輸入（少按空白鍵：m,. → m ,.）");
     CHECK(text("己", "丁") == "推測：錯字（重複按鍵：assd → asd）");
     CHECK(text("戊", "丁") == "推測：錯字（多按一鍵：asdf → asd）");
     CHECK(text("人日", "天") == "推測：錯字（多按空白鍵：m ,. → m,.）");
@@ -114,7 +114,7 @@ bool test_pair_wording(const Golden& golden) {
     CHECK(text("寅", "辰") == "推測：錯字（按錯一鍵：zxcv → zxcp）");
     CHECK(text("中", "仲") == "推測：錯字（同音：ㄓㄨㄥˋ）");
     CHECK(text("地", "低") == "推測：錯字（音近：ㄉㄧ）");
-    CHECK(text("你好", "你好嗎") == "推測：漏打（少了「嗎」）");
+    CHECK(text("你好", "你好嗎") == "推測：漏輸入（少了「嗎」）");
     CHECK(text("你好好", "你好") == "推測：錯字（多了「好」）");
     CHECK(text("是我", "我是") == "推測：錯字（文字順序相反）");
     CHECK(text("秋", "東").empty());
