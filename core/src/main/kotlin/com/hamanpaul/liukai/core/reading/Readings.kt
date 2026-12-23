@@ -17,6 +17,12 @@ class Readings internal constructor(data: Lazy<CompiledTable>) {
 
     fun of(ch: String): List<String> = data.candidates(ch)
 
+    /** 字的年級；沒有年級時為 Long.MAX_VALUE。 */
+    fun gradeOf(ch: String): Long {
+        data.eachRow(ch.length, ch) { return data.freq(it) }
+        return Long.MAX_VALUE
+    }
+
     fun homophones(ch: String, table: CompiledTable): List<String> =
         of(ch).firstOrNull()?.let { homophonesByReading(it, table) }.orEmpty()
 

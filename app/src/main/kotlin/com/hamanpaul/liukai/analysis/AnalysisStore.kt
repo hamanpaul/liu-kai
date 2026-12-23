@@ -49,6 +49,12 @@ internal class AnalysisStore(directory: File) {
         }
     }
 
+    /** 只留著一份完整的快照；檔案不見或有未完成的寫入時為 false。 */
+    fun isComplete(): Boolean = withIoFailure {
+        checkDirectory()
+        inspectOwnedPaths() == listOf(snapshotFile)
+    }
+
     private fun checkDirectory(): Boolean {
         val attributes = attributes(directory) ?: return false
         if (!attributes.isDirectory) fail(Failure.UNSAFE_PATH)

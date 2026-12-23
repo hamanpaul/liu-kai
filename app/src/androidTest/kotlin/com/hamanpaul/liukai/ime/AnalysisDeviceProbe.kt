@@ -75,6 +75,7 @@ internal object AnalysisDeviceProbe {
             "analysis-ui-export-rotation" -> AnalysisUiDeviceProbe.runExportRotation(inst)
             "analysis-ui-fault-recovery" -> AnalysisUiDeviceProbe.runFaultRecovery(inst)
             "analysis-ui-load-recovery" -> AnalysisUiDeviceProbe.runLoadRecovery(inst)
+            "analysis-ui-hints" -> AnalysisHintsDeviceProbe.run(inst)
             "analysis-unit" -> runUnit(inst)
             "analysis-store-leave-incomplete" -> leaveIncomplete(inst, fixtureId)
             "analysis-store-recover-incomplete" -> recoverIncomplete(inst, fixtureId)

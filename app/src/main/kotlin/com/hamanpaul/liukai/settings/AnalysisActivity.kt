@@ -18,6 +18,8 @@ import com.hamanpaul.liukai.analysis.AnalysisRuntime
 import com.hamanpaul.liukai.analysis.AndroidAnalysisController
 import com.hamanpaul.liukai.analysis.AndroidAnalysisController.Reply
 import com.hamanpaul.liukai.core.analysis.*
+import com.hamanpaul.liukai.data.LoadedTables
+import com.hamanpaul.liukai.data.TableStore
 import java.io.IOException
 import java.lang.ref.WeakReference
 import java.text.DateFormat
@@ -45,6 +47,10 @@ class AnalysisActivity : Activity() {
     private val exportWorker = lazy {
         Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "liu-kai-analysis-export") }
     }
+    private val hintWorker = lazy {
+        Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "liu-kai-analysis-hints") }
+    }
+    private val recordHints by lazy { RecordHints(applicationContext) }
     private var exportWorking = false
     private var preparedExport: ExportPreview? = null
     private var choosingLocation = false
@@ -113,7 +119,7 @@ class AnalysisActivity : Activity() {
         dialog?.setOnDismissListener(null)
         dialog?.dismiss()
         preparedExport = null
-        if (exportWorker.isInitialized()) exportWorker.value.shutdown()
+        for (worker in listOf(exportWorker, hintWorker)) if (worker.isInitialized()) worker.value.shutdown()
         super.onDestroy()
     }
 
@@ -265,20 +271,38 @@ class AnalysisActivity : Activity() {
         renderControls()
     }
 
-    /** 回呼只以弱參考保留本頁；頁面已關閉時略過，否則執行後更新畫面。 */
-    private fun <T> whenOpen(finish: AnalysisActivity.(T) -> Unit): (T) -> Unit {
+    /** 回呼只以弱參考保留本頁；頁面已關閉時略過。 */
+    private fun <T> ifOpen(finish: AnalysisActivity.(T) -> Unit): (T) -> Unit {
         val owner = WeakReference(this)
         return callback@{ value ->
             val activity = owner.get()?.takeUnless { it.isDestroyed || it.isFinishing } ?: return@callback
             activity.finish(value)
-            activity.renderControls()
         }
+    }
+
+    /** 同 [ifOpen]，執行後更新畫面。 */
+    private fun <T> whenOpen(finish: AnalysisActivity.(T) -> Unit) = ifOpen<T> {
+        finish(it)
+        renderControls()
     }
 
     private fun showRecords(snapshot: AnalysisSnapshot) {
         rows.update(listRecords(snapshot))
+        loadHints((snapshot.pairs + snapshot.observations).filter { it.hintable })
         with(snapshot.control) {
             recordStatus.text = "捨棄：$dropped　修剪：$pruned　時鐘回撥：$clockRollback"
+        }
+    }
+
+    /** 載入字表可能要幾秒，所以有紀錄需要推測時才在背景進行，算好後補到各列；推測不影響其他狀態，不必重畫整頁。 */
+    private fun loadHints(records: List<AnalysisRecord<*>>) {
+        if (records.isEmpty()) return
+        val main = mainHandler
+        val source = recordHints
+        val show = ifOpen<Map<Any?, String>> { rows.update(hints = it) }
+        hintWorker.value.execute {
+            val hints = source.of(records)
+            main.post { show(hints) }
         }
     }
 
@@ -319,13 +343,19 @@ class AnalysisActivity : Activity() {
     private inner class AnalysisRows(private val items: MutableList<Any>) :
         ArrayAdapter<Any>(this@AnalysisActivity, 0, items) {
         private var canManage = false
+        private var hints = emptyMap<Any?, String>()
         private val dates = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM)
 
-        fun update(records: List<Any> = items.toList(), canManage: Boolean = this.canManage) {
-            if (items == records && this.canManage == canManage) return
+        fun update(
+            records: List<Any> = items.toList(),
+            canManage: Boolean = this.canManage,
+            hints: Map<Any?, String> = this.hints,
+        ) {
+            if (items == records && this.canManage == canManage && this.hints == hints) return
             items.clear()
             items.addAll(records)
             this.canManage = canManage
+            this.hints = hints
             notifyDataSetChanged()
         }
 
@@ -334,7 +364,7 @@ class AnalysisActivity : Activity() {
             when (val item = items[position]) {
                 is ConfirmedPair -> row.show(
                     "錯誤：${displayField(item.key.wrong)}\n正確：${displayField(item.key.correct)}\n" +
-                        "分類：${item.category.label}　${recent(item.count, item.lastSeenUtcMs)}",
+                        "分類：${item.category.label}　${recent(item)}",
                     canManage,
                     "編輯分類" to { editCategory(item) },
                     "刪除此配對" to { save({ controller.deletePair(item.key, it) }, "已刪除錯字配對。") },
@@ -344,7 +374,7 @@ class AnalysisActivity : Activity() {
                     row.show(
                         "${kind.label}：${reason.label}\n" +
                             "${codeKind.label}／${language.label}　輸入碼：$code\n" +
-                            recent(item.count, item.lastSeenUtcMs),
+                            recent(item),
                         canManage,
                         delete = "刪除此觀察" to {
                             save({ controller.deleteObservation(this, it) }, "已刪除引擎觀察。")
@@ -356,7 +386,29 @@ class AnalysisActivity : Activity() {
             return row
         }
 
-        private fun recent(count: Long, utcMs: Long) = "次數：$count　最近：${dates.format(Date(utcMs))}"
+        /** 次數與最近時間；有推測時接在最後一行。 */
+        private fun recent(record: AnalysisRecord<*>) =
+            "次數：${record.count}　最近：${dates.format(Date(record.lastSeenUtcMs))}" +
+                (if (record.hintable) hints[record.key].orEmpty() else "")
+    }
+
+    /** 各紀錄的推測，換行開頭以便接在列尾；依紀錄的 key 保存，字表更換後重算。只在背景執行緒使用，不可參考頁面。 */
+    private class RecordHints(private val context: Context) {
+        private var tables: LoadedTables? = null
+        private val texts = HashMap<Any?, String>()
+
+        /** 沒有字表或字表損毀時沒有推測。 */
+        fun of(records: List<AnalysisRecord<*>>): Map<Any?, String> {
+            val current = runCatching { TableStore.load(context) }.getOrNull()
+            if (current !== tables) texts.clear()
+            tables = current
+            if (current == null) return emptyMap()
+            val hints = AnalysisHints(current.image.traditional, current.image.readings)
+            for (record in records) texts.getOrPut(record.key) {
+                hints.describe(record, ::escaped)?.let { "\n$it" }.orEmpty()
+            }
+            return texts.filterValues { it.isNotEmpty() }
+        }
     }
 
     private class ExportPreview(val bytes: ByteArray, val lines: List<String>)
@@ -413,8 +465,10 @@ class AnalysisActivity : Activity() {
             return ExportPreview(bytes, lines)
         }
 
-        fun displayField(value: String): String = buildString {
-            append('"')
+        fun displayField(value: String): String = "\"${escaped(value)}\""
+
+        /** 標出空白等不可見字元。 */
+        fun escaped(value: String): String = buildString {
             value.forEach { char ->
                 when {
                     char == '"' || char == '\\' -> append('\\').append(char)
@@ -424,7 +478,6 @@ class AnalysisActivity : Activity() {
                     else -> append(char)
                 }
             }
-            append('"')
         }
     }
 }
