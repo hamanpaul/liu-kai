@@ -255,8 +255,9 @@ doctor-controller-boundaries|Doctor Controller real thread/queued consent/serial
 doctor-export-retry|Doctor export retry verified:
 doctor-local-report-manual|Doctor manual local report verified:
 doctor-local-report|Doctor local report verified:
+settings-boundaries|Settings boundaries verified:
 DOCTOR_PROBES
-  [ "$doctor_probe_count" -eq 4 ] || { log "Doctor 模式執行數不完整：$doctor_probe_count/4"; exit 1; }
+  [ "$doctor_probe_count" -eq 5 ] || { log "Doctor 模式執行數不完整：$doctor_probe_count/5"; exit 1; }
   ADB_EXE="$ADB_EXE" bash "$ROOT/scripts/performance-device-regressions.sh" "$SERIAL" "$COVERAGE_DIR"
 fi
 gradle :app:jacocoE2eReport

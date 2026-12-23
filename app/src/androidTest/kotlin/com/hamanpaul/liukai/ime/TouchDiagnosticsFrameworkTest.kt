@@ -54,6 +54,7 @@ class TouchDiagnosticsFrameworkTest : Instrumentation() {
     private var doctorLocalReport = false
     private var doctorControllerBoundaries = false
     private var doctorManualLocalReport = false
+    private var settingsBoundaries = false
 
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
@@ -100,6 +101,7 @@ class TouchDiagnosticsFrameworkTest : Instrumentation() {
         doctorLocalReport = arguments?.getString("mode") == "doctor-local-report"
         doctorControllerBoundaries = arguments?.getString("mode") == "doctor-controller-boundaries"
         doctorManualLocalReport = arguments?.getString("mode") == "doctor-local-report-manual"
+        settingsBoundaries = arguments?.getString("mode") == "settings-boundaries"
         start()
     }
 
@@ -165,6 +167,8 @@ class TouchDiagnosticsFrameworkTest : Instrumentation() {
                 DoctorExportRetryDeviceProbe.run(this, acceptReport = true)
             } else if (doctorLocalReport) {
                 DoctorLocalReportDeviceProbe.run(this)
+            } else if (settingsBoundaries) {
+                SettingsBoundaryDeviceProbe.run(this)
             } else if (doctorControllerBoundaries) {
                 DoctorControllerBoundaryDeviceProbe.run(this)
             } else if (doctorExportRetry) {
