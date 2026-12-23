@@ -145,9 +145,16 @@ class ImeView internal constructor(
     private val composingView = text("", 15f)
     private val candidateRow = object : LinearLayout(context) {
         override fun dispatchDraw(canvas: Canvas) {
-            val action = pendingDraw
+            val action = pendingDraw ?: return super.dispatchDraw(canvas)
             pendingDraw = null
-            doctor.measured(action, Phase.CANDIDATE_DRAW) { super.dispatchDraw(canvas) }
+            val startedNs = now()
+            var result = Result.FAILED
+            try {
+                super.dispatchDraw(canvas)
+                result = Result.OK
+            } finally {
+                record(action, Phase.CANDIDATE_DRAW, startedNs, result)
+            }
         }
     }
     private val candidateScroll = HorizontalScrollView(context)
@@ -497,9 +504,9 @@ class ImeView internal constructor(
             val slot = FrameLayout(context)
             val key = buildKey(def)
             keyViews[def.id] = key
-            slot.place(key, MATCH_PARENT, MATCH_PARENT, Gravity.TOP) {
-                setMargins(dp(2.5f), dp(5f), dp(2.5f), dp(1.6f))
-            }
+            val inset = FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT, Gravity.TOP)
+            inset.setMargins(dp(2.5f), dp(5f), dp(2.5f), dp(1.6f))
+            slot.addView(key, inset)
             // Keep the measured key inset for appearance, but route touches in the full proportional slot
             // through the same key View. Dispatching a copy preserves child gesture behavior (long press,
             // repeat, and space swipes) without mutating or retaining the parent MotionEvent.
@@ -508,11 +515,7 @@ class ImeView internal constructor(
                 forwarded.offsetLocation(-key.left.toFloat(), -key.top.toFloat())
                 if (event.actionMasked == MotionEvent.ACTION_UP) dispatchedClick?.releaseTarget = key
                 try {
-                    traced(DoctorCallbackSource.SLOT_FORWARD, operation, pointers, fingerDown) {
-                        val startedNs = TouchDiagnostics.startDispatch()
-                        val handled = key.dispatchTouchEvent(forwarded)
-                        TouchDiagnostics.slotForward(def.id, slot, key, event, startedNs, handled)
-                    }
+                    forwardTouch(def.id, slot, key, event, forwarded)
                 } finally {
                     forwarded.recycle()
                 }
@@ -520,6 +523,26 @@ class ImeView internal constructor(
             row.addView(slot, LayoutParams(0, MATCH_PARENT, def.weight))
         }
         return row
+    }
+
+    /** 把位置格的觸控 [event] 以按鍵座標 [forwarded] 轉送給按鍵，並記到目前的觸控（移動時每個影格都會執行，不配置物件）。 */
+    private fun forwardTouch(id: String, slot: View, key: View, event: MotionEvent, forwarded: MotionEvent): Boolean {
+        val touch = operation
+        val count = pointers
+        val down = fingerDown
+        val startedNs = now()
+        var handled = false
+        try {
+            handled = doctor.withOperation(touch, touch, count, down) {
+                val dispatchStartedNs = TouchDiagnostics.startDispatch()
+                val forwardHandled = key.dispatchTouchEvent(forwarded)
+                TouchDiagnostics.slotForward(id, slot, key, event, dispatchStartedNs, forwardHandled)
+            }
+            return handled
+        } finally {
+            val durationUs = elapsedUs(startedNs)
+            doctor.recordTouch(touch, touch, count, down, DoctorCallbackSource.SLOT_FORWARD, handled, durationUs)
+        }
     }
 
     /**
@@ -605,14 +628,14 @@ class ImeView internal constructor(
                 else -> pal.indicatorOn
             }
             if (pal.classic) {
-                key.place(shape(oval(color)), dp(6f), dp(6f), Gravity.TOP or Gravity.END) {
-                    topMargin = dp(4f)
-                    marginEnd = dp(3.5f)
-                }
+                val params = FrameLayout.LayoutParams(dp(6f), dp(6f), Gravity.TOP or Gravity.END)
+                params.topMargin = dp(4f)
+                params.marginEnd = dp(3.5f)
+                key.addView(shape(oval(color)), params)
             } else {
-                key.place(shape(solid(color)), dp(24f), dp(2f), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL) {
-                    bottomMargin = dp(3f)
-                }
+                val params = FrameLayout.LayoutParams(dp(24f), dp(2f), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+                params.bottomMargin = dp(3f)
+                key.addView(shape(solid(color)), params)
             }
         }
         def.hint?.let {
@@ -943,7 +966,8 @@ class ImeView internal constructor(
     /** 等候下一次候選列繪製的效能量測，與最近一次 render 的候選列內容。 */
     private var pendingDraw: Action? = null
     private var drawnAppearance: Any? = null
-    private var doctorSubscription: DoctorRuntimeSubscription? = null
+    /** 附加到視窗時訂閱、移除時取消（框架保證兩者成對呼叫）。 */
+    private lateinit var doctorSubscription: DoctorRuntimeSubscription
     private val doctorListener = object : DoctorRuntimeListener {
         override fun onDoctorStatus(status: DoctorRuntimeStatus) = refreshDoctorStatus(status)
 
@@ -1033,7 +1057,8 @@ class ImeView internal constructor(
                     // 放開時的點擊（performClick）另外排入佇列執行；延後的重建與觸控計數排在它之後才算處理完
                     if (ended || released) {
                         post {
-                            if (postedClick === click) postedClick = null
+                            // 主佇列依序執行：此時 postedClick 只會是這次的 click，或已因移除畫面而清空
+                            postedClick = null
                             if (ended) finishTouch()
                         }
                     }
@@ -1065,14 +1090,12 @@ class ImeView internal constructor(
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
         doctor.performance.setUiActive(true)
-        doctorSubscription?.detach()
         doctorSubscription = doctor.subscribe(doctorListener)
     }
 
     override fun onDetachedFromWindow() {
         cancelPerformanceUi()
-        doctorSubscription?.detach()
-        doctorSubscription = null
+        doctorSubscription.detach()
         postedClick = null
         operation = 0L
         super.onDetachedFromWindow()
@@ -1106,27 +1129,27 @@ class ImeView internal constructor(
         if (queued != null) record(click.performance, Phase.QUEUE_AFTER_DISPATCH, click.returnedNs)
         doctor.withPerformanceAction(click.performance, queued != null) {
             if (click.operation > 0L && click.generation == clickGeneration) {
-                traced(DoctorCallbackSource.KEY_ACTION, click.operation, click.pointers, click.fingerDown) {
-                    action()
-                    true
-                }
+                tracedAction(click, action)
             } else {
                 action()
             }
         }
     }
 
-    private inline fun traced(
-        source: DoctorCallbackSource,
-        operation: Long,
-        pointers: Int,
-        fingerDown: Boolean,
-        action: () -> Boolean,
-    ): Boolean {
+    /** 在 [click] 的 Doctor 操作中執行 [action] 並記錄結果；丟出例外時記為沒有處理。 */
+    private fun tracedAction(click: Click, action: () -> Unit) {
+        val touch = click.operation
         val startedNs = now()
-        return reportHandled({ handled ->
-            doctor.recordTouch(operation, operation, pointers, fingerDown, source, handled, elapsedUs(startedNs))
-        }) { doctor.withOperation(operation, operation, pointers, fingerDown, action) }
+        var handled = false
+        try {
+            doctor.withOperation(touch, touch, click.pointers, click.fingerDown, action)
+            handled = true
+        } finally {
+            doctor.recordTouch(
+                touch, touch, click.pointers, click.fingerDown, DoctorCallbackSource.KEY_ACTION, handled,
+                elapsedUs(startedNs),
+            )
+        }
     }
 
     private fun keyFeedback() {
@@ -1250,13 +1273,8 @@ class ImeView internal constructor(
 
     private fun shape(drawable: Drawable) = View(context).apply { background = drawable }
 
-    private inline fun FrameLayout.place(
-        view: View,
-        width: Int,
-        height: Int,
-        gravity: Int = Gravity.CENTER,
-        margins: FrameLayout.LayoutParams.() -> Unit = {},
-    ) = addView(view, FrameLayout.LayoutParams(width, height, gravity).apply(margins))
+    private fun FrameLayout.place(view: View, width: Int, height: Int, gravity: Int = Gravity.CENTER) =
+        addView(view, FrameLayout.LayoutParams(width, height, gravity))
 
     private fun solid(color: Int, radius: Float = 0f) = GradientDrawable().apply {
         setColor(color)

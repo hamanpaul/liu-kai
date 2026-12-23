@@ -66,7 +66,7 @@ internal object TouchDiagnostics {
     }
 
     /** 執行按鍵的點擊；留白的鍵不會有動作，丟出例外時記為沒有處理。 */
-    inline fun keyAction(key: String, blank: Boolean, action: () -> Unit) {
+    fun keyAction(key: String, blank: Boolean, action: () -> Unit) {
         val startedNs = startDispatch()
         log(
             "click key=$key lastDispatchEventTimeMs=$lastDispatchEventTimeMs " +

@@ -249,8 +249,14 @@ internal object InputPerformanceDeviceProbe {
                 doctor.performance.snapshot().dropped == restrictedDropped) {
                 "sensitive field produced per-action samples or implicit loss statistics"
             }
-            return "Input performance real-chain/POINTER_UP/IC/draw/hardware/privacy verified." +
-                if (delayedRead) " Real delayed IC read triggered bounded slow context." else ""
+            val boundaries = if (delayedRead) {
+                "Real delayed IC read triggered bounded slow context."
+            } else {
+                focus("plain", "ORDINARY")
+                bounds("key:q")
+                ImeServiceBoundaryDeviceProbe.run(inst, doctor, subscription, ::persistedSamples)
+            }
+            return "Input performance real-chain/POINTER_UP/IC/draw/hardware/privacy verified. $boundaries"
         } finally {
             try {
                 inst.runOnMainSync { doctor.setEnabled(wasEnabled, subscription) }
