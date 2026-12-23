@@ -29,14 +29,14 @@ internal open class KeyFrame(context: Context) : FrameLayout(context) {
         }
         lastX = event.x
         lastY = event.y
-        return dispatching { super.dispatchTouchEvent(event) }
+        return deliver(event)
     }
 
-    private inline fun <T> dispatching(dispatch: () -> T): T {
+    private fun deliver(event: MotionEvent): Boolean {
         val previous = dispatchingTouch
         dispatchingTouch = true
         return try {
-            dispatch()
+            super.dispatchTouchEvent(event)
         } finally {
             dispatchingTouch = previous
         }
@@ -53,10 +53,8 @@ internal open class KeyFrame(context: Context) : FrameLayout(context) {
         activeTouch = false
         // Deliver real cancellation to preview, space and repeat listeners as well as View.
         val cancel = MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), MotionEvent.ACTION_CANCEL, lastX, lastY, 0)
-        dispatching {
-            super.dispatchTouchEvent(cancel)
-            super.setPressed(false)
-        }
+        deliver(cancel)
+        super.setPressed(false)
         cancel.recycle()
     }
 

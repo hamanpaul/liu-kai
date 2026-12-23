@@ -192,12 +192,16 @@ class LiuKaiImeService : InputMethodService(), ImeActions {
     }
 
     /** 執行 [action]（回傳是否有處理），再把引擎模式、處理結果與耗時交給 Doctor。 */
-    private inline fun recorded(record: (Boolean, Long) -> Unit, action: () -> Boolean): Boolean {
+    private fun recorded(record: (Boolean, Long) -> Unit, action: () -> Boolean): Boolean {
         val startedNs = now()
-        return reportHandled({ handled ->
+        var handled = false
+        try {
+            handled = action()
+            return handled
+        } finally {
             doctor.updateMode(doctorMode())
             record(handled, elapsedUs(startedNs))
-        }, action)
+        }
     }
 
     // ---- 軟鍵盤與候選列 ----
@@ -209,13 +213,10 @@ class LiuKaiImeService : InputMethodService(), ImeActions {
 
     override fun onCandidateTap(index: Int) = screenInput(doctor::recordCandidate) { controller.tapCandidate(index) }
 
-    private inline fun screenInput(
-        crossinline record: (Boolean, Long) -> Unit,
-        crossinline handle: () -> List<IcOp>,
-    ) {
+    private fun screenInput(record: (Boolean, Long) -> Unit, handle: () -> List<IcOp>) {
         withInputPerformance(Source.UI) {
-            recorded({ handled, durationUs -> record(handled, durationUs) }) {
-                val ops = analysis.withEngineObservation(controller.engine) { handle() }
+            recorded(record) {
+                val ops = analysis.withEngineObservation(controller.engine, handle)
                 execute(ops)
                 ops.isNotEmpty()
             }
@@ -300,17 +301,18 @@ class LiuKaiImeService : InputMethodService(), ImeActions {
         measurePerformance(Phase.IC_WRITE, action)
     }
 
-    private inline fun <T> withDoctorOperation(block: () -> T): T {
-        if (doctor.activeOperationId > 0L) return block()
+    /** 在 Doctor 操作中執行 [block] 並量測：沿用觸控已開始的操作，否則（實體鍵盤等）另開一個。 */
+    private fun <T> withInputPerformance(source: Source, block: () -> T): T {
+        if (doctor.activeOperationId > 0L) return timed(source, block)
         val operation = doctor.beginOperation()
-        if (operation <= 0L) return block()
-        return doctor.withOperation(operation, operation, 0, false, block)
+        if (operation <= 0L) return timed(source, block)
+        return doctor.withOperation(operation, operation, 0, false) { timed(source, block) }
     }
 
-    private fun <T> withInputPerformance(source: Source, block: () -> T): T = withDoctorOperation {
+    private fun <T> timed(source: Source, block: () -> T): T {
         val action = if (!doctor.performanceCapturing) null
         else doctor.performanceAction ?: doctor.beginPerformanceAction(source)
-        if (action == null || !doctor.performance.isCurrent(action)) return@withDoctorOperation block()
+        if (action == null || !doctor.performance.isCurrent(action)) return block()
         val queued = doctor.performanceQueued
         if (!queued) doctor.recordPerformanceStatus(action, Phase.QUEUE_AFTER_DISPATCH, Result.NOT_APPLICABLE)
         val engine = controller.engine
@@ -324,14 +326,25 @@ class LiuKaiImeService : InputMethodService(), ImeActions {
             doctor.recordPerformance(action, phase, start, duration, outcome(result == EngineTimingResult.OK))
         }
         try {
-            doctor.withPerformanceAction(action, queued) { measurePerformance(Phase.ACTION_RETURN, block) }
+            return doctor.withPerformanceAction(action, queued) { measurePerformance(Phase.ACTION_RETURN, block) }
         } finally {
             engine.timing = previousTiming
         }
     }
 
-    private inline fun <T> measurePerformance(phase: Phase, block: () -> T): T =
-        doctor.measured(doctor.performanceAction, phase, block)
+    /** 以目前的效能動作量測 [block]（沒有時不量測）；寫入輸入欄的操作回傳 false 也算失敗。 */
+    private fun <T> measurePerformance(phase: Phase, block: () -> T): T {
+        val action = doctor.performanceAction ?: return block()
+        val startedNs = now()
+        var ok = false
+        try {
+            val value = block()
+            ok = value != false || phase != Phase.IC_WRITE && phase != Phase.COMMIT_RETURN
+            return value
+        } finally {
+            doctor.recordPerformance(action, phase, startedNs, now() - startedNs, outcome(ok))
+        }
+    }
 
     private fun updateDoctorInputState(focused: Boolean) = doctor.updateInputState(doctorEditor, doctorMode(), focused)
 
@@ -396,31 +409,6 @@ internal fun now() = SystemClock.elapsedRealtimeNanos()
 
 internal fun elapsedUs(startedNs: Long) = (now() - startedNs) / 1_000L
 
-/** 執行 [action]（回傳是否有處理）；不論正常結束或丟出例外，都把處理結果交給 [finished]。 */
-internal inline fun reportHandled(finished: (Boolean) -> Unit, action: () -> Boolean): Boolean {
-    var handled = false
-    try {
-        handled = action()
-        return handled
-    } finally {
-        finished(handled)
-    }
-}
-
-/** 以 [action] 量測 [block]（null 時不量測）；寫入輸入欄的操作回傳 false 也算失敗。 */
-internal inline fun <T> AndroidDoctorController.measured(action: Action?, phase: Phase, block: () -> T): T {
-    if (action == null) return block()
-    val startedNs = now()
-    var ok = false
-    try {
-        val value = block()
-        ok = value != false || phase != Phase.IC_WRITE && phase != Phase.COMMIT_RETURN
-        return value
-    } finally {
-        recordPerformance(action, phase, startedNs, now() - startedNs, outcome(ok))
-    }
-}
-
 internal fun outcome(ok: Boolean) = if (ok) Result.OK else Result.FAILED
 
 internal fun commitTextWithDoctor(
@@ -431,7 +419,11 @@ internal fun commitTextWithDoctor(
     val startedNs = now()
     val reportEpoch = if (doctor.canReportInputError()) doctor.status().epoch else -1L
     val operationId = doctor.activeOperationId
-    return reportHandled({ committed ->
+    var committed = false
+    try {
+        committed = connection.commitText(text, 1)
+        return committed
+    } finally {
         doctor.recordCommit(committed, elapsedUs(startedNs))
         if (!committed && reportEpoch >= 0L && operationId > 0L) {
             val cause = DoctorLocalReportCause(
@@ -440,5 +432,5 @@ internal fun commitTextWithDoctor(
             // Let the current touch/operation finally blocks publish before fixing the window.
             Handler(Looper.getMainLooper()).post { doctor.offerRuntimeError(cause) }
         }
-    }) { connection.commitText(text, 1) }
+    }
 }
