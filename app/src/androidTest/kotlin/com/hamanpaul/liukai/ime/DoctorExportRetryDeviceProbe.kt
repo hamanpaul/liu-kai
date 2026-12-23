@@ -6,7 +6,6 @@ import android.content.Intent
 import android.graphics.Rect
 import android.net.Uri
 import android.os.Bundle
-import android.os.SystemClock
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.provider.Settings
@@ -92,7 +91,7 @@ internal object DoctorExportRetryDeviceProbe {
             return found
         }
         fun button(label: String) {
-            waitFor("settings button $label") {
+            waitFor(inst, "settings button $label") {
                 var ready = false
                 inst.runOnMainSync {
                     ready = views(activity.window.decorView).filterIsInstance<Button>()
@@ -156,12 +155,12 @@ internal object DoctorExportRetryDeviceProbe {
                 button("開啟 Doctor 診斷")
                 dialogButton(inst, "開啟")
             }
-            waitFor("Doctor collecting") { controller.status().collecting }
+            waitFor(inst, "Doctor collecting") { controller.status().collecting }
             button("標記剛才的問題")
             dialogButton(inst, "標記")
-            waitFor("mark completed") { textPresent("已標記問題時間") }
+            waitFor(inst, "mark completed") { textPresent("已標記問題時間") }
             button("預覽與匯出")
-            waitFor("preview opened") { hasDialogText(inst, "診斷 ZIP 預覽") }
+            waitFor(inst, "preview opened") { hasDialogText(inst, "診斷 ZIP 預覽") }
             val initial = state() ?: throw AssertionError("retry initial preview state missing")
             val expectedState = bundleValues(initial)
             val added = exports().filter { it.name !in beforeNames }
@@ -179,13 +178,13 @@ internal object DoctorExportRetryDeviceProbe {
             // picker 已開啟後才封住來源目錄；目標仍由真 DocumentsUI 建立與回傳。
             ownsPicker = true
             dialogButton(inst, "選擇儲存位置")
-            waitFor("first real DocumentsUI") { pickerRoot(inst) != null }
+            waitFor(inst, "first real DocumentsUI", DeviceUiActions.PICKER_TIMEOUT_MS) { pickerRoot(inst) != null }
             modeToRestore = Os.stat(temp.absolutePath).st_mode and 511
             var faultFailure: Throwable? = null
             try {
                 Os.chmod(temp.absolutePath, 320) // 0500：可讀 ZIP，不能 unlink source。
                 val firstUri = pickerSave(inst, firstName) { owned -> ownedUris[owned] = firstName }
-                waitFor("source cleanup permission failure") {
+                waitFor(inst, "source cleanup permission failure") {
                     textPresent("沒有檔案存取權限，請確認儲存位置。")
                 }
                 ownsPicker = false
@@ -226,7 +225,7 @@ internal object DoctorExportRetryDeviceProbe {
                     activity = recreateMonitor.waitForActivityWithTimeout(10000) as? SettingsActivity
                         ?: throw AssertionError("manual local report recreate failed")
                 } finally { inst.removeMonitor(recreateMonitor) }
-                waitFor("manual handoff pin") { controller.localReportDraft()?.artifactInfo != null }
+                waitFor(inst, "manual handoff pin") { controller.localReportDraft()?.artifactInfo != null }
                 idleAndMain()
                 val report = checkNotNull(controller.localReportDraft())
                 try {
@@ -250,7 +249,7 @@ internal object DoctorExportRetryDeviceProbe {
 
             // 既有入口必須重顯同份 preview；不能透過取消後重新 prepare 取得新 H。
             button("預覽與匯出")
-            waitFor("retry preview reopened") { hasDialogText(inst, "診斷 ZIP 預覽") }
+            waitFor(inst, "retry preview reopened") { hasDialogText(inst, "診斷 ZIP 預覽") }
             assertState(state(), expectedState, "after existing preview button")
             assertSource(source, bytes, expectedNames, "after existing preview button")
             val recreateMonitor = inst.addMonitor(SettingsActivity::class.java.name, null, false)
@@ -264,12 +263,12 @@ internal object DoctorExportRetryDeviceProbe {
             }
             requireAssertion(activity !== oldActivity) { "retry did not recreate SettingsActivity" }
             idleAndMain()
-            waitFor("recreated preview opened") { hasDialogText(inst, "診斷 ZIP 預覽") }
+            waitFor(inst, "recreated preview opened") { hasDialogText(inst, "診斷 ZIP 預覽") }
             assertState(state(), expectedState, "after framework recreation")
             assertSource(source, bytes, expectedNames, "after framework recreation")
 
             val retryUri = saveViaPicker(retryName)
-            waitFor("retry saved") { textPresent("診斷 ZIP 已儲存") }
+            waitFor(inst, "retry saved") { textPresent("診斷 ZIP 已儲存") }
             ownsPicker = false
             idleAndMain()
             assertDocument(inst, retryUri, retryName, bytes)
@@ -280,7 +279,7 @@ internal object DoctorExportRetryDeviceProbe {
 
             val beforeDeletedSource = exports().map { it.name }.toSet()
             button("預覽與匯出")
-            waitFor("deleted-source preview opened") { hasDialogText(inst, "診斷 ZIP 預覽") }
+            waitFor(inst, "deleted-source preview opened") { hasDialogText(inst, "診斷 ZIP 預覽") }
             val deletedState = state() ?: throw AssertionError("deleted-source prepared state missing")
             val deletedSource = exports().single { it.name !in beforeDeletedSource }
             val deletedEpoch = controller.status().epoch
@@ -294,17 +293,17 @@ internal object DoctorExportRetryDeviceProbe {
             requireAssertion(state()?.let { bundleValues(it) } == bundleValues(deletedState)) {
                 "A previous SAVE result must not clear a newer prepared preview after recreation"
             }
-            waitFor("fresh preview after earlier save") { hasDialogText(inst, "診斷 ZIP 預覽") }
+            waitFor(inst, "fresh preview after earlier save") { hasDialogText(inst, "診斷 ZIP 預覽") }
             requireAssertion(deletedState.getLong("expires") > System.currentTimeMillis()) {
                 "deleted-source fixture expired before source deletion"
             }
             ownsPicker = true
             dialogButton(inst, "選擇儲存位置")
-            waitFor("deleted-source real DocumentsUI") { pickerRoot(inst) != null }
+            waitFor(inst, "deleted-source real DocumentsUI", DeviceUiActions.PICKER_TIMEOUT_MS) { pickerRoot(inst) != null }
             requireAssertion(deletedSource.delete()) { "could not delete this probe's source archive" }
             val deletedName = "liu-kai-doctor-retry-$nonce-deleted-source.zip"
             val deletedUri = pickerSave(inst, deletedName) { owned -> ownedUris[owned] = deletedName }
-            waitFor("deleted-source invalidated UI") { textPresent("預覽已失效，請重新建立預覽。") }
+            waitFor(inst, "deleted-source invalidated UI") { textPresent("預覽已失效，請重新建立預覽。") }
             ownsPicker = false
             idleAndMain()
             requireAssertion(state() == null && !deletedSource.exists()) {
@@ -319,11 +318,11 @@ internal object DoctorExportRetryDeviceProbe {
 
             val beforeCancel = exports().map { it.name }.toSet()
             button("預覽與匯出")
-            waitFor("explicit-cancel preview opened") { hasDialogText(inst, "診斷 ZIP 預覽") }
+            waitFor(inst, "explicit-cancel preview opened") { hasDialogText(inst, "診斷 ZIP 預覽") }
             requireAssertion(state() != null) { "explicit-cancel prepared state missing" }
             val canceledSource = exports().single { it.name !in beforeCancel }
             dialogButton(inst, "取消")
-            waitFor("explicit-cancel completed") { textPresent("已取消匯出") }
+            waitFor(inst, "explicit-cancel completed") { textPresent("已取消匯出") }
             idleAndMain()
             requireAssertion(state() == null && !canceledSource.exists() &&
                 exports().map { it.name }.toSet() == beforeNames) {
@@ -333,7 +332,7 @@ internal object DoctorExportRetryDeviceProbe {
             // 再保留一份 failed SAVE 的 A；成功標記 B 後，下次入口必須使用新標記。
             val beforeNewMark = exports().map { it.name }.toSet()
             button("預覽與匯出")
-            waitFor("new-MARK A preview opened") { hasDialogText(inst, "診斷 ZIP 預覽") }
+            waitFor(inst, "new-MARK A preview opened") { hasDialogText(inst, "診斷 ZIP 預覽") }
             val markAState = state() ?: throw AssertionError("new-MARK A prepared state missing")
             val markAExpected = bundleValues(markAState)
             val markASource = exports().single { it.name !in beforeNewMark }
@@ -342,14 +341,14 @@ internal object DoctorExportRetryDeviceProbe {
             requireAssertion(markABytes.isNotEmpty()) { "new-MARK A source ZIP was empty" }
             ownsPicker = true
             dialogButton(inst, "選擇儲存位置")
-            waitFor("new-MARK real DocumentsUI") { pickerRoot(inst) != null }
+            waitFor(inst, "new-MARK real DocumentsUI", DeviceUiActions.PICKER_TIMEOUT_MS) { pickerRoot(inst) != null }
             modeToRestore = Os.stat(temp.absolutePath).st_mode and 511
             var newMarkFaultFailure: Throwable? = null
             try {
                 Os.chmod(temp.absolutePath, 320)
                 val markAName = "liu-kai-doctor-retry-$nonce-new-mark.zip"
                 val markAUri = pickerSave(inst, markAName) { owned -> ownedUris[owned] = markAName }
-                waitFor("new-MARK source cleanup permission failure") {
+                waitFor(inst, "new-MARK source cleanup permission failure") {
                     textPresent("沒有檔案存取權限，請確認儲存位置。")
                 }
                 ownsPicker = false
@@ -370,7 +369,7 @@ internal object DoctorExportRetryDeviceProbe {
             }
             assertState(state(), markAExpected, "new-MARK A after permission restoration")
             assertSource(markASource, markABytes, markANames, "new-MARK A after permission restoration")
-            waitFor("new-MARK A local report offer") { hasDialogText(inst, "建立本機回報？") }
+            waitFor(inst, "new-MARK A local report offer") { hasDialogText(inst, "建立本機回報？") }
             dialogButton(inst, "暫不回報")
             idleAndMain()
 
@@ -408,11 +407,11 @@ internal object DoctorExportRetryDeviceProbe {
                 requireAssertion(gateEntered.await(10, TimeUnit.SECONDS)) {
                     "pending MARK adapter never entered open"
                 }
-                waitFor("new-MARK B selected time later than A") { System.currentTimeMillis() > selectedA }
+                waitFor(inst, "new-MARK B selected time later than A") { System.currentTimeMillis() > selectedA }
                 selectedBEarliest = System.currentTimeMillis()
                 button("標記剛才的問題")
                 dialogButton(inst, "標記")
-                waitFor("pending MARK B enqueued") { textPresent("處理中…") }
+                waitFor(inst, "pending MARK B enqueued") { textPresent("處理中…") }
                 selectedBLatest = System.currentTimeMillis()
                 val pendingMonitor = inst.addMonitor(SettingsActivity::class.java.name, null, false)
                 val beforePendingRecreate = activity
@@ -464,7 +463,7 @@ internal object DoctorExportRetryDeviceProbe {
                 throw AssertionError("Doctor retry new MARK must release the previous manual snapshot")
             }
             button("預覽與匯出")
-            waitFor("new-MARK B preview opened") { hasDialogText(inst, "診斷 ZIP 預覽") }
+            waitFor(inst, "new-MARK B preview opened") { hasDialogText(inst, "診斷 ZIP 預覽") }
             val markBState = state() ?: throw AssertionError("new-MARK B prepared state missing")
             val markBSource = exports().single { it.name !in beforeNewMark }
             val selectedB = markBState.getLong("start") + 300_000L
@@ -479,7 +478,7 @@ internal object DoctorExportRetryDeviceProbe {
             Log.i(TAG, "new-MARK-new-preview=true selected-B=$selectedB selected-delta-ms=${selectedB - selectedA} " +
                 "new-token=${markBState.getLong("token")} new-start=${markBState.getLong("start")} new-end=${markBState.getLong("end")}")
             dialogButton(inst, "取消")
-            waitFor("new-MARK B explicit cancel completed") { textPresent("已取消匯出") }
+            waitFor(inst, "new-MARK B explicit cancel completed") { textPresent("已取消匯出") }
             idleAndMain()
             requireAssertion(state() == null && !markBSource.exists() &&
                 exports().map { it.name }.toSet() == beforeNames) {
@@ -557,27 +556,27 @@ internal object DoctorExportRetryDeviceProbe {
     }
 
     internal fun pickerSave(inst: Instrumentation, name: String, track: (Uri) -> Unit): Uri {
-        waitFor("DocumentsUI save button") {
+        waitFor(inst, "DocumentsUI save button", DeviceUiActions.PICKER_TIMEOUT_MS) {
             pickerRoot(inst)?.let { root -> nodes(root).any { it.viewIdResourceName == "android:id/button1" && it.isClickable } } == true
         }
         clickPickerNode(inst, "Show roots") { it.contentDescription?.toString() == "Show roots" }
-        waitFor("external storage root") {
+        waitFor(inst, "external storage root", DeviceUiActions.PICKER_TIMEOUT_MS) {
             pickerRoot(inst)?.let { root -> nodes(root).any { it.text?.toString() == android.os.Build.MODEL && it.viewIdResourceName == "android:id/title" } } == true
         }
         clickPickerNode(inst, "external storage root") { it.text?.toString() == android.os.Build.MODEL && it.viewIdResourceName == "android:id/title" }
-        waitFor("external storage Download folder") {
+        waitFor(inst, "external storage Download folder", DeviceUiActions.PICKER_TIMEOUT_MS) {
             pickerRoot(inst)?.let { root -> nodes(root).any { it.text?.toString() == "Download" && it.viewIdResourceName == "android:id/title" } } == true
         }
         clickPickerNode(inst, "Download") { it.text?.toString() == "Download" && it.viewIdResourceName == "android:id/title" }
-        waitFor("Download breadcrumb") {
+        waitFor(inst, "Download breadcrumb", DeviceUiActions.PICKER_TIMEOUT_MS) {
             pickerRoot(inst)?.let { root -> nodes(root).any { it.text?.toString() == "Download" && it.viewIdResourceName?.endsWith(":id/breadcrumb_text") == true } } == true
         }
-        DeviceUiActions.setText(inst, "retry could not set its nonce filename", name) {
+        DeviceUiActions.setText(inst, "retry could not set its nonce filename", name, DeviceUiActions.PICKER_TIMEOUT_MS) {
             pickerRoot(inst)?.let { root -> nodes(root).firstOrNull {
                 it.viewIdResourceName == "android:id/title" && it.className?.toString() == "android.widget.EditText"
             } }
         }
-        waitFor("nonce filename applied") {
+        waitFor(inst, "nonce filename applied", DeviceUiActions.PICKER_TIMEOUT_MS) {
             pickerRoot(inst)?.let { root -> nodes(root).any {
                 it.viewIdResourceName == "android:id/title" && it.className?.toString() == "android.widget.EditText" && it.text?.toString() == name
             } } == true
@@ -646,11 +645,10 @@ internal object DoctorExportRetryDeviceProbe {
     internal fun hasDialogText(inst: Instrumentation, text: String): Boolean =
         inst.uiAutomation.rootInActiveWindow?.let { root -> nodes(root).any { it.text?.toString() == text } } == true
 
-    internal fun pickerRoot(inst: Instrumentation): AccessibilityNodeInfo? =
-        inst.uiAutomation.rootInActiveWindow?.takeIf { it.packageName?.toString()?.endsWith(".documentsui") == true }
+    internal fun pickerRoot(inst: Instrumentation): AccessibilityNodeInfo? = DeviceUiActions.pickerRoot(inst)
 
     private fun clickPickerNode(inst: Instrumentation, label: String, matches: (AccessibilityNodeInfo) -> Boolean) {
-        DeviceUiActions.click(inst, "picker click $label") {
+        DeviceUiActions.click(inst, "picker click $label", DeviceUiActions.PICKER_TIMEOUT_MS) {
             var target = pickerRoot(inst)?.let { nodes(it).firstOrNull(matches) }
             while (target != null && !target.isClickable) target = target.parent
             target?.takeIf { it.isVisibleToUser && it.isEnabled }
@@ -662,13 +660,10 @@ internal object DoctorExportRetryDeviceProbe {
 
     private fun nodes(node: AccessibilityNodeInfo): List<AccessibilityNodeInfo> = DeviceUiActions.nodes(node)
 
-    private fun waitFor(label: String, predicate: () -> Boolean) {
-        val end = SystemClock.uptimeMillis() + 10000
-        while (SystemClock.uptimeMillis() < end) {
-            if (predicate()) return
-            SystemClock.sleep(50)
+    private fun waitFor(inst: Instrumentation, label: String, timeoutMs: Long = 10_000L, predicate: () -> Boolean) {
+        if (!DeviceUiActions.await(inst, timeoutMs, condition = predicate)) {
+            throw AssertionError("retry environment/flow timeout: $label")
         }
-        throw AssertionError("retry environment/flow timeout: $label")
     }
 
     private inline fun requireAssertion(value: Boolean, message: () -> String) {

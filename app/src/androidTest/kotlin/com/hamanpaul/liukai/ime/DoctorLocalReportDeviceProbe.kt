@@ -4,7 +4,6 @@ import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Instrumentation
 import android.content.Intent
 import android.net.Uri
-import android.os.SystemClock
 import android.text.InputType
 import android.view.View
 import android.view.inputmethod.BaseInputConnection
@@ -87,24 +86,24 @@ internal object DoctorLocalReportDeviceProbe {
                 "local report must contain fixed safe cause and no input text")
             activity = inst.startActivitySync(Intent(inst.targetContext, SettingsActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)) as SettingsActivity
-            waitFor { DoctorExportRetryDeviceProbe.hasDialogText(inst, "建立本機回報？") }
+            waitFor(inst) { DoctorExportRetryDeviceProbe.hasDialogText(inst, "建立本機回報？") }
             val firstTempBytes = doctor.status().tempBytes
             requireState(automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK),
                 "unable to Back-cancel the owned report prompt")
-            waitFor { !DoctorExportRetryDeviceProbe.hasDialogText(inst, "建立本機回報？") }
+            waitFor(inst) { !DoctorExportRetryDeviceProbe.hasDialogText(inst, "建立本機回報？") }
             drain()
             requireState(draft() == first && doctor.status().tempBytes == firstTempBytes && firstTempBytes > 0L,
                 "Back-cancelling report consent changed the fixed draft")
             button("查看本機回報")
-            waitFor { DoctorExportRetryDeviceProbe.hasDialogText(inst, "建立本機回報？") }
+            waitFor(inst) { DoctorExportRetryDeviceProbe.hasDialogText(inst, "建立本機回報？") }
             DoctorExportRetryDeviceProbe.dialogButton(inst, "建立回報")
-            waitFor { doctor.localReportDraft()?.artifactInfo != null }
+            waitFor(inst) { doctor.localReportDraft()?.artifactInfo != null }
             drain()
             val pinned = draft()
             val info = checkNotNull(pinned.artifactInfo)
             val originalZip = File(inst.targetContext.filesDir, "doctor-reports/${info.fileName}").readBytes()
             if (!DoctorExportRetryDeviceProbe.hasDialogText(inst, "本機回報預覽")) button("查看本機回報")
-            waitFor { DoctorExportRetryDeviceProbe.hasDialogText(inst, "本機回報預覽") }
+            waitFor(inst) { DoctorExportRetryDeviceProbe.hasDialogText(inst, "本機回報預覽") }
             DoctorExportRetryDeviceProbe.dialogButton(inst, "取消")
             drain()
             requireState(draft() == pinned, "preview cancellation must keep the same frozen draft")
@@ -118,7 +117,7 @@ internal object DoctorLocalReportDeviceProbe {
             requireState(draft() == pinned, "recreation changed the frozen draft")
             button("查看本機回報")
             choose()
-            waitFor { DoctorExportRetryDeviceProbe.pickerRoot(inst) != null }
+            waitFor(inst, DeviceUiActions.PICKER_TIMEOUT_MS) { DoctorExportRetryDeviceProbe.pickerRoot(inst) != null }
             // DocumentsUI may consume the first Back by closing its keyboard/drawer.
             // Leave our picker before exercising the underlying Activity again.
             fun hostFocused(): Boolean {
@@ -128,7 +127,7 @@ internal object DoctorLocalReportDeviceProbe {
             }
             DeviceUiActions.closePicker(inst)
             try {
-                waitFor { DoctorExportRetryDeviceProbe.pickerRoot(inst) == null && hostFocused() }
+                waitFor(inst) { DoctorExportRetryDeviceProbe.pickerRoot(inst) == null && hostFocused() }
             } catch (error: AssertionError) {
                 var host = ""
                 inst.runOnMainSync {
@@ -148,7 +147,7 @@ internal object DoctorLocalReportDeviceProbe {
             choose()
             val name = "liu-kai-local-report-${UUID.randomUUID()}.zip"
             val uri = DoctorExportRetryDeviceProbe.pickerSave(inst, name) { documents[it] = name }
-            waitFor { doctor.localReportDraft()?.lastResult?.operation == DoctorLocalReportOperation.LOCAL_SAVE }
+            waitFor(inst) { doctor.localReportDraft()?.lastResult?.operation == DoctorLocalReportOperation.LOCAL_SAVE }
             drain()
             requireState(draft().lastResult?.failure == null, "local SAF report save failed")
             val contents = linkedMapOf<String, ByteArray>()
@@ -196,13 +195,13 @@ internal object DoctorLocalReportDeviceProbe {
             val staleDraft = draft()
             requireState(staleDraft.draftId != completed.draftId && staleDraft.sourcePrepared != null,
                 "new failure did not create its own fixed draft")
-            waitFor { DoctorExportRetryDeviceProbe.hasDialogText(inst, "建立本機回報？") }
+            waitFor(inst) { DoctorExportRetryDeviceProbe.hasDialogText(inst, "建立本機回報？") }
             DoctorExportRetryDeviceProbe.dialogButton(inst, "建立回報")
-            waitFor { doctor.localReportDraft()?.artifactInfo != null }
+            waitFor(inst) { doctor.localReportDraft()?.artifactInfo != null }
             drain()
             if (!DoctorExportRetryDeviceProbe.hasDialogText(inst, "本機回報預覽")) button("查看本機回報")
             choose()
-            waitFor { DoctorExportRetryDeviceProbe.pickerRoot(inst) != null }
+            waitFor(inst, DeviceUiActions.PICKER_TIMEOUT_MS) { DoctorExportRetryDeviceProbe.pickerRoot(inst) != null }
             val staleEpoch = doctor.status().epoch
             doctor.clear(subscription)
             check(android.os.Looper.myLooper() != android.os.Looper.getMainLooper())
@@ -210,14 +209,14 @@ internal object DoctorLocalReportDeviceProbe {
                 ?: throw AssertionError("owned report Clear acknowledgement timeout")
             requireState(cleared.success, "owned report Clear failed: operation=${cleared.operation} failure=${cleared.failure}")
             drain()
-            waitFor {
+            waitFor(inst) {
                 doctor.localReportDraft() == null && doctor.status().let {
                     it.epoch > staleEpoch && it.enabled && it.collecting && !it.pendingClear && !it.interrupted && it.failure == null
                 }
             }
             val staleName = "liu-kai-local-report-stale-${UUID.randomUUID()}.zip"
             val staleUri = DoctorExportRetryDeviceProbe.pickerSave(inst, staleName) { documents[it] = staleName }
-            waitFor {
+            waitFor(inst) {
                 var visible = false
                 inst.runOnMainSync {
                     visible = DoctorExportRetryDeviceProbe.views(checkNotNull(activity).window.decorView)
@@ -246,6 +245,7 @@ internal object DoctorLocalReportDeviceProbe {
                 }
             }
             cleanup {
+                DeviceUiActions.dismissStalledApp(inst)
                 if (DoctorExportRetryDeviceProbe.pickerRoot(inst) != null) DeviceUiActions.closePicker(inst)
             }
             // SAF grants belong to the live Activity; remove only our nonce-owned
@@ -262,13 +262,8 @@ internal object DoctorLocalReportDeviceProbe {
         }
     }
 
-    private fun waitFor(predicate: () -> Boolean) {
-        val until = SystemClock.uptimeMillis() + 10000
-        while (SystemClock.uptimeMillis() < until) {
-            if (predicate()) return
-            SystemClock.sleep(25)
-        }
-        throw AssertionError("local report flow timeout")
+    private fun waitFor(inst: Instrumentation, timeoutMs: Long = 10_000L, predicate: () -> Boolean) {
+        if (!DeviceUiActions.await(inst, timeoutMs, 25L, predicate)) throw AssertionError("local report flow timeout")
     }
 
     private fun requireState(value: Boolean, message: String) { if (!value) throw AssertionError(message) }

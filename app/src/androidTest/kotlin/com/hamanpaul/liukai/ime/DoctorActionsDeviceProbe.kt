@@ -66,9 +66,7 @@ internal object DoctorActionsDeviceProbe {
     private fun run(inst: Instrumentation, safLifetimeOnly: Boolean): String {
         fun stage(s: String) { Log.i("DoctorActionsDeviceProbe", "stage=$s") }
         fun waitUntil(label: String, timeout: Long = 10000, pred: () -> Boolean) {
-            val end = SystemClock.uptimeMillis() + timeout
-            while (SystemClock.uptimeMillis() < end) { if (pred()) return; SystemClock.sleep(100) }
-            throw AssertionError("stage=$label timeout")
+            if (!DeviceUiActions.await(inst, timeout, 100L, pred)) throw AssertionError("stage=$label timeout")
         }
         fun all(v: View): List<View> = listOf(v) + if (v is ViewGroup) (0 until v.childCount).flatMap { all(v.getChildAt(it)) } else emptyList()
         val monitor = inst.addMonitor(SettingsActivity::class.java.name, null, false)
@@ -200,9 +198,7 @@ internal object DoctorActionsDeviceProbe {
         fun openPicker(label: String) {
             dialogButton("選擇儲存位置")
             ownsSafPicker = true
-            waitUntil(label) {
-                inst.uiAutomation.rootInActiveWindow?.packageName?.toString() == "com.google.android.documentsui"
-            }
+            waitUntil(label, DeviceUiActions.PICKER_TIMEOUT_MS) { DeviceUiActions.pickerRoot(inst) != null }
         }
         val staleResultExportName =
             "liu-kai-doctor-stale-ok-${SystemClock.uptimeMillis()}.zip"
@@ -1311,13 +1307,9 @@ internal object DoctorActionsDeviceProbe {
                 }
                 try {
                     try {
-                        if (
-                            ownsSafPicker &&
-                            inst.uiAutomation.rootInActiveWindow
-                                ?.packageName
-                                ?.toString() == "com.google.android.documentsui"
-                        ) {
-                            DeviceUiActions.closePicker(inst)
+                        if (ownsSafPicker) {
+                            DeviceUiActions.dismissStalledApp(inst)
+                            if (DeviceUiActions.pickerRoot(inst) != null) DeviceUiActions.closePicker(inst)
                         }
                     } finally {
                         // 關不掉選檔畫面也要還原系統設定，否則會留給之後的每一次執行。
