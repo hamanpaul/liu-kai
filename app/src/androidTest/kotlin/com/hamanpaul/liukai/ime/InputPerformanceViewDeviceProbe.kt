@@ -850,6 +850,7 @@ internal object InputPerformanceViewDeviceProbe {
         }
     }
 
+    /** 匯出的樣本與慢事件。慢事件的檔案會再附上前後的樣本，所以樣本只從一般批次讀取，才不會重複計算。 */
     private fun exportPerformance(
         inst: Instrumentation,
         controller: AndroidDoctorController,
@@ -869,22 +870,21 @@ internal object InputPerformanceViewDeviceProbe {
             override fun discard() = Unit
         }
         check(performance { controller.savePerformanceExport(checkNotNull(prepared.prepared).token, target, it) }.success)
-        val samples = mutableListOf<JSONObject>()
-        val episodes = mutableListOf<JSONObject>()
+        val files = linkedMapOf<String, JSONObject>()
         ZipInputStream(ByteArrayInputStream(data.toByteArray())).use { zip ->
             while (true) {
                 val entry = zip.nextEntry ?: break
-                val value = JSONObject(String(zip.readBytes(), Charsets.UTF_8))
-                if (entry.name.endsWith("-spans.json")) {
-                    val values = value.getJSONArray("samples")
-                    repeat(values.length()) { samples.add(values.getJSONObject(it)) }
-                } else if (entry.name.endsWith("-context.json") && value.getString("kind") == "slow_episode") {
-                    episodes.add(value.getJSONObject("episode"))
-                }
+                files[entry.name] = JSONObject(String(zip.readBytes(), Charsets.UTF_8))
                 zip.closeEntry()
             }
         }
-        return samples to episodes
+        val (batches, slow) = files.filterKeys { it.endsWith("-context.json") }.values
+            .partition { it.getString("kind") == "batch" }
+        val samples = batches.flatMap { batch ->
+            val values = files.getValue(batch.getString("spanFile")).getJSONArray("samples")
+            (0 until values.length()).map(values::getJSONObject)
+        }
+        return samples to slow.map { it.getJSONObject("episode") }
     }
 
     private fun find(view: View, description: String): View? {
