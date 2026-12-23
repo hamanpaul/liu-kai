@@ -54,7 +54,7 @@ internal class DoctorInstrumentation {
 
     fun recordWritten(bytes: Long) {
         increment(written)
-        if (bytes > 0L) increment(writtenBytes, bytes)
+        increment(writtenBytes, bytes)
     }
 
     fun recordDrop(count: Long = 1L) = increment(dropped, count)

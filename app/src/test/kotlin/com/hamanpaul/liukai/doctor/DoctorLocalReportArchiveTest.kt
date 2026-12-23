@@ -17,7 +17,9 @@ import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class DoctorLocalReportArchiveTest {
@@ -198,6 +200,36 @@ class DoctorLocalReportArchiveTest {
                 fixture.assertSource(replacement)
             }
         }
+    }
+
+    @Test
+    fun `a source that shrinks after inspection is rejected by its size`() = withFixture { fixture ->
+        val replacement = zipBytes(ByteArray(0))
+        assertTrue(replacement.size < fixture.original.size)
+        val target = RecordingTarget(onOpen = { Files.write(fixture.source, replacement) })
+
+        assertEquals(
+            DoctorStoreResult.Error(DoctorStoreFailure.IO_ERROR),
+            DoctorLocalReportArchive.save(fixture.directory, fixture.info, "摘要", target),
+        )
+
+        assertFalse("complete" in target.calls)
+        assertEquals(1, target.calls.count { it == "discard" })
+        fixture.assertSource(replacement)
+    }
+
+    @Test
+    fun `an Error thrown by the target escapes only after the partial output is discarded`() = withFixture { fixture ->
+        val failure = AssertionError("synthetic fatal failure")
+        val target = RecordingTarget(onOpen = { throw failure })
+
+        assertSame(failure, assertFailsWith<AssertionError> {
+            DoctorLocalReportArchive.save(fixture.directory, fixture.info, "摘要", target)
+        })
+
+        assertFalse("complete" in target.calls)
+        assertEquals(1, target.calls.count { it == "discard" })
+        fixture.assertSource(fixture.original)
     }
 
     @Test

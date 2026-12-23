@@ -122,6 +122,47 @@ class DoctorWriterCoreTest {
     }
 
     @Test
+    fun `an oversized record closes collection although the store itself would accept more input`() {
+        withFixture(limits = DoctorStoreLimits(maxRecordBytes = 1L)) { fixture ->
+            fixture.writer.enable().okValue()
+            fixture.enqueueTouch()
+
+            assertEquals(1, fixture.writer.pumpOneBatch())
+
+            assertTrue(fixture.store.status().collecting, "a record limit alone does not stop the store")
+            val state = fixture.writer.state()
+            assertTrue(state.enabled && state.interrupted)
+            assertFalse(state.collecting || fixture.producer.isCollecting)
+            assertEquals(DoctorStoreFailure.RECORD_LIMIT, state.failure)
+            assertTrue(fixture.records().isEmpty())
+        }
+    }
+
+    @Test
+    fun `unreadable export storage interrupts collection before any write fails and enable recovers it`() {
+        withFixture { fixture ->
+            fixture.writer.enable().okValue()
+            fixture.enqueueTouch()
+            assertEquals(1, fixture.writer.pumpOneBatch())
+            val exports = fixture.root.resolve("temp")
+            Files.deleteIfExists(exports)
+            Files.write(exports, byteArrayOf(1))
+
+            fixture.writer.refresh()
+
+            val state = fixture.writer.state()
+            assertTrue(state.enabled && state.interrupted)
+            assertFalse(state.collecting || state.pendingClear || fixture.producer.isCollecting)
+            assertNotNull(state.failure)
+            Files.delete(exports)
+            fixture.writer.enable().okValue()
+            assertTrue(fixture.writer.state().collecting && fixture.producer.isCollecting)
+            assertFalse(fixture.writer.state().interrupted)
+            assertEquals(1, fixture.records().size)
+        }
+    }
+
+    @Test
     fun `synthetic default build metadata remains writable`() {
         withFixture(
             build = DoctorBuildMetadata("0.0.0-test", "0000000"),
@@ -1431,6 +1472,22 @@ class DoctorWriterCoreTest {
                 assertEquals(records, fixture.records())
             }
         }
+    }
+
+    @Test
+    fun `failed commit lookup refuses a preview that differs from the one the writer owns`() = withFixture { fixture ->
+        fixture.writer.enable().okValue()
+        fixture.enqueueTouch()
+        fixture.writer.pumpOneBatch()
+        val prepared = fixture.writer
+            .prepareReportExport(fixture.writer.markIssue(fixture.clock.wall).okValue()).okValue()
+        val altered = prepared.copy(preview = prepared.preview.copy(windowStartMs = 0L))
+
+        assertEquals(
+            DoctorStoreResult.Error(DoctorStoreFailure.INVALID_SNAPSHOT),
+            fixture.writer.hasFailedCommit(altered, 1L),
+        )
+        assertEquals(DoctorStoreResult.Ok(false), fixture.writer.hasFailedCommit(prepared, 1L))
     }
 
     @Test

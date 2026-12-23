@@ -121,7 +121,7 @@ internal class DoctorWriterCore(
         val window = prepared.preview.windowStartMs..prepared.preview.windowEndMs
         store.anyRecord(prepared.handle.epoch, operationId, window) { event ->
             event.producerId == producerId && event.sessionId == sessionId &&
-                event.scope == DoctorInputScope.ORDINARY && event.eventCode == DoctorEventCode.EDIT_APPLIED &&
+                event.eventCode == DoctorEventCode.EDIT_APPLIED &&
                 event.phase == DoctorEventPhase.COMMIT && !event.handled
         }.orRefuse()
     }
