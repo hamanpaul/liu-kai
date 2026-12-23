@@ -145,7 +145,7 @@ internal class InputPerformanceStore(
     private fun summarize(pairs: List<PairFacts>): Summary {
         val runs = pairs.groupBy { it.run }.values
         fun lost(counter: (PairFacts) -> Long) = runs.fold(0L) { total, run ->
-            val next = run.maxOf(counter)
+            val next = run.fold(0L) { most, pair -> maxOf(most, counter(pair)) }
             checkStore(total <= Long.MAX_VALUE - next, LIMIT_EXCEEDED)
             total + next
         }
