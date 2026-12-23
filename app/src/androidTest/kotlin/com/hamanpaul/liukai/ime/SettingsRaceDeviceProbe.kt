@@ -148,6 +148,7 @@ internal class SettingsRaceDeviceProbe private constructor(private val inst: Ins
         ui.awaitCondition("report was not pinned") { doctor.localReportDraft()?.artifactInfo != null }
         settle()
         val pinned = draft()
+        rejectPicked(pinned.draftId + 1L)
 
         val monitor = PerformanceUiErrorDeviceProbe.createDocumentMonitor {
             throw ActivityNotFoundException("synthetic absent document activity")

@@ -772,7 +772,7 @@ internal object InputPerformanceStoreDeviceProbe {
                 store.clear()
                 check(blocked.readText() == "keep-blocker")
             }
-            case("cleanup-failure-still-removes-the-rest-of-a-partial-pair") { directory ->
+            case("failed-cleanup-keeps-the-io-failure-and-leaves-no-partial-pair") { directory ->
                 // Linux 的路徑最多 4095 個位元組：這一層只放得下時段檔的暫存檔，說明檔的暫存檔寫不進去也刪不了。
                 val depth = 4_095 - "/input-performance-${"0".repeat(32)}-spans.json.tmp".length
                 var deep = directory.absoluteFile
