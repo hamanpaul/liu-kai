@@ -5,10 +5,20 @@ import android.app.Instrumentation
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.text.InputType
+import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.hamanpaul.liukai.core.doctor.DoctorEditorState
+import com.hamanpaul.liukai.core.doctor.DoctorEventMode
 import com.hamanpaul.liukai.core.doctor.DoctorExportPreview
 import com.hamanpaul.liukai.core.doctor.DoctorStoreFailure
+import com.hamanpaul.liukai.core.engine.InputMode
+import com.hamanpaul.liukai.core.engine.Language
+import com.hamanpaul.liukai.core.engine.ZhuyinStage
+import com.hamanpaul.liukai.core.ime.SoftKey
+import com.hamanpaul.liukai.data.KeyboardSettings
 import com.hamanpaul.liukai.doctor.AndroidDoctorController
 import com.hamanpaul.liukai.doctor.DoctorExportHandle
 import com.hamanpaul.liukai.doctor.DoctorLocalReportDraft
@@ -26,7 +36,7 @@ import com.hamanpaul.liukai.settings.DoctorSettingsSection
 import com.hamanpaul.liukai.settings.PerformanceSettingsSection
 import com.hamanpaul.liukai.settings.SettingsActivity
 
-/** 設定頁診斷區塊遇到失效草稿、取消選檔與畫面已關閉時的行為；草稿都是合成的，不寫出任何檔案。 */
+/** 設定頁診斷區塊與鍵盤狀態列遇到失效草稿、取消選檔、畫面已關閉時的行為；草稿都是合成的，不寫出任何檔案。 */
 internal object SettingsBoundaryDeviceProbe {
     private const val DOCTOR_EXPORT = 2
     private const val PERFORMANCE_EXPORT = 3
@@ -50,7 +60,7 @@ internal object SettingsBoundaryDeviceProbe {
         var checks = 0
         try {
             inst.runOnMainSync {
-                checks += localReport(activity, doctor) + doctorExport(activity) + performanceExport(activity)
+                checks += localReport(activity, doctor) + doctorExport(activity) + performanceExport(activity) + keyboard(activity, doctor)
             }
             check(doctor.awaitWriterIdleForTest(10_000))
             check(doctor.localReportDraft() == null) { "a synthetic draft reached the real controller" }
@@ -169,7 +179,60 @@ internal object SettingsBoundaryDeviceProbe {
         page.expect("效能預覽已失效")
         section.detach(changingConfiguration = false)
         page.expectUnchanged { section.refresh() }
+        page.expectUnchanged(page::clickAll)
         return page.checks
+    }
+
+    /** 停在符號層時中文已由服務恢復：返回字母層不得再切換一次中英文；密碼欄的狀態列不可點。 */
+    private fun keyboard(activity: Activity, doctor: AndroidDoctorController): Int {
+        val sent = ArrayList<SoftKey>()
+        var settingsOpened = 0
+        val ime = ImeView(activity, object : ImeActions {
+            override fun onSoftKey(key: SoftKey) { sent += key }
+            override fun onCandidateTap(index: Int) = Unit
+            override fun onOpenSettings() { settingsOpened++ }
+            override fun onVoice() = Unit
+            override fun onPunctuation(text: String) = Unit
+            override fun onLanguage(language: Language) = Unit
+            override fun onHide() = Unit
+        }, doctor)
+        fun state(mode: InputMode) = UiState(
+            mode = mode, composing = "", candidates = emptyList(), pageStart = 0, homophoneOf = null,
+            tableLoaded = true, failed = false, language = Language.entries.first(), languages = Language.entries,
+            codeHint = null, nextKeys = null, fieldHasText = false, zhuyinStage = ZhuyinStage.INACTIVE, zhuyinText = "",
+            imeActive = true, engineIsComposing = false,
+        )
+        fun find(description: String): View =
+            DoctorExportRetryDeviceProbe.views(ime).first { it.contentDescription?.toString() == description }
+        fun shows(description: String, label: String) = DoctorExportRetryDeviceProbe.views(find(description))
+            .filterIsInstance<TextView>().any { it.text.toString() == label }
+        ime.applySettings(KeyboardSettings(keyPreview = false))
+
+        ime.render(state(InputMode.CHINESE))
+        check(find("key:symbols").performClick() && sent == listOf<SoftKey>(SoftKey.EnterSymbols))
+        ime.render(state(InputMode.ENGLISH))
+        check(shows("key:symbols", "ABC"))
+        check(find("key:symbols").performClick() && sent.last() == SoftKey.ToggleEnglish && sent.size == 2)
+
+        ime.render(state(InputMode.CHINESE))
+        check(find("key:symbols").performClick() && sent.size == 3)
+        check(shows("key:symbols", "中"))
+        check(find("key:symbols").performClick() && sent.size == 3) { "returning to letters toggled the mode again: $sent" }
+        check(shows("key:symbols", "?123"))
+
+        val focus = AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS
+        find("key:symbols").performAccessibilityAction(focus, null)
+        check(sent.size == 3) { "an accessibility focus must not press the key" }
+
+        for (type in listOf(InputType.TYPE_TEXT_VARIATION_PASSWORD, InputType.TYPE_TEXT_VARIATION_NORMAL)) {
+            doctor.updateInputState(DoctorEditorState(InputType.TYPE_CLASS_TEXT or type, 0), DoctorEventMode.LIU, true)
+            ime.render(state(InputMode.CHINESE))
+            check(!find("doctor_status").isClickable)
+            find("doctor_status").performClick()
+        }
+        doctor.updateInputState(null, DoctorEventMode.NONE, false)
+        check(settingsOpened == 0) { "the status label opened settings without a draft" }
+        return 9
     }
 
     private class Page(activity: Activity) {
@@ -180,6 +243,8 @@ internal object SettingsBoundaryDeviceProbe {
         private fun button(label: String) = labels.single { it.text.toString() == label }
 
         fun click(label: String) = check(button(label).performClick())
+
+        fun clickAll() = labels.forEach { it.performClick() }
 
         fun expect(text: String, vararg enabled: Pair<String, Boolean>) {
             checks++
