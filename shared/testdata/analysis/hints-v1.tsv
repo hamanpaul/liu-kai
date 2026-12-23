@@ -1,0 +1,335 @@
+# 輸入分析提示的共用測試資料：合成字表與讀音（非官方資料，字碼與年級為任意指定），兩平台的結果須與此逐字相同。
+# table：字碼、字；reading：字、讀音、年級（空白為無）；pair：錯誤文字、正確文字、原因、實際、應為（無法推測時原因為 -）；
+# code：字碼、是否為滿碼後被拒絕（1／0），其後每兩欄為一個可能的字與字碼，依可能性排列。
+table	qw	甲
+table	qw	乙
+table	wq	丙
+table	asd	丁
+table	asdf	戊
+table	assd	己
+table	adsf	庚
+table	gh	辛
+table	ghj	壬
+table	j	癸
+table	hj	子
+table	g	丑
+table	zxcv	寅
+table	zxcb	卯
+table	zxcp	辰
+table	zxc	巳
+table	xcv	午
+table	k	未
+table	kk	申
+table	l;	酉
+table	l	戌
+table	;	亥
+table	m,.	天
+table	m,/	地
+table	m	人
+table	,.	日
+table	.m	月
+table	tyu	𠮷
+table	tyi	𡈽
+table	rty	水
+table	rtyu	火
+table	rt	土
+table	yu	金
+table	uio	木
+table	uiop	中
+table	bnm	仲
+table	ert	忠
+table	poi	鐘
+table	errr	東
+table	fqz	東
+table	we[	南
+table	wgze	西
+table	f,g	西
+table	r[	北
+table	.q	北
+table	sx,g	春
+table	rwq	夏
+table	gert	夏
+table	c[dc	秋
+table	cagf	秋
+table	a,zq	冬
+table	,dw	冬
+table	ewt	上
+table	daz	下
+table	q.,[	左
+table	e[a	右
+table	tdq.	右
+table	rfga	大
+table	aqww	大
+table	etf	小
+table	qgq	多
+table	zsw	少
+table	cxw,	少
+table	xc	高
+table	rgtd	高
+table	ats	低
+table	z.c	低
+table	xaf	長
+table	rg,	短
+table	t.sr	短
+table	eef	紅
+table	cgs	黃
+table	dx	藍
+table	sfgw	藍
+table	qqzf	白
+table	s.ws	黑
+table	zf	風
+table	et	雨
+table	gq	雷
+table	qg	電
+table	,ee	山
+table	r,	川
+table	[aa.	河
+table	zdx.	海
+table	dxe	花
+table	qdd	草
+table	ws[	樹
+table	xta	石
+reading	甲	ㄐㄧㄚˇ	3
+reading	乙	ㄧˇ	3
+reading	中	ㄓㄨㄥ ㄓㄨㄥˋ	1
+reading	仲	ㄓㄨㄥˋ	
+reading	忠	ㄓㄨㄥ	4
+reading	鐘	ㄓㄨㄥ	2
+reading	木	ㄇㄨˋ	1
+reading	水	ㄕㄨㄟˇ	1
+reading	東	ㄉㄨㄥ	1
+reading	冬	ㄉㄨㄥ	2
+reading	上	ㄕㄤˋ ㄕㄤˇ	1
+reading	低	ㄉㄧ	2
+reading	地	ㄉㄧˋ ˙ㄉㄜ	1
+reading	大	ㄉㄚˋ ㄉㄞˋ	1
+reading	月	ㄩㄝˋ	1
+reading	丁	ㄉㄧㄥ	5
+reading	戊	ㄨˋ	6
+reading	火	ㄏㄨㄛˇ	1
+reading	花	ㄏㄨㄚ	1
+reading	海	ㄏㄞˇ	2
+pair	甲	乙	same	qw	qw
+pair	乙	丙	swap	qw	wq
+pair	甲在	乙在	same	qw	qw
+pair	戊	庚	swap	asdf	adsf
+pair	丁	己	omit	asd	assd
+pair	丁	戊	omit	asd	asdf
+pair	戊	丁	extra	asdf	asd
+pair	己	丁	dup	assd	asd
+pair	寅	卯	adj	zxcv	zxcb
+pair	寅	辰	sub	zxcv	zxcp
+pair	癸	未	-		
+pair	巳	午	-		
+pair	辛癸	丑子	space-late	gh j	g hj
+pair	丑子	辛癸	space-early	g hj	gh j
+pair	人日	天	extra-space	m ,.	m,.
+pair	天	人日	no-space	m,.	m ,.
+pair	中	仲	homophone		ㄓㄨㄥˋ
+pair	鐘	中	homophone		ㄓㄨㄥ
+pair	仲	忠	near-homophone		ㄓㄨㄥ
+pair	東	冬	homophone		ㄉㄨㄥ
+pair	地	低	near-homophone		ㄉㄧ
+pair	低	地	near-homophone		ㄉㄧˋ
+pair	中東	忠冬	homophone		ㄓㄨㄥ ㄉㄨㄥ
+pair	中水	忠木	-		
+pair	甲	甲	-		
+pair			-		
+pair	你好	你好嗎	missing-char		嗎
+pair	你好好	你好	extra-char	好	
+pair	是我	我是	char-order	是我	我是
+pair	大人物	小人物	-		
+pair	春夏秋冬	山川河海	-		
+pair	一二三四	一五三四	-		
+pair	無碼	沒碼	-		
+pair	𠮷	𡈽	adj	tyu	tyi
+pair	月𠮷	月𡈽	adj	tyu	tyi
+pair	申	未	dup	kk	k
+pair	未	申	omit	k	kk
+pair	癸未	未癸	char-order	癸未	未癸
+pair	辛	壬	omit	gh	ghj
+pair	壬	辛	extra	ghj	gh
+pair	的	得	-		
+pair	 甲	甲	extra-char	 	
+pair	甲	甲 	missing-char		 
+pair	ab	ba	char-order	ab	ba
+pair	ab	xy	-		
+pair	水	火	omit	rty	rtyu
+pair	土癸	水	-		
+pair	火	土金	no-space	rtyu	rt yu
+pair	上	大	-		
+pair	木 	木	extra-char	 	
+pair	木	中	omit	uio	uiop
+pair	秋	東	-		
+pair	寅	西	-		
+pair	冬	北	-		
+pair	癸	木	-		
+pair	東	庚	-		
+pair	西	河	-		
+pair	紅	右	-		
+pair	鐘	黃	-		
+pair	辛	低	-		
+pair	甲	高	-		
+pair	甲	辛	-		
+pair	少	日	-		
+pair	左	戊	-		
+pair	𡈽	木	-		
+pair	山	丁	-		
+pair	大	酉	-		
+pair	上	土	-		
+pair	石	壬	-		
+pair	未	冬	-		
+pair	天	忠	-		
+pair	戌	戌	-		
+pair	甲	藍	-		
+pair	短	西	-		
+pair	多	壬	-		
+pair	丙	低	-		
+pair	戌	癸	-		
+pair	鐘	雨	-		
+pair	海	雨	-		
+pair	火	火	-		
+pair	藍	金	-		
+pair	低	秋	-		
+pair	火	土	-		
+pair	西	月	-		
+pair	西	申	-		
+pair	土	忠	omit	rt	ert
+pair	高	乙	-		
+pair	河	電	-		
+pair	小	丑	-		
+pair	甲	木	-		
+pair	少	丁	-		
+pair	低	藍	-		
+pair	黑	鐘	-		
+pair	酉	右	-		
+pair	藍	山	-		
+pair	𠮷	亥	-		
+pair	黃	申	-		
+pair	夏	巳	-		
+pair	北	寅	-		
+pair	冬	己	-		
+pair	丙	紅	-		
+pair	夏	雨	-		
+pair	𡈽	低	-		
+pair	辰	辰	-		
+pair	日	甲	-		
+pair	土	低	-		
+pair	夏	花	-		
+pair	雷	下	-		
+pair	戌	秋	-		
+pair	東	未	-		
+code		0
+code	'	0
+code	'qq	0	甲	qw	乙	qw	丙	wq	多	qgq	北	.q
+code	'QWW	0	甲	qw	乙	qw	大	aqww
+code	qwq	0	甲	qw	乙	qw	丙	wq	多	qgq	夏	rwq
+code	asdg	0	丁	asd	戊	asdf	丁丑	asd g
+code	asfd	0	戊	asdf	丁	asd	己	assd
+code	assdf	0	戊	asdf	己	assd
+code	zxcn	0	巳	zxc	卯	zxcb	辰	zxcp	寅	zxcv
+code	zcxv	0	寅	zxcv
+code	xzcv	0	寅	zxcv	午	xcv
+code	kkk	0	申	kk	未申	k kk	申未	kk k
+code	kl	0	未	k	戌	l	申	kk	未戌	k l
+code	lk	0	未	k	戌	l	申	kk	酉	l;	戌未	l k
+code	l;m	0	酉	l;	酉人	l; m
+code	m,,	0	地	m,/	天	m,.
+code	m,	0	地	m,/	人	m	天	m,.	川	r,
+code	.,m	0	月	.m
+code	tyuu	0	𠮷	tyu
+code	tyo	0	𡈽	tyi	𠮷	tyu
+code	rtu	0	水	rty	火	rtyu	土	rt
+code	zzzz	0
+code	qwertyui	0
+code	qwertyuio	0
+code	asdfasdf	0	戊戊	asdf asdf
+code	asdfzxcv	0	戊寅	asdf zxcv
+code	asdfzxc	0	戊巳	asdf zxc
+code	1	0
+code	qw1	0	甲	qw	乙	qw
+code	QW2	0	甲	qw	乙	qw
+code	ABZ	0
+code	ghjk	0	壬	ghj	壬未	ghj k
+code	hjg	0	子	hj	子丑	hj g
+code	uipo	0	中	uiop	木	uio
+code	poiu	0	鐘	poi
+code	[[	0	北	r[
+code	]	0
+code	é	0
+code	甲	0
+code	asd	0
+code	qw	0
+code	zxcv	0
+code	qzse	0
+code	b..,nq	0
+code	a,cv	0
+code	assm	0	己	assd
+code	ned[[	0
+code	at,g.w	0
+code	egwd	0
+code	nntea	0
+code	xqtre	0
+code	zwdm	0
+code	mtmzg.	0
+code	dt[x	0
+code	vga	0
+code	drdq	0
+code	w	0	甲	qw	乙	qw	丙	wq
+code	tvqm[	0
+code	rts	0	水	rty	低	ats	土	rt
+code	tzzqx,	0
+code	nag.	0
+code	fdb[qb	0
+code	vge	0
+code	cxq.d	0
+code	bf,n	0
+code	[xg[	0
+code	,fzsf	0
+code	xbc.[n	0
+code	aeam	0
+code	emr.	0
+code	[dnwrw	0
+code	dvdc,	0
+code	tvss	0
+code	xm.g	0
+code	nnsa	0
+code	fsq	0
+code	bd[xe	0
+code	bvxt[	0
+code	z	0	風	zf
+code	n,e	0
+code	xdxw	0
+code	vd.cr	0
+code	f[b,ss	0
+code	qnfs	0
+code	e[e	0	右	e[a
+code	m	0
+code	t	0	丑	g	雨	et	土	rt
+code	q	0	甲	qw	乙	qw	北	.q	雷	gq	電	qg
+code	gef.	0
+code	qgz,cg	0
+code	vvbz	0
+code	zx	0	巳	zxc	藍	dx	風	zf
+code	cbq	0
+code	[fw.	0
+code	c,,cz	0
+code	,t	0	日	,.	雨	et	土	rt
+code	ext	0	上	ewt	忠	ert	雨	et
+code	r[q	0	北	r[	夏	rwq
+code	ctqc	0
+code	zfesg	0
+code	sz[xg	0
+code	asdf	1	丁	asd	戊	asdf	庚	adsf
+code	zxcv	1	寅	zxcv	午	xcv	巳	zxc	卯	zxcb	辰	zxcp
+code	zxcz	1	巳	zxc	卯	zxcb	辰	zxcp	寅	zxcv
+code	rtyu	1	火	rtyu	水	rty	𠮷	tyu	土	rt	土金	rt yu
+code	uiop	1	中	uiop	木	uio
+code	ghjk	1	壬	ghj	壬未	ghj k
+code	qwas	1	甲	qw	乙	qw
+code	kkkk	1	申	kk	申申	kk kk
+code	ASDF	1	丁	asd	戊	asdf	庚	adsf
+code	tyum	1	𠮷	tyu	𠮷人	tyu m
+code	xcvb	1	午	xcv
+code	asd	1	丁	asd	己	assd	戊	asdf
+code		1

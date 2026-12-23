@@ -29,6 +29,16 @@ template <class Host> struct HostCompletion {
                                                                            : command == Command::Preview && expired;
 };
 
+/** 開不了執行緒時回傳 false；工作自己持有需要的東西，沒有人會等它結束。 */
+template <class Task> bool launch(Task task) {
+    try {
+        std::thread(std::move(task)).detach();
+        return true;
+    } catch (const std::system_error&) {
+        return false;
+    }
+}
+
 /**
  * 在背景執行緒送出要求，完成後以 kCompletionMessage 通知視窗；同時只有一個要求。
  * 視窗關閉時若背景程序還留著匯出快照，由這裡負責取消，因為那時已經沒有視窗能處理回覆。
@@ -65,14 +75,6 @@ public:
     }
 
 private:
-    template <class Task> static bool launch(Task task) {
-        try {
-            std::thread(std::move(task)).detach();
-            return true;
-        } catch (const std::system_error&) {
-            return false;
-        }
-    }
     Result invoke(const Request& request) const {
         try {
             return callback_(request);

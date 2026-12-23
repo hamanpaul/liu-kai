@@ -142,6 +142,12 @@ public:
         const auto row = data.row_of(text);
         return row ? std::string(data.primary(*row)) : std::string{};
     }
+    // The largest int when the character is missing or ungraded.
+    int grade_of(std::string_view text) const {
+        const auto& data = table_.get();
+        const auto row = data.row_of(text);
+        return row ? grade(data.rows.value(*row)) : (std::numeric_limits<int>::max)();
+    }
     std::vector<std::string> of(std::string_view text) const {
         const auto& data = table_.get();
         std::vector<std::string> result;

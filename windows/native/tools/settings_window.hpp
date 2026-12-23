@@ -57,8 +57,9 @@ private:
             return 0;
         case DoctorPageTraits::kCompletionMessage: doctor_->complete(); return 0;
         case AnalysisPageTraits::kCompletionMessage: analysis_->complete(); return 0;
+        case AnalysisPage::kHintsMessage: analysis_->use_hints(); return 0;
         case WM_COMMAND: command(LOWORD(wparam)); return 0;
-        case WM_NOTIFY: notify(*reinterpret_cast<const NMHDR*>(lparam)); return 0;
+        case WM_NOTIFY: return notify(*reinterpret_cast<NMHDR*>(lparam));
         case WM_CLOSE: destroy(); return 0;
         case WM_NCDESTROY:
             // 視窗可能在頁面建好之前就建立失敗。
@@ -147,13 +148,14 @@ private:
         else if (id >= ID_ANALYSIS_TOGGLE) analysis_->press(id);
         else if (id >= ID_DOCTOR_TOGGLE) doctor_->press(id);
     }
-    void notify(const NMHDR& header) {
+    LRESULT notify(NMHDR& header) {
         if (header.idFrom == ID_TAB && header.code == TCN_SELCHANGE)
             show_page(static_cast<Page>(TabCtrl_GetCurSel(controls_[0])));
         else if (header.code == DTN_DATETIMECHANGE)
             doctor_->mark_changed();
-        else if (header.code == LVN_ITEMCHANGED || header.code == LVN_DELETEALLITEMS)
-            analysis_->update();
+        else
+            return analysis_->notify(header);
+        return 0;
     }
 
     void save() {
