@@ -163,6 +163,7 @@ analysis-ui-export-errors|180s|Analysis UI export errors verified: result_fixtur
 analysis-ui-export-rotation|180s|Analysis UI rotation verified: configuration_changed=true manual_once=true drafts_empty=true review_invalidated=true destroyed_picker_caller=true late_result_rejected=true provider_bytes=0.
 analysis-ui-fault-recovery|180s|Analysis UI fault recovery verified: real_eacces=true saved_on_ram_off=true readonly_not_recovered=true retry_saved_off=true.
 analysis-ui-load-recovery|120s|Analysis UI cold recovery verified: stored_on_fixture=true initial_load_fault=true read_did_not_recover=true stop_saved_off=true.|Stored-format typed-unavailable row verified: reason=TOO_LONG count=1 clear_reset_consent=true.
+analysis-ui-hints|180s|Analysis hints verified: unit_tests=6 pairs=6 observations=7 last_line=true not_stored=true unchanged_not_rewritten=true damaged_table_silent=true recreated=true classified_hidden=true.
 analysis-store-leave-incomplete|120s|Analysis ART stage=left_incomplete permission=EACCES store=IO baseline=ON7 pending=PENDING tmp=seeded mode=0600
 analysis-store-recover-incomplete|120s|Analysis ART stage=recovered baseline=EMPTY_OFF8 tmp=absent pending=absent foreign=unchanged
 PROBES
@@ -173,4 +174,4 @@ for probe in "${probes[@]}"; do
   IFS='|' read -r mode limit marker extra <<< "$probe"
   run_probe "$mode" "$limit" "$marker" "$extra"
 done
-[ "$completed" -eq 13 ] || fail "expected 13 probes, ran $completed"
+[ "$completed" -eq 14 ] || fail "expected 14 probes, ran $completed"

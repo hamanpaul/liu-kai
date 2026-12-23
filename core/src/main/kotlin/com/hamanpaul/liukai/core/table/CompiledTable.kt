@@ -56,7 +56,8 @@ class CompiledTable internal constructor(internal val data: ByteBuffer) {
         return length - text.length
     }
 
-    private inline fun eachRow(length: Int, prefix: String, action: (Int) -> Unit) {
+    /** 依來源順位走訪長度為 length、以 prefix 開頭的字碼的所有列。 */
+    internal inline fun eachRow(length: Int, prefix: String, action: (Int) -> Unit) {
         var row = first { compareCode(it, length, prefix) < 0 }
         while (row < size && compareCode(row, length, prefix) == 0) action(row++)
     }
