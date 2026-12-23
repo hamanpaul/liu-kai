@@ -9,8 +9,10 @@
 
 namespace boshiamy {
 // Null when the file cannot be opened. It closes with the source, so an
-// installer can replace the tables while host processes are running.
+// installer can replace the tables while host processes are running. An unknown
+// directory must not turn into the working directory of the host.
 inline ByteSource source_of(const std::filesystem::path& path) {
+    if (!path.is_absolute()) return nullptr;
     constexpr DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
     const HANDLE opened = CreateFileW(path.c_str(), GENERIC_READ, share, nullptr, OPEN_EXISTING,
         FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
@@ -22,24 +24,24 @@ inline ByteSource source_of(const std::filesystem::path& path) {
     };
 }
 
-// An upgrade removes this version's tables while running processes keep its
-// DLL loaded; tables first needed after that come from the installed version.
-inline ByteSource installed_source(const std::filesystem::path& path) {
-    if (auto source = source_of(path)) return source;
-    const auto runtime = path.parent_path();
-    const auto versions = runtime.parent_path().parent_path();
-    std::error_code error;
-    if (versions.filename() == L"versions")
-        for (const auto& version : std::filesystem::directory_iterator(versions, error))
-            if (auto source = source_of(version.path() / runtime.filename() / path.filename())) return source;
-    return nullptr;
+// Where the input method is registered now; empty when it is not.
+inline std::filesystem::path registered_directory() {
+    wchar_t server[MAX_PATH]{};
+    DWORD size = sizeof(server);
+    if (RegGetValueW(HKEY_CLASSES_ROOT, L"CLSID\\{5D7C4291-2B34-4CE8-8A11-39627105C42E}\\InprocServer32", nullptr,
+            RRF_RT_REG_SZ, nullptr, server, &size)) return {};
+    return std::filesystem::path(server).parent_path();
 }
 
 // Null without a usable dictionary. Everything but the traditional table is
 // optional: it is read when first needed, and a broken one only disables
 // itself. All engines in the process share one copy of the tables for as long
 // as the files on disk stay the same.
-inline std::unique_ptr<Engine> load_engine_from(const std::filesystem::path& directory) {
+//
+// An upgrade removes this version's tables while running processes keep its
+// DLL loaded; tables first needed after that come from the registered version.
+inline std::unique_ptr<Engine> load_engine_from(const std::filesystem::path& directory,
+                                                std::filesystem::path (*registered)() = registered_directory) {
     static constexpr const wchar_t* names[] = {
         L"dictionary.tsv", L"readings.tsv", L"phonetic-candidates.tsv", L"recommended-codes.tsv"};
     struct Loaded {
@@ -64,7 +66,10 @@ inline std::unique_ptr<Engine> load_engine_from(const std::filesystem::path& dir
         const auto dictionary = source_of(directory / names[0]);
         if (!dictionary) return nullptr;
         const auto later = [&](std::size_t name) {
-            return [path = directory / names[name]] { return installed_source(path); };
+            return [=] {
+                auto source = source_of(directory / names[name]);
+                return source ? source : source_of(registered() / names[name]);
+            };
         };
         auto [sections, entries] = load_dictionary(dictionary, 0);
         if (!entries) return nullptr;

@@ -27,6 +27,11 @@ static std::string first_candidate(const Engine& loaded, Mode mode, const std::s
     return outcome.candidates.empty() ? std::string{} : outcome.candidates.front().text;
 }
 
+static fs::path registered;
+static std::unique_ptr<Engine> load_upgradable(const fs::path& directory) {
+    return load_engine_from(directory, [] { return registered; });
+}
+
 int main() {
     const auto root = fs::temp_directory_path() / ("liukai-engine-loader-" + std::to_string(GetCurrentProcessId()));
     const struct Cleanup {
@@ -37,25 +42,43 @@ int main() {
     write_tables(versions / "1" / "x64");
 
     CHECK(!load_engine_from(root / "missing"));
-    const auto before = load_engine_from(versions / "1" / "x64");
+    registered = versions / "1" / "x64";
+    const auto before = load_upgradable(registered);
     CHECK(before);
     CHECK(first_candidate(*before, Mode::Traditional, "a") == "\xe5\xb0\x8d");
 
-    // 升級後舊版字表消失；仍在執行的程序改讀已安裝的版本。
+    // 升級後舊版字表消失；仍在執行的程序只改讀註冊中的版本，不理會其他殘留的版本。
+    write_tables(versions / "0" / "x64", "SIMPLIFIED\ta\t\xe8\x88\x8a\t1\t0\r\n");
     write_tables(versions / "2" / "x64");
+    write_tables(versions / "3" / "x64", "SIMPLIFIED\ta\t\xe8\x88\x8a\t1\t0\r\n");
     fs::remove_all(versions / "1");
+    registered = versions / "2" / "x64";
     CHECK(first_candidate(*before, Mode::Simplified, "a") == "\xe7\xae\x80");
     CHECK(first_candidate(*before, Mode::Japanese, "a") == "\xe3\x81\x82");
     CHECK(!first_candidate(*before, Mode::Traditional, "'a ").empty());
 
+    // 沒有註冊時不從宿主程式的工作目錄找字表。
+    write_tables(root / "removed" / "versions" / "1" / "x64");
+    const auto removed = load_upgradable(root / "removed" / "versions" / "1" / "x64");
+    CHECK(removed);
+    fs::remove_all(root / "removed");
+    registered.clear();
+    const auto working = fs::current_path();
+    fs::current_path(versions / "0" / "x64");
+    const auto planted = first_candidate(*removed, Mode::Simplified, "a");
+    const bool relative = static_cast<bool>(load_engine_from({}));
+    fs::current_path(working);
+    CHECK(planted.empty() && !relative);
+
     // 升級途中新舊字表都不在：暫時沒有候選字，新版字表就位後恢復。
     write_tables(root / "gap" / "versions" / "1" / "x64");
-    const auto during = load_engine_from(root / "gap" / "versions" / "1" / "x64");
+    registered = root / "gap" / "versions" / "2" / "x64";
+    const auto during = load_upgradable(root / "gap" / "versions" / "1" / "x64");
     CHECK(during);
     fs::remove_all(root / "gap" / "versions" / "1");
     CHECK(first_candidate(*during, Mode::Simplified, "a").empty());
     CHECK(first_candidate(*during, Mode::Traditional, "a") == "\xe5\xb0\x8d");
-    write_tables(root / "gap" / "versions" / "2" / "x64");
+    write_tables(registered);
     std::this_thread::sleep_for(std::chrono::milliseconds(1100));
     CHECK(first_candidate(*during, Mode::Simplified, "a") == "\xe7\xae\x80");
     CHECK(!first_candidate(*during, Mode::Traditional, "'a ").empty());
