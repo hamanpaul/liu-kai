@@ -38,16 +38,18 @@ struct Fixture {
     }
 };
 
-/** 剛附加過的分段被改成無效內容（長度相同），而且不在匯出視窗內，匯出仍要發現。 */
+/** 剛附加過的分段被改成無效內容（長度相同），而且不在匯出視窗內，匯出仍要發現；寫入時間被改回去也一樣。 */
 int test_fresh_sample_outside_window() {
-    Fixture fixture;
-    CHECK(fixture.start() && fixture.fill(3));
-    const auto path = fixture.record("doctor-performance-1.jsonl");
-    CHECK(tamper(path, "\"schemaVersion\":1", "\"schemaVersion\":7"));
-    const auto prepared = fixture.prepare_later(60'000);
-    CHECK(prepared.failure == DoctorStoreFailure::InvalidSchema);
-    CHECK(fixture.store->status().failure == DoctorStoreFailure::InvalidSchema);
-    CHECK(!fixture.store->read_performance_samples().ok());
+    for (const auto change : {tamper, tamper_quietly}) {
+        Fixture fixture;
+        CHECK(fixture.start() && fixture.fill(3));
+        const auto path = fixture.record("doctor-performance-1.jsonl");
+        CHECK(change(path, "\"schemaVersion\":1", "\"schemaVersion\":7"));
+        const auto prepared = fixture.prepare_later(60'000);
+        CHECK(prepared.failure == DoctorStoreFailure::InvalidSchema);
+        CHECK(fixture.store->status().failure == DoctorStoreFailure::InvalidSchema);
+        CHECK(!fixture.store->read_performance_samples().ok());
+    }
     return 0;
 }
 
@@ -72,9 +74,7 @@ int test_fresh_sealed_segment_with_restored_time() {
     const auto path = fixture.record("doctor-performance-1.jsonl");
     CHECK(fs::exists(fixture.record("doctor-performance-2.jsonl")));
     CHECK(fixture.store->read_performance_samples().ok());
-    const auto written = fs::last_write_time(path);
-    CHECK(tamper(path, "\"epoch\":0", "\"epoch\":5"));
-    fs::last_write_time(path, written);
+    CHECK(tamper_quietly(path, "\"epoch\":0", "\"epoch\":5"));
     CHECK(fixture.store->read_performance_samples().failure == DoctorStoreFailure::InvalidSchema);
     return 0;
 }

@@ -1925,6 +1925,8 @@ private:
             const auto written = append_file(path, info.bytes, text, WriteFile, &info.written_at);
             if (!written) return written;
             info.settled = false;
+            // 後面的分段不見時，索引記過的分段會重新變成作用中。
+            index_stale_ |= std::exchange(info.indexed, false);
             info.bytes += text.size();
             journal.bytes += text.size();
             return written;

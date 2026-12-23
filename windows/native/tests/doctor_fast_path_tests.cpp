@@ -282,9 +282,7 @@ int test_recent_segments_are_not_indexed() {
     fixture.open();
     CHECK(fs::exists(fixture.index()));
     fixture.store.reset();
-    const auto written = fs::last_write_time(fixture.record("doctor-record-1.jsonl"));
-    CHECK(tamper(fixture.record("doctor-record-1.jsonl"), "\"epoch\":0", "\"epoch\":8"));
-    fs::last_write_time(fixture.record("doctor-record-1.jsonl"), written);
+    CHECK(tamper_quietly(fixture.record("doctor-record-1.jsonl"), "\"epoch\":0", "\"epoch\":8"));
     fixture.open();
     CHECK(fixture.store->status().ignored_lines == 1);
     return 0;

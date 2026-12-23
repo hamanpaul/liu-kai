@@ -99,14 +99,24 @@ inline bool tamper(const fs::path &path, const std::string &from, const std::str
     return load(path) == bytes;
 }
 
-/** 把寫入時間往回調，模擬很久以前寫好的檔案。 */
-inline bool age(const fs::path &path, std::int64_t seconds = 600) {
+inline bool set_written_at(const fs::path &path, std::uint64_t ticks) {
     const auto file = boshiamy::win32::open_file(path, FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ, OPEN_EXISTING);
-    FILETIME now{};
-    GetSystemTimeAsFileTime(&now);
-    const auto ticks = (std::uint64_t{now.dwHighDateTime} << 32 | now.dwLowDateTime) - seconds * 10'000'000;
     const FILETIME time{static_cast<DWORD>(ticks), static_cast<DWORD>(ticks >> 32)};
     return file && SetFileTime(file.get(), nullptr, nullptr, &time);
+}
+
+/** 和 tamper 相同，但寫入時間精確還原。fs::last_write_time 在發行用的工具鏈只有秒級精度，不能用來還原。 */
+inline bool tamper_quietly(const fs::path &path, const std::string &from, const std::string &to) {
+    const auto before = files::file_stamp(path);
+    return before.written_at != 0 && tamper(path, from, to) && set_written_at(path, before.written_at) &&
+        files::file_stamp(path) == before;
+}
+
+/** 把寫入時間往回調，模擬很久以前寫好的檔案。 */
+inline bool age(const fs::path &path, std::int64_t seconds = 600) {
+    FILETIME now{};
+    GetSystemTimeAsFileTime(&now);
+    return set_written_at(path, files::file_ticks(now) - seconds * 10'000'000);
 }
 
 inline void age_records(const fs::path &root) {
