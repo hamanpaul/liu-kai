@@ -35,7 +35,7 @@ internal class VerifiedPairs<T>(private val wallMs: () -> Long = System::current
     }
 
     companion object {
-        /** 遠大於 Linux 檔案系統一個時間刻度（最多 10 ms）。 */
-        private const val SETTLE_MS = 100L
+        /** Android 的 [Files] 只回報到秒，另加檔案系統的一個時間刻度（最多 10 ms）。 */
+        private const val SETTLE_MS = 1_100L
     }
 }

@@ -10,6 +10,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
+/** 也在裝置上執行；那裡的修改時間只到秒，所以案例之間都相差整秒。 */
 class VerifiedPairsTest {
     private val root = Files.createTempDirectory("verified-pairs")
     private val reads = mutableListOf<String>()
@@ -48,7 +49,7 @@ class VerifiedPairsTest {
     fun `any visible change to either file is read again`() {
         val changes = listOf<(Path) -> Unit>(
             { Files.write(it, "longer".toByteArray()).also(::settle) },
-            { Files.setLastModifiedTime(it, FileTime.fromMillis(nowMs - 999L)) },
+            { Files.setLastModifiedTime(it, FileTime.fromMillis(nowMs - 9_000L)) },
             {
                 // 換成大小與時間都相同的另一個檔案，只有檔案身分不同。
                 val replacement = Files.write(root.resolve("replacement"), "xx".toByteArray())
@@ -74,13 +75,13 @@ class VerifiedPairsTest {
     @Test
     fun `a file modified moments ago or in the future is never trusted`() {
         write("a", "a1", "a2")
-        for (ageMs in listOf(99L, 0L, -5_000L)) {
+        for (ageMs in listOf(1_000L, 0L, -5_000L)) {
             files("a").forEach { Files.setLastModifiedTime(it, FileTime.fromMillis(nowMs - ageMs)) }
             reads.clear()
             repeat(3) { load("a") }
             assertEquals(listOf("a", "a", "a"), reads, "age $ageMs")
         }
-        files("a").forEach { Files.setLastModifiedTime(it, FileTime.fromMillis(nowMs - 100L)) }
+        files("a").forEach { Files.setLastModifiedTime(it, FileTime.fromMillis(nowMs - 2_000L)) }
         reads.clear()
         repeat(3) { load("a") }
         assertEquals(listOf("a"), reads)
@@ -115,6 +116,6 @@ class VerifiedPairsTest {
     }
 
     private fun settle(file: Path) {
-        Files.setLastModifiedTime(file, FileTime.fromMillis(nowMs - 1_000L))
+        Files.setLastModifiedTime(file, FileTime.fromMillis(nowMs - 10_000L))
     }
 }
