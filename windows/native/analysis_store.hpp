@@ -49,6 +49,12 @@ struct AnalysisStoreClearResult : AnalysisStoreActionResult {
     ClearResult clear_result = ClearResult::CLEARED;
 };
 
+/** 一筆引擎觀察與它發生的時間。 */
+struct AnalysisObserved {
+    ObservationKey key;
+    std::int64_t event_utc_ms;
+};
+
 struct AnalysisStoreStatus : AnalysisStoreActionResult {
     bool enabled = false;
     bool collecting = false;
@@ -131,7 +137,28 @@ public:
         return mutate(generation, &AnalysisRecords::confirm_pair, key, event_utc_ms);
     }
     AnalysisStoreActionResult observe(std::int64_t generation, const ObservationKey& key, std::int64_t event_utc_ms) {
-        return mutate(generation, &AnalysisRecords::observe, key, event_utc_ms);
+        return observe(generation, {{key, event_utc_ms}});
+    }
+    /** 依序套用一批觀察後只存一次檔；存檔失敗時整批都不採用。 */
+    AnalysisStoreActionResult observe(std::int64_t generation, const std::vector<AnalysisObserved>& batch) {
+        const auto ready = writable(generation);
+        if (!ready.ok() || batch.empty()) return ready;
+        AnalysisRecords records(snapshot_);
+        AnalysisSnapshot next;
+        std::size_t applied = 0;
+        try {
+            for (const auto& [key, event_utc_ms] : batch) {
+                records.observe(key, event_utc_ms);
+                // 每筆之後都要整理：被淘汰的字碼若在同一批又出現，次數要從頭算起，與逐筆存檔相同。
+                next = records.bounded_snapshot(clock_.wall_utc_ms());
+                ++applied;
+            }
+        } catch (const std::exception&) {
+            // 無法採用的那一筆之前的觀察仍要存下來。
+        }
+        const auto saved = applied ? persist(next, applied) : ready;
+        if (!saved.ok() || applied == batch.size()) return saved;
+        return {AnalysisStoreFailure::InvalidSnapshot};
     }
     AnalysisStoreActionResult edit_category(std::int64_t generation, const PairKey& key, PairCategory category) {
         return mutate(generation, &AnalysisRecords::edit_category, key, category);
@@ -176,13 +203,18 @@ private:
         if (!result.ok()) throw analysis_result(result);
     }
 
+    AnalysisStoreActionResult writable(std::int64_t generation) const {
+        if (generation != runtime_generation_) return {AnalysisStoreFailure::GenerationMismatch};
+        if (!failure_.ok()) return failure_;
+        return {runtime_enabled_ ? AnalysisStoreFailure::None : AnalysisStoreFailure::Disabled};
+    }
+
     /** 套用一項變更後存檔；會回傳 bool 的變更以 false 表示找不到對象。 */
     template <typename Result, typename... Parameters, typename... Arguments>
     AnalysisStoreActionResult mutate(std::int64_t generation, Result (AnalysisRecords::*change)(Parameters...),
         const Arguments&... arguments) {
-        if (generation != runtime_generation_) return {AnalysisStoreFailure::GenerationMismatch};
-        if (!failure_.ok()) return failure_;
-        if (!runtime_enabled_) return {AnalysisStoreFailure::Disabled};
+        const auto ready = writable(generation);
+        if (!ready.ok()) return ready;
         AnalysisRecords records(snapshot_);
         try {
             if constexpr (std::is_void_v<Result>) (records.*change)(arguments...);
@@ -245,7 +277,8 @@ private:
         if (maintained_bytes != *baseline_bytes_) persist(maintained);
     }
 
-    AnalysisStoreActionResult persist(const AnalysisSnapshot& next) {
+    /** changes 是這次存檔涵蓋的變更筆數。 */
+    AnalysisStoreActionResult persist(const AnalysisSnapshot& next, std::size_t changes = 1) {
         std::string bytes;
         try {
             bytes = AnalysisCodec::encode(next);
@@ -253,7 +286,7 @@ private:
             return {AnalysisStoreFailure::InvalidSnapshot};
         }
         try {
-            commit(bytes);
+            commit(bytes, changes);
         } catch (const AnalysisStoreActionResult& failure) {
             if (runtime_enabled_) advance_generation();
             runtime_enabled_ = false;
@@ -269,13 +302,14 @@ private:
         return failure_ = {};
     }
 
-    void commit(const std::string& bytes) {
+    void commit(const std::string& bytes, std::size_t changes) {
         namespace files = doctor::doctor_store_detail;
         if (!root_exists()) create_root();
         const auto present = inspect();
         if (baseline_trusted_) verify_baseline(present);
 
-        before(AnalysisIoOperation::WritePending);
+        // 一批只寫一次檔，但故障注入仍以變更筆數計，才能指定停在哪一筆。
+        for (; changes; --changes) before(AnalysisIoOperation::WritePending);
         check(files::write_file_exact(paths_[Pending], "PENDING\n", true));
         own_recovery_ = true;
         check_security(paths_[Pending], false);

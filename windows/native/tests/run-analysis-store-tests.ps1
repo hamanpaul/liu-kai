@@ -14,6 +14,7 @@ if (Test-Path -LiteralPath $work) {
 [IO.Directory]::CreateDirectory($work) | Out-Null
 
 $executable = Join-Path $work 'analysis-store-tests.exe'
+$batchExecutable = Join-Path $work 'analysis-batch-tests.exe'
 $sandbox = Join-Path $work 'sandbox'
 [IO.Directory]::CreateDirectory($sandbox) | Out-Null
 $oldPath = $env:PATH
@@ -28,6 +29,16 @@ try {
     $testExit = $LASTEXITCODE
     if ($testExit -ne 0) { exit $testExit }
     Write-Output 'analysis_store_tests=passed'
+
+    & $compiler @windowsTargetFlags -std=c++17 -O2 -static -Wall -Wextra -Werror -pedantic `
+        (Join-Path $PSScriptRoot 'analysis_batch_tests.cpp') `
+        -ladvapi32 -lole32 -lbcrypt -lshlwapi -o $batchExecutable
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    $batchWork = Join-Path $work 'batch'
+    [IO.Directory]::CreateDirectory($batchWork) | Out-Null
+    & $batchExecutable $batchWork
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    Write-Output 'analysis_batch_tests=passed'
 } finally {
     $env:PATH = $oldPath
 }

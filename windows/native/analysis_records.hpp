@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <functional>
 #include <iterator>
 #include <limits>
 #include <optional>
@@ -13,6 +14,7 @@
 #include <string_view>
 #include <tuple>
 #include <type_traits>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -254,14 +256,26 @@ inline void validate_key(const ObservationKey& key) {
         "observation kind and reason are incompatible");
 }
 
+/** 只雜湊文字：其餘欄位相同的居多，差別由 key 的比較判斷。 */
+struct KeyTextHash {
+    std::size_t operator()(const PairKey& key) const {
+        const std::hash<std::string> hash;
+        return hash(key.wrong) * 31 + hash(key.correct);
+    }
+    std::size_t operator()(const ObservationKey& key) const {
+        return std::hash<std::optional<std::string>>()(key.code_snapshot);
+    }
+};
+
 template <typename Row> void validate_rows(const std::vector<Row>& rows) {
-    for (auto row = rows.begin(); row != rows.end(); ++row) {
-        validate_key(row->key);
-        require(row->count > 0, "record count must be positive");
-        require(row->first_seen_utc_ms >= 0 && row->last_seen_utc_ms >= row->first_seen_utc_ms,
+    using Key = decltype(Row::key);
+    std::unordered_set<std::reference_wrapper<const Key>, KeyTextHash, std::equal_to<Key>> keys(rows.size());
+    for (const Row& row : rows) {
+        validate_key(row.key);
+        require(row.count > 0, "record count must be positive");
+        require(row.first_seen_utc_ms >= 0 && row.last_seen_utc_ms >= row.first_seen_utc_ms,
             "record times must be nonnegative and ordered");
-        require(std::none_of(rows.begin(), row, [&](const Row& prior) { return prior.key == row->key; }),
-            "duplicate analysis key");
+        require(keys.insert(row.key).second, "duplicate analysis key");
     }
 }
 
