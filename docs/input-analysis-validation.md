@@ -135,6 +135,7 @@ Android 對密碼節點不提供 selection offsets（實際為 `-1`），因此�
 | `analysis-ui-fault-recovery` | 一般 App UID 對 owned tmp 設 0400，OS 真 EACCES；已保存 ON 而 RAM 停收、PENDING 可見。唯讀檢視不解除故障；修復權限後明確「停止並儲存」才保存 OFF 並移除 owned 殘留。 |
 | `analysis-ui-load-recovery` | force-stop 後新程序、IME 停用。明示合成的已知 ON 快照與 owned 空 tmp 目錄使啟動 fail closed；移除該空障礙並重新讀取只恢復可檢視狀態、RAM 仍停收，明確 Stop 才完成 OFF 保存。不是任意斷電測試。 |
 | `analysis-ui-controls`／`analysis-ui-data` | 在上述同一 App 候選重跑完整同意／取消／保存開關與資料管理，全部通過，最終清除為空 OFF／consent0。 |
+| `analysis-ui-hints`（2026-12-23 新增） | 以合成字表驗證「推測」與「推測想打」的完整文字與畫面：已分類的配對不顯示、紀錄檔不變、沒有字表或字表損壞時只顯示原紀錄。同一模式另驗證內容沒有變化時不重寫快照。裝置腳本因此共 14 個模式。規則與 Windows 共用 `shared/testdata/analysis/hints-v1.tsv`，修改時兩平台與此檔要一起更新。 |
 
 實際測試均為唯一 API35／x86_64 模擬器、一般 App UID、專用標記與精確合成字表。UI 五檔獨立規格與品質 review 均 CLEAR；App254／core／cli／Debug gates 通過。模擬器測後正常停止，WSL 保留。這些是分批元件證據，未宣稱新組合完整 E2E、app100、Doctor ZIP 排除或 release 成本驗收。
 
