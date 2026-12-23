@@ -20,6 +20,7 @@ import com.hamanpaul.liukai.core.doctor.DoctorIoFaults
 import com.hamanpaul.liukai.core.doctor.DoctorIoOperation
 import com.hamanpaul.liukai.core.doctor.DoctorStore
 import com.hamanpaul.liukai.core.doctor.DoctorStoreFailure
+import com.hamanpaul.liukai.core.doctor.DoctorStoreResult
 import com.hamanpaul.liukai.doctor.AndroidDoctorBuild
 import com.hamanpaul.liukai.doctor.AndroidDoctorController
 import com.hamanpaul.liukai.doctor.DoctorExportHandle
@@ -80,13 +81,19 @@ internal object DoctorControllerRaceDeviceProbe {
         case("superseded-clear", action = ::supersededClear)
         case("late-resume-of-an-older-clear", action = ::lateResume)
         case("consent-revoked-before-resume", action = ::revokedBeforeResume)
+        case("consent-revoked-behind-enable", action = ::revokedBehindEnable)
         case("storage-lost-while-clearing", action = ::storageLostWhileClearing)
         case("incomplete-record-clear", action = ::incompleteRecordClear)
         case("undeletable-report", action = ::undeletableReport)
         case("clear-intent-unavailable", action = ::clearIntentUnavailable)
         case("clear-during-enable", action = ::clearDuringEnable)
         case("status-behind-enable", action = ::statusBehindEnable)
-        case("performance-recovery-fails-at-startup", { File(it, "performance").writeText("x") }, ::startupRecoveryFailure)
+        case("performance-recovery-fails-at-startup", { files ->
+            // 上次離開時已經同意：啟動後不經啟用就會開始收集。
+            val store = DoctorStore.open(File(files, "doctor").toPath(), AndroidDoctorBuild.metadata, HookClock(ArrayList()))
+            check(store.enable() is DoctorStoreResult.Ok)
+            File(files, "performance").writeText("x")
+        }, ::startupRecoveryFailure)
         case("revoked-while-capture-starts", action = ::revokedWhileCaptureStarts)
         case("clear-requested-before-barrier", action = ::clearRequestedBeforeBarrier)
         case("revoked-under-main", action = ::revokedUnderMain)
@@ -133,6 +140,7 @@ internal object DoctorControllerRaceDeviceProbe {
     /** 較新的清除已放行之後，舊的復原才輪到：它仍不得代替新的清除恢復收集。 */
     private fun lateResume(rig: Rig) {
         rig.enable()
+        val blocked = ConcurrentLinkedQueue<Any?>()
         rig.main {
             rig.controller.clear(rig.subscription)
             rig.awaitParked()
@@ -145,6 +153,8 @@ internal object DoctorControllerRaceDeviceProbe {
                 third.awaitEntered()
                 rig.main {}
                 check(!rig.requested().get()) { "the newer clear was not released first" }
+                // 每個命令做完都會發布一次狀態：閘門、第一次的復原、第二次的復原。
+                rig.clock.always("publish") { blocked += rig.get("performanceControlBlocked") }
                 third.open()
             }
         }
@@ -152,7 +162,25 @@ internal object DoctorControllerRaceDeviceProbe {
         val answers = List(2) { rig.next(DoctorUiOperation.CLEAR) }
         check(answers[0].failure == DoctorStoreFailure.CLEAR_INCOMPLETE && answers[1].success) { "answers=$answers" }
         rig.idle()
+        rig.clock.disarm()
+        check(blocked.take(3) == listOf(true, true, false)) { "the older resume lifted the barrier: $blocked" }
         rig.checkCollecting()
+    }
+
+    /** 啟用排在前面、撤回排在後面：先跑到的啟用不得解除撤回時設下的封鎖。 */
+    private fun revokedBehindEnable(rig: Rig) {
+        val first = rig.gate()
+        rig.main { rig.controller.setEnabled(true, rig.subscription) }
+        val second = rig.gate()
+        rig.main { rig.controller.setEnabled(false, rig.subscription) }
+        first.open()
+        second.awaitEntered()
+        val blocked = rig.get("performanceControlBlocked")
+        second.open()
+        check(blocked == true) { "an older enable lifted the revocation" }
+        check(rig.next(DoctorUiOperation.ENABLE).success && rig.next(DoctorUiOperation.DISABLE).success)
+        rig.idle()
+        check(!rig.controller.status().enabled && !rig.controller.performanceCapturing)
     }
 
     private fun revokedBeforeResume(rig: Rig) {
@@ -180,13 +208,19 @@ internal object DoctorControllerRaceDeviceProbe {
             exports.deleteRecursively()
             exports.writeText("x")
         }
-        rig.main { rig.controller.clear(rig.subscription) }
+        rig.main {
+            rig.controller.clear(rig.subscription)
+            rig.awaitParked()
+            // 復原之前儲存空間又能用了：收集曾經中斷，仍要由使用者重新啟用，不可自行恢復。
+            check(!rig.clock.armed && exports.delete())
+        }
         check(rig.next(DoctorUiOperation.CLEAR).success) { "both stores were cleared" }
         rig.settle()
         val status = rig.controller.status()
         check(status.enabled && status.interrupted && !status.collecting && !status.pendingClear) { "status=$status" }
-        check(!rig.controller.performanceCapturing) { "capture resumed on storage that cannot be read" }
-        check(exports.delete())
+        check(rig.get("performanceControlBlocked") == true && !rig.controller.performanceCapturing) {
+            "capture resumed after an interruption"
+        }
         rig.enable()
         rig.checkCollecting()
     }
@@ -202,6 +236,11 @@ internal object DoctorControllerRaceDeviceProbe {
             val status = rig.controller.status()
             check(status.enabled && status.pendingClear && status.interrupted && !status.collecting) { "status=$status" }
             check(rig.controller.performanceStatus().pendingClear && !rig.controller.performanceCapturing)
+            // 較舊的版本不會留下合併清除的意圖檔；只有診斷紀錄自己記著沒清完時，狀態仍要看得出來。
+            rig.requested().set(false)
+            rig.idle()
+            check(rig.controller.status().pendingClear) { "an unfinished record clear is no longer visible" }
+            rig.requested().set(true)
         }
         rig.clearAndResume()
     }
@@ -240,33 +279,38 @@ internal object DoctorControllerRaceDeviceProbe {
 
     /** 清除在啟用寫入同意檔的途中提出：啟用不得解除清除的封鎖。 */
     private fun clearDuringEnable(rig: Rig) {
-        val armed = AtomicBoolean()
+        val step = AtomicReference<() -> Unit>()
         rig.onWriter {
             val store = DoctorStore.open(File(rig.files, "doctor").toPath(), AndroidDoctorBuild.metadata, rig.clock,
                 ioFaults = DoctorIoFaults { operation ->
-                    if (operation == DoctorIoOperation.PERSIST_CONTROL && armed.compareAndSet(true, false)) {
-                        rig.controller.clear(rig.subscription)
-                    }
+                    if (operation == DoctorIoOperation.PERSIST_CONTROL) step.getAndSet(null)?.invoke()
                     null
                 })
             rig.set("doctor", DoctorWriterCore(store, rig.get("ring") as DoctorSpscRing,
                 rig.get("producer") as DoctorInputProducer, rig.get("metrics") as DoctorInstrumentation,
                 1L, 2L, 0, AndroidDoctorBuild.metadata))
         }
-        rig.statuses.clear()
-        rig.main {
-            armed.set(true)
+        fun enableWith(during: () -> Unit) = rig.main {
+            step.set(during)
             rig.controller.setEnabled(true, rig.subscription)
             rig.awaitParked()
             // 清除的主執行緒部分還沒跑；啟用已經做完。
-            check(!armed.get() && rig.requested().get())
+            check(step.get() == null && rig.requested().get())
             check(rig.get("performanceControlBlocked") == true) { "enable released the clear barrier" }
             check(!(rig.get("producer") as DoctorInputProducer).isCollecting)
         }
+        enableWith { rig.controller.clear(rig.subscription) }
         check(rig.next(DoctorUiOperation.ENABLE).success)
         check(rig.next(DoctorUiOperation.CLEAR).success)
         rig.idle()
         rig.checkCollecting()
+        // 另一個執行緒的 clear() 先取得序號，啟用之後才寫旗標：序號擋不住，只剩清除旗標。
+        enableWith {
+            rig.requested().set(true)
+            rig.set("performanceControlBlocked", true)
+        }
+        check(rig.next(DoctorUiOperation.ENABLE).success)
+        rig.clearAndResume()
     }
 
     /** 收集閘門已開而狀態還沒發布的瞬間：不得以舊狀態開始擷取，也不得發出關閉狀態的基準租約。 */
@@ -296,7 +340,8 @@ internal object DoctorControllerRaceDeviceProbe {
 
     private fun startupRecoveryFailure(rig: Rig) {
         check(rig.controller.performanceStatus().failure != null)
-        check(!rig.controller.status().interrupted) { "v1 must not depend on performance recovery" }
+        check(rig.controller.status().let { it.collecting && !it.interrupted }) { "v1 must not depend on performance recovery" }
+        check(!rig.controller.performanceCapturing) { "capture started without a recovered store" }
         rig.main { rig.controller.setEnabled(true, rig.subscription) }
         check(rig.next(DoctorUiOperation.ENABLE).success)
         rig.settle()
@@ -368,6 +413,7 @@ internal object DoctorControllerRaceDeviceProbe {
         rig.settle()
         rig.main {
             val lease = checkNotNull(rig.controller.beginPerformanceBenchmark(Recorder.Mode.BENCHMARK_OFF))
+            rig.awaitParked() // 租約會叫醒寫入端；等它停好，樣本才不會因為搶鎖而丟掉。
             val action = checkNotNull(rig.controller.beginPerformanceAction(Recorder.Source.HARDWARE, 0L))
             rig.controller.recordPerformanceStatus(action, Recorder.Phase.LOOKUP, Recorder.Result.CANCELLED)
             val recorded = rig.controller.performance.recentSamples().last().sequence
@@ -816,7 +862,7 @@ internal object DoctorControllerRaceDeviceProbe {
                 .apply { isAccessible = true }.invoke(controller, command)
         }
 
-        fun gate() = Gate().also { enqueue(it::hold) }
+        fun gate() = Gate().also { gate -> enqueue { guarded(gate::hold) } }
 
         fun onWriter(action: () -> Unit) {
             val done = CountDownLatch(1)
@@ -911,12 +957,15 @@ internal object DoctorControllerRaceDeviceProbe {
             .filter { it.name.startsWith("input-performance-") && it.name.endsWith(".json") }
             .associate { it.name to it.readText() }
 
-        /** 在主執行緒上記錄一筆樣本。 */
+        /** 在主執行緒上記錄一筆樣本；寫入端正好持有鎖時記錄器會丟掉它，那就再記一次。 */
         fun sample(): Recorder.Action {
+            val recorder = controller.performance
             val action = checkNotNull(controller.beginPerformanceAction(Recorder.Source.HARDWARE, controller.beginOperation()))
-            val before = controller.performance.snapshot()
-            controller.recordPerformance(action, Recorder.Phase.LOOKUP, controller.performance.nowNs(), 0L, Recorder.Result.OK)
-            check(controller.performance.snapshot().dropped == before.dropped) { "sample was lost to contention" }
+            await("a recorded sample") {
+                val before = recorder.snapshot().dropped
+                controller.recordPerformance(action, Recorder.Phase.LOOKUP, recorder.nowNs(), 0L, Recorder.Result.OK)
+                recorder.snapshot().dropped == before
+            }
             return action
         }
 
