@@ -99,7 +99,7 @@ object DoctorEventCodec {
         setOf("gestureToken", "pointerCount", "pressed", "dropCount", "gapFromSequence", "platformResultCode")
 
     /** 非一般輸入欄只准記錄生命週期與健康事件，各自只能配這個階段。 */
-    private val restrictedPhases = mapOf(
+    internal val restrictedPhases = mapOf(
         DoctorEventCode.CREATED to DoctorEventPhase.LIFECYCLE,
         DoctorEventCode.ACTIVATE_BEGIN to DoctorEventPhase.LIFECYCLE,
         DoctorEventCode.ACTIVATE_END to DoctorEventPhase.LIFECYCLE,

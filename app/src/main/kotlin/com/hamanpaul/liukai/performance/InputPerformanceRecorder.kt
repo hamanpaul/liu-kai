@@ -13,6 +13,8 @@ import kotlin.concurrent.withLock
 internal class InputPerformanceRecorder(
     private val clockNs: () -> Long,
     private val limits: Limits = Limits(),
+    /** 樣本剛湊滿一批、不必再等批次延遲時，在 main producer 上呼叫。 */
+    private val onBatchReady: () -> Unit = {},
 ) {
     /** wireValue 是匯出格式的一部分：改列舉名稱就等於改格式。 */
     enum class Mode {
@@ -266,6 +268,15 @@ internal class InputPerformanceRecorder(
         state.drain(current, force, now)
     }
 
+    /** 寫入端最晚要再呼叫 [drainBatch] 的時刻；此後才出現的樣本，最快也要一個批次延遲才到期。 */
+    fun nextDrainNs(): Long = stateLock.withLock {
+        when {
+            !gate.get().enabled -> Long.MAX_VALUE
+            resourceLease() == null -> state.dueNs()
+            else -> minOf(state.dueNs(), addBounded(observedNs(), limits.batchMaxDelayNs))
+        }
+    }
+
     /** A current generation is necessary; disk clear/write ordering still belongs to the writer. */
     fun isCurrent(batch: Batch): Boolean {
         val current = gate.get()
@@ -320,6 +331,19 @@ internal class InputPerformanceRecorder(
         fun hasUnreported(): Boolean = pending.isNotEmpty() || completedEpisodes.isNotEmpty() ||
             dropped + gate.get().contendedDropped != drainedDropped || droppedEpisodes != drainedDroppedEpisodes
 
+        /** 目前內容最早有事要做的時刻：片段結束、歷史全部過期，或批次湊滿、到期。 */
+        fun dueNs(): Long {
+            val episodeNs = activeEpisode?.endNs ?: Long.MAX_VALUE
+            val newest = history.peekLast()
+            val historyNs = if (newest == null) Long.MAX_VALUE else addBounded(newest.completedNs, limits.beforeNs + 1L)
+            val batchNs = when {
+                !hasUnreported() -> Long.MAX_VALUE
+                pending.size >= limits.batchSize -> 0L
+                else -> batchPendingSinceNs + limits.batchMaxDelayNs
+            }
+            return minOf(episodeNs, historyNs, batchNs)
+        }
+
         fun advance(now: Long) {
             val contended = gate.get().contendedDropped
             if (contended > observedContention) loseContext(contended - observedContention, now)
@@ -359,6 +383,7 @@ internal class InputPerformanceRecorder(
             if (slow) activeEpisode!!.trigger(sequence, checkedNs >= limits.severeThresholdNs, now)
             if (history.size == limits.historyCapacity) markHistoryIncomplete(history.removeFirst().completedNs)
             history.addLast(HistoryEntry(sample, now))
+            if (pending.size == limits.batchSize) onBatchReady()
             return true
         }
 

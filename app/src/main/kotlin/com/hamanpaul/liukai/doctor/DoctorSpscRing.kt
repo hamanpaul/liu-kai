@@ -61,7 +61,8 @@ internal class DoctorSpscRing(capacity: Int) {
         val position = position(index)
         val free = slots[position]
         slots[position] = slot
-        published.lazySet(index + 1L)
+        // 生產端接著會看寫入端是否停住；這兩步不能對調，所以不能用 lazySet。
+        published.set(index + 1L)
         return free
     }
 
