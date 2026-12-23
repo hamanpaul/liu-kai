@@ -9,6 +9,7 @@ import java.io.File
 import java.io.FilterOutputStream
 import java.io.IOException
 import java.io.OutputStream
+import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
@@ -217,7 +218,7 @@ internal class InputPerformanceStore(
             "clockDomain" to CLOCK_DOMAIN,
             "mode" to batch.mode.wireValue,
             "build" to buildJson(),
-            "samples" to (episode?.samples ?: batch.samples).map(::sampleJson),
+            "samples" to (if (episode == null) batch.samples else episode.samples).map(::sampleJson),
             "dropped" to (episode?.droppedSamples ?: batch.dropped),
         )
         val context = jsonOf(
@@ -268,11 +269,13 @@ internal class InputPerformanceStore(
     }
 
     private fun read(name: String): Document {
-        val file = File(directory, name)
-        val readable = Files.isRegularFile(file.toPath(), NOFOLLOW_LINKS) && file.length() in 1L..MAX_DOCUMENT_BYTES
-        checkStore(readable, CORRUPT_DATA)
-        val bytes = file.readBytes()
-        checkStore(bytes.size in 1..MAX_DOCUMENT_BYTES, CORRUPT_DATA)
+        checkStore(Files.isRegularFile(path(name), NOFOLLOW_LINKS), CORRUPT_DATA)
+        // 大小只取一次，再剛好讀這麼多：檢查後才變大的檔案也不會多讀。
+        val bytes = RandomAccessFile(File(directory, name), "r").use { file ->
+            val size = file.length()
+            checkStore(size in 1L..MAX_DOCUMENT_BYTES, CORRUPT_DATA)
+            ByteArray(size.toInt()).also(file::readFully)
+        }
         val json = try {
             JSONObject(String(bytes))
         } catch (_: JSONException) {

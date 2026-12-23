@@ -295,10 +295,12 @@ internal object InputPerformanceStoreDeviceProbe {
                 val store = Store(directory, build, { START_UTC })
                 store.append(batch(1L))
                 val snapshot = store.createSnapshot()
-                expect(Store.Failure.IO) {
-                    store.writeZip(snapshot, object : OutputStream() {
-                        override fun write(value: Int) { throw IOException("synthetic-output-fault") }
-                    })
+                for (fault in listOf(IOException("synthetic-output-fault"), SecurityException("synthetic-revoked-grant"))) {
+                    expect(Store.Failure.IO) {
+                        store.writeZip(snapshot, object : OutputStream() {
+                            override fun write(value: Int) { throw fault }
+                        })
+                    }
                 }
                 check(store.createSnapshot().files == snapshot.files)
                 val spans = spanFile(directory)
@@ -769,6 +771,20 @@ internal object InputPerformanceStoreDeviceProbe {
                 check(child.delete() && spans.delete())
                 store.clear()
                 check(blocked.readText() == "keep-blocker")
+            }
+            case("cleanup-failure-still-removes-the-rest-of-a-partial-pair") { directory ->
+                // Linux 的路徑最多 4095 個位元組：這一層只放得下時段檔的暫存檔，說明檔的暫存檔寫不進去也刪不了。
+                val depth = 4_095 - "/input-performance-${"0".repeat(32)}-spans.json.tmp".length
+                var deep = directory.absoluteFile
+                while (deep.path.length < depth) {
+                    val room = depth - deep.path.length - 1
+                    deep = File(deep, "d".repeat(if (room <= 255) room else minOf(255, room - 2)))
+                    check(deep.mkdir()) { "path-limit fixture could not create its directory" }
+                }
+                val store = Store(deep, build, { START_UTC })
+                expect(Store.Failure.IO) { store.append(batch(1L)) }
+                check(deep.listFiles()!!.isEmpty()) { "a failed append left part of its pair behind" }
+                check(store.createSnapshot().files.isEmpty())
             }
             case("foreign-snapshot-and-real-closed-export-stream") { directory ->
                 val store = Store(directory, build, { START_UTC })

@@ -42,9 +42,8 @@ internal class DoctorLocalReportSection(
         if (!active()) return
         changed(controller.localReportDraft())
         val save = controller.lastManualSave() ?: return
-        val result = save.result ?: return
-        if (dialog?.isShowing == true || result.success) return
-        if (result.export == null || result.failure !in DoctorLocalReportSession.SAVE_FAILURES) return
+        // 只有寫入目標失敗、原快照仍可用時，結果才附有 export。
+        if (dialog?.isShowing == true || save.result?.export == null) return
         dialog = activity.dialog(
             "建立本機回報？", "建立回報",
             "儲存診斷失敗，原快照仍可使用。是否用同一份診斷建立本機回報？沒有自動上傳；稍後可先預覽再另存。",
@@ -69,7 +68,7 @@ internal class DoctorLocalReportSection(
         }
         if (available && (draft!!.sourcePrepared != null || draft.artifactInfo != null) &&
             draft.lastResult?.failure == null && shownDraftId != draft.draftId && pickerDraftId == 0L &&
-            dialog?.isShowing != true && !activity.isFinishing
+            dialog?.isShowing != true
         ) {
             shownDraftId = draft.draftId
             preview(draft)
@@ -138,7 +137,8 @@ internal class DoctorLocalReportSection(
         dialog?.dismiss()
     }
 
-    private fun active(): Boolean = !detached && !activity.isFinishing && !activity.isDestroyed
+    /** 畫面銷毀時一定先經過 [detach]。 */
+    private fun active(): Boolean = !detached && !activity.isFinishing
 
     private fun invalidPreparation(draft: DoctorLocalReportDraft): Boolean = draft.cleanupOnly ||
         (draft.artifactInfo == null && draft.lastResult?.operation == DoctorLocalReportOperation.PREPARE &&

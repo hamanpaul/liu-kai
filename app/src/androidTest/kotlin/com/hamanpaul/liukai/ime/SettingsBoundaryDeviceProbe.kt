@@ -68,6 +68,7 @@ internal object SettingsBoundaryDeviceProbe {
             inst.runOnMainSync { activity.finish() }
             inst.waitForIdleSync()
         }
+        checks += SettingsRaceDeviceProbe.run(inst)
         return "Settings boundaries verified: checks=$checks."
     }
 
@@ -145,6 +146,8 @@ internal object SettingsBoundaryDeviceProbe {
         page.expect("已取消選擇儲存位置。")
         check(section.onActivityResult(DOCTOR_EXPORT, Activity.RESULT_OK, picked))
         page.expect("預覽已失效，請重新建立預覽。")
+        check(section.onActivityResult(DOCTOR_EXPORT, Activity.RESULT_OK, null))
+        page.expect("已取消選擇儲存位置。")
         section.onDoctorReportResult(DoctorReportResult(DoctorReportOperation.PIN))
         section.detach(changingConfiguration = false)
 
@@ -235,7 +238,7 @@ internal object SettingsBoundaryDeviceProbe {
         return 9
     }
 
-    private class Page(activity: Activity) {
+    class Page(activity: Activity) {
         val root = LinearLayout(activity)
         var checks = 0
             private set

@@ -80,7 +80,7 @@ internal class DoctorSettingsSection(
             "${DoctorSettingsPresentation.time(status.newestRetainedMs)}\n" +
             "原始記錄 ${status.rawBytes / 1024} KiB；暫存 ${status.tempBytes / 1024} KiB\n" +
             "缺段提示 ${status.sequenceGap}；背景丟筆 ${status.dropped}；略過損毀記錄 ${status.ignoredLines}" +
-            (status.failure?.let { "\n${DoctorSettingsPresentation.failure(it)}" } ?: "")
+            if (status.failure == null) "" else "\n${DoctorSettingsPresentation.failure(status.failure)}"
         performanceSettings.refresh()
         localReports.refresh()
     }
@@ -208,10 +208,10 @@ internal class DoctorSettingsSection(
     }
 
     private fun cancelPrepared(reportResult: Boolean = false) {
-        val handle = prepared?.handle ?: return
+        val snapshot = prepared ?: return
         prepared = null
-        if (reportResult) request { controller.cancelExport(handle, subscription) }
-        else controller.cancelExport(handle, null)
+        if (reportResult) request { controller.cancelExport(snapshot.handle, subscription) }
+        else controller.cancelExport(snapshot.handle, null)
     }
 
     fun saveState(out: Bundle) {

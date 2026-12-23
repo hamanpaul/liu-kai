@@ -101,36 +101,25 @@ internal class PerformanceSettingsSection(
         enableButtons()
         val receiver = WeakReference(this)
         val appController = controller
-        try {
-            start { result ->
-                val live = receiver.get()
-                if (live == null || live.detached) {
-                    // A late PREPARE must not pin the only snapshot for a dead Activity.
-                    result.prepared?.let { appController.cancelPerformanceExport(it.token) {} }
-                } else live.onResult(result)
-            }
-        } catch (_: Exception) {
-            pendingOperation = null
-            message.text = failure(Failure.IO)
-            enableButtons()
+        start { result ->
+            val live = receiver.get()
+            if (live == null || live.detached) {
+                // A late PREPARE must not pin the only snapshot for a dead Activity.
+                result.prepared?.let { appController.cancelPerformanceExport(it.token) {} }
+            } else live.onResult(result)
         }
     }
 
+    /** 同一時間只有一個操作，所以收到的一定是目前等待的那一個；PREPARE 成功時一定附有預覽。 */
     private fun onResult(result: PerformanceResult) {
-        val expected = pendingOperation
         pendingOperation = null
-        val operation = result.operation
-        if (!result.success || operation != expected) {
-            dropPreview(failure(result.failure))
-        } else when (operation) {
+        val reason = result.failure
+        if (reason != null) dropPreview(failure(reason))
+        else when (result.operation) {
             PREPARE -> {
-                val snapshot = result.prepared
-                if (snapshot == null) message.text = "未能建立效能預覽，請重試。"
-                else {
-                    prepared = snapshot
-                    message.text = "效能預覽已建立；後續記錄不會改變這份預覽。"
-                    preview()
-                }
+                prepared = result.prepared
+                message.text = "效能預覽已建立；後續記錄不會改變這份預覽。"
+                preview()
             }
             SAVE -> {
                 prepared = null
@@ -153,7 +142,7 @@ internal class PerformanceSettingsSection(
     }
 
     private fun chooseDestination(snapshot: PerformancePreparedExport) {
-        if (prepared?.token != snapshot.token || expired(snapshot)) return dropPreview("效能預覽已失效或逾期，請重新建立。")
+        if (prepared !== snapshot || expired(snapshot)) return dropPreview("效能預覽已失效或逾期，請重新建立。")
         choosingDestination = true
         enableButtons()
         try {
@@ -292,13 +281,12 @@ internal class PerformanceSettingsSection(
         append("\nZIP 另含 manifest.json，列出同一份檔案清單、校驗值與摘要；此 ZIP 不使用原 Doctor ZIP 格式。")
     }
 
-    private fun failure(value: Failure?): String = when (value) {
+    private fun failure(value: Failure): String = when (value) {
         Failure.INVALID_DATA -> "效能資料格式不正確，操作未完成。"
         Failure.CORRUPT_DATA -> "效能記錄已損毀，請清除診斷記錄後重試。"
         Failure.LIMIT_EXCEEDED -> "效能資料超過容量限制，操作未完成。"
         Failure.IO -> "無法存取效能記錄或儲存位置，操作未完成。"
         Failure.STALE_SNAPSHOT -> "效能預覽已失效或逾期，請重新建立。"
-        null -> "效能操作未完成，請重新檢視後再試。"
     }
 
     private companion object {
