@@ -69,8 +69,9 @@ internal class AndroidAnalysisController(
     private var scheduled: AnalysisWorker.Cancellation? = null
     private var scheduledDelayMs: Long? = null
     private var records: AnalysisRecords? = null // worker only
+    private var persisted: AnalysisSnapshot? = null // worker only：磁碟上的內容（排行順序），不確定時為 null
 
-    private val AnalysisRecords.generation get() = snapshot().control.generation
+    private val AnalysisRecords.generation get() = control.generation
 
     // ---- 主執行緒 ----
 
@@ -324,22 +325,30 @@ internal class AndroidAnalysisController(
             if (!current.fold(events, loss)) return
             val snapshot = current.boundedSnapshot(nowUtcMs())
             if (applicableFault(generation, permit.get().generation) != null) return
-            store.save(snapshot)
+            persist(snapshot)
             mainExecutor.execute { update { copy(savedSnapshot = snapshot) } }
         } catch (failure: Throwable) {
             failAnalysis(generation, reason(failure))
         }
     }
 
+    /** 存檔要同步到磁碟兩次，所以內容與磁碟上相同時不重寫；路徑不安全仍會丟出失敗，檔案不完整則照常補存。 */
+    private fun persist(snapshot: AnalysisSnapshot) {
+        if (snapshot == persisted && store.isComplete()) return
+        persisted = null
+        store.save(snapshot)
+        persisted = snapshot
+    }
+
     /** Fold a bounded cohort of accepted DTOs without granting a lease or doing filesystem I/O. */
     private fun settleAccepted(current: AnalysisRecords) {
-        current.boundedSnapshot(nowUtcMs())
+        current.prune(nowUtcMs())
         var remaining = synchronized(coordination) { observations.size }
         do {
             val (events, loss) = takeBatch(remaining)
             if (events.isEmpty() && loss == 0L) return
             current.fold(events, loss)
-            current.boundedSnapshot(nowUtcMs())
+            current.prune(nowUtcMs())
             remaining -= events.size
         } while (remaining > 0)
     }
@@ -348,7 +357,9 @@ internal class AndroidAnalysisController(
         val saved = store.load()
         val snapshot = saved ?: AnalysisSnapshot()
         val control = snapshot.control
-        records = AnalysisRecords(snapshot)
+        val loaded = AnalysisRecords(snapshot)
+        records = loaded
+        persisted = if (saved == null) null else loaded.ranked()
         // 讀取前留下、世代較舊的失敗改記在讀到的世代上，不因此失效
         val unresolved = fault.updateAndGet {
             if (it == null || it.generation >= control.generation) it else it.copy(generation = control.generation)
@@ -407,7 +418,7 @@ internal class AndroidAnalysisController(
         if (applicableFault(generation, command.generation) == null) settleAccepted(current)
         val snapshot = current.boundedSnapshot(nowUtcMs())
         val healthy = applicableFault(generation, command.generation) == null
-        if (healthy) store.save(snapshot)
+        if (healthy) persist(snapshot)
         mainExecutor.execute {
             update { copy(pending = false, savedSnapshot = if (healthy) snapshot else savedSnapshot) }
             command.reply(Reply.Viewed(snapshot))
@@ -424,7 +435,7 @@ internal class AndroidAnalysisController(
     ) {
         records = updated
         val snapshot = updated.boundedSnapshot(nowUtcMs())
-        store.save(snapshot)
+        persist(snapshot)
         val retired = oldFault?.takeIf { fault.compareAndSet(it, null) }
         mainExecutor.execute {
             val matching = state.generation == command.generation

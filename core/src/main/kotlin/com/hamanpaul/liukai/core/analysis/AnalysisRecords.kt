@@ -6,6 +6,8 @@ import java.util.Collections
 internal const val ANALYSIS_MAX_KEYS = 2048
 internal const val ANALYSIS_MAX_WORKING_KEYS = ANALYSIS_MAX_KEYS + 16
 internal const val ANALYSIS_MAX_BYTES = 1024 * 1024
+/** 一列除了使用者文字與字碼以外的位元組數上限，檔頭也不超過。 */
+internal const val ANALYSIS_ROW_OVERHEAD = 160
 private const val ANALYSIS_TTL_MS = 30L * 24L * 60L * 60L * 1000L
 
 // 存檔與匯出只用列舉名稱；label 是輸入分析頁顯示的文字。
@@ -86,9 +88,11 @@ enum class ClearResult { CLEARED, CLEARED_AT_GENERATION_LIMIT }
 
 /** 依精確 key 彙整事件；每次快照各自封存集合，不共用可變狀態。 */
 class AnalysisRecords(initial: AnalysisSnapshot = AnalysisSnapshot()) {
-    private var control = initial.control
-    private val pairs = Section(AnalysisCodec::pairRow, ::validatePairKey)
-    private val observations = Section(AnalysisCodec::observationRow, ::validateObservationKey)
+    var control = initial.control
+        private set
+    private val pairs = Section(AnalysisCodec::pairRow, ::validatePairKey) { it.wrong.length + it.correct.length }
+    private val observations =
+        Section(AnalysisCodec::observationRow, ::validateObservationKey) { it.codeSnapshot.orEmpty().length }
 
     init {
         require(initial.pairs.size.toLong() + initial.observations.size <= ANALYSIS_MAX_WORKING_KEYS) {
@@ -134,7 +138,20 @@ class AnalysisRecords(initial: AnalysisSnapshot = AnalysisSnapshot()) {
 
     /** 每批與人工命令保存前呼叫；只準備 RAM 快照，不代表任何 I/O 已保存。 */
     fun boundedSnapshot(nowUtcMs: Long): AnalysisSnapshot {
+        prune(nowUtcMs)
+        return ranked()
+    }
+
+    /** 移除過期與超過上限的紀錄，最舊的先移除。 */
+    fun prune(nowUtcMs: Long) {
         require(nowUtcMs >= 0L) { "maintenance time must be nonnegative" }
+        // 絕大多數時候沒有要移除的，先以不必序列化的估計判斷
+        if (pairs.records.size + observations.records.size <= ANALYSIS_MAX_KEYS &&
+            pairs.maxBytes() + observations.maxBytes() + ANALYSIS_ROW_OVERHEAD <= ANALYSIS_MAX_BYTES &&
+            pairs.isFresh(nowUtcMs) && observations.isFresh(nowUtcMs)
+        ) {
+            return
+        }
         val rows = pairs.rows() + observations.rows()
         var remainingKeys = rows.size
         var bodyBytes = rows.sumOf { it.bytes.toLong() }
@@ -150,8 +167,10 @@ class AnalysisRecords(initial: AnalysisSnapshot = AnalysisSnapshot()) {
             bodyBytes -= row.bytes
             control = control.copy(pruned = control.pruned.plusSaturated(1L))
         }
-        return AnalysisSnapshot(pairs.ranked(), observations.ranked(), control)
     }
+
+    /** 依頁面排行順序的快照；不整理過期或超過上限的紀錄。 */
+    fun ranked(): AnalysisSnapshot = AnalysisSnapshot(pairs.ranked(), observations.ranked(), control)
 
     fun noteDropped(count: Long = 1L) {
         require(count >= 0L) { "dropped count must be nonnegative" }
@@ -172,9 +191,16 @@ class AnalysisRecords(initial: AnalysisSnapshot = AnalysisSnapshot()) {
 
     fun snapshot(): AnalysisSnapshot = AnalysisSnapshot(pairs.snapshot(), observations.snapshot(), control)
 
-    /** 一種紀錄：存檔列的格式、key 的檢查，與依加入順序保存的內容。 */
-    private class Section<K, R : AnalysisRecord<K>>(val row: (R) -> String, val validateKey: (K) -> Unit) {
+    /** 一種紀錄：存檔列的格式、key 的檢查與文字長度，與依加入順序保存的內容。 */
+    private class Section<K, R : AnalysisRecord<K>>(
+        val row: (R) -> String, val validateKey: (K) -> Unit, val textLength: (K) -> Int,
+    ) {
         val records = LinkedHashMap<K, R>()
+
+        /** 存檔大小的上限估計；UTF-16 的一個單位最多是 3 個 UTF-8 位元組。 */
+        fun maxBytes(): Int = records.keys.sumOf { ANALYSIS_ROW_OVERHEAD + 3 * textLength(it) }
+
+        fun isFresh(nowUtcMs: Long): Boolean = records.values.all { nowUtcMs - it.lastSeenUtcMs < ANALYSIS_TTL_MS }
 
         fun load(initial: List<R>) = initial.forEach {
             require(find(it.key) == null) { "duplicate key" }
