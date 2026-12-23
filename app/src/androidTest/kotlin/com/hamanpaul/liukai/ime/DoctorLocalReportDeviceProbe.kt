@@ -126,15 +126,7 @@ internal object DoctorLocalReportDeviceProbe {
                 inst.runOnMainSync { focused = checkNotNull(activity).hasWindowFocus() }
                 return focused
             }
-            var settleTimedOut = false
-            repeat(3) {
-                if (!hostFocused() && DoctorExportRetryDeviceProbe.pickerRoot(inst) != null) {
-                    requireState(automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK),
-                        "unable to cancel owned local report picker")
-                    try { automation.waitForIdle(250L, 3_000L) }
-                    catch (_: java.util.concurrent.TimeoutException) { settleTimedOut = true }
-                }
-            }
+            DeviceUiActions.closePicker(inst)
             try {
                 waitFor { DoctorExportRetryDeviceProbe.pickerRoot(inst) == null && hostFocused() }
             } catch (error: AssertionError) {
@@ -148,7 +140,7 @@ internal object DoctorLocalReportDeviceProbe {
                 val consentVisible = DoctorExportRetryDeviceProbe.hasDialogText(inst, "建立本機回報？")
                 throw AssertionError("picker return: $host package=${root?.packageName} class=${root?.className} " +
                     "picker=${DoctorExportRetryDeviceProbe.pickerRoot(inst) != null} " +
-                    "preview=$previewVisible consent=$consentVisible settleTimedOut=$settleTimedOut", error)
+                    "preview=$previewVisible consent=$consentVisible", error)
             }
             drain()
             requireState(draft() == pinned, "picker cancellation changed the draft")
@@ -254,12 +246,7 @@ internal object DoctorLocalReportDeviceProbe {
                 }
             }
             cleanup {
-                repeat(3) {
-                    if (DoctorExportRetryDeviceProbe.pickerRoot(inst) != null) {
-                        automation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK)
-                        SystemClock.sleep(150)
-                    }
-                }
+                if (DoctorExportRetryDeviceProbe.pickerRoot(inst) != null) DeviceUiActions.closePicker(inst)
             }
             // SAF grants belong to the live Activity; remove only our nonce-owned
             // documents before finish revokes those temporary write grants.

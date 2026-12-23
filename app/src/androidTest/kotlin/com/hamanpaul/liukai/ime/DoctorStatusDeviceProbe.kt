@@ -765,8 +765,12 @@ internal object DoctorStatusDeviceProbe {
             waitUntil("ordinary collecting label baseline") {
                 controller.localReportDraft() == null && controller.status().collecting && label() == "Doctor 收集中"
             }
-            val before = controller.status().rawBytes
-            waitUntil("initial status delivered") { deliveredBytes.get() == before }
+            // 每 30 秒的健康記錄也會增加位元組；和當下的狀態比對，不要等一個已經過去的數值。
+            var before = 0L
+            waitUntil("initial status delivered") {
+                before = controller.status().rawBytes
+                deliveredBytes.get() == before
+            }
             inst.runOnMainSync { changes.set(0); controller.recordInputStarted() }
             waitUntil("new status delivered") { deliveredBytes.get() > before }
             inst.runOnMainSync { }

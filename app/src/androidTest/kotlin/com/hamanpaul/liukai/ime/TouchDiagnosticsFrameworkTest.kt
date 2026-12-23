@@ -1,6 +1,7 @@
 package com.hamanpaul.liukai.ime
 
 import android.app.Activity
+import android.app.ActivityManager
 import android.app.Instrumentation
 import android.content.Intent
 import android.os.Bundle
@@ -108,6 +109,7 @@ class TouchDiagnosticsFrameworkTest : Instrumentation() {
     override fun onStart() {
         super.onStart()
         try {
+            removeOwnTasks()
             val message = if (analysisMode != null) {
                 AnalysisDeviceProbe.run(this, checkNotNull(analysisMode), analysisFixtureId)
             } else if (performanceUiLifecycleCase != null) {
@@ -190,6 +192,8 @@ class TouchDiagnosticsFrameworkTest : Instrumentation() {
             if (com.hamanpaul.liukai.BuildConfig.DEBUG) dumpCoverage()
             finish(Activity.RESULT_OK, Bundle().apply { putString("stream", message) })
         } catch (failure: Throwable) {
+            // 失敗時選檔畫面可能還蓋在上面；不收掉會接著害下一個模式。
+            runCatching { removeOwnTasks() }.exceptionOrNull()?.let(failure::addSuppressed)
             finish(
                 Activity.RESULT_CANCELED,
                 Bundle().apply {
@@ -197,6 +201,20 @@ class TouchDiagnosticsFrameworkTest : Instrumentation() {
                     putString("stream", Log.getStackTraceString(failure))
                 },
             )
+        }
+    }
+
+    /**
+     * 前一次執行失敗或逾時會留下工作，上面還可能蓋著系統的選檔畫面。這時只帶 NEW_TASK 的啟動
+     * 只會把舊工作拉到前景、不建立設定頁，startActivitySync 會一直等下去。
+     */
+    private fun removeOwnTasks() {
+        val manager = targetContext.getSystemService(ActivityManager::class.java)
+        manager.appTasks.forEach { it.finishAndRemoveTask() }
+        val deadline = SystemClock.uptimeMillis() + 10_000L
+        while (manager.appTasks.isNotEmpty()) {
+            requireCondition(SystemClock.uptimeMillis() < deadline, "stage=remove_own_tasks timed out")
+            SystemClock.sleep(20)
         }
     }
 

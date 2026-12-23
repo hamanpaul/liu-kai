@@ -1,6 +1,5 @@
 package com.hamanpaul.liukai.ime
 
-import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Instrumentation
 import android.content.Intent
@@ -512,17 +511,7 @@ internal object DoctorExportRetryDeviceProbe {
             }
             cleanup { restoreMode() }
             cleanup {
-                if (ownsPicker) {
-                    repeat(3) {
-                        if (pickerRoot(inst) != null) {
-                            requireAssertion(automation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)) {
-                                "retry could not close its own DocumentsUI"
-                            }
-                            SystemClock.sleep(150)
-                        }
-                    }
-                    requireAssertion(pickerRoot(inst) == null) { "retry owned picker remained open" }
-                }
+                if (ownsPicker) DeviceUiActions.closePicker(inst)
             }
             cleanup {
                 handles.forEach { controller.cancelExport(it, null) }
@@ -583,12 +572,11 @@ internal object DoctorExportRetryDeviceProbe {
         waitFor("Download breadcrumb") {
             pickerRoot(inst)?.let { root -> nodes(root).any { it.text?.toString() == "Download" && it.viewIdResourceName?.endsWith(":id/breadcrumb_text") == true } } == true
         }
-        val field = nodes(checkNotNull(pickerRoot(inst))).first {
-            it.viewIdResourceName == "android:id/title" && it.className?.toString() == "android.widget.EditText"
+        DeviceUiActions.setText(inst, "retry could not set its nonce filename", name) {
+            pickerRoot(inst)?.let { root -> nodes(root).firstOrNull {
+                it.viewIdResourceName == "android:id/title" && it.className?.toString() == "android.widget.EditText"
+            } }
         }
-        requireAssertion(field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, Bundle().apply {
-            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, name)
-        })) { "retry could not set its nonce filename" }
         waitFor("nonce filename applied") {
             pickerRoot(inst)?.let { root -> nodes(root).any {
                 it.viewIdResourceName == "android:id/title" && it.className?.toString() == "android.widget.EditText" && it.text?.toString() == name
@@ -648,12 +636,11 @@ internal object DoctorExportRetryDeviceProbe {
     }
 
     internal fun dialogButton(inst: Instrumentation, label: String) {
-        waitFor("dialog button $label") {
-            inst.uiAutomation.rootInActiveWindow?.let { root -> nodes(root).any { it.text?.toString() == label && it.isClickable } } == true
+        DeviceUiActions.click(inst, "retry dialog click failed: $label") {
+            inst.uiAutomation.rootInActiveWindow?.let { root ->
+                nodes(root).firstOrNull { it.text?.toString() == label && it.isClickable }
+            }
         }
-        val root = inst.uiAutomation.rootInActiveWindow ?: throw AssertionError("retry dialog missing: $label")
-        requireAssertion(nodes(root).first { it.text?.toString() == label && it.isClickable }
-            .performAction(AccessibilityNodeInfo.ACTION_CLICK)) { "retry dialog click failed: $label" }
     }
 
     internal fun hasDialogText(inst: Instrumentation, text: String): Boolean =
@@ -663,20 +650,17 @@ internal object DoctorExportRetryDeviceProbe {
         inst.uiAutomation.rootInActiveWindow?.takeIf { it.packageName?.toString()?.endsWith(".documentsui") == true }
 
     private fun clickPickerNode(inst: Instrumentation, label: String, matches: (AccessibilityNodeInfo) -> Boolean) {
-        waitFor("picker click $label") {
-            // A drawer transition can invalidate the node between observation and click.
-            // Re-query only after a rejected action; stop immediately when it is accepted.
+        DeviceUiActions.click(inst, "picker click $label") {
             var target = pickerRoot(inst)?.let { nodes(it).firstOrNull(matches) }
             while (target != null && !target.isClickable) target = target.parent
-            target?.let { it.isVisibleToUser && it.isEnabled && it.performAction(AccessibilityNodeInfo.ACTION_CLICK) } == true
+            target?.takeIf { it.isVisibleToUser && it.isEnabled }
         }
     }
 
     internal fun views(view: View): List<View> = listOf(view) +
         if (view is ViewGroup) (0 until view.childCount).flatMap { views(view.getChildAt(it)) } else emptyList()
 
-    private fun nodes(node: AccessibilityNodeInfo): List<AccessibilityNodeInfo> = listOf(node) +
-        (0 until node.childCount).mapNotNull { node.getChild(it) }.flatMap { nodes(it) }
+    private fun nodes(node: AccessibilityNodeInfo): List<AccessibilityNodeInfo> = DeviceUiActions.nodes(node)
 
     private fun waitFor(label: String, predicate: () -> Boolean) {
         val end = SystemClock.uptimeMillis() + 10000
