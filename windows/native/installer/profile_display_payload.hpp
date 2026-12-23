@@ -23,6 +23,7 @@ struct Header {
 };
 
 inline HRESULT encode(const std::vector<BYTE>& legacy, const DisplaySnapshot& display, std::vector<BYTE>* out) {
+    if (!out) return E_POINTER;
     out->clear();
     return contained_outcome(kInvalidData, [&] {
         std::vector<BYTE> snapshot;
@@ -40,6 +41,7 @@ inline HRESULT encode(const std::vector<BYTE>& legacy, const DisplaySnapshot& di
 }
 
 inline HRESULT decode(const std::vector<BYTE>& bytes, Payload* out) {
+    if (!out) return E_POINTER;
     *out = {};
     return contained_outcome(kInvalidData, [&] {
         demand_that(bytes.size() <= kMaxPayloadBytes, kInvalidData);

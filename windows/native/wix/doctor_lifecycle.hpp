@@ -129,6 +129,7 @@ inline HRESULT duplicate_verified_primary_token(
 /** 取得可用來建立程序的一般使用者權杖；連結權杖只能識別時，改用同一工作階段的檔案總管權杖。 */
 inline HRESULT medium_primary_token(HANDLE selected, const std::wstring &expected_sid, DWORD expected_session,
                                     UniqueHandle *primary, bool *used_shell_token) {
+    if (!used_shell_token || !primary) return E_POINTER;
     *used_shell_token = false;
     primary->reset();
     if (!normal_same_user(token_context(selected), expected_sid, expected_session)) return E_ACCESSDENIED;

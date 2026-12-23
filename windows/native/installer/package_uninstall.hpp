@@ -23,6 +23,7 @@ struct Report {
 
 // 列出完整且已知的套件目錄；交易暫存目錄與不明檔案一律拒絕，不當作可移除的內容。
 inline HRESULT inventory(const fs::path& root, Report* report) {
+    if (!report) return E_POINTER;
     const std::string owner = "LiuKai-TSF-v1";
     report->root = root;
     report->inventory.clear();

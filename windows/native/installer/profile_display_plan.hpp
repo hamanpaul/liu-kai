@@ -27,6 +27,7 @@ inline std::wstring display_binding(const std::wstring& module) {
 // and maintain the stable module and resource 201 lifetime. Keep `before` intact
 // as the inverse snapshot; its raw capture values are not validated or repaired.
 inline HRESULT make_target(const DisplaySnapshot& before, const std::wstring& stable_module, DisplaySnapshot* target) {
+    if (!target) return E_POINTER;
     *target = {};
     return contained_outcome(E_INVALIDARG, [&] {
         demand_that(detail::exact_identity(before) && detail::valid_stable_module(stable_module) &&

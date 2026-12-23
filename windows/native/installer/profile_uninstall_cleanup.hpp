@@ -50,6 +50,7 @@ class WindowsStore final : public Store {
 public:
     explicit WindowsStore(std::wstring path) : path_(std::move(path)) {}
     HRESULT machine_present(bool* present) override {
+        if (!present) return E_POINTER;
         *present = false;
         return outcome([&] {
             RegistryKey key;
@@ -57,6 +58,7 @@ public:
         });
     }
     HRESULT read_user(UserState* state) override {
+        if (!state) return E_POINTER;
         *state = {};
         return outcome([&] {
             RegistryKey key;

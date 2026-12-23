@@ -347,6 +347,7 @@ public:
         return resource == Resource::com_x86 ? KEY_WOW64_32KEY : KEY_WOW64_64KEY;
     }
     static HRESULT open_classes_root(HKEY hive, const std::wstring& path, Resource resource, REGSAM access, HKEY* out) {
+        if (!out) return E_POINTER;
         *out = nullptr;
         return from_win32(RegOpenKeyExW(hive, path.c_str(), 0, access | view_flag(resource), out));
     }
@@ -402,6 +403,7 @@ public:
 
     HRESULT project_apply_state(Resource resource, const ResourceState& state, ResourceState* out) const override {
         if (is_shared(resource)) return shared_.project_apply_state(resource, state, out);
+        if (!out) return E_POINTER;
         *out = state.present ? state : ResourceState{};
         if (!state.present || resource != Resource::machine_com_x64) return S_OK;
         return outcome([&] {
@@ -444,6 +446,7 @@ public:
         });
     }
     HRESULT read(Resource resource, ResourceState* state) override {
+        if (!state) return E_POINTER;
         if (FAILED(ready())) return ready();
         if (is_shared(resource)) return shared_.read(resource, state);
         return outcome([&] {

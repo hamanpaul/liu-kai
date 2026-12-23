@@ -108,6 +108,7 @@ public:
     HRESULT ready() const noexcept { return ready_; }
 
     HRESULT read(ProfileSnapshot* out) {
+        if (!out) return E_POINTER;
         return outcome([&] {
             demand(ready_);
             ProfileSnapshot snapshot;

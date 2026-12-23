@@ -56,6 +56,7 @@ inline ScopeToken normalize_input_scope(InputScope value) noexcept {
 }
 
 inline HRESULT unpack_input_scope(const VARIANT &value, InputScope **scopes, UINT *count) noexcept {
+    if (!scopes || !count) return E_POINTER;
     if (value.vt == VT_EMPTY) return S_FALSE;
     IUnknown *unknown = value.vt == VT_UNKNOWN ? value.punkVal : value.vt == VT_DISPATCH ? value.pdispVal : nullptr;
     if (!unknown) return E_NOINTERFACE;

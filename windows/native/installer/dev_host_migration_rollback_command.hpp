@@ -18,6 +18,7 @@ inline dev_host_migration_rollback::ExpectedInputPins input_pins(const Installer
 /** 驗證命令列指定的 ledger 與雜湊，並讀出其中的交易身分。 */
 inline HRESULT load_identity(const InstallerCommand& command, durable_journal::Identity* output,
                              InstallerAction allowed_action = InstallerAction::rollback_dev_host_migration) {
+    if (!output) return E_POINTER;
     *output = {};
     return attempt(kUncertain, [&] {
         const fs::path root = command.deployment.install_root;

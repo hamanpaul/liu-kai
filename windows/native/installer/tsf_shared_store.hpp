@@ -19,6 +19,7 @@ public:
     virtual HRESULT profile_present(bool* present) = 0;
     virtual HRESULT profile_presence_after_write(bool, bool* present) { return profile_present(present); }
     virtual HRESULT profile_capabilities(DWORD* capabilities) {
+        if (!capabilities) return E_POINTER;
         *capabilities = 0;
         return E_NOTIMPL;
     }
@@ -28,6 +29,7 @@ public:
     // Optional metadata support. Legacy fake/host APIs retain their old path
     // policy when no independently read icon metadata is available.
     virtual HRESULT profile_icon_path(std::wstring* path) {
+        if (!path) return E_POINTER;
         path->clear();
         return E_NOTIMPL;
     }
@@ -79,6 +81,7 @@ public:
         return settle([this](bool* value) { return profile_present(value); }, expected, present);
     }
     HRESULT profile_icon_path(std::wstring* path) override {
+        if (!path) return E_POINTER;
         path->clear();
         return profile_relocation_uncertain_ ? kConflict : profile_display::windows_detail::read_profile_icon_path(
             HKEY_LOCAL_MACHINE, profile_display::windows_detail::profile_key_path(), path);
@@ -93,6 +96,7 @@ public:
         return profile_capabilities_with_required(0, capabilities);
     }
     HRESULT profile_capabilities_with_required(DWORD required, DWORD* capabilities) override {
+        if (!capabilities) return E_POINTER;
         *capabilities = 0;
         bool present = false;
         const HRESULT status = cached_profile_present(&present);
@@ -117,6 +121,7 @@ public:
         });
     }
     HRESULT profile_user_state(bool* enabled, bool* is_default) override {
+        if (!enabled || !is_default) return E_POINTER;
         *enabled = *is_default = false;
         return outcome([&] {
             demand(ready_);
@@ -142,6 +147,7 @@ public:
         return user_profiles_->SetDefaultLanguageProfile(kProfileLanguage, kServiceClsid, kProfileGuid);
     }
     HRESULT category_present(Resource resource, bool* present) override {
+        if (!present) return E_POINTER;
         *present = false;
         if (FAILED(ready_)) return ready_;
         std::vector<GUID> categories;
@@ -297,6 +303,7 @@ public:
     RegistryOwnerMarkerStore(HKEY hive, const std::wstring& root, REFCLSID service, std::wstring owner)
         : hive_(hive), root_(root + L"\\" + guid_text(service) + L"\\"), owner_(std::move(owner)) {}
     HRESULT read(Resource resource, OwnerMarker* marker) override {
+        if (!marker) return E_POINTER;
         *marker = {};
         return outcome([&] {
             RegistryKey key;
@@ -393,6 +400,7 @@ class WindowsTsfSharedStore final : public SharedResourceStore {
         return trace_user(at, Stage::ProfileUserStateReadback, status, known(status, *user));
     }
     HRESULT read_uncached(Resource resource, ResourceState* state) {
+        if (!state) return E_POINTER;
         *state = {};
         return outcome([&] {
             const Context at{Phase::Read, resource};
@@ -639,6 +647,7 @@ public:
 
     HRESULT prepare_apply_targets(TransactionOperation operation, const InstallRequest& request,
                                   const ResourceStates& before, ResourceStates* desired) override {
+        if (!desired) return E_POINTER;
         const auto& old = before[detail::index(Resource::profile)];
         auto& target = (*desired)[detail::index(Resource::profile)];
         if (operation != TransactionOperation::install_or_repair || !old.present || old.created_by_lifecycle ||
@@ -653,6 +662,7 @@ public:
         return S_OK;
     }
     HRESULT read(Resource resource, ResourceState* state) override {
+        if (!state) return E_POINTER;
         Slot& slot = slot_of(resource);
         const HRESULT status = reread(resource, state);
         if (status == S_OK) {
@@ -670,6 +680,7 @@ public:
         return change({Phase::Restore, resource}, snapshot);
     }
     HRESULT project_apply_state(Resource resource, const ResourceState& state, ResourceState* out) const override {
+        if (!out) return E_POINTER;
         // Only recognized legacy marker/LSU1 bytes may enter this apply domain.
         // Unknown opaque payloads, including PDE1, fail closed.
         *out = {};

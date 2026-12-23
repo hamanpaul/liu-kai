@@ -87,6 +87,7 @@ inline void transfer(WireCodec& codec, DisplaySnapshot& snapshot) {
 }
 
 inline HRESULT encode(DisplaySnapshot value, std::vector<BYTE>* out) {
+    if (!out) return E_POINTER;
     out->clear();
     return outcome([&] {
         std::vector<BYTE> bytes;
@@ -97,6 +98,7 @@ inline HRESULT encode(DisplaySnapshot value, std::vector<BYTE>* out) {
     });
 }
 inline HRESULT decode(std::vector<BYTE> bytes, DisplaySnapshot* out) {
+    if (!out) return E_POINTER;
     *out = {};
     return outcome([&] {
         demand_that(bytes.size() <= kMaxBytes, kInvalidData);

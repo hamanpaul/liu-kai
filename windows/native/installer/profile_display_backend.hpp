@@ -46,6 +46,7 @@ class DisplayBackend final : public Backend {
     std::optional<DisplaySnapshot> health_target_;
 
     HRESULT capture_profile(ResourceState* out) {
+        if (!out) return E_POINTER;
         *out = {};
         return outcome([&] {
             ResourceState base, check;
@@ -115,6 +116,7 @@ public:
     HRESULT validate_install(const InstallRequest& request) override { return inner_.validate_install(request); }
     HRESULT prepare_apply_targets(TransactionOperation operation, const InstallRequest& request,
                                   const ResourceStates& before, ResourceStates* desired) override {
+        if (!desired) return E_POINTER;
         health_target_.reset();
         return outcome([&] {
             demand(inner_.prepare_apply_targets(operation, request, before, desired));
@@ -143,6 +145,7 @@ public:
     }
     HRESULT project_apply_state(Resource resource, const ResourceState& state, ResourceState* out) const override {
         if (resource != Resource::profile) return inner_.project_apply_state(resource, state, out);
+        if (!out) return E_POINTER;
         *out = {};
         return outcome([&] {
             ResourceState base, projected;

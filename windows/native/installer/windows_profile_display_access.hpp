@@ -84,6 +84,7 @@ public:
             open_key(HKEY_LOCAL_MACHINE, path, access | KEY_WOW64_32KEY, &view32_));
     }
     HRESULT capture(DisplaySnapshot* out) override {
+        if (!out) return E_POINTER;
         *out = {};
         return outcome([&] { *out = capture_stable(); });
     }

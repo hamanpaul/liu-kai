@@ -31,12 +31,14 @@ struct ScopedHelperExecutable {
 };
 
 inline HRESULT read_profile_present_local(bool* present) {
+    if (!present) return E_POINTER;
     *present = false;
     ComPtr<ITfInputProcessorProfileMgr> manager;
     const HRESULT status = create_instance(CLSID_TF_InputProcessorProfiles, &manager);
     return status != S_OK ? status : find_profile(manager, present);
 }
 inline HRESULT read_profile_caps_local(DWORD* caps) {
+    if (!caps) return E_POINTER;
     *caps = 0;
     ComPtr<ITfInputProcessorProfileMgr> manager;
     bool present = false;
@@ -55,6 +57,7 @@ inline HRESULT read_profile_caps_local(DWORD* caps) {
 // Called only in a fresh child process, before it has observed or modified a
 // category. TSF may retain an older category catalog inside a writer process.
 inline HRESULT read_local(std::vector<GUID>* out) {
+    if (!out) return E_POINTER;
     out->clear();
     ComPtr<ITfCategoryMgr> manager;
     const HRESULT status = create_instance(CLSID_TF_CategoryMgr, &manager);
@@ -98,6 +101,7 @@ inline int child_main() {
 // The pipe carries at most 1028 bytes. Fail closed on process creation,
 // timeout, malformed output, or enumeration error; no cached state is adopted.
 inline HRESULT read_child_data(const wchar_t* argument, std::vector<BYTE>* output) {
+    if (!argument || !output) return E_POINTER;
     std::wstring exe(32768, L'\0');
     if (helper_executable_override) {
         if (wcslen(helper_executable_override) >= exe.size()) return E_INVALIDARG;
@@ -152,6 +156,7 @@ inline HRESULT read_child_data(const wchar_t* argument, std::vector<BYTE>* outpu
     return S_OK;
 }
 inline HRESULT read_fresh(std::vector<GUID>* out) {
+    if (!out) return E_POINTER;
     out->clear();
     std::vector<BYTE> bytes;
     const HRESULT status = read_child_data(child_argument, &bytes);
@@ -173,6 +178,7 @@ inline HRESULT read_child_reply(const wchar_t* argument, ChildReply* reply) {
     return S_OK;
 }
 inline HRESULT read_profile_present_fresh(bool* present) {
+    if (!present) return E_POINTER;
     *present = false;
     ChildReply reply{};
     HRESULT status = read_child_reply(profile_argument, &reply);
@@ -210,6 +216,7 @@ HRESULT retry_profile_caps(Query query, Delay delay, DWORD required, unsigned at
     });
 }
 inline HRESULT read_profile_caps_fresh(DWORD* caps, bool retry_missing = false, DWORD required = 0) {
+    if (!caps) return E_POINTER;
     const auto query = [](DWORD* observed) {
         ChildReply reply{};
         const HRESULT status = read_child_reply(caps_argument, &reply);
