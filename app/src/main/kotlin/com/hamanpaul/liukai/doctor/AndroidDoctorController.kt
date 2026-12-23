@@ -107,7 +107,7 @@ internal class AndroidDoctorController private constructor(context: Context) {
     private val metrics = DoctorInstrumentation()
     private val ring = DoctorSpscRing(QUEUE_CAPACITY)
     private val writerThread = Thread(::writerLoop, "liu-kai-doctor-writer").apply { isDaemon = true }
-    private val clock = object : DoctorClock {
+    private val clock: DoctorClock = object : DoctorClock {
         override fun wallUtcMs(): Long = System.currentTimeMillis()
         override fun monotonicNs(): Long = SystemClock.elapsedRealtimeNanos()
     }
@@ -161,9 +161,9 @@ internal class AndroidDoctorController private constructor(context: Context) {
     fun createLocalReport(handle: DoctorExportHandle, subscription: DoctorRuntimeSubscription) = enqueue {
         val offered = unlessClearing {
             val saved = cachedManualSave?.takeIf { it.handle == handle }?.result
-            val failure = saved?.failure?.takeIf { saved.export?.handle == handle }
-            if (failure == null) DoctorStoreResult.Error(INVALID_SNAPSHOT)
-            else reports.offerManualFailure(handle, failure, manualSaveErrorAtMs)
+            // 只有寫入目標失敗的儲存才會留下預覽，而且預覽一定屬於同一個 handle。
+            if (saved?.export == null) DoctorStoreResult.Error(INVALID_SNAPSHOT)
+            else reports.offerManualFailure(handle, saved.failure!!, manualSaveErrorAtMs)
         }
         deliver(subscription, DoctorReportOperation.HANDOFF, offered)
         if (offered is DoctorStoreResult.Ok) {
@@ -462,7 +462,7 @@ internal class AndroidDoctorController private constructor(context: Context) {
     private fun benchmarkReady(mode: Mode): Boolean {
         val state = runtime
         if (!::reports.isInitialized || performanceClearRequested.get() || performanceCollectionFailed ||
-            state.pendingClear || state.interrupted || state.failure != null
+            state.interrupted || state.failure != null
         ) {
             return false
         }
@@ -660,10 +660,11 @@ internal class AndroidDoctorController private constructor(context: Context) {
     }
 
     private fun pinDraft(draftId: Long, subscription: DoctorRuntimeSubscription) {
-        val before = reports.snapshot()
+        val manual = reports.snapshot()?.takeIf { !it.reportOwned }
         val result = unlessClearing { reports.pin(draftId) }
-        if (before?.reportOwned == false && reports.snapshot()?.reportOwned == true) {
-            cachedLocalReportHandoff = DoctorLocalReportHandoff(draftId, before.sourcePrepared!!)
+        // 固定不會丟掉草稿；從手動儲存轉為回報所有才算交接。
+        if (manual != null && reports.snapshot()!!.reportOwned) {
+            cachedLocalReportHandoff = DoctorLocalReportHandoff(draftId, manual.sourcePrepared!!)
         }
         notifyLocalReport()
         deliver(subscription, DoctorReportOperation.PIN, result)
@@ -675,8 +676,8 @@ internal class AndroidDoctorController private constructor(context: Context) {
             notifyLocalReport()
             // Freeze the already published depth once; never chase newly arriving input.
             doctor.pumpOneBatch(ring.depth.toInt())
-            val prepared = if (cause.epoch != doctor.state().epoch) DoctorStoreResult.Error(EPOCH_MISMATCH)
-                else doctor.prepareReportExport(cause.errorAtMs, DoctorExportWindow(5L * 60 * 1000, 0L))
+            // beginRuntime 確認過 epoch，同一個命令裡不會再換。
+            val prepared = doctor.prepareReportExport(cause.errorAtMs, DoctorExportWindow(5L * 60 * 1000, 0L))
             val finished = reports.finishRuntimePreparation(draft.draftId, prepared)
             notifyLocalReport()
             finished.orRefuse()
@@ -734,11 +735,11 @@ internal class AndroidDoctorController private constructor(context: Context) {
         val clearing = performanceClearRequested.get()
         val benchmark = benchmarkLease?.mode
         val unavailable = if (benchmark == Mode.BENCHMARK_OFF) state.enabled else !state.collecting
-        if (unavailable || state.interrupted || clearing || (benchmark != null && state.failure != null)) {
+        if (unavailable || clearing || (benchmark != null && state.failure != null)) {
             performancePermitted = false
         }
         val status = state.copy(
-            collecting = state.collecting && producer.isCollecting && !clearing,
+            collecting = state.collecting && producer.isCollecting,
             interrupted = state.interrupted || clearing,
             pendingClear = state.pendingClear || clearing,
             failure = state.failure ?: CLEAR_INCOMPLETE.takeIf { clearing },
@@ -783,12 +784,8 @@ internal class AndroidDoctorController private constructor(context: Context) {
             )
         } ?: return false
         if (!performanceOpen() || !performance.isCurrent(batch)) return true
-        val resources = listOfNotNull(
-            resource?.takeIf {
-                performanceResources.isCurrent(it) && it.lease.runGeneration == batch.generation &&
-                    it.lease.mode == batch.mode
-            },
-        )
+        // 世代只增不減：批次剛確認過，讀數也還有效時，兩者必定屬於同一輪。
+        val resources = listOfNotNull(resource?.takeIf(performanceResources::isCurrent))
         if (drained == null && resources.isEmpty()) return true
         markPerformanceBusy()
         if (!performanceWriter.append(batch, resources)) blockPerformanceCapture()

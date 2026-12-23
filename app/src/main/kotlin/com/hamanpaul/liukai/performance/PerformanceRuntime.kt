@@ -26,8 +26,8 @@ internal data class PerformancePreparedExport(
 
 internal data class PerformanceResult(
     val operation: PerformanceOperation,
-    val failure: InputPerformanceStore.Failure? = null,
-    val prepared: PerformancePreparedExport? = null,
+    val failure: InputPerformanceStore.Failure?,
+    val prepared: PerformancePreparedExport?,
 ) {
     val success get() = failure == null
 }

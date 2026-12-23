@@ -52,24 +52,34 @@ internal fun DoctorExportTarget.write(
     source: Path,
     copy: (InputStream, OutputStream) -> Unit,
 ): DoctorStoreFailure? {
-    var completed = false
+    var failure: DoctorStoreFailure? = IO_ERROR
     try {
-        if (!validate()) return INVALID_REQUEST
+        failure = copyFrom(source, copy)
+    } finally {
+        // Cleanup must preserve the primary validation, copy, or completion failure.
+        if (failure != null) doctorResult(action = ::discard)
+    }
+    return failure
+}
+
+private fun DoctorExportTarget.copyFrom(
+    source: Path,
+    copy: (InputStream, OutputStream) -> Unit,
+): DoctorStoreFailure? = try {
+    if (validate()) {
         Files.newInputStream(source, READ, NOFOLLOW_LINKS).use { input ->
             copy(input, open() ?: throw IOException("Export target unavailable"))
         }
         complete()
-        completed = true
-        return null
-    } catch (_: SecurityException) {
-        return PERMISSION_DENIED
-    } catch (_: Exception) {
-        // A failed external document provider must not terminate the IME process.
-        return IO_ERROR
-    } finally {
-        // Cleanup must preserve the primary validation, copy, or completion failure.
-        if (!completed) doctorResult(action = ::discard)
+        null
+    } else {
+        INVALID_REQUEST
     }
+} catch (_: SecurityException) {
+    PERMISSION_DENIED
+} catch (_: Exception) {
+    // A failed external document provider must not terminate the IME process.
+    IO_ERROR
 }
 
 /** 讀到結尾並回傳位元組數；一超過 limit 就中止，不信任檔案宣稱的大小。 */

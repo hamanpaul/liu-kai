@@ -60,14 +60,15 @@ internal class DoctorInputProducer(
 
     /** An immutable link to the actual anonymous operation group, never a fabricated ID. */
     fun performanceLink(operationId: Long): DoctorLink? {
-        if (operationId <= 0L || !isProducerThread() || !isOrdinaryCollecting || !inputFocus) return null
+        // 寫入端換 epoch 前一定先關閉：世代從檢查前到讀完都沒變，讀到的就是同一次啟用的識別。
         val generation = closeGeneration.get()
+        if (operationId <= 0L || !isProducerThread() || !isOrdinaryCollecting || !inputFocus) return null
         val link = DoctorLink(producerId, sessionId, epoch, operationId)
-        return link.takeIf { isOrdinaryCollecting && generation == closeGeneration.get() && link.epoch == epoch }
+        return if (generation == closeGeneration.get()) link else null
     }
 
     fun activate(epoch: Long, producerId: Long, sessionId: Long, timezoneOffsetMinutes: Int) {
-        if (combinedClearPending.get() || epoch < 0L || producerId <= 0L || sessionId <= 0L) return close()
+        if (epoch < 0L || producerId <= 0L || sessionId <= 0L) return close()
         if (this.epoch != epoch) {
             sequence.set(0L)
             pendingDrops.set(0L)
@@ -78,6 +79,7 @@ internal class DoctorInputProducer(
         this.sessionId = sessionId
         this.timezoneOffsetMinutes = timezoneOffsetMinutes
         collecting = true
+        // 待清除旗標還在時 isCollecting 一直是 false；開啟後才檢查，也涵蓋啟用途中才提出的清除。
         if (combinedClearPending.get()) close()
     }
 
@@ -95,7 +97,7 @@ internal class DoctorInputProducer(
 
     fun beginOperation(): Long {
         if (!isOrdinaryCollecting || !isProducerThread()) return 0L
-        operation = if (operation == Long.MAX_VALUE) 1L else operation + 1L
+        operation += 1L
         metrics.recordOperationStarted()
         return operation
     }
