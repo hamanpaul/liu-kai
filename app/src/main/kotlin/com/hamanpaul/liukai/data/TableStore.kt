@@ -15,12 +15,8 @@ import java.nio.file.StandardCopyOption.*
  */
 class LoadedTables(val image: TableImage, val bundled: Boolean, internal val stamp: Long)
 
-/** 讀完整個串流後關閉。 */
-fun InputStream.readAllAndClose(): ByteArray {
-    val bytes = readBytes()
-    close()
-    return bytes
-}
+/** 讀完整個串流後關閉；讀取失敗也會關閉。 */
+fun InputStream.readAllAndClose(): ByteArray = use { it.readBytes() }
 
 /**
  * 先寫到同目錄的暫存檔，再以原子搬移（ATOMIC_MOVE＋REPLACE_EXISTING）取代目標檔：寫入途中當機或被結束時

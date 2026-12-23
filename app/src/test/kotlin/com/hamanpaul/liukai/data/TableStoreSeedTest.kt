@@ -31,12 +31,15 @@ class TableStoreSeedTest {
     }
 
     @Test
-    fun `讀到一半失敗時不留下字表`() {
+    fun `讀到一半失敗時關閉來源且不留下字表`() {
+        var closed = false
         val broken = object : InputStream() {
             private var left = 2
             override fun read(): Int = if (left-- > 0) 1 else throw IOException("讀取中斷")
+            override fun close() { closed = true }
         }
         TableStore.seedBundled(folder.root) { broken }
+        assertTrue(closed)
         assertFalse(table.exists() || marker.exists() || bundled.exists())
     }
 
