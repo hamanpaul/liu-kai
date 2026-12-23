@@ -317,7 +317,7 @@ inline bool file_equals(const Path& path, std::string_view bytes) noexcept {
     std::uint64_t size = 0;
     const auto file = open_regular(path, &size);
     if (!file || size != bytes.size()) return false;
-    char chunk[16 * 1024];
+    char chunk[64 * 1024];
     for (; !bytes.empty(); bytes.remove_prefix(std::min(sizeof(chunk), bytes.size()))) {
         const auto length = std::min(sizeof(chunk), bytes.size());
         if (win32::read_exact(file.get(), chunk, length) != ERROR_SUCCESS ||
@@ -588,7 +588,11 @@ struct ZipEntry {
 /** 失敗（項目太多或超過 32 位元大小）時回傳空字串。 */
 inline std::string make_zip(const std::vector<ZipEntry>& entries) {
     if (entries.size() > kMaximumZipEntries) return {};
+    std::size_t size = sizeof(ZipEnd);
+    for (const auto& entry : entries)
+        size += sizeof(ZipLocalHeader) + sizeof(ZipCentralHeader) + 2 * entry.name.size() + entry.bytes.size();
     std::string archive;
+    archive.reserve(size);
     std::string directory;
     for (const auto& entry : entries) {
         ZipCentralHeader central;
@@ -1116,6 +1120,13 @@ public:
         const auto window = export_window(mark);
         std::string events;
         std::string performance;
+        // 先配置好，大範圍的內容才不會邊讀邊搬。
+        for (const auto& [journal, lines] : {std::pair{&events_, &events}, {&performance_, &performance}}) {
+            std::uint64_t bytes = 0;
+            for (const auto& [ordinal, segment] : journal->segments)
+                if (window.overlaps(segment.walls)) bytes += segment.bytes;
+            lines->reserve(bytes);
+        }
         Harvest<DoctorEventRecord> event_harvest{window, &events};
         Harvest<DoctorPerformanceSample> sample_harvest{window, &performance};
         auto scanned = scan_events(Reuse::Settled, &event_harvest);

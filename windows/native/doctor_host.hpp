@@ -445,9 +445,13 @@ inline void cancel_pending_io(HANDLE handle, OVERLAPPED *operation) noexcept {
 /** 每次等候前呼叫：主執行緒藉此繼續收集，回傳 false 則放棄等待。 */
 using IdleWork = std::function<bool()>;
 
-/** 執行一次重疊 I/O 並等到完成、逾時或放棄；回傳 Win32 錯誤碼，後兩者都是 ERROR_TIMEOUT。 */
+/**
+ * 執行一次重疊 I/O 並等到完成、逾時或放棄；回傳 Win32 錯誤碼，後兩者都是 ERROR_TIMEOUT。
+ * 給了 stop 就一直睡到它被設定，不定時醒來。
+ */
 template <typename Start>
-DWORD pipe_io(HANDLE pipe, DWORD timeout_ms, const IdleWork &idle, DWORD *transferred, Start start) {
+DWORD pipe_io(HANDLE pipe, DWORD timeout_ms, const IdleWork &idle, DWORD *transferred, Start start,
+              HANDLE stop = nullptr) {
     const win32::Handle event(CreateEventW(nullptr, TRUE, FALSE, nullptr));
     if (!event) return GetLastError();
     OVERLAPPED operation{};
@@ -456,9 +460,11 @@ DWORD pipe_io(HANDLE pipe, DWORD timeout_ms, const IdleWork &idle, DWORD *transf
     const DWORD error = GetLastError();
     if (error != ERROR_IO_PENDING) return error;
     const auto deadline = GetTickCount64() + timeout_ms;
+    const HANDLE signals[] = {event.get(), stop};
     DWORD wait = WAIT_TIMEOUT;
     while (wait == WAIT_TIMEOUT && (!idle || idle())) {
-        wait = WaitForSingleObject(event.get(), std::min(kIoPollMs, remaining_ms(deadline)));
+        wait = WaitForMultipleObjects(
+            stop ? 2 : 1, signals, FALSE, std::min(stop ? INFINITE : kIoPollMs, remaining_ms(deadline)));
         if (wait == WAIT_OBJECT_0)
             return GetOverlappedResult(pipe, &operation, transferred, FALSE) ? ERROR_SUCCESS : GetLastError();
         if (GetTickCount64() >= deadline) break;
@@ -508,6 +514,17 @@ struct SnapshotLease {
     bool abandoned() const noexcept { return WaitForSingleObject(client.get(), 0) == WAIT_OBJECT_0; }
 };
 
+/** 停止旗標；用事件物件，分析執行緒才能和連線一起等。設定之後不會清除。 */
+class StopSignal {
+public:
+    HANDLE event() const noexcept { return event_.get(); }
+    void set() noexcept { SetEvent(event_.get()); }
+    explicit operator bool() const noexcept { return WaitForSingleObject(event_.get(), 0) != WAIT_TIMEOUT; }
+
+private:
+    win32::Handle event_{CreateEventW(nullptr, TRUE, FALSE, nullptr)};
+};
+
 class DoctorHostOwner {
 public:
     enum class Mode : std::uint32_t { Once = 1, Collector = 2 };
@@ -516,14 +533,14 @@ public:
     DoctorHostOwner(const DoctorHostOwner &) = delete;
 
     ~DoctorHostOwner() {
-        stop_ = true;
+        stop_.set();
         if (analysis_thread_.joinable()) analysis_thread_.join();
         if (active_snapshot_) holder_->cancel(active_snapshot_->snapshot);
         if (active_analysis_) cancel_analysis();
     }
 
     DoctorHostExitCode run() {
-        if (!options_valid(options_)) return DoctorHostExitCode::Error;
+        if (!options_valid(options_) || !stop_.event()) return DoctorHostExitCode::Error;
         options_.settings_exe_path = canonical_path(options_.settings_exe_path);
         std::wstring user_sid;
         if (options_.settings_exe_path.empty() || !detail::own_user_sid(&user_sid)) return DoctorHostExitCode::Error;
@@ -586,7 +603,7 @@ private:
 
     void request_stop() {
         stop_after_pending_export_ = true;
-        stop_ = true;
+        stop_.set();
     }
 
     /** 兩種收集都已停用，沒有等待中的匯出，也沒有需要重試的分析控制。 */
@@ -610,7 +627,7 @@ private:
             active_snapshot_.reset();
         if (active_analysis_ && active_analysis_->abandoned() && cancel_analysis().acked()) active_analysis_.reset();
         const bool idle = mode_ == Mode::Once && now - last_activity_ms_ >= options_.idle_timeout_ms;
-        if ((idle || stop_after_pending_export_) && nothing_pending_locked()) stop_ = true;
+        if ((idle || stop_after_pending_export_) && nothing_pending_locked()) stop_.set();
     }
 
     void discover_producers() {
@@ -628,11 +645,12 @@ private:
     }
 
     /** 等到一個通過身分檢查的用戶端；失敗時管線已回到可連線狀態。 */
-    bool accept_client(HANDLE pipe, bool require_normal_medium, ProcessIdentity *client, const IdleWork &idle) {
+    bool accept_client(HANDLE pipe, bool require_normal_medium, ProcessIdentity *client, const IdleWork &idle,
+                       HANDLE stop = nullptr) {
         DWORD ignored = 0;
         const DWORD error = pipe_io(pipe, INFINITE, idle, &ignored, [pipe](OVERLAPPED *operation) {
             return ConnectNamedPipe(pipe, operation);
-        });
+        }, stop);
         if (error != ERROR_SUCCESS && error != ERROR_PIPE_CONNECTED) {
             if (stop_) return false;
             DisconnectNamedPipe(pipe);
@@ -652,7 +670,7 @@ private:
         try {
             while (!stop_) {
                 ProcessIdentity client;
-                if (!accept_client(pipe, true, &client, [this] { return !stop_; })) continue;
+                if (!accept_client(pipe, true, &client, {}, stop_.event())) continue;
                 const bool stopping = answer_analysis(&client);
                 DisconnectNamedPipe(pipe);
                 if (!stopping) continue;
@@ -660,7 +678,7 @@ private:
                 stop_after_pending_export_ = true;
             }
         } catch (...) {
-            stop_ = true;
+            stop_.set();
         }
     }
 
@@ -811,7 +829,8 @@ private:
         }
         const bool enabled = status.enabled || analysis_status.enabled;
         const bool updated = report(enabled ? set_run_value(options_) : remove_run_value(options_), reply);
-        stop_ = stop_after_pending_export_ = !enabled || !updated;
+        stop_after_pending_export_ = !enabled || !updated;
+        if (stop_after_pending_export_) stop_.set();
     }
 
     /** 要求指的是目前世代、而且正是等待中的那一份匯出。 */
@@ -842,7 +861,7 @@ private:
             if (!report(holder_->disable(), reply)) break;
             if (!holder_->analysis_status().enabled) report(remove_run_value(options_), reply);
             stop_after_pending_export_ = true;
-            if (nothing_pending_locked()) stop_ = true;
+            if (nothing_pending_locked()) stop_.set();
             break;
         case DoctorHostCommand::StopForUpgrade:
         case DoctorHostCommand::StopForRemoval:
@@ -907,7 +926,7 @@ private:
     std::uint64_t last_discovery_ms_ = 0;
     doctor_runtime_detail::ProcessWatch processes_;
     std::atomic<std::uint64_t> last_activity_ms_{GetTickCount64()};
-    std::atomic<bool> stop_{false};
+    StopSignal stop_;
 };
 
 // 順序與 environment_host_options 的讀取順序相同；只有最後一個可以不存在。
