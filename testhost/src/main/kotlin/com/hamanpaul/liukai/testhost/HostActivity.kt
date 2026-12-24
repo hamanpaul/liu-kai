@@ -71,7 +71,11 @@ class HostActivity : Activity() {
         // targetSdk 35 強制 edge-to-edge：以系統列與輸入法的 insets 補 padding，避免輸入欄被遮住。
         root.setOnApplyWindowInsetsListener { v, insets ->
             val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime())
-            v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            // 輸入法視窗剛出現、還沒回報內容高度時，系統會短暫把整個視窗都算成它的 insets。照著補 padding，
+            // 所有欄位就沒有高度：這時建立的輸入連線找不到下一欄，Enter 動作會變成 Done。留不下空間時沿用原本的 padding。
+            if (bars.top + bars.bottom < windowManager.currentWindowMetrics.bounds.height()) {
+                v.setPadding(bars.left, bars.top, bars.right, bars.bottom)
+            }
             insets
         }
         setContentView(root)

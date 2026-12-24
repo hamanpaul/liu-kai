@@ -66,10 +66,12 @@ internal object InputPerformanceMatrixDeviceProbe {
             }
             error("performance matrix stage=$label timed out")
         }
-        fun nodes(node: AccessibilityNodeInfo): List<AccessibilityNodeInfo> = listOf(node) +
-            (0 until node.childCount).mapNotNull(node::getChild).flatMap(::nodes)
-        fun find(description: String) = ui.windows.flatMap { it.root?.let(::nodes) ?: emptyList() }
-            .firstOrNull { it.isVisibleToUser && it.contentDescription?.toString() == description }
+        fun find(description: String) = ui.findFresh(description)
+        fun awaitNode(label: String, description: String): AccessibilityNodeInfo {
+            lateinit var node: AccessibilityNodeInfo
+            waitFor(label) { find(description)?.also { node = it } != null }
+            return node
+        }
         fun stateOrNull(): JSONObject? {
             val dump = shell("dumpsys activity service com.hamanpaul.liukai/.ime.LiuKaiImeService")
             val line = dump.lineSequence().map(String::trim).firstOrNull { it.startsWith("LIUKAI_STATE ") }
@@ -78,18 +80,24 @@ internal object InputPerformanceMatrixDeviceProbe {
         }
         fun state() = checkNotNull(stateOrNull())
         fun focus(description: String) {
-            waitFor("field-$description") { find(description) != null }
-            val field = checkNotNull(find(description))
-            if (!field.isFocused) check(field.performAction(AccessibilityNodeInfo.ACTION_FOCUS))
+            val field = awaitNode("field-$description", description)
+            // 欄位在查詢之後才自己取得焦點時，動作會回報沒有改變。
+            if (!field.isFocused) check(field.performAction(AccessibilityNodeInfo.ACTION_FOCUS) ||
+                field.refresh() && field.isFocused)
             check(field.performAction(AccessibilityNodeInfo.ACTION_CLICK))
             waitFor("ordinary-$description") {
                 find(description)?.isFocused == true && stateOrNull()?.optString("doctorInputScope") == "ORDINARY"
             }
         }
         fun key(code: Int) { inst.sendKeyDownUpSync(code); inst.waitForIdleSync() }
+        /** 主執行緒處理完已送出的輸入，候選列也畫完；在 [whileWriterWaits] 裡等到這時，樣本就齊了。 */
+        fun settle() {
+            inst.waitForIdleSync()
+            waitFor("ime-drawn", inst::imeDrawn)
+        }
         fun tap(description: String) {
-            try {
-                waitFor(description) { find(description) != null }
+            val node = try {
+                awaitNode(description, description)
             } catch (failure: IllegalStateException) {
                 val snapshot = runCatching(::stateOrNull).getOrNull()
                 val imeWindowPresent = runCatching {
@@ -106,7 +114,7 @@ internal object InputPerformanceMatrixDeviceProbe {
                     failure,
                 )
             }
-            val rect = Rect().also { checkNotNull(find(description)).getBoundsInScreen(it) }
+            val rect = Rect().also(node::getBoundsInScreen)
             val down = SystemClock.uptimeMillis()
             for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
                 val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
@@ -123,6 +131,7 @@ internal object InputPerformanceMatrixDeviceProbe {
                     (0 until values.length()).map { values.getJSONObject(it).getString("text") } == expected
                 } == true
             }
+            settle() // 候選列畫出來之前就選字，那次繪製會被取代，量不到時間。
         }
         fun exactText(expected: String, field: String = "plain") {
             try {
@@ -196,9 +205,7 @@ internal object InputPerformanceMatrixDeviceProbe {
                 group.any { it.getString("phase") == "ic_write" && measured(it) } &&
                 group.any { it.getString("phase") == "action_return" && measured(it) }
         }
-        fun assertRoute(label: String, before: Long, expected: String, input: () -> Unit) {
-            input()
-            exactText(expected)
+        fun checkRoute(label: String, before: Long) {
             val values = samples().filter { it.getLong("sequence") > before }
             check(values.isNotEmpty() && values.all { !it.isNull("doctorLink") }) { "$label lost real producer links" }
             val groups = values.groupBy { it.getLong("actionSequence") }
@@ -213,25 +220,37 @@ internal object InputPerformanceMatrixDeviceProbe {
                 }
             }
         }
+        fun assertRoute(label: String, before: Long, expected: String, input: () -> Unit) {
+            whileWriterWaits(inst, doctor) {
+                input()
+                exactText(expected)
+                settle()
+            }
+            checkRoute(label, before)
+        }
         fun assertQuery(label: String, confirm: () -> Unit, select: () -> Unit) {
             // Composition/entry work is outside this cursor. Only the actual query may
             // supply its lookup/build/draw group; later normal q+space is also excluded.
             val before = cursor()
-            assertRoute(label, before, "忠") {
+            whileWriterWaits(inst, doctor) {
                 confirm()
                 choices(listOf("中", "鐘", "忠"))
-                var selectionStart = before
-                waitFor("$label-query-group") {
-                    val query = samples().filter { it.getLong("sequence") > before }
-                    selectionStart = query.maxOfOrNull { it.getLong("sequence") } ?: before
-                    typedGroup(query) != null
-                }
+            }
+            var selectionStart = before
+            waitFor("$label-query-group") {
+                val query = samples().filter { it.getLong("sequence") > before }
+                selectionStart = query.maxOfOrNull { it.getLong("sequence") } ?: before
+                typedGroup(query) != null
+            }
+            whileWriterWaits(inst, doctor) {
                 select()
                 exactText("忠")
-                check(hasCommitGroup(samples().filter { it.getLong("sequence") > selectionStart })) {
-                    "$label selection lacks its own measured commit group"
-                }
+                settle()
             }
+            check(hasCommitGroup(samples().filter { it.getLong("sequence") > selectionStart })) {
+                "$label selection lacks its own measured commit group"
+            }
+            checkRoute(label, before)
         }
 
         try {
@@ -338,8 +357,11 @@ internal object InputPerformanceMatrixDeviceProbe {
             val sequence = beforeFocus.maxOf { it.getLong("sequence") }
             val oldAction = beforeFocus.maxOf { it.getLong("actionSequence") }
             val oldLease = checkNotNull(doctor.performance.resourceLease())
-            focus("multiline")
-            waitFor("ordinary-new-field-lease") { !doctor.performance.isCurrent(oldLease) }
+            whileWriterWaits(inst, doctor) {
+                focus("multiline")
+                waitFor("ordinary-new-field-lease") { !doctor.performance.isCurrent(oldLease) }
+                settle()
+            }
             val focusValues = samples().filter { it.getLong("sequence") > sequence }
             check(focusValues.groupBy { it.getLong("actionSequence") }.values.any { group ->
                 setOf("focus_transition", "table_load", "action_return").all { phase ->

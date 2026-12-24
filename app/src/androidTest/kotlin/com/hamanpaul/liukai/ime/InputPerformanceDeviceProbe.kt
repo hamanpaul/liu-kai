@@ -56,11 +56,12 @@ internal object InputPerformanceDeviceProbe {
             }
             throw AssertionError("performance stage=$label timed out")
         }
-        fun nodes(node: AccessibilityNodeInfo): List<AccessibilityNodeInfo> =
-            listOf(node) + (0 until node.childCount).mapNotNull(node::getChild).flatMap(::nodes)
-        fun find(description: String): AccessibilityNodeInfo? = ui.windows.flatMap {
-            it.root?.let(::nodes) ?: emptyList()
-        }.firstOrNull { it.contentDescription?.toString() == description && it.isVisibleToUser }
+        fun find(description: String): AccessibilityNodeInfo? = ui.findFresh(description)
+        fun awaitNode(label: String, description: String): AccessibilityNodeInfo {
+            lateinit var node: AccessibilityNodeInfo
+            waitFor(label) { find(description)?.also { node = it } != null }
+            return node
+        }
         fun availableState(): JSONObject? {
             val dump = shell("dumpsys activity service com.hamanpaul.liukai/.ime.LiuKaiImeService")
             val line = dump.lineSequence().map(String::trim).firstOrNull { it.startsWith("LIUKAI_STATE ") }
@@ -69,9 +70,10 @@ internal object InputPerformanceDeviceProbe {
         }
         fun state(): JSONObject = checkNotNull(availableState()) { "IME state unavailable after bounded focus wait" }
         fun focus(description: String, expectedScope: String) {
-            waitFor("field-$description") { find(description) != null }
-            val field = checkNotNull(find(description))
-            if (!field.isFocused) check(field.performAction(AccessibilityNodeInfo.ACTION_FOCUS)) {
+            val field = awaitNode("field-$description", description)
+            // 欄位在查詢之後才自己取得焦點時，動作會回報沒有改變。
+            if (!field.isFocused) check(field.performAction(AccessibilityNodeInfo.ACTION_FOCUS) ||
+                field.refresh() && field.isFocused) {
                 "field did not accept focus"
             }
             check(field.performAction(AccessibilityNodeInfo.ACTION_CLICK))
@@ -79,10 +81,8 @@ internal object InputPerformanceDeviceProbe {
                 find(description)?.isFocused == true && availableState()?.getString("doctorInputScope") == expectedScope
             }
         }
-        fun bounds(description: String): Rect {
-            waitFor(description) { find(description) != null }
-            return Rect().also { checkNotNull(find(description)).getBoundsInScreen(it) }
-        }
+        fun bounds(description: String): Rect =
+            Rect().also { awaitNode(description, description).getBoundsInScreen(it) }
         fun inject(action: Int, down: Long, points: List<Pair<Int, Rect>>) {
             val properties = points.map { (id, _) -> MotionEvent.PointerProperties().apply {
                 this.id = id
@@ -99,6 +99,11 @@ internal object InputPerformanceDeviceProbe {
         fun key(code: Int) {
             inst.sendKeyDownUpSync(code)
             inst.waitForIdleSync()
+        }
+        /** 主執行緒處理完已送出的輸入，候選列也畫完；在 [whileWriterWaits] 裡等到這時，樣本就齊了。 */
+        fun settle() {
+            inst.waitForIdleSync()
+            waitFor("ime-drawn", inst::imeDrawn)
         }
         fun performance(action: ((PerformanceResult) -> Unit) -> Unit): PerformanceResult {
             val results = LinkedBlockingQueue<PerformanceResult>()
@@ -167,26 +172,35 @@ internal object InputPerformanceDeviceProbe {
             if (state().getString("mode") == "ENGLISH") key(KeyEvent.KEYCODE_SHIFT_LEFT)
             check(state().getString("mode") == "CHINESE") { "synthetic fixture requires Chinese mode" }
             val before = lastSequence()
-            // Releasing pointer zero while pointer one remains down must have its own callback context.
-            val c = bounds("key:a")
-            val i = bounds("key:b")
-            val down = SystemClock.uptimeMillis()
-            inject(MotionEvent.ACTION_DOWN, down, listOf(0 to c))
-            SystemClock.sleep(20L)
-            inject(MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), down,
-                listOf(0 to c, 1 to i))
-            SystemClock.sleep(40L)
-            inject(MotionEvent.ACTION_POINTER_UP, down, listOf(0 to c, 1 to i))
-            SystemClock.sleep(20L)
-            inject(MotionEvent.ACTION_UP, down, listOf(1 to i))
-            val space = bounds("key:space")
-            val spaceDown = SystemClock.uptimeMillis()
-            inject(MotionEvent.ACTION_DOWN, spaceDown, listOf(0 to space))
-            inject(MotionEvent.ACTION_UP, spaceDown, listOf(0 to space))
-            try {
-                waitFor("actual-text-commit") { find("plain")?.text?.toString() == "天" }
-            } catch (failure: AssertionError) {
-                throw AssertionError("owned synthetic field expected 天, observed=${find("plain")?.text}", failure)
+            whileWriterWaits(inst, doctor) {
+                // Releasing pointer zero while pointer one remains down must have its own callback context.
+                val c = bounds("key:a")
+                val i = bounds("key:b")
+                val down = SystemClock.uptimeMillis()
+                inject(MotionEvent.ACTION_DOWN, down, listOf(0 to c))
+                SystemClock.sleep(20L)
+                inject(MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), down,
+                    listOf(0 to c, 1 to i))
+                SystemClock.sleep(40L)
+                inject(MotionEvent.ACTION_POINTER_UP, down, listOf(0 to c, 1 to i))
+                SystemClock.sleep(20L)
+                inject(MotionEvent.ACTION_UP, down, listOf(1 to i))
+                // 候選列畫出來之前就按空白鍵，那次繪製會被取代，量不到時間。
+                waitFor("composition") { state().getString("composing") == "ab" }
+                settle()
+                val space = bounds("key:space")
+                val spaceDown = SystemClock.uptimeMillis()
+                inject(MotionEvent.ACTION_DOWN, spaceDown, listOf(0 to space))
+                inject(MotionEvent.ACTION_UP, spaceDown, listOf(0 to space))
+                try {
+                    waitFor("actual-text-commit") { find("plain")?.text?.toString() == "天" }
+                } catch (failure: AssertionError) {
+                    // 欄位是空的時 text 也是 null，所以找不到欄位要另外註明。
+                    val observed = find("plain")?.let { "${it.text}" }
+                        ?: "no such field in windows ${ui.windows.map { it.root?.packageName }}"
+                    throw AssertionError("owned synthetic field expected 天, observed=$observed", failure)
+                }
+                settle()
             }
             var samples = emptyList<InputPerformanceRecorder.Sample>()
             waitFor("actual-chain-spans") {
@@ -235,8 +249,10 @@ internal object InputPerformanceDeviceProbe {
                 check(group.map { it.doctorLink }.distinct().size == 1)
             }
             val hardwareStart = lastSequence()
-            key(KeyEvent.KEYCODE_A)
-            key(KeyEvent.KEYCODE_SPACE)
+            whileWriterWaits(inst, doctor) {
+                key(KeyEvent.KEYCODE_A)
+                key(KeyEvent.KEYCODE_SPACE)
+            }
             check(persistedSamples().any {
                 it.sequence > hardwareStart && it.phase == Phase.ENGINE_HANDLE
             }) { "real hardware route did not reach engine timing" }

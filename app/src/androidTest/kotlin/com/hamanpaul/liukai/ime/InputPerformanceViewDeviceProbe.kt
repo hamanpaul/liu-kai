@@ -152,6 +152,7 @@ internal object InputPerformanceViewDeviceProbe {
         val interveningReturned = CountDownLatch(1)
         val interveningCallbackFinished = CountDownLatch(1)
         val clickFinished = CountDownLatch(1)
+        val slowDrawn = CountDownLatch(1)
         val asynchronousFailure = AtomicReference<Throwable?>()
         var insideInterveningCallback = false
         var interveningQueued: Boolean? = null
@@ -193,7 +194,11 @@ internal object InputPerformanceViewDeviceProbe {
                                 checkNotNull(find(checkNotNull(ime), "cand:0:測")).background = object : Drawable() {
                                     private var delayed = false
                                     override fun draw(canvas: Canvas) {
-                                        if (!delayed) { delayed = true; SystemClock.sleep(60L) }
+                                        if (!delayed) {
+                                            delayed = true
+                                            SystemClock.sleep(60L)
+                                            slowDrawn.countDown()
+                                        }
                                     }
                                     override fun setAlpha(alpha: Int) = Unit
                                     override fun setColorFilter(colorFilter: ColorFilter?) = Unit
@@ -226,62 +231,66 @@ internal object InputPerformanceViewDeviceProbe {
                 }
             }
             inst.waitForIdleSync()
-            onMain(inst) {
-                val root = checkNotNull(ime)
-                val first = checkNotNull(find(root, "key:q"))
-                val second = checkNotNull(find(root, "key:w"))
-                check(root.isAttachedToWindow && root.isShown && first.width > 0 && first.height > 0)
-                check(controller.performanceCapturing && second.isLongClickable)
-                var posted = false
-                first.touchDelegate = object : TouchDelegate(Rect(), first) {
-                    override fun onTouchEvent(event: MotionEvent): Boolean {
-                        if (event.actionMasked == MotionEvent.ACTION_UP) {
-                            check(!posted) { "A received duplicate UP" }
-                            posted = true
-                            releaseAction = checkNotNull(controller.performanceAction)
-                            // Preserve the product OnTouchListener. View invokes this observer
-                            // after that listener and before enqueueing its native PerformClick.
-                            check(first.post {
-                                if (slowControl) SystemClock.sleep(80L)
-                                insideInterveningCallback = true
-                                try {
-                                    val handled = when (intervening) {
-                                        Intervening.LONG_PRESS -> second.performLongClick()
-                                        Intervening.ACCESSIBILITY_OTHER_KEY -> second.performAccessibilityAction(
-                                            AccessibilityNodeInfo.ACTION_CLICK, null,
-                                        )
-                                        Intervening.ACCESSIBILITY_SAME_KEY -> first.performAccessibilityAction(
-                                            AccessibilityNodeInfo.ACTION_CLICK, null,
-                                        )
+            whileWriterWaits(inst, controller) {
+                onMain(inst) {
+                    val root = checkNotNull(ime)
+                    val first = checkNotNull(find(root, "key:q"))
+                    val second = checkNotNull(find(root, "key:w"))
+                    check(root.isAttachedToWindow && root.isShown && first.width > 0 && first.height > 0)
+                    check(controller.performanceCapturing && second.isLongClickable)
+                    var posted = false
+                    first.touchDelegate = object : TouchDelegate(Rect(), first) {
+                        override fun onTouchEvent(event: MotionEvent): Boolean {
+                            if (event.actionMasked == MotionEvent.ACTION_UP) {
+                                check(!posted) { "A received duplicate UP" }
+                                posted = true
+                                releaseAction = checkNotNull(controller.performanceAction)
+                                // Preserve the product OnTouchListener. View invokes this observer
+                                // after that listener and before enqueueing its native PerformClick.
+                                check(first.post {
+                                    if (slowControl) SystemClock.sleep(80L)
+                                    insideInterveningCallback = true
+                                    try {
+                                        val handled = when (intervening) {
+                                            Intervening.LONG_PRESS -> second.performLongClick()
+                                            Intervening.ACCESSIBILITY_OTHER_KEY -> second.performAccessibilityAction(
+                                                AccessibilityNodeInfo.ACTION_CLICK, null,
+                                            )
+                                            Intervening.ACCESSIBILITY_SAME_KEY -> first.performAccessibilityAction(
+                                                AccessibilityNodeInfo.ACTION_CLICK, null,
+                                            )
+                                        }
+                                        check(handled) { "the real intervening framework callback was rejected" }
                                     }
-                                    check(handled) { "the real intervening framework callback was rejected" }
-                                }
-                                catch (failure: Throwable) { asynchronousFailure.set(failure) }
-                                finally {
-                                    insideInterveningCallback = false
-                                    interveningReturned.countDown()
-                                }
-                            })
+                                    catch (failure: Throwable) { asynchronousFailure.set(failure) }
+                                    finally {
+                                        insideInterveningCallback = false
+                                        interveningReturned.countDown()
+                                    }
+                                })
+                            }
+                            return false
                         }
-                        return false
                     }
+                    val keyLocation = IntArray(2)
+                    val rootLocation = IntArray(2)
+                    first.getLocationInWindow(keyLocation)
+                    root.getLocationInWindow(rootLocation)
+                    val x = keyLocation[0] - rootLocation[0] + first.width / 2f
+                    val y = keyLocation[1] - rootLocation[1] + first.height / 2f
+                    val downTime = SystemClock.uptimeMillis()
+                    dispatch(root, MotionEvent.ACTION_DOWN, downTime, x, y)
+                    dispatch(root, MotionEvent.ACTION_UP, downTime, x, y)
+                    check(posted) { "the real UP did not reach A's non-consuming TouchDelegate observer" }
                 }
-                val keyLocation = IntArray(2)
-                val rootLocation = IntArray(2)
-                first.getLocationInWindow(keyLocation)
-                root.getLocationInWindow(rootLocation)
-                val x = keyLocation[0] - rootLocation[0] + first.width / 2f
-                val y = keyLocation[1] - rootLocation[1] + first.height / 2f
-                val downTime = SystemClock.uptimeMillis()
-                dispatch(root, MotionEvent.ACTION_DOWN, downTime, x, y)
-                dispatch(root, MotionEvent.ACTION_UP, downTime, x, y)
-                check(posted) { "the real UP did not reach A's non-consuming TouchDelegate observer" }
+                check(interveningReturned.await(5L, TimeUnit.SECONDS)) { "intervening framework callback timed out" }
+                asynchronousFailure.get()?.let { throw it }
+                check(interveningCallbackFinished.await(5L, TimeUnit.SECONDS)) { "intervening callback did not reach ImeActions" }
+                check(clickFinished.await(5L, TimeUnit.SECONDS)) { "A's framework PerformClick timed out" }
+                // 主機忙碌時下一個影格可能很晚才畫；等到真的畫了，同一個主執行緒回合也記好了樣本。
+                check(!slowControl || slowDrawn.await(10L, TimeUnit.SECONDS)) { "the delayed candidate row was never drawn" }
+                inst.waitForIdleSync()
             }
-            check(interveningReturned.await(5L, TimeUnit.SECONDS)) { "intervening framework callback timed out" }
-            asynchronousFailure.get()?.let { throw it }
-            check(interveningCallbackFinished.await(5L, TimeUnit.SECONDS)) { "intervening callback did not reach ImeActions" }
-            check(clickFinished.await(5L, TimeUnit.SECONDS)) { "A's framework PerformClick timed out" }
-            inst.waitForIdleSync()
             onMain(inst) {
                 check(callbacks == listOf(interveningLabel, "A-click")) {
                     "fixture did not run $interveningLabel before the real click: $callbacks"
@@ -294,22 +303,33 @@ internal object InputPerformanceViewDeviceProbe {
                 }
             }
             if (slowControl) {
-                // Allow the real frame and bounded post-trigger window to complete, then use
-                // the normal immutable export rather than the short in-memory history.
-                SystemClock.sleep(500L)
-                val (samples, episodes) = exportPerformance(inst, controller)
+                // Use the normal immutable export rather than the short in-memory history. The slow
+                // context is exported only after its bounded post-trigger window has passed.
                 val actionSequence = checkNotNull(clickAction).actionSequence
-                for ((phase, minimum) in listOf("queue_after_dispatch" to 80_000_000L, "candidate_draw" to 60_000_000L)) {
-                    val measured = samples.filter { it.getLong("actionSequence") == actionSequence &&
+                val phases = listOf("queue_after_dispatch" to 80_000_000L, "candidate_draw" to 60_000_000L)
+                fun measured(samples: List<JSONObject>, phase: String, minimum: Long) =
+                    samples.filter { it.getLong("actionSequence") == actionSequence &&
                         it.getString("phase") == phase && it.getString("result") == "ok" &&
                         !it.isNull("durationNs") && it.getLong("durationNs") >= minimum }
+                fun triggered(episodes: List<JSONObject>, measured: List<JSONObject>) = episodes.any { episode ->
+                    val triggers = episode.getJSONArray("triggers")
+                    (0 until triggers.length()).any { index -> measured.any {
+                        it.getLong("sequence") == triggers.getJSONObject(index).getLong("sequence")
+                    } }
+                }
+                val deadline = SystemClock.elapsedRealtime() + 10_000L
+                var exported = exportPerformance(inst, controller)
+                while (SystemClock.elapsedRealtime() < deadline && phases.any { (phase, minimum) ->
+                        measured(exported.first, phase, minimum).let { it.isNotEmpty() && !triggered(exported.second, it) }
+                    }) {
+                    SystemClock.sleep(50L)
+                    exported = exportPerformance(inst, controller)
+                }
+                val (samples, episodes) = exported
+                for ((phase, minimum) in phases) {
+                    val measured = measured(samples, phase, minimum)
                     check(measured.isNotEmpty()) { "real $phase did not capture the injected delay" }
-                    check(episodes.any { episode ->
-                        val triggers = episode.getJSONArray("triggers")
-                        (0 until triggers.length()).any { index -> measured.any {
-                            it.getLong("sequence") == triggers.getJSONObject(index).getLong("sequence")
-                        } }
-                    }) { "real delayed $phase did not trigger a slow context" }
+                    check(triggered(episodes, measured)) { "real delayed $phase did not trigger a slow context" }
                 }
                 check(episodes.all { it.getLong("endNs") - it.getLong("startNs") <= 2_250_000_000L })
                 return@withCapture "Performance actual View queue and candidate draw delay/slow-window controls verified; component fixture, not a Service-chain test."
@@ -422,13 +442,15 @@ internal object InputPerformanceViewDeviceProbe {
             val host = checkNotNull(ownedHost)
             lateinit var first: InputPerformanceRecorder.Action
             lateinit var second: InputPerformanceRecorder.Action
-            awaitFrame(inst) {
-                // Both native callbacks and renders happen on one main-loop turn.
-                first = click('q')
-                second = click('w')
-                check(first.actionSequence != second.actionSequence)
-                check(find(ime, "cand:0:${appearances.getValue('q')}") == null)
-                candidate('w')
+            whileWriterWaits(inst, controller) {
+                awaitFrame(inst) {
+                    // Both native callbacks and renders happen on one main-loop turn.
+                    first = click('q')
+                    second = click('w')
+                    check(first.actionSequence != second.actionSequence)
+                    check(find(ime, "cand:0:${appearances.getValue('q')}") == null)
+                    candidate('w')
+                }
             }
             val coalesced = drawSamples()
             val firstCompletion = terminal(coalesced, first, InputPerformanceRecorder.Result.COALESCED)
@@ -440,11 +462,13 @@ internal object InputPerformanceViewDeviceProbe {
 
             val droppedBeforeDetach = controller.performance.snapshot().dropped
             lateinit var detached: InputPerformanceRecorder.Action
-            awaitFrame(inst) {
-                detached = click('e')
-                host.removeView(ime)
-                check(!ime.isAttachedToWindow && !controller.performance.isCurrent(detached))
-                host
+            whileWriterWaits(inst, controller) {
+                awaitFrame(inst) {
+                    detached = click('e')
+                    host.removeView(ime)
+                    check(!ime.isAttachedToWindow && !controller.performance.isCurrent(detached))
+                    host
+                }
             }
             val cancelled = drawSamples()
             check(terminal(cancelled, second, InputPerformanceRecorder.Result.OK) == secondCompletion) {
@@ -460,11 +484,13 @@ internal object InputPerformanceViewDeviceProbe {
                 ime
             }
             lateinit var resumed: InputPerformanceRecorder.Action
-            awaitFrame(inst) {
-                resumed = click('r')
-                check(setOf(first.actionSequence, second.actionSequence, detached.actionSequence, resumed.actionSequence)
-                    .size == 4) { "the four accessibility clicks did not acquire distinct performance actions" }
-                candidate('r')
+            whileWriterWaits(inst, controller) {
+                awaitFrame(inst) {
+                    resumed = click('r')
+                    check(setOf(first.actionSequence, second.actionSequence, detached.actionSequence, resumed.actionSequence)
+                        .size == 4) { "the four accessibility clicks did not acquire distinct performance actions" }
+                    candidate('r')
+                }
             }
             val reattached = drawSamples()
             terminal(reattached, resumed, InputPerformanceRecorder.Result.OK)
@@ -604,17 +630,18 @@ internal object InputPerformanceViewDeviceProbe {
                 controller.performance.setUiActive(true)
             }
 
-            val unhandled = withoutContention(controller) {
-                val before = lastSequence()
-                onMainThenIdle {
+            val beforeUnhandled = lastSequence()
+            whileWriterWaits(inst, controller) {
+                onMain(inst) {
                     check(fixture.touch(
                         fixture.view("composing"), MotionEvent.ACTION_DOWN, MotionEvent.ACTION_CANCEL,
                     ) == listOf(false, false)) {
                         "the composing text must not consume touches"
                     }
                 }
-                samplesAfter(before).filter { it.getString("phase") == "dispatch" }
+                inst.waitForIdleSync()
             }
+            val unhandled = samplesAfter(beforeUnhandled).filter { it.getString("phase") == "dispatch" }
             check(unhandled.map { it.getString("result") } == listOf("failed", "failed")) {
                 "an unhandled touch must be recorded as failed: $unhandled"
             }
@@ -766,22 +793,23 @@ internal object InputPerformanceViewDeviceProbe {
             lease = checkNotNull(controller.beginPerformanceBenchmark(InputPerformanceRecorder.Mode.BENCHMARK_OFF))
         }
         try {
-            val phases = withoutContention(controller) {
+            whileWriterWaits(inst, controller) {
                 onMain(inst) {
                     fixture.callbacks.clear()
                     fixture.tap("key:q")
                 }
                 inst.waitForIdleSync()
-                lateinit var action: InputPerformanceRecorder.Action
-                onMain(inst) {
-                    val callback = fixture.callbacks.single()
-                    check(callback.key == SoftKey.Text('q') && callback.operation == 0L)
-                    action = checkNotNull(callback.action) { "the benchmark lost the release action" }
-                    check(action.doctorLink == null) { "a touch without Doctor was linked to a Doctor operation" }
-                }
-                exportPerformance(inst, controller).first.filter { it.getLong("actionSequence") == action.actionSequence }
-                    .map { it.getString("phase") to it.getString("result") }
             }
+            lateinit var action: InputPerformanceRecorder.Action
+            onMain(inst) {
+                val callback = fixture.callbacks.single()
+                check(callback.key == SoftKey.Text('q') && callback.operation == 0L)
+                action = checkNotNull(callback.action) { "the benchmark lost the release action" }
+                check(action.doctorLink == null) { "a touch without Doctor was linked to a Doctor operation" }
+            }
+            val phases = exportPerformance(inst, controller).first
+                .filter { it.getLong("actionSequence") == action.actionSequence }
+                .map { it.getString("phase") to it.getString("result") }
             check(phases == listOf("dispatch" to "ok", "queue_after_dispatch" to "ok")) {
                 "the benchmark did not measure the touch and its queued click: $phases"
             }
@@ -822,6 +850,7 @@ internal object InputPerformanceViewDeviceProbe {
         }
     }
 
+    /** 匯出的樣本與慢事件。慢事件的檔案會再附上前後的樣本，所以樣本只從一般批次讀取，才不會重複計算。 */
     private fun exportPerformance(
         inst: Instrumentation,
         controller: AndroidDoctorController,
@@ -841,22 +870,21 @@ internal object InputPerformanceViewDeviceProbe {
             override fun discard() = Unit
         }
         check(performance { controller.savePerformanceExport(checkNotNull(prepared.prepared).token, target, it) }.success)
-        val samples = mutableListOf<JSONObject>()
-        val episodes = mutableListOf<JSONObject>()
+        val files = linkedMapOf<String, JSONObject>()
         ZipInputStream(ByteArrayInputStream(data.toByteArray())).use { zip ->
             while (true) {
                 val entry = zip.nextEntry ?: break
-                val value = JSONObject(String(zip.readBytes(), Charsets.UTF_8))
-                if (entry.name.endsWith("-spans.json")) {
-                    val values = value.getJSONArray("samples")
-                    repeat(values.length()) { samples.add(values.getJSONObject(it)) }
-                } else if (entry.name.endsWith("-context.json") && value.getString("kind") == "slow_episode") {
-                    episodes.add(value.getJSONObject("episode"))
-                }
+                files[entry.name] = JSONObject(String(zip.readBytes(), Charsets.UTF_8))
                 zip.closeEntry()
             }
         }
-        return samples to episodes
+        val (batches, slow) = files.filterKeys { it.endsWith("-context.json") }.values
+            .partition { it.getString("kind") == "batch" }
+        val samples = batches.flatMap { batch ->
+            val values = files.getValue(batch.getString("spanFile")).getJSONArray("samples")
+            (0 until values.length()).map(values::getJSONObject)
+        }
+        return samples to slow.map { it.getJSONObject("episode") }
     }
 
     private fun find(view: View, description: String): View? {
