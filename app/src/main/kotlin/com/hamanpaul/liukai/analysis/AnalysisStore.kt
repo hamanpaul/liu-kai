@@ -49,10 +49,12 @@ internal class AnalysisStore(directory: File) {
         }
     }
 
-    /** 只留著一份完整的快照；檔案不見或有未完成的寫入時為 false。 */
-    fun isComplete(): Boolean = withIoFailure {
+    /** 磁碟上只有一份內容就是 [snapshot] 的檔案；讀不到或路徑不安全時為 false，由 [save] 補存或回報失敗。 */
+    fun holds(snapshot: AnalysisSnapshot): Boolean = try {
         checkDirectory()
-        inspectOwnedPaths() == listOf(snapshotFile)
+        inspectOwnedPaths() == listOf(snapshotFile) && readBounded().contentEquals(AnalysisCodec.encode(snapshot))
+    } catch (_: IOException) {
+        false
     }
 
     private fun checkDirectory(): Boolean {

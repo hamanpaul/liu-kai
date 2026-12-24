@@ -36,7 +36,7 @@ import org.junit.runner.JUnitCore
 internal object AnalysisHintsDeviceProbe {
     fun run(inst: Instrumentation): String {
         val unchanged = JUnitCore.runClasses(AnalysisUnchangedSaveTest::class.java)
-        check(unchanged.runCount == 6 && unchanged.ignoreCount == 0 && unchanged.wasSuccessful()) {
+        check(unchanged.runCount == 7 && unchanged.ignoreCount == 0 && unchanged.wasSuccessful()) {
             "stage=analysis_hints_unit " + unchanged.failures.joinToString("\n")
         }
         return Probe(inst).run()

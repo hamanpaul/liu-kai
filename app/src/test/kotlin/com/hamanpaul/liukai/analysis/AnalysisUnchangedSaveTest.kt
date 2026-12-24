@@ -119,6 +119,25 @@ class AnalysisUnchangedSaveTest {
     }
 
     @Test
+    fun `檔案內容被外力換掉或損壞時補存記憶體中的快照`() {
+        val other = AnalysisCodec.encode(content.copy(control = content.control.copy(dropped = 9L)))
+        assertEquals(AnalysisCodec.encode(content).size, other.size, "大小相同也要發現")
+        for (bytes in listOf(other, ByteArray(other.size), byteArrayOf())) {
+            val h = Harness(content)
+            h.file.writeBytes(bytes)
+
+            val view = h.inspect()
+
+            assertEquals(content.control, view.control)
+            assertContentEquals(AnalysisCodec.encode(view), h.file.readBytes())
+            assertEquals(view, h.read())
+            h.rewritten()
+            h.inspect()
+            assertFalse(h.rewritten(), "補存之後內容相同，不再重寫")
+        }
+    }
+
+    @Test
     fun `內容相同仍回報不安全的路徑並停止收集`() {
         val h = Harness(content)
         val obstacle = File(h.directory, "snapshot.tsv.tmp").apply { assertTrue(mkdir()) }

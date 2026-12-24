@@ -332,9 +332,9 @@ internal class AndroidAnalysisController(
         }
     }
 
-    /** 存檔要同步到磁碟兩次，所以內容與磁碟上相同時不重寫；路徑不安全仍會丟出失敗，檔案不完整則照常補存。 */
+    /** 存檔要同步到磁碟兩次，所以磁碟上已是相同內容時不重寫；檔案被外力改動、不完整或路徑不安全時照常存檔。 */
     private fun persist(snapshot: AnalysisSnapshot) {
-        if (snapshot == persisted && store.isComplete()) return
+        if (snapshot == persisted && store.holds(snapshot)) return
         persisted = null
         store.save(snapshot)
         persisted = snapshot
