@@ -66,9 +66,7 @@ internal object DoctorActionsDeviceProbe {
     private fun run(inst: Instrumentation, safLifetimeOnly: Boolean): String {
         fun stage(s: String) { Log.i("DoctorActionsDeviceProbe", "stage=$s") }
         fun waitUntil(label: String, timeout: Long = 10000, pred: () -> Boolean) {
-            val end = SystemClock.uptimeMillis() + timeout
-            while (SystemClock.uptimeMillis() < end) { if (pred()) return; SystemClock.sleep(100) }
-            throw AssertionError("stage=$label timeout")
+            if (!DeviceUiActions.await(inst, timeout, 100L, pred)) throw AssertionError("stage=$label timeout")
         }
         fun all(v: View): List<View> = listOf(v) + if (v is ViewGroup) (0 until v.childCount).flatMap { all(v.getChildAt(it)) } else emptyList()
         val monitor = inst.addMonitor(SettingsActivity::class.java.name, null, false)
@@ -90,7 +88,7 @@ internal object DoctorActionsDeviceProbe {
             }
         }
 
-        fun nodes(n: AccessibilityNodeInfo): List<AccessibilityNodeInfo> = listOf(n) + (0 until n.childCount).mapNotNull { n.getChild(it) }.flatMap { nodes(it) }
+        fun nodes(n: AccessibilityNodeInfo): List<AccessibilityNodeInfo> = DeviceUiActions.nodes(n)
         fun allWindowNodes(): List<AccessibilityNodeInfo> =
             inst.uiAutomation.windows.flatMap { window ->
                 window.root?.let { nodes(it) } ?: emptyList()
@@ -108,11 +106,8 @@ internal object DoctorActionsDeviceProbe {
                     it.isClickable && it.isVisibleToUser
             }
         fun clickKeyboard(description: String) {
-            waitUntil("ime-key-$description") { keyboardNode(description) != null }
-            val node = checkNotNull(keyboardNode(description))
-            check(node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                "IME key click failed: $description"
-            }
+            // 上一個按鍵上屏後鍵盤會重繪；找到的鍵可能在點下去之前就被換掉。
+            DeviceUiActions.click(inst, "IME key click failed: $description") { keyboardNode(description) }
         }
         fun touchKeyboard(description: String) {
             waitUntil("ime-touch-$description") { keyboardNode(description) != null }
@@ -166,9 +161,11 @@ internal object DoctorActionsDeviceProbe {
                 }
                 throw failure
             }
-            val root=inst.uiAutomation.rootInActiveWindow ?: throw AssertionError("dialog missing")
-            val node=nodes(root).first { it.text?.toString()==label && it.isClickable }
-            check(node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) { "dialog click failed $label" }
+            DeviceUiActions.click(inst, "dialog click failed $label") {
+                inst.uiAutomation.rootInActiveWindow?.let { root ->
+                    nodes(root).firstOrNull { it.text?.toString() == label && it.isClickable }
+                }
+            }
         }
         val exportName = "liu-kai-doctor-device-test-${SystemClock.uptimeMillis()}.zip"
         var exportCreated = false
@@ -177,49 +174,18 @@ internal object DoctorActionsDeviceProbe {
             kind: String?,
             fileName: String = exportName,
         ) {
-            waitUntil("system-$packageName-$kind") {
-                val root = inst.uiAutomation.rootInActiveWindow ?: return@waitUntil false
-                val allNodes = nodes(root)
-                root.packageName?.toString() == packageName &&
-                    (kind == null || allNodes.any { it.className?.toString()?.contains(kind) == true }) &&
-                    allNodes.any { it.viewIdResourceName == "android:id/button1" && it.isClickable }
-            }
-            var root = inst.uiAutomation.rootInActiveWindow ?: throw AssertionError("system dialog missing")
-            var visible = nodes(root)
             if (packageName == "com.google.android.documentsui") {
-                fun clickPickerNode(node: AccessibilityNodeInfo) {
-                    var current: AccessibilityNodeInfo? = node
-                    while (current != null && !current.isClickable) current = current.parent
-                    check(current?.performAction(AccessibilityNodeInfo.ACTION_CLICK) == true) { "picker navigation click failed" }
-                }
-                val roots = visible.first { it.contentDescription?.toString() == "Show roots" }
-                clickPickerNode(roots)
-                waitUntil("picker-storage-root") {
-                    inst.uiAutomation.rootInActiveWindow?.let { r -> nodes(r).any { it.text?.toString() == android.os.Build.MODEL && it.viewIdResourceName == "android:id/title" } } == true
-                }
-                root = inst.uiAutomation.rootInActiveWindow ?: throw AssertionError("picker roots missing")
-                clickPickerNode(nodes(root).first { it.text?.toString() == android.os.Build.MODEL && it.viewIdResourceName == "android:id/title" })
-                waitUntil("picker-download-folder") {
-                    inst.uiAutomation.rootInActiveWindow?.let { r -> nodes(r).any { it.text?.toString() == "Download" && it.viewIdResourceName == "android:id/title" } } == true
-                }
-                root = inst.uiAutomation.rootInActiveWindow ?: throw AssertionError("storage root missing")
-                clickPickerNode(nodes(root).first { it.text?.toString() == "Download" && it.viewIdResourceName == "android:id/title" })
-                waitUntil("picker-download-open") {
-                    inst.uiAutomation.rootInActiveWindow?.let { r -> nodes(r).any { it.text?.toString() == "Download" && it.viewIdResourceName == "com.google.android.documentsui:id/breadcrumb_text" } } == true
-                }
-                root = inst.uiAutomation.rootInActiveWindow ?: throw AssertionError("Download folder missing")
-                visible = nodes(root)
-                val name = visible.first { it.viewIdResourceName == "android:id/title" && it.className?.toString() == "android.widget.EditText" }
-                val args = android.os.Bundle().apply {
-                    putCharSequence(
-                        AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,
-                        fileName,
-                    )
-                }
-                check(name.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) { "cannot set test file name" }
+                DoctorExportRetryDeviceProbe.pickerSave(inst, fileName) {}
+                return
             }
-            val target=visible.first { it.viewIdResourceName == "android:id/button1" && it.isClickable }
-            check(target.performAction(AccessibilityNodeInfo.ACTION_CLICK)) { "system button click failed" }
+            DeviceUiActions.click(inst, "system-$packageName-$kind") {
+                val root = inst.uiAutomation.rootInActiveWindow
+                    ?.takeIf { it.packageName?.toString() == packageName } ?: return@click null
+                val visible = nodes(root)
+                visible.firstOrNull { it.viewIdResourceName == "android:id/button1" && it.isClickable }?.takeIf {
+                    kind == null || visible.any { node -> node.className?.toString()?.contains(kind) == true }
+                }
+            }
         }
         val uiAutomation = inst.uiAutomation
         val originalUiAutomationFlags = uiAutomation.serviceInfo.flags
@@ -229,6 +195,11 @@ internal object DoctorActionsDeviceProbe {
         var restoreIdleStrip: (() -> Unit)? = null
         var originalAlwaysFinishActivities: String? = null
         var ownsSafPicker = false
+        fun openPicker(label: String) {
+            dialogButton("選擇儲存位置")
+            ownsSafPicker = true
+            waitUntil(label, DeviceUiActions.PICKER_TIMEOUT_MS) { DeviceUiActions.pickerRoot(inst) != null }
+        }
         val staleResultExportName =
             "liu-kai-doctor-stale-ok-${SystemClock.uptimeMillis()}.zip"
         var staleResultUri: android.net.Uri? = null
@@ -286,15 +257,9 @@ internal object DoctorActionsDeviceProbe {
                     false,
                 )
                 try {
-                    dialogButton("選擇儲存位置")
-                    ownsSafPicker = true
                     // Let Android save state while the picker backgrounds this
                     // Activity; it may already be destroyed when the click returns.
-                    waitUntil("saf-lifetime-picker") {
-                        inst.uiAutomation.rootInActiveWindow
-                            ?.packageName
-                            ?.toString() == "com.google.android.documentsui"
-                    }
+                    openPicker("saf-lifetime-picker")
                     waitUntil("saf-lifetime-destroyed") {
                         destroyedActivity.isDestroyed
                     }
@@ -320,8 +285,8 @@ internal object DoctorActionsDeviceProbe {
                             it.viewIdResourceName == "com.google.android.documentsui:id/breadcrumb_text"
                         }
                     }
+                    waitUntil("saf-lifetime-breadcrumb-visible") { pickerBreadcrumbCount() > 0 }
                     var depth = pickerBreadcrumbCount()
-                    check(depth > 0) { "SAF picker breadcrumb is not visible" }
                     var navigationSteps = 0
                     while (depth > 1) {
                         check(navigationSteps++ < 10) { "SAF picker did not reach root" }
@@ -442,6 +407,18 @@ internal object DoctorActionsDeviceProbe {
                 }
                 served
             }
+            // am instrument 會先強制停止套件。輸入法管理員在斷線後 3 秒內只回覆「等待連線」而不重新綁定，
+            // 之後也要再收到輸入要求才會重連；太早要求顯示鍵盤會永遠等不到，所以先等到輸入法真的連上這個欄位。
+            waitUntil("initial-service-bound") {
+                val bound = shellText("dumpsys input_method").contains(
+                    "mCurId=com.hamanpaul.liukai/.ime.LiuKaiImeService mHaveConnection=true mBoundToMethod=true",
+                )
+                if (!bound) {
+                    inst.runOnMainSync { imm.restartInput(tryArea) }
+                    SystemClock.sleep(200)
+                }
+                bound
+            }
             var showAccepted = false
             inst.runOnMainSync {
                 showAccepted = imm.showSoftInput(tryArea, InputMethodManager.SHOW_IMPLICIT)
@@ -492,20 +469,12 @@ internal object DoctorActionsDeviceProbe {
             waitUntil("chinese-soft-key") { keyboardNode("key:homophone") != null }
             inst.sendKeyDownUpSync(KeyEvent.KEYCODE_Q)
             var candidateText = ""
-            waitUntil("hardware-candidate") {
-                val candidate = allWindowNodes().firstOrNull {
+            DeviceUiActions.click(inst, "real candidate click failed") {
+                allWindowNodes().firstOrNull {
                     it.isClickable && it.isVisibleToUser &&
                         it.packageName?.toString() == inst.targetContext.packageName &&
                         it.contentDescription?.toString()?.startsWith("cand:") == true
-                }
-                if (candidate == null) return@waitUntil false
-                candidateText = candidate.contentDescription.toString()
-                    .removePrefix("cand:")
-                    .substringAfter(':')
-                check(candidate.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-                    "real candidate click failed"
-                }
-                true
+                }?.also { candidateText = it.contentDescription.toString().removePrefix("cand:").substringAfter(':') }
             }
             var finalServiceText = ""
             waitUntil("service-chain-field") {
@@ -695,6 +664,8 @@ internal object DoctorActionsDeviceProbe {
                 waitUntil("owned-runtime-report-ready") {
                     controller.localReportDraft()?.let { it.pendingOperation == null } == true
                 }
+                // 草稿先公布，寫入端隨後才更新暫存大小；等這個命令整個結束再比對。
+                check(controller.awaitWriterIdleForTest(10000)) { "owned report writer idle timeout" }
                 val draft = checkNotNull(controller.localReportDraft())
                 check(draft.reportOwned && draft.summaryText.startsWith(causeHeader) &&
                     draft.summaryText.lineSequence().any { it == "Epoch：$expectedEpoch" } &&
@@ -742,11 +713,9 @@ internal object DoctorActionsDeviceProbe {
             stage("mark-invalid")
             button("標記剛才的問題")
             fun setMarkField(description: String, value: String) {
-                waitUntil("mark-entry") { inst.uiAutomation.rootInActiveWindow?.let { r -> nodes(r).any { it.contentDescription?.toString()==description } } == true }
-                val root=inst.uiAutomation.rootInActiveWindow ?: throw AssertionError("mark dialog missing")
-                val entry=nodes(root).first { it.contentDescription?.toString()==description }
-                val args=android.os.Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,value) }
-                check(entry.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,args))
+                DeviceUiActions.setText(inst, "mark-entry", value) {
+                    inst.uiAutomation.rootInActiveWindow?.let { r -> nodes(r).firstOrNull { it.contentDescription?.toString()==description } }
+                }
             }
             setMarkField("問題前幾分鐘", ""); dialogButton("標記")
             waitUntil("invalid-mark-message") { inst.uiAutomation.rootInActiveWindow?.let { r -> nodes(r).any { it.text?.toString()=="請輸入有效的非負時間。" } } == true }
@@ -918,21 +887,13 @@ internal object DoctorActionsDeviceProbe {
             button("預覽與匯出"); dialogButton("取消")
             waitUntil("cancel-recovered") { textPresent("已取消匯出") && controller.status().tempBytes==0L }
             stage("picker-cancel")
-            button("預覽與匯出"); dialogButton("選擇儲存位置")
-            waitUntil("picker-open") { inst.uiAutomation.rootInActiveWindow?.packageName?.toString()=="com.google.android.documentsui" }
-            check(inst.uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK))
-            SystemClock.sleep(400)
-            if (inst.uiAutomation.rootInActiveWindow?.packageName?.toString()=="com.google.android.documentsui") {
-                check(inst.uiAutomation.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK))
-            }
+            button("預覽與匯出"); openPicker("picker-open")
+            DeviceUiActions.closePicker(inst)
+            ownsSafPicker = false
             waitUntil("picker-cancel-result") { textPresent("已取消匯出") }
             check(controller.awaitWriterIdleForTest(10000))
             stage("picker-clear-stale-return")
-            button("預覽與匯出"); dialogButton("選擇儲存位置")
-            waitUntil("clear-race-picker-open") {
-                inst.uiAutomation.rootInActiveWindow?.packageName?.toString() ==
-                    "com.google.android.documentsui"
-            }
+            button("預覽與匯出"); openPicker("clear-race-picker-open")
             val clearRaceResults =
                 java.util.concurrent.LinkedBlockingQueue<com.hamanpaul.liukai.doctor.DoctorUiResult>()
             val clearRaceListener = object : com.hamanpaul.liukai.doctor.DoctorRuntimeListener {
@@ -954,17 +915,8 @@ internal object DoctorActionsDeviceProbe {
                 ) { "clear while picker open failed: $clearResult" }
                 // Result delivery and status publication are separate asynchronous callbacks.
                 waitUntil("clear-race-epoch-published") { controller.status().epoch > clearEpoch }
-                check(inst.uiAutomation.performGlobalAction(
-                    android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK,
-                ))
-                SystemClock.sleep(400)
-                if (inst.uiAutomation.rootInActiveWindow?.packageName?.toString() ==
-                    "com.google.android.documentsui"
-                ) {
-                    check(inst.uiAutomation.performGlobalAction(
-                        android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK,
-                    ))
-                }
+                DeviceUiActions.closePicker(inst)
+                ownsSafPicker = false
                 waitUntil("stale-picker-return") {
                     textPresent("預覽已失效，請重新建立預覽。") &&
                         controller.status().tempBytes == 0L
@@ -977,13 +929,7 @@ internal object DoctorActionsDeviceProbe {
             dialogButton("標記")
             awaitMarked("result-ok-stale-marked")
             button("預覽與匯出")
-            dialogButton("選擇儲存位置")
-            ownsSafPicker = true
-            waitUntil("result-ok-stale-picker-open") {
-                inst.uiAutomation.rootInActiveWindow
-                    ?.packageName
-                    ?.toString() == "com.google.android.documentsui"
-            }
+            openPicker("result-ok-stale-picker-open")
             val staleResultQueue =
                 java.util.concurrent.LinkedBlockingQueue<com.hamanpaul.liukai.doctor.DoctorUiResult>()
             val staleResultListener =
@@ -1019,6 +965,8 @@ internal object DoctorActionsDeviceProbe {
                 ) {
                     "RESULT_OK stale clear failed: $staleResultClear"
                 }
+                // 結果先送到主執行緒，寫入端隨後才公布狀態；等這個命令整個結束再讀。
+                check(controller.awaitWriterIdleForTest(10000)) { "RESULT_OK stale clear writer idle timeout" }
                 val clearedForResultOk = controller.status()
                 check(
                     clearedForResultOk.epoch > beforeResultOkClear.epoch &&
@@ -1114,7 +1062,8 @@ internal object DoctorActionsDeviceProbe {
                     ?.any { it.isFile && it.length() > 0L } == true
             }
             stage("preview-save")
-            button("預覽與匯出"); dialogButton("選擇儲存位置"); systemPositive("com.google.android.documentsui", null); exportCreated = true; waitUntil("save-result",20000) { textPresent("診斷 ZIP 已儲存") }
+            button("預覽與匯出"); openPicker("save-picker-open"); systemPositive("com.google.android.documentsui", null); exportCreated = true; waitUntil("save-result",20000) { textPresent("診斷 ZIP 已儲存") }
+            ownsSafPicker = false
             stage("invalid-saf-target")
             val invalidTarget = com.hamanpaul.liukai.doctor.DoctorSafExportTarget(activity, android.net.Uri.parse("file:///not-a-document"))
             check(!invalidTarget.validate()) { "non-document URI was accepted" }
@@ -1357,33 +1306,31 @@ internal object DoctorActionsDeviceProbe {
                     flags = originalUiAutomationFlags
                 }
                 try {
-                    if (
-                        ownsSafPicker &&
-                        inst.uiAutomation.rootInActiveWindow
-                            ?.packageName
-                            ?.toString() == "com.google.android.documentsui"
-                    ) {
-                        inst.uiAutomation.performGlobalAction(
-                            android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK,
-                        )
-                    }
-                    originalAlwaysFinishActivities?.let { original ->
-                        if (original == "null") {
-                            shellText(
-                                "settings delete global always_finish_activities",
-                            )
-                        } else {
-                            shellText(
-                                "settings put global always_finish_activities $original",
-                            )
+                    try {
+                        if (ownsSafPicker) {
+                            DeviceUiActions.dismissStalledApp(inst)
+                            if (DeviceUiActions.pickerRoot(inst) != null) DeviceUiActions.closePicker(inst)
                         }
-                        val restored =
-                            shellText(
-                                "settings get global always_finish_activities",
-                            )
-                        check(restored == original) {
-                            "could not restore always_finish_activities: " +
-                                "expected=$original actual=$restored"
+                    } finally {
+                        // 關不掉選檔畫面也要還原系統設定，否則會留給之後的每一次執行。
+                        originalAlwaysFinishActivities?.let { original ->
+                            if (original == "null") {
+                                shellText(
+                                    "settings delete global always_finish_activities",
+                                )
+                            } else {
+                                shellText(
+                                    "settings put global always_finish_activities $original",
+                                )
+                            }
+                            val restored =
+                                shellText(
+                                    "settings get global always_finish_activities",
+                                )
+                            check(restored == original) {
+                                "could not restore always_finish_activities: " +
+                                    "expected=$original actual=$restored"
+                            }
                         }
                     }
                 } finally {

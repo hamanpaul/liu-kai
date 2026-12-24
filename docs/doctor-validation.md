@@ -61,6 +61,8 @@ adb -s "$SERIAL" shell am instrument -w -e mode doctor-saf-lifetime \
 
 `doctor-saf-lifetime` 必須在專用模擬器先記錄「Don't keep activities」原值、透過開發人員選項啟用，再執行測試並核對選檔期間真正發生 Activity 銷毀；結束後還原並讀回原值。沒有找到選項或未實際銷毀屬於未完成執行條件，不能記為通過。
 
+系統的 DocumentsUI 每開一次選檔畫面都會多留幾個廣播接收器，同一個程序累積到 1000 個時會當掉（logcat 為 `Too many receivers`），選檔步驟隨之逾時。`scripts/emulator-e2e.sh` 每次都從新的選檔程序開始；在沿用中的模擬器上手動反覆執行時，先執行 `adb -s "$SERIAL" shell am force-stop com.google.android.documentsui`。
+
 弱引用案例先以強引用作正向投遞控制，釋放後使用真正的 `WeakReference`／`ReferenceQueue` 等待回收，再驗證不再投遞。兩秒內未觀察到回收會失敗，沒有略過或假造回收結果。此案例證明該訂閱的生命週期契約，不等於整個 app 沒有記憶體洩漏。測試最後解除訂閱並恢復原 Doctor 開關。
 
 完整輸入回歸及 app 覆蓋報告沿用 `scripts/emulator-e2e.sh`。覆蓋資料須核對實際編譯 class ID；100% 原始驗證結果保留，不降低全專案門檻。Kotlin inline 保留本體、編譯器產物、無正常入口的防衛條件與真正缺測分開對帳；不能把它們全部稱為編譯器問題。既有 [高速連鍵問題](https://github.com/hamanpaul/liu-kai/issues/22) 的失敗持續揭露。
