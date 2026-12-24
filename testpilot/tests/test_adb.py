@@ -126,8 +126,12 @@ def test_write_file_streams_to_device_path_as_shell_user():
     assert stdin == b"x"
 
 
-def test_transient_device_errors_are_retried_after_waiting():
-    runner = FakeRunner(CompletedCall(1, b"", b"adb.exe: device offline"), ok(), ok(b"1\n"))
+@pytest.mark.parametrize("error", [
+    b"adb.exe: device offline",
+    b"<3>WSL (782221 - ) ERROR: UtilAcceptVsock:281: accept4 failed 110",
+])
+def test_transient_device_errors_are_retried_after_waiting(error):
+    runner = FakeRunner(CompletedCall(1, b"", error), ok(), ok(b"1\n"))
     slept = []
     adb = Adb("adb", "s", runner=runner, sleep=slept.append)
     assert adb.shell("getprop x") == "1\n"

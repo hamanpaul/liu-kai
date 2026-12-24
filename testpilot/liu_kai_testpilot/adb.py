@@ -20,8 +20,8 @@ class AdbError(RuntimeError):
 
 Runner = Callable[[list[str], "bytes | None", float], CompletedCall]
 
-# 模擬器偶發的暫時性錯誤：等待裝置恢復後重試
-_TRANSIENT = ("device offline", "' not found", "no devices/emulators found")
+# 模擬器偶發的暫時性錯誤：等待裝置恢復後重試。UtilAcceptVsock 是 WSL 等不到 Windows 端連回，adb.exe 還沒啟動
+_TRANSIENT = ("device offline", "' not found", "no devices/emulators found", "UtilAcceptVsock")
 _MAX_ATTEMPTS = 3
 
 _BROADCAST_RESULT = re.compile(r'Broadcast completed: result=(-?\d+)(?:, data="(.*)")?')
