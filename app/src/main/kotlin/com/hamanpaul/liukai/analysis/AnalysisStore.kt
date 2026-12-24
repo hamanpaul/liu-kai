@@ -25,7 +25,7 @@ internal class AnalysisStore(directory: File) {
         if (!checkDirectory() || !hasCompleteSnapshot()) return@withIoFailure null
         val bytes = readBounded()
         val snapshot = checked(Failure.INVALID_CONTENT) { AnalysisCodec.decode(bytes) }
-        if (!checkDirectory() || !hasCompleteSnapshot()) fail(Failure.IO)
+        if (!checkDirectory() || !hasCompleteSnapshot()) throw StoreException(Failure.IO)
         snapshot
     }
 
@@ -34,36 +34,46 @@ internal class AnalysisStore(directory: File) {
         withIoFailure {
             if (!checkDirectory()) {
                 Files.createDirectories(directory)
-                if (!checkDirectory()) fail(Failure.IO)
+                if (!checkDirectory()) throw StoreException(Failure.IO)
             }
             inspectOwnedPaths()
             // 先強制保存未完成標記，之後的失敗不清除它，以免舊同意狀態被當作成功。
             writeForced(pendingFile, "PENDING\n".toByteArray())
             writeForced(temporaryFile, bytes)
             val ready = inspectOwnedPaths()
-            if (temporaryFile !in ready || pendingFile !in ready) fail(Failure.IO)
+            if (temporaryFile !in ready || pendingFile !in ready) throw StoreException(Failure.IO)
             Files.move(temporaryFile, snapshotFile, ATOMIC_MOVE, REPLACE_EXISTING)
             val replaced = inspectOwnedPaths()
-            if (temporaryFile in replaced || pendingFile !in replaced) fail(Failure.IO)
+            if (temporaryFile in replaced || pendingFile !in replaced) throw StoreException(Failure.IO)
             Files.delete(pendingFile)
         }
     }
 
+    /** 磁碟上只有一份內容就是 [snapshot] 的檔案；讀不到或路徑不安全時為 false，由 [save] 補存或回報失敗。 */
+    fun holds(snapshot: AnalysisSnapshot): Boolean = try {
+        withIoFailure {
+            checkDirectory()
+            inspectOwnedPaths() == listOf(snapshotFile) && readBounded().contentEquals(AnalysisCodec.encode(snapshot))
+        }
+    } catch (_: StoreException) {
+        false
+    }
+
     private fun checkDirectory(): Boolean {
         val attributes = attributes(directory) ?: return false
-        if (!attributes.isDirectory) fail(Failure.UNSAFE_PATH)
+        if (!attributes.isDirectory) throw StoreException(Failure.UNSAFE_PATH)
         return true
     }
 
     private fun inspectOwnedPaths(): List<Path> = listOf(snapshotFile, temporaryFile, pendingFile).filter { path ->
         val attributes = attributes(path)
-        if (attributes != null && !attributes.isRegularFile) fail(Failure.UNSAFE_PATH)
+        if (attributes != null && !attributes.isRegularFile) throw StoreException(Failure.UNSAFE_PATH)
         attributes != null
     }
 
     private fun hasCompleteSnapshot(): Boolean {
         val present = inspectOwnedPaths()
-        if (temporaryFile in present || pendingFile in present) fail(Failure.INCOMPLETE)
+        if (temporaryFile in present || pendingFile in present) throw StoreException(Failure.INCOMPLETE)
         return snapshotFile in present
     }
 
@@ -94,23 +104,21 @@ internal class AnalysisStore(directory: File) {
         }
     }
 
-    private inline fun <T> checked(failure: Failure, convert: () -> T): T = try {
+    private fun <T> checked(failure: Failure, convert: () -> T): T = try {
         convert()
     } catch (_: IllegalArgumentException) {
-        fail(failure)
+        throw StoreException(failure)
     }
 
-    private inline fun <T> withIoFailure(action: () -> T): T = try {
+    private fun <T> withIoFailure(action: () -> T): T = try {
         action()
     } catch (failure: StoreException) {
         throw failure
     } catch (_: IOException) {
-        fail(Failure.IO)
+        throw StoreException(Failure.IO)
     } catch (_: SecurityException) {
-        fail(Failure.IO)
+        throw StoreException(Failure.IO)
     }
-
-    private fun fail(failure: Failure): Nothing = throw StoreException(failure)
 
     enum class Failure { INVALID_SNAPSHOT, INVALID_CONTENT, INCOMPLETE, IO, UNSAFE_PATH }
 

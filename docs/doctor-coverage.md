@@ -1,5 +1,7 @@
 # Android Doctor 剩餘覆蓋條件對帳
 
+> 2026-12-23 起，App 端對端測試的行與分支覆蓋率都是 100%，沒有剩餘條件。走得到的條件補了裝置測試，走不到的重複檢查已從正式程式移除；門檻與排除清單沒有改動。以下是 0.1.2 當時的紀錄。
+
 Android 0.1.2 修正前候選的原始結果為 LINE 6594 covered／156 missed（97.69%）、BRANCH 3585 covered／496 missed（87.85%），100% gate exit 1。使用者於 2026-11-30 接受[本次具名驗收範圍與限制](android-coverage-acceptance-20261130.md)，並要求公開[原始計數](validation/android-coverage-20261130.json)。最後複審修正手動標記被 runtime 回報覆寫後，另按新 class CRC 與六份新定向 trace 量得 LINE96.48%／BRANCH86.26%，仍 FAIL；[後續原始計數](validation/android-coverage-post-review-20261130.json)和驗收文件明列未在新 class 重量測的舊路徑，不混稱同一產品或把所有缺口歸為舊問題。以下保留 2026-11-27 基準與分批候選紀錄。
 
 本表摘要本機保留的原始 `jacocoE2eReport-plus-live.xml` SHA256 `f8bb9d37ab08dd18502b88a3b91addf648b092bc921d4661ebc9c5825c6ad0cf`。LINE 3196 covered／91 missed，BRANCH 1098 covered／113 missed；加入現存程序 EC 前執行的原 100% verification 實際 exit 1，兩份 XML 的全部 class、method 與 sourcefile coverage 內容一致，本次只重新產生報告，未重跑驗證或測試。完整 73 個缺口方法、descriptor 及原計數見[方法對帳](validation/doctor-android-20261127-methods.json)；本表說明各方法族的執行條件與目前證據。方法層計數與 source line 唯一計數不能直接相加。這不是 100% 宣告或自動例外。

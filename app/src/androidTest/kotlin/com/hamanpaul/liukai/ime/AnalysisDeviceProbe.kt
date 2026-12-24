@@ -75,6 +75,7 @@ internal object AnalysisDeviceProbe {
             "analysis-ui-export-rotation" -> AnalysisUiDeviceProbe.runExportRotation(inst)
             "analysis-ui-fault-recovery" -> AnalysisUiDeviceProbe.runFaultRecovery(inst)
             "analysis-ui-load-recovery" -> AnalysisUiDeviceProbe.runLoadRecovery(inst)
+            "analysis-ui-hints" -> AnalysisHintsDeviceProbe.run(inst)
             "analysis-unit" -> runUnit(inst)
             "analysis-store-leave-incomplete" -> leaveIncomplete(inst, fixtureId)
             "analysis-store-recover-incomplete" -> recoverIncomplete(inst, fixtureId)
@@ -235,17 +236,17 @@ internal object AnalysisDeviceProbe {
         val previous = System.getProperty("java.io.tmpdir")
         try {
             System.setProperty("java.io.tmpdir", directory.path)
-            // Reuse the original 28 Store, current 62 Controller, and 4 Worker tests; do not copy their assertions.
+            // Reuse the shared Store, Controller, and Worker tests; do not copy their assertions.
             val result = JUnitCore.runClasses(
                 AnalysisStoreTest::class.java,
                 AnalysisControllerTest::class.java,
                 AnalysisWorkerTest::class.java,
             )
-            check(result.runCount == 94 && result.ignoreCount == 0 && result.wasSuccessful()) {
+            check(result.runCount == 123 && result.ignoreCount == 0 && result.wasSuccessful()) {
                 "stage=analysis_unit tests=${result.runCount} ignored=${result.ignoreCount} failed=${result.failureCount}: " +
                     result.failures.joinToString("; ") { "${it.description.displayName}: ${it.exception.javaClass.simpleName}" }
             }
-            return "Analysis ART verified: tests=94 ignored=0 successful=true uid=${Process.myUid()} pid=${Process.myPid()}."
+            return "Analysis ART verified: tests=${result.runCount} ignored=0 successful=true uid=${Process.myUid()} pid=${Process.myPid()}."
         } finally {
             if (previous == null) System.clearProperty("java.io.tmpdir") else System.setProperty("java.io.tmpdir", previous)
             // JUnit owns its temporary folders. Leave this owned child; never recursively clean cache.

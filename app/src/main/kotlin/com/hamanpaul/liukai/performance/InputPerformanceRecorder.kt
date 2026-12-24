@@ -13,6 +13,8 @@ import kotlin.concurrent.withLock
 internal class InputPerformanceRecorder(
     private val clockNs: () -> Long,
     private val limits: Limits = Limits(),
+    /** 樣本剛湊滿一批、不必再等批次延遲時，在 main producer 上呼叫。 */
+    private val onBatchReady: () -> Unit = {},
 ) {
     /** wireValue 是匯出格式的一部分：改列舉名稱就等於改格式。 */
     enum class Mode {
@@ -234,8 +236,8 @@ internal class InputPerformanceRecorder(
             return false
         }
         try {
-            if (!isActive(action, gate.get())) return false
             val now = observedNs()
+            // 世代只增不減：取得鎖或讀時鐘時失效的 action 到這裡仍是失效的，檢查一次就夠。
             if (!isActive(action, gate.get())) return false
             return when (timing) {
                 Timing.SPAN -> state.record(action, phase, startNs, now - startNs, result, now)
@@ -261,9 +263,17 @@ internal class InputPerformanceRecorder(
         if (!current.enabled) return null
         val needsClock = state.activeEpisode != null || state.history.isNotEmpty() || state.hasUnreported()
         val now = if (needsClock) observedNs() else UNKNOWN_NS
-        if (!sameRun(current, gate.get())) return null
         if (now >= 0L) state.advance(now)
         state.drain(current, force, now)
+    }
+
+    /** 寫入端最晚要再呼叫 [drainBatch] 的時刻；此後才出現的樣本，最快也要一個批次延遲才到期。 */
+    fun nextDrainNs(): Long = stateLock.withLock {
+        when {
+            !gate.get().enabled -> Long.MAX_VALUE
+            resourceLease() == null -> state.dueNs()
+            else -> minOf(state.dueNs(), addBounded(observedNs(), limits.batchMaxDelayNs))
+        }
     }
 
     /** A current generation is necessary; disk clear/write ordering still belongs to the writer. */
@@ -287,7 +297,7 @@ internal class InputPerformanceRecorder(
         val contended = gate.get().contendedDropped
         Snapshot(
             state.pending.size, (state.pending.size + limits.batchSize - 1) / limits.batchSize, state.history.size,
-            state.activeEpisode?.samples?.size ?: 0, state.completedEpisodes.size, state.dropped + contended,
+            state.activeEpisode?.sampleCount ?: 0, state.completedEpisodes.size, state.dropped + contended,
             state.droppedEpisodes, contended,
         )
     }
@@ -296,7 +306,8 @@ internal class InputPerformanceRecorder(
         action.generation == current.generation && action.fieldGeneration == current.fieldGeneration &&
             (action.source != Source.UI || action.uiGeneration == current.uiGeneration)
 
-    private fun sameRun(before: Gate, after: Gate) = after.enabled && before.generation == after.generation
+    /** [before] 啟用時，世代相同就表示 [after] 也仍啟用。 */
+    private fun sameRun(before: Gate, after: Gate) = before.generation == after.generation
 
     /** 時鐘讀壞時一律變成 UNKNOWN_NS，之後的相減才不會溢位。 */
     private fun observedNs() = clockNs().coerceAtLeast(UNKNOWN_NS)
@@ -310,15 +321,28 @@ internal class InputPerformanceRecorder(
         var dropped = 0L
         var droppedEpisodes = 0L
         private var drainedDropped = 0L
-        private var drainedDroppedEpisodes = 0L
         private var observedContention = 0L
         private var historyIncompleteUntilNs = UNKNOWN_NS
 
         // One conservative observation timestamp for the existing pending batch, not span start.
         private var batchPendingSinceNs = UNKNOWN_NS
 
+        /** 只有 [completedEpisodes] 滿了才會略過片段，兩者又在同一次 [drain] 交出，所以不必另外比較略過的片段數。 */
         fun hasUnreported(): Boolean = pending.isNotEmpty() || completedEpisodes.isNotEmpty() ||
-            dropped + gate.get().contendedDropped != drainedDropped || droppedEpisodes != drainedDroppedEpisodes
+            dropped + gate.get().contendedDropped != drainedDropped
+
+        /** 目前內容最早有事要做的時刻：片段結束、歷史全部過期，或批次湊滿、到期。 */
+        fun dueNs(): Long {
+            val episodeNs = activeEpisode?.endNs ?: Long.MAX_VALUE
+            val newest = history.peekLast()
+            val historyNs = if (newest == null) Long.MAX_VALUE else addBounded(newest.completedNs, limits.beforeNs + 1L)
+            val batchNs = when {
+                !hasUnreported() -> Long.MAX_VALUE
+                pending.size >= limits.batchSize -> 0L
+                else -> batchPendingSinceNs + limits.batchMaxDelayNs
+            }
+            return minOf(episodeNs, historyNs, batchNs)
+        }
 
         fun advance(now: Long) {
             val contended = gate.get().contendedDropped
@@ -359,6 +383,7 @@ internal class InputPerformanceRecorder(
             if (slow) activeEpisode!!.trigger(sequence, checkedNs >= limits.severeThresholdNs, now)
             if (history.size == limits.historyCapacity) markHistoryIncomplete(history.removeFirst().completedNs)
             history.addLast(HistoryEntry(sample, now))
+            if (pending.size == limits.batchSize) onBatchReady()
             return true
         }
 
@@ -373,10 +398,10 @@ internal class InputPerformanceRecorder(
             val samples = List(minOf(limits.batchSize, pending.size)) { pending.removeFirst() }
             val episodes = completedEpisodes.toList()
             completedEpisodes.clear()
+            // 控制轉換先換世代再等鎖：這份狀態即將整個丟棄，取出的內容也不交出去。
             val receiptGate = gate.get()
             if (!sameRun(current, receiptGate)) return null
             drainedDropped = dropped + receiptGate.contendedDropped
-            drainedDroppedEpisodes = droppedEpisodes
             // Remaining samples keep the old deadline; an active episode alone is not drainable.
             if (pending.isEmpty()) batchPendingSinceNs = UNKNOWN_NS
             return Batch(
@@ -432,6 +457,7 @@ internal class InputPerformanceRecorder(
         private val hardEndNs = addBounded(now, limits.maxEpisodeNs)
         var endNs = 0L
         val samples = context.takeLast(limits.episodeSampleCapacity).toMutableList()
+        val sampleCount get() = samples.size
         var droppedSamples = (context.size - samples.size).toLong()
         private val triggers = ArrayList<SlowTrigger>()
         private var droppedTriggers = 0L

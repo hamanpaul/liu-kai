@@ -66,7 +66,8 @@ v1 保留作更正前證據；v2 修正 PSS 點數不足時不能套用兩點最
 episode／loss receipt 也需有限期限，避免立即產生大量空的一般 pair。
 Prepare／Idle 對仍有效 generation 作固定輪數的強制排空。
 
-不增加配額、thread、第二個 queue 或 Store cache。clear／disable／stop 保持立即
+不增加配額、thread 或第二個 queue。Store 只在記憶體保留已驗證檔案的大小、時間、
+檔案身分與統計，檔案有變就完整重讀，匯出一律完整驗證。clear／disable／stop 保持立即
 失效並丟棄未寫 RAM 的語意；不新增停用或斷電時的 durability 承諾。
 256／500 ms 只是待測候選，是否足夠由完整序號、遺失與延遲 gate 決定。
 其餘 workload／暖狀態仍須驗收；沒有修改前資料的情境不宣稱改善比例。

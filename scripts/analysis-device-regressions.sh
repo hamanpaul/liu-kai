@@ -152,17 +152,18 @@ run_probe() {
 }
 
 mapfile -t probes <<'PROBES'
-analysis-unit|120s|Analysis ART verified: tests=94 ignored=0 successful=true
+analysis-unit|120s|Analysis ART verified: tests=123 ignored=0 successful=true
 analysis-doctor-cold-controller|120s|Doctor cold Controller and active-pin Clear verified: pre-core rejected, initialized OFF lease valid, exact-H report pin cleared, stale draft destination untouched, real consent unchanged, owned cache removed.
 analysis-service|180s|Analysis Service hardware verified: cases=5 observations=2 pairs=0 dropped=0.|Analysis Service soft and scope verified: cases=3 total_observations=3 rows=2 cleared=true.
 analysis-doctor-exclusion|240s|Analysis Doctor exclusion verified: actual_zip=true entries=3 doctor_positive=true analysis_pairs=1 analysis_content_absent=true snapshot_unchanged=true cleanup_analysis_off=true cleanup_doctor_restored=true original_doctor_enabled=
 analysis-ui-controls|120s|Analysis UI controls verified: settings_entry=true consent_cancelled=true saved_on=true saved_off=true.
-analysis-ui-data|180s|Analysis UI data verified: exact_pair=true count=2 private_fields=2 positive_observation=1 ranked_delete=true off_edit_preserved_times=true off_delete=true clear_reset_consent=true.|Analysis UI invalid pair verified: blank_pair_rejected=true prior_bytes_unchanged=true valid_pair_retry=true.
+analysis-ui-data|180s|Analysis UI data verified: exact_pair=true count=2 private_fields=2 positive_observation=1 ranked_delete=true off_edit_preserved_times=true off_delete=true clear_reset_consent=true.|Analysis UI invalid pair verified: blank_pair_rejected=true prior_bytes_unchanged=true valid_pair_retry=true. Analysis UI escaping verified: visible_quote_backslash=true persisted_original=true invisible_characters=2.
 analysis-ui-export|180s|Analysis UI export verified: complete_preview=true dialog_cancel=true frozen_provider_bytes=true later_data_preserved=true off_preview_and_picker=true picker_cancel=true.
-analysis-ui-export-errors|180s|Analysis UI export errors verified: result_fixtures=3 launch_fixture=1 resolver_failure=1 unchanged=true retry=true.
+analysis-ui-export-errors|180s|Analysis UI export errors verified: result_fixtures=3 launch_fixture=1 resolver_failure=1 unchanged=true retry=true.|Analysis UI export boundaries verified: missing_stream=true repeated_pick_once=true foreign_result_ignored=true replaced_dialog_dismissed=true.
 analysis-ui-export-rotation|180s|Analysis UI rotation verified: configuration_changed=true manual_once=true drafts_empty=true review_invalidated=true destroyed_picker_caller=true late_result_rejected=true provider_bytes=0.
 analysis-ui-fault-recovery|180s|Analysis UI fault recovery verified: real_eacces=true saved_on_ram_off=true readonly_not_recovered=true retry_saved_off=true.
-analysis-ui-load-recovery|120s|Analysis UI cold recovery verified: stored_on_fixture=true initial_load_fault=true read_did_not_recover=true stop_saved_off=true.|Stored-format typed-unavailable row verified: reason=TOO_LONG count=1 clear_reset_consent=true.
+analysis-ui-load-recovery|120s|Analysis UI cold recovery verified: stored_on_fixture=true initial_load_fault=true read_did_not_recover=true stop_saved_off=true.|Stored-format typed-unavailable row verified: reason=TOO_LONG count=1 clear_reset_consent=true. Analysis UI waiting pages verified: unsaved_shown=true polling_ended=true finishing_skipped=true destroyed_skipped=true collected=true. Analysis UI generation limit verified: cleared=true limit_reported=true.
+analysis-ui-hints|180s|Analysis hints verified: unit_tests=7 pairs=6 observations=7 last_line=true not_stored=true unchanged_not_rewritten=true damaged_table_silent=true recreated=true classified_hidden=true.
 analysis-store-leave-incomplete|120s|Analysis ART stage=left_incomplete permission=EACCES store=IO baseline=ON7 pending=PENDING tmp=seeded mode=0600
 analysis-store-recover-incomplete|120s|Analysis ART stage=recovered baseline=EMPTY_OFF8 tmp=absent pending=absent foreign=unchanged
 PROBES
@@ -173,4 +174,4 @@ for probe in "${probes[@]}"; do
   IFS='|' read -r mode limit marker extra <<< "$probe"
   run_probe "$mode" "$limit" "$marker" "$extra"
 done
-[ "$completed" -eq 13 ] || fail "expected 13 probes, ran $completed"
+[ "$completed" -eq 14 ] || fail "expected 14 probes, ran $completed"

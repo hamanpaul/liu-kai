@@ -1,7 +1,6 @@
 package com.hamanpaul.liukai.analysis
 
 import android.content.Context
-import android.os.Handler
 import android.os.Looper
 import java.io.File
 
@@ -16,13 +15,10 @@ internal object AnalysisRuntime {
         return current
     }
 
-    private fun create(appContext: Context): AndroidAnalysisController {
-        val mainHandler = Handler(Looper.getMainLooper())
-        return AndroidAnalysisController(
-            AnalysisStore(File(appContext.filesDir, "analysis")),
-            { command -> check(mainHandler.post(command)) { "analysis callback rejected" } },
-            ScheduledAnalysisWorker(),
-            System::currentTimeMillis,
-        )
-    }
+    private fun create(appContext: Context) = AndroidAnalysisController(
+        AnalysisStore(File(appContext.filesDir, "analysis")),
+        appContext.mainExecutor,
+        ScheduledAnalysisWorker(),
+        System::currentTimeMillis,
+    )
 }

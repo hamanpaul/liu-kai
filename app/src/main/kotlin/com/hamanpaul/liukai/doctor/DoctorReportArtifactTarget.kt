@@ -44,8 +44,8 @@ internal class DoctorReportArtifactTarget(
 
     override fun complete() {
         if (committedInfo != null) return
-        val temporary = stage ?: throw IOException("Report stage unavailable")
         val stream = output ?: throw IOException("Report output unavailable")
+        val temporary = stage ?: throw IOException("Report stage unavailable")
         if (!stream.closed || stream.failed) throw IOException("Report output did not close successfully")
 
         ioFault(FORCE_FILE)
@@ -65,8 +65,7 @@ internal class DoctorReportArtifactTarget(
 
         ioFault(FORCE_DIRECTORY)
         force(reportDirectory, READ, NOFOLLOW_LINKS)
-        val parent = reportDirectory.parent ?: throw IOException("Report parent unavailable")
-        force(parent, READ, NOFOLLOW_LINKS)
+        force(reportDirectory.toAbsolutePath().parent, READ, NOFOLLOW_LINKS)
         committedInfo = info
         output = null
     }
@@ -100,12 +99,10 @@ internal class DoctorReportArtifactTarget(
         override fun close() {
             if (closed) return
             closed = true
-            try {
-                delegate.close()
-            } catch (failure: Exception) {
-                failed = true
-                throw failure
-            }
+            val before = failed
+            failed = true
+            delegate.close()
+            failed = before
         }
 
         /** 只有完整做完才算健康；中途拋出任何例外都讓整份輸出作廢。 */
@@ -121,6 +118,9 @@ internal class DoctorReportArtifactTarget(
 
     companion object {
         private val SHA256 = Regex("[0-9a-f]{64}")
+
+        /** 最近一次完整驗證通過的內容；同一個 SHA-256 就是同一份位元組，不必再解析。 */
+        @Volatile private var verified: DoctorReportArtifactInfo? = null
 
         fun info(sha256: String, byteCount: Long) =
             DoctorReportArtifactInfo("doctor-report-$sha256.zip", byteCount, sha256)
@@ -150,6 +150,8 @@ internal class DoctorReportArtifactTarget(
             val byteCount = Files.newInputStream(path, READ, NOFOLLOW_LINKS).use { input ->
                 input.readBounded(maxBytes) { buffer, length -> digest.update(buffer, 0, length) }
             }
+            val info = info(digest.digest().toHex(), byteCount)
+            if (info == verified) return info
             ZipFile(path.toFile()).use { zip ->
                 if (zip.entries().toList().map { it.name }.sorted() != DOCTOR_ENTRIES ||
                     DOCTOR_ENTRIES.any { zip.readStored(it) == null }
@@ -157,7 +159,8 @@ internal class DoctorReportArtifactTarget(
                     throw IOException("Invalid Doctor report entries")
                 }
             }
-            return info(digest.digest().toHex(), byteCount)
+            verified = info
+            return info
         }
     }
 }

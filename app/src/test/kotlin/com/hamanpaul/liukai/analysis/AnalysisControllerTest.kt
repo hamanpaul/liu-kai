@@ -1682,6 +1682,487 @@ class AnalysisControllerTest {
         assertEquals(initial.observations.single().count + 1L, h.read().observations.single().count)
     }
 
+    @Test
+    fun `operations before the first load report NOT READY without scheduling work or creating a file`() {
+        val h = harness()
+        val key = PairKey("wrong", "correct")
+        val operations = listOf<((Reply) -> Unit) -> Unit>(
+            { h.controller.enable(1, it) },
+            { h.controller.inspect(it) },
+            { h.controller.confirmPair(key, it) },
+            { h.controller.editCategory(key, PairCategory.TYPO, it) },
+            { h.controller.deletePair(key, it) },
+            { h.controller.deleteObservation(REJECTION, it) },
+        )
+
+        for (operation in operations) {
+            var reply: Reply? = null
+            operation { reply = it }
+            assertEquals(Reply.NotSaved(Failure.NOT_READY), reply)
+        }
+
+        assertEquals(0, h.worker.pendingCount)
+        assertFalse(h.directory.exists())
+    }
+
+    @Test
+    fun `inspect after a fresh start works without any previously saved snapshot`() {
+        val h = harness().also { it.start() }
+        assertNull(h.controller.state.savedSnapshot)
+        var reply: Reply? = null
+
+        h.controller.inspect { reply = it }
+        h.settle()
+
+        val viewed = assertIs<Reply.Viewed>(reply).snapshot
+        assertEquals(emptyList(), viewed.pairs)
+        assertEquals(emptyList(), viewed.observations)
+        assertFalse(viewed.control.enabled)
+        assertEquals(viewed, h.controller.state.savedSnapshot)
+        assertFalse(h.controller.state.pending)
+    }
+
+    @Test
+    fun `clear before start with no file saves an empty OFF state`() {
+        val h = harness()
+        var reply: Reply? = null
+
+        h.controller.clearAndDisable { reply = it }
+        h.settle()
+
+        val saved = assertIs<Reply.Saved>(reply).snapshot
+        assertFalse(saved.control.enabled)
+        assertEquals(emptyList(), saved.pairs)
+        assertEquals(emptyList(), saved.observations)
+        assertEquals(saved, h.read())
+    }
+
+    @Test
+    fun `a negative event time stops collection without changing input or durable content`() {
+        val h = harness(enabledSnapshot()).also { it.start() }
+        h.controller.editorChanged(ORDINARY, true)
+        val before = h.finalFile.readBytes()
+        h.nowUtcMs = -1L
+
+        Trace(h).reject()
+        h.nowUtcMs = EVENT_TIME
+        h.flush()
+
+        assertFalse(h.controller.state.captureEnabled)
+        assertEquals(Failure.ANALYSIS, h.controller.state.lastNotSaved)
+        assertContentEquals(before, h.finalFile.readBytes())
+    }
+
+    @Test
+    fun `leaving the field while an observation is being accepted discards that observation`() {
+        val h = ClockHarness(File(temporary.newFolder(), "analysis"))
+        h.controller.editorChanged(ORDINARY, true)
+        h.onClock = { h.controller.finishInput() }
+
+        ControlledTrace(h.controller).reject()
+        h.onClock = null
+        h.flush()
+
+        assertEquals(emptyList(), h.read().observations)
+        assertTrue(h.controller.state.captureEnabled, "leaving a field must not turn the saved consent off")
+        assertNull(h.controller.state.lastNotSaved)
+    }
+
+    @Test
+    fun `disable requested during an automatic save still runs and keeps the accepted observation`() {
+        val h = ClockHarness(File(temporary.newFolder(), "analysis"))
+        h.controller.editorChanged(ORDINARY, true)
+        ControlledTrace(h.controller).reject()
+        var reply: Reply? = null
+        h.onClock = { h.controller.disable { reply = it } }
+
+        h.flush()
+
+        val saved = assertIs<Reply.Saved>(reply).snapshot
+        assertFalse(saved.control.enabled)
+        assertEquals(listOf(REJECTION), saved.observations.map { it.key })
+        assertEquals(1L, saved.observations.single().count)
+        assertEquals(saved, h.read())
+        assertFalse(h.controller.state.captureEnabled)
+    }
+
+    @Test
+    fun `a pair cannot be confirmed once the worker has failed even before main hears about it`() {
+        val h = phaseHarness().also { it.start() }
+        h.controller.editorChanged(ORDINARY, true)
+        ControlledTrace(h.controller).reject()
+        assertTrue(h.finalFile.delete() && h.finalFile.mkdir())
+        h.worker.advanceBy(250L)
+        assertTrue(h.controller.state.captureEnabled, "the failure notice must still be waiting on main")
+        var reply: Reply? = null
+
+        h.controller.confirmPair(PairKey("wrong", "correct")) { reply = it }
+
+        assertEquals(Reply.NotSaved(Failure.NOT_ENABLED), reply)
+        assertEquals(0, h.worker.pendingCount)
+    }
+
+    @Test
+    fun `a failed batch leaves the remaining accepted facts queued without retrying until disable settles them`() {
+        val h = phaseHarness().also { it.start() }
+        h.controller.editorChanged(ORDINARY, true)
+        val before = h.finalFile.readBytes()
+        val trace = ControlledTrace(h.controller)
+        repeat(64) { trace.reject() }
+        val obstacle = File(h.directory, "snapshot.tsv.tmp").apply { assertTrue(mkdir()) }
+
+        h.worker.runDue()
+
+        assertEquals(0, h.worker.pendingCount, "a latched failure cannot keep rescheduling the same queue")
+        assertContentEquals(before, h.finalFile.readBytes())
+        h.main.runAll()
+        assertEquals(Failure.UNSAFE_PATH, h.controller.state.lastNotSaved)
+        assertTrue(obstacle.delete())
+        var reply: Reply? = null
+        h.controller.disable { reply = it }
+        h.settle()
+
+        val saved = assertIs<Reply.Saved>(reply).snapshot
+        assertEquals(64L, saved.observations.sumOf { it.count })
+        assertEquals(saved, h.read())
+    }
+
+    @Test
+    fun `a batch held past a durable generation change keeps only its loss count`() {
+        for (overflow in 0..1) {
+            val h = harness(enabledSnapshot()).also { it.start() }
+            h.controller.editorChanged(ORDINARY, true)
+            val trace = Trace(h)
+            repeat(64 + overflow) { trace.reject() }
+            // 與「disable preserves an accepted batch」相同，以真正的私有階段重現取出後才換世代的時機。
+            val held = h.controller.javaClass.getDeclaredMethod("takeBatch").apply { isAccessible = true }
+                .invoke(h.controller) as Pair<*, *>
+            h.controller.disable {}
+            h.settle()
+            val disabled = h.read()
+            assertEquals(48L, disabled.observations.single().count)
+            val bytes = h.finalFile.readBytes()
+
+            h.controller.javaClass.getDeclaredMethod("saveBatch", List::class.java, java.lang.Long.TYPE)
+                .apply { isAccessible = true }.invoke(h.controller, held.first, held.second)
+            h.main.runAll()
+
+            if (overflow == 0) assertContentEquals(bytes, h.finalFile.readBytes(), "nothing changed, nothing is written")
+            val expected = disabled.copy(control = disabled.control.copy(dropped = overflow.toLong()))
+            assertEquals(expected, h.read(), "facts of an older generation cannot enter the newer one")
+            assertEquals(expected, h.controller.state.savedSnapshot)
+        }
+    }
+
+    @Test
+    fun `a failure on main while a batch is being prepared keeps that batch out of the file`() {
+        val directory = File(temporary.newFolder(), "analysis")
+        val h = ClockHarness(directory)
+        h.controller.editorChanged(ORDINARY, true)
+        ControlledTrace(h.controller).reject()
+        val before = File(directory, "snapshot.tsv").readBytes()
+        var confirmed: Reply? = null
+        h.onClock = {
+            h.onClock = { throw IllegalStateException("synthetic confirmation clock failure") }
+            h.controller.confirmPair(PairKey("wrong", "correct")) { confirmed = it }
+        }
+
+        h.flush()
+
+        assertEquals(Reply.NotSaved(Failure.ANALYSIS), confirmed)
+        assertContentEquals(before, File(directory, "snapshot.tsv").readBytes())
+        assertFalse(h.controller.state.captureEnabled)
+        assertEquals(Failure.ANALYSIS, h.controller.state.lastNotSaved)
+        var disabled: Reply? = null
+        h.controller.disable { disabled = it }
+        h.flush()
+        assertEquals(1L, assertIs<Reply.Saved>(disabled).snapshot.observations.single().count)
+    }
+
+    @Test
+    fun `a later failure of the same generation cannot replace the first reason`() {
+        val directory = File(temporary.newFolder(), "analysis")
+        val h = ClockHarness(directory)
+        h.controller.editorChanged(ORDINARY, true)
+        ControlledTrace(h.controller).reject()
+        assertTrue(File(directory, "snapshot.tsv.tmp").mkdir())
+        h.onClock = {
+            h.worker.advanceBy(250L)
+            throw IllegalStateException("synthetic acceptance clock failure")
+        }
+
+        ControlledTrace(h.controller).reject()
+        h.main.runAll()
+
+        assertFalse(h.controller.state.captureEnabled)
+        assertEquals(Failure.UNSAFE_PATH, h.controller.state.lastNotSaved)
+    }
+
+    @Test
+    fun `a failure of a newer generation replaces the older one`() {
+        val initial = contentSnapshot()
+        val h = harness(initial).also { it.start() }
+        val before = h.finalFile.readBytes()
+        val obstacle = File(h.directory, "snapshot.tsv.tmp").apply { assertTrue(mkdir()) }
+        val replies = mutableListOf<Reply>()
+        h.controller.editCategory(initial.pairs.single().key, PairCategory.TYPO) { replies += it }
+        h.settle()
+        assertTrue(obstacle.delete())
+        h.clockFailure = IllegalStateException("synthetic disable clock failure")
+
+        h.controller.disable { replies += it }
+        h.settle()
+        h.clockFailure = null
+        h.controller.inspect { replies += it }
+        h.settle()
+
+        assertEquals(Reply.NotSaved(Failure.UNSAFE_PATH), replies[0])
+        assertEquals(Reply.NotSaved(Failure.ANALYSIS), replies[1])
+        assertIs<Reply.Viewed>(replies[2])
+        assertEquals(Failure.ANALYSIS, h.controller.state.lastNotSaved, "the unresolved failure is the newer one")
+        assertContentEquals(before, h.finalFile.readBytes())
+    }
+
+    @Test
+    fun `a newer failure latched while recovery is being saved survives that recovery`() {
+        val directory = File(temporary.newFolder(), "analysis")
+        val h = ClockHarness(directory)
+        h.controller.editorChanged(ORDINARY, true)
+        ControlledTrace(h.controller).reject()
+        val obstacle = File(directory, "snapshot.tsv.tmp").apply { assertTrue(mkdir()) }
+        h.flush()
+        assertTrue(obstacle.delete())
+        var reply: Reply? = null
+        h.controller.disable { reply = it }
+        val generation = h.controller.state.generation
+        // 第一次讀時鐘是整理已接受的事件，第二次是存檔前，此時已決定要解除哪個失敗。
+        h.onClock = { h.onClock = { latchFailure(h.controller, generation, Failure.IO) } }
+
+        h.flush()
+
+        assertIs<Reply.Saved>(reply)
+        assertEquals(Failure.IO, h.controller.state.lastNotSaved)
+        h.controller.deleteObservation(REJECTION) { reply = it }
+        h.flush()
+        assertEquals(Reply.NotSaved(Failure.IO), reply, "only the older failure was retired")
+        h.controller.enable(1) { reply = it }
+        h.flush()
+        assertIs<Reply.Saved>(reply)
+        assertTrue(h.controller.state.captureEnabled)
+    }
+
+    @Test
+    fun `a failure latched after enable is saved keeps collection off when its ACK arrives`() {
+        val h = harness(enabledSnapshot()).also { it.start() }
+        h.controller.editorChanged(ORDINARY, true)
+        var reply: Reply? = null
+        var openedAtReply = true
+        h.controller.enable(1) {
+            reply = it
+            openedAtReply = h.controller.state.captureEnabled
+        }
+        h.worker.runDue()
+
+        latchFailure(h.controller, h.controller.state.generation, Failure.ANALYSIS)
+        h.main.runAll()
+
+        assertTrue(assertIs<Reply.Saved>(reply).snapshot.control.enabled)
+        assertFalse(openedAtReply, "the ACK itself must not open collection until the failure notice arrives")
+        assertFalse(h.controller.state.captureEnabled)
+        assertEquals(Failure.ANALYSIS, h.controller.state.lastNotSaved)
+        val trace = Trace(h)
+        trace.reject()
+        assertTrue(trace.hooks.all { it == null })
+    }
+
+    @Test
+    fun `recovery at the generation limit clears its own delayed failure notice but not a newer failure`() {
+        val initial = contentSnapshot(enabled = false).let { it.copy(control = it.control.copy(generation = Long.MAX_VALUE)) }
+        for (newer in listOf(null, Failure.IO)) {
+            val directory = File(temporary.newFolder(), "analysis")
+            AnalysisStore(directory).save(initial)
+            val h = PhaseHarness(directory).also { it.start() }
+            val obstacle = File(directory, "snapshot.tsv.tmp").apply { assertTrue(mkdir()) }
+            h.controller.editCategory(initial.pairs.single().key, PairCategory.TYPO) {}
+            h.worker.runDue()
+            val delayedNotice = h.main.removeNext()
+            h.main.runAll()
+            assertTrue(obstacle.delete())
+            var atReply: Failure? = Failure.BUSY
+            h.controller.disable {
+                assertIs<Reply.Saved>(it)
+                atReply = h.controller.state.lastNotSaved
+            }
+
+            delayedNotice.run()
+            assertEquals(Failure.UNSAFE_PATH, h.controller.state.lastNotSaved, "the generation cannot advance any further")
+            h.worker.runDue()
+            if (newer != null) latchFailure(h.controller, Long.MAX_VALUE, newer)
+            h.main.runAll()
+
+            assertEquals(if (newer == null) null else Failure.UNSAFE_PATH, atReply)
+            assertEquals(newer, h.controller.state.lastNotSaved)
+        }
+    }
+
+    @Test
+    fun `recovery cannot erase the BUSY result of an operation requested while it was being saved`() {
+        val later = listOf<(AndroidAnalysisController, (Reply) -> Unit) -> Unit>(
+            { controller, reply -> controller.disable(reply) },
+            { controller, reply -> controller.inspect(reply) },
+        )
+        for (request in later) {
+            val h = phaseHarness().also { it.start() }
+            h.controller.editorChanged(ORDINARY, true)
+            ControlledTrace(h.controller).reject()
+            val obstacle = File(h.directory, "snapshot.tsv.tmp").apply { assertTrue(mkdir()) }
+            h.worker.advanceBy(250L)
+            h.main.runAll()
+            assertTrue(obstacle.delete())
+            val replies = mutableListOf<Reply>()
+            h.controller.disable { replies += it }
+
+            request(h.controller) { replies += it }
+            val generation = h.controller.state.generation
+            h.settle()
+
+            assertEquals(Reply.NotSaved(Failure.BUSY), replies[0])
+            assertFalse(assertIs<Reply.Saved>(replies[1]).snapshot.control.enabled)
+            assertEquals(Failure.BUSY, h.controller.state.lastNotSaved)
+            assertEquals(generation, h.controller.state.generation, "the ACK cannot take back a later revocation")
+            assertFalse(h.controller.state.captureEnabled)
+        }
+    }
+
+    @Test
+    fun `a late failure of a revoked lease cannot stop the generation enabled after it`() {
+        val h = ClockHarness(File(temporary.newFolder(), "analysis"))
+        h.controller.editorChanged(ORDINARY, true)
+        h.onClock = {
+            h.controller.disable {}
+            h.flush()
+            h.controller.enable(1) {}
+            h.flush()
+            throw IllegalStateException("synthetic acceptance clock failure")
+        }
+
+        ControlledTrace(h.controller).reject()
+        h.main.runAll()
+
+        assertTrue(h.controller.state.captureEnabled)
+        assertNull(h.controller.state.lastNotSaved)
+        ControlledTrace(h.controller).reject()
+        h.flush()
+        assertEquals(1L, h.read().observations.single().count)
+    }
+
+    @Test
+    fun `a command failing after another revocation keeps the later BUSY result`() {
+        val h = harness(enabledSnapshot()).also { it.start() }
+        val before = h.finalFile.readBytes()
+        assertTrue(File(h.directory, "snapshot.tsv.tmp").mkdir())
+        var enabled: Reply? = null
+        h.controller.enable(1) { enabled = it }
+
+        h.controller.disable {}
+        h.settle()
+
+        assertEquals(Reply.NotSaved(Failure.UNSAFE_PATH), enabled, "the caller still learns why its own command failed")
+        assertEquals(Failure.BUSY, h.controller.state.lastNotSaved)
+        assertFalse(h.controller.state.captureEnabled)
+        assertFalse(h.controller.state.pending)
+        assertContentEquals(before, h.finalFile.readBytes())
+    }
+
+    @Test
+    fun `a failure older than the stored content cannot block collection enabled after clearing`() {
+        val h = harness(contentSnapshot())
+        val obstacle = File(h.directory, "snapshot.tsv.tmp").apply { assertTrue(mkdir()) }
+        h.start()
+        assertEquals(Failure.UNSAFE_PATH, h.controller.state.lastNotSaved)
+        assertTrue(obstacle.delete())
+        val replies = mutableListOf<Reply>()
+
+        h.controller.clearAndDisable { replies += it }
+        h.settle()
+        h.controller.enable(1) { replies += it }
+        h.settle()
+
+        assertEquals(listOf(8L, 9L), replies.map { assertIs<Reply.Saved>(it).snapshot.control.generation })
+        assertNull(h.controller.state.lastNotSaved)
+        assertTrue(h.controller.state.captureEnabled)
+        h.assertOrdinaryPositiveControl()
+    }
+
+    @Test
+    fun `a failed first read stays unresolved when the stored generation is not newer`() {
+        val initial = contentSnapshot().let { it.copy(control = it.control.copy(generation = 1L)) }
+        val h = harness(initial)
+        val obstacle = File(h.directory, "snapshot.tsv.tmp").apply { assertTrue(mkdir()) }
+        h.start()
+        assertTrue(obstacle.delete())
+
+        h.start()
+
+        assertTrue(h.controller.state.ready)
+        assertFalse(h.controller.state.captureEnabled, "reading alone cannot resolve the earlier failure")
+        assertEquals(Failure.UNSAFE_PATH, h.controller.state.lastNotSaved)
+        var reply: Reply? = null
+        h.controller.editCategory(initial.pairs.single().key, PairCategory.TYPO) { reply = it }
+        h.settle()
+        assertEquals(Reply.NotSaved(Failure.UNSAFE_PATH), reply)
+        h.controller.disable { reply = it }
+        h.settle()
+        assertIs<Reply.Saved>(reply)
+        assertNull(h.controller.state.lastNotSaved)
+    }
+
+    @Test
+    fun `stored ON at the generation limit does not resume because it could not be revoked`() {
+        val initial = enabledSnapshot().let { it.copy(control = it.control.copy(generation = Long.MAX_VALUE)) }
+        val h = harness(initial).also { it.start() }
+        h.controller.editorChanged(ORDINARY, true)
+
+        assertTrue(h.controller.state.ready)
+        assertEquals(initial, h.controller.state.savedSnapshot)
+        assertFalse(h.controller.state.captureEnabled)
+        assertNull(h.controller.state.lastNotSaved)
+        val trace = Trace(h)
+        trace.reject()
+        assertTrue(trace.hooks.all { it == null })
+        var reply: Reply? = null
+        h.controller.disable { reply = it }
+        h.settle()
+        assertFalse(assertIs<Reply.Saved>(reply).snapshot.control.enabled)
+    }
+
+    @Test
+    fun `stored ON without its consent is refused as a whole and never collects`() {
+        val h = harness(enabledSnapshot())
+        val forged = h.finalFile.readText().replace("CONTROL\t1\t1\t", "CONTROL\t1\t0\t")
+        assertFalse(forged == h.finalFile.readText())
+        h.finalFile.writeText(forged)
+        var reply: Reply? = null
+
+        h.controller.start { reply = it }
+        h.settle()
+        h.controller.editorChanged(ORDINARY, true)
+
+        assertEquals(Reply.NotSaved(Failure.INVALID_CONTENT), reply)
+        assertFalse(h.controller.state.ready)
+        assertFalse(h.controller.state.captureEnabled)
+        val trace = Trace(h)
+        trace.reject()
+        assertTrue(trace.hooks.all { it == null })
+        assertEquals(forged, h.finalFile.readText())
+    }
+
+    /** 直接記下一筆失敗，重現另一條執行緒剛好在這個時間點失敗。 */
+    private fun latchFailure(controller: AndroidAnalysisController, generation: Long, failure: Failure) {
+        controller.javaClass.getDeclaredMethod("failAnalysis", java.lang.Long.TYPE, Failure::class.java)
+            .apply { isAccessible = true }.invoke(controller, generation, failure)
+    }
+
     private fun phaseHarness(): PhaseHarness {
         val directory = File(temporary.newFolder(), "analysis")
         AnalysisStore(directory).save(enabledSnapshot())
@@ -1827,6 +2308,23 @@ class AnalysisControllerTest {
         fun start() { controller.start {}; settle() }
         fun settle() { worker.runDue(); main.runAll() }
         fun read() = assertNotNull(AnalysisStore(directory).load())
+    }
+
+    /** 讀取時鐘時先執行一次 [onClock]，用來重現操作與背景工作交錯的時機。 */
+    private class ClockHarness(directory: File) {
+        val worker = ManualWorker()
+        val main = ManualMain()
+        var onClock: (() -> Unit)? = null
+        private val store = AnalysisStore(directory).also { it.save(enabledSnapshot()) }
+        val controller = AndroidAnalysisController(store, main, worker) {
+            val action = onClock
+            onClock = null
+            action?.invoke()
+            EVENT_TIME
+        }.also { it.start {} }
+        init { worker.runDue(); main.runAll() }
+        fun flush() { worker.advanceBy(250L); main.runAll() }
+        fun read() = assertNotNull(store.load())
     }
 
     private class ControlledTrace(private val controller: AndroidAnalysisController) {

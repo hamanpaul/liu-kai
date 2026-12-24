@@ -1,7 +1,9 @@
 #ifndef BOSHIAMY_WINDOWS_ANALYSIS_SETTINGS_UI_HPP
 #define BOSHIAMY_WINDOWS_ANALYSIS_SETTINGS_UI_HPP
 #include "../analysis_codec.hpp"
+#include "../analysis_hints.hpp"
 #include "../doctor_host.hpp"
+#include "../engine_loader.hpp"
 #include "settings_host_page.hpp"
 
 #include <inputscope.h>
@@ -73,8 +75,26 @@ struct AnalysisPageTraits : SettingsControls {
         return snapshot.generation > 0 && snapshot.handle != 0;
     }
 };
+using AnalysisHints = std::shared_ptr<const analysis::HintTable>;
+
+/** 從目錄讀繁體中文字表與讀音；缺任何一個或內容損壞時是空的，頁面就沒有推測。 */
+inline AnalysisHints load_analysis_hints(const std::filesystem::path& directory) {
+    try {
+        const auto dictionary = source_of(directory / L"dictionary.tsv");
+        Readings readings([=] { return source_of(directory / L"readings.tsv"); });
+        if (!dictionary || readings.empty()) return nullptr;
+        return std::make_shared<analysis::HintTable>(load_dictionary(dictionary, 0).sections[0], std::move(readings));
+    } catch (...) {
+        return nullptr;
+    }
+}
+
 struct AnalysisSettingsUiHooks : HostPageHooks<AnalysisPageTraits> {
     std::function<HRESULT(HWND, InputScope)> set_input_scope = SetInputScope;
+    /** 在背景執行緒呼叫；字表與設定程式裝在同一個目錄。 */
+    std::function<AnalysisHints()> load_hints = [] {
+        return load_analysis_hints(doctor::doctor_host::current_executable_path().parent_path());
+    };
 };
 namespace analysis_settings_ui_detail {
 using AnalysisAsyncState = AsyncState<AnalysisPageTraits>;
@@ -98,14 +118,16 @@ inline constexpr const wchar_t* kPairCategories[] = {L"UNKNOWN", L"錯字", L"�
 /** 「輸入分析」頁：同意收集、管理錯字配對與輸入碼觀察、匯出與清除。 */
 class AnalysisPage final : public HostPage<AnalysisPageTraits> {
 public:
+    static constexpr UINT kHintsMessage = WM_APP + 0x53;
+
     AnalysisPage(HWND window, const AnalysisSettingsUiHooks& hooks) : HostPage(window, hooks) {}
 
     /** 控制項建立後填入初始值；標不成私密輸入範圍的話，會顯示內容的功能全部停用。 */
     void initialize() {
         add_columns(ID_ANALYSIS_PAIR_LIST,
-                    {{L"錯字", 150}, {L"正字", 150}, {L"次數", 65}, {L"最近確認", 135}, {L"分類", 130}});
+                    {{L"錯字", 80}, {L"正字", 80}, {L"次數", 45}, {L"最近確認", 130}, {L"分類", 295}});
         add_columns(ID_ANALYSIS_OBSERVATION_LIST,
-                    {{L"原碼／狀態", 170}, {L"原因", 155}, {L"語言", 90}, {L"碼型", 75}, {L"次數", 60},
+                    {{L"原碼／狀態", 125}, {L"原因", 235}, {L"語言", 65}, {L"碼型", 65}, {L"次數", 40},
                      {L"最近觀察", 100}});
         for (const int id : {ID_ANALYSIS_WRONG, ID_ANALYSIS_CORRECT, ID_ANALYSIS_PREVIEW}) {
             const HRESULT scoped = hooks_.set_input_scope(control(id), IS_PRIVATE);
@@ -157,6 +179,47 @@ public:
         }
     }
 
+    /** 清單要內容、要依開頭的字找列，或選取有變時。 */
+    LRESULT notify(NMHDR& header) {
+        const int list = static_cast<int>(header.idFrom);
+        switch (header.code) {
+        case LVN_GETDISPINFOW: {
+            LVITEMW& item = reinterpret_cast<NMLVDISPINFOW&>(header).item;
+            if (item.mask & LVIF_TEXT)
+                lstrcpynW(item.pszText, cell(list, item.iItem, item.iSubItem).c_str(), item.cchTextMax);
+            return 0;
+        }
+        case LVN_ODFINDITEMW: {
+            const auto& [ignored, start, wanted] = reinterpret_cast<const NMLVFINDITEMW&>(header);
+            return wanted.flags & (LVFI_STRING | LVFI_PARTIAL) ? find_row(list, start, wanted.psz) : -1;
+        }
+        case LVN_ITEMCHANGED: {
+            const auto& change = reinterpret_cast<const NMLISTVIEW&>(header);
+            if (change.iItem >= 0 && change.uNewState & ~change.uOldState & LVIS_SELECTED)
+                show_hint(hint(list, change.iItem));
+            update();
+            return 0;
+        }
+        case LVN_DELETEALLITEMS: update();
+        }
+        return 0;
+    }
+
+    /** 背景讀完字表；只重畫已經顯示的列。 */
+    void use_hints() {
+        {
+            const std::lock_guard<std::mutex> guard(loading_->mutex);
+            hints_ = loading_->hints;
+        }
+        for (const int list : {ID_ANALYSIS_PAIR_LIST, ID_ANALYSIS_OBSERVATION_LIST})
+            send_message(control(list), LVM_REDRAWITEMS, 0, send_message(control(list), LVM_GETITEMCOUNT) - 1);
+    }
+    void close() {
+        HostPage::close();
+        const std::lock_guard<std::mutex> guard(loading_->mutex);
+        loading_->window = nullptr;
+    }
+
     void update() override {
         const bool ready = known_ && !busy_, scoped = scope_error_.empty();
         const bool healthy = status_.failure == Failure::None;
@@ -179,19 +242,40 @@ public:
     }
 
 private:
+    /** 背景讀字表的結果；window 為空表示視窗已經關閉，讀完也不用通知。 */
+    struct Loading {
+        std::mutex mutex;
+        HWND window;
+        AnalysisHints hints;
+    };
+
     std::wstring scope_error_; // 空的表示輸入框與預覽都已標為私密。
     analysis::AnalysisSnapshot rows_{};
     bool rows_known_ = false;
     bool refreshing_ = false;      // 目前的命令是重新整理排行的一步。
     bool export_preview_ = false;  // 固定的快照是要匯出的，不是重新整理用的。
     std::wstring refresh_failure_;
+    const std::shared_ptr<Loading> loading_ = std::make_shared<Loading>();
+    AnalysisHints hints_;
+    mutable std::map<std::pair<int, int>, std::wstring> guesses_; // 清單與列對應的推測；每次重畫都會用到。
+    bool hints_requested_ = false;
+    bool hint_shown_ = false; // 結果文字目前是某一列的推測。
 
     std::wstring toggle_text() const override { return L"啟用本機輸入分析"; }
     /** 私密範圍設定失敗時，每則訊息前都要保留警告。 */
     std::wstring with_warning(const std::wstring& text) const {
         return scope_error_.empty() ? text : scope_error_ + L" " + text;
     }
-    void show_result(const std::wstring& text) override { set_text(ID_ANALYSIS_RESULT, with_warning(text)); }
+    void show_result(const std::wstring& text) override {
+        set_text(ID_ANALYSIS_RESULT, with_warning(text));
+        hint_shown_ = false;
+    }
+    /** 欄位放不下整段推測，所以選取時在結果文字完整顯示；沒有推測的列只清掉別列留下的。 */
+    void show_hint(const std::wstring& text) {
+        if (text.empty() && !hint_shown_) return;
+        show_result(text);
+        hint_shown_ = !text.empty();
+    }
 
     int selected(int list) const {
         return send_message(control(list), LVM_GETNEXTITEM, -1, LVNI_SELECTED);
@@ -344,42 +428,91 @@ private:
             send_message(control(list), LVM_INSERTCOLUMNW, index++, &item);
         }
     }
-    void add_row(int list, std::initializer_list<std::wstring> cells) const {
-        LVITEMW item{};
-        item.mask = LVIF_TEXT;
-        item.iItem = send_message(control(list), LVM_GETITEMCOUNT);
-        for (const std::wstring& cell : cells) {
-            item.pszText = const_cast<wchar_t*>(cell.c_str());
-            send_message(control(list), item.iSubItem ? LVM_SETITEMTEXTW : LVM_INSERTITEMW, item.iItem, &item);
-            ++item.iSubItem;
+    static constexpr const wchar_t* kReasons[] = {
+        L"UNKNOWN", L"Shift 英文字", L"非預期候選鍵", L"無效碼鍵", L"碼長上限",
+        L"無效候選數字", L"無效注音鍵", L"確認時無對應", L"注音無對應", L"UNKNOWN",
+    };
+    static constexpr const wchar_t* kLanguages[] = {L"繁體中文", L"簡體中文", L"繁簡模式", L"日文", L"UNKNOWN"};
+    static constexpr const wchar_t* kKinds[] = {L"嘸蝦米", L"萬用字元", L"同音", L"注音", L"UNKNOWN"};
+    static constexpr const wchar_t* kUnavailable[] = {
+        L"無法取得：空碼", L"無法取得：過長", L"無法取得：無效文字", L"無法取得：UNKNOWN",
+    };
+
+    /** 那一列的推測；沒有字表或看不出來時是空的。 */
+    std::wstring hint(int list, int row) const {
+        if (!hints_) return {};
+        const auto [found, added] = guesses_.try_emplace({list, row});
+        if (added)
+            found->second = win32::to_wide(list == ID_ANALYSIS_PAIR_LIST
+                    ? analysis::hint_text(*hints_, rows_.pairs[row])
+                    : analysis::hint_text(*hints_, rows_.observations[row]));
+        return found->second;
+    }
+    std::wstring with_hint(const wchar_t* text, int list, int row) const {
+        const std::wstring guess = hint(list, row);
+        return guess.empty() ? text : join(text, L"；", guess);
+    }
+    std::wstring cell(int list, int row, int column) const {
+        if (list == ID_ANALYSIS_PAIR_LIST) {
+            const auto& [key, category, count, first_seen, last_seen] = rows_.pairs[row];
+            switch (column) {
+            case 0: return win32::to_wide(key.wrong);
+            case 1: return win32::to_wide(key.correct);
+            case 2: return std::to_wstring(count);
+            case 3: return format_epoch_ms(last_seen);
+            default: return with_hint(text_of(kPairCategories, category), list, row);
+            }
+        }
+        const auto& [key, count, first_seen, last_seen] = rows_.observations[row];
+        switch (column) {
+        case 0: return key.code_snapshot ? win32::to_wide(*key.code_snapshot)
+                                         : text_of(kUnavailable, *key.unavailable_reason);
+        case 1: return with_hint(text_of(kReasons, key.reason), list, row);
+        case 2: return text_of(kLanguages, key.language);
+        case 3: return text_of(kKinds, key.code_kind);
+        case 4: return std::to_wstring(count);
+        default: return format_epoch_ms(last_seen);
         }
     }
-    void use_rows(analysis::AnalysisSnapshot rows) {
-        static constexpr const wchar_t* reasons[] = {
-            L"UNKNOWN", L"Shift 英文字", L"非預期候選鍵", L"無效碼鍵", L"碼長上限",
-            L"無效候選數字", L"無效注音鍵", L"確認時無對應", L"注音無對應", L"UNKNOWN",
-        };
-        static constexpr const wchar_t* languages[] = {L"繁體中文", L"簡體中文", L"繁簡模式", L"日文", L"UNKNOWN"};
-        static constexpr const wchar_t* kinds[] = {L"嘸蝦米", L"萬用字元", L"同音", L"注音", L"UNKNOWN"};
-        static constexpr const wchar_t* unavailable[] = {
-            L"無法取得：空碼", L"無法取得：過長", L"無法取得：無效文字", L"無法取得：UNKNOWN",
-        };
-        rows_ = std::move(rows);
-        rows_known_ = true;
-        send_message(control(ID_ANALYSIS_PAIR_LIST), LVM_DELETEALLITEMS);
-        send_message(control(ID_ANALYSIS_OBSERVATION_LIST), LVM_DELETEALLITEMS);
-        for (const auto& [key, category, count, first_seen, last_seen] : rows_.pairs)
-            add_row(ID_ANALYSIS_PAIR_LIST, {win32::to_wide(key.wrong), win32::to_wide(key.correct),
-                                            std::to_wstring(count), format_epoch_ms(last_seen),
-                                            text_of(kPairCategories, category)});
-        for (const auto& [key, count, first_seen, last_seen] : rows_.observations) {
-            const int missing = key.unavailable_reason ? static_cast<int>(*key.unavailable_reason) : -1;
-            add_row(ID_ANALYSIS_OBSERVATION_LIST,
-                    {key.code_snapshot ? win32::to_wide(*key.code_snapshot) : text_of(unavailable, missing),
-                     text_of(reasons, key.reason), text_of(languages, key.language), text_of(kinds, key.code_kind),
-                     std::to_wstring(count), format_epoch_ms(last_seen)});
+    /** 從 start 起往下找第一欄以 text 開頭的列，到底再從頭找；沒有就是 -1。 */
+    int find_row(int list, int start, std::wstring_view text) const {
+        const int count = send_message(control(list), LVM_GETITEMCOUNT);
+        for (int at = 0; at < count; ++at) {
+            const int row = (std::max(start, 0) + at) % count;
+            const std::wstring first = cell(list, row, 0).substr(0, text.size());
+            if (CompareStringOrdinal(first.data(), first.size(), text.data(), text.size(), TRUE) == CSTR_EQUAL)
+                return row;
         }
+        return -1;
+    }
+
+    void use_rows(analysis::AnalysisSnapshot rows) {
+        // 先清空清單再換資料，清單才不會拿舊的列數來要新資料。
+        for (const int list : {ID_ANALYSIS_PAIR_LIST, ID_ANALYSIS_OBSERVATION_LIST})
+            send_message(control(list), LVM_DELETEALLITEMS);
+        rows_ = std::move(rows);
+        guesses_.clear();
+        rows_known_ = true;
+        send_message(control(ID_ANALYSIS_PAIR_LIST), LVM_SETITEMCOUNT, rows_.pairs.size());
+        send_message(control(ID_ANALYSIS_OBSERVATION_LIST), LVM_SETITEMCOUNT, rows_.observations.size());
         render_status();
+        load_hints();
+    }
+
+    /** 有需要推測的列才讀字表，而且只讀一次。 */
+    void load_hints() {
+        const auto wanted = [](const auto& all) {
+            return std::any_of(all.begin(), all.end(), [](const auto& row) { return analysis::wants_hint(row); });
+        };
+        if (hints_requested_ || (!wanted(rows_.pairs) && !wanted(rows_.observations))) return;
+        loading_->window = window_;
+        hints_requested_ = launch([loading = loading_, load = hooks_.load_hints] {
+            auto hints = load();
+            const std::lock_guard<std::mutex> guard(loading->mutex);
+            if (!hints || !loading->window) return;
+            loading->hints = std::move(hints);
+            PostMessageW(loading->window, kHintsMessage, 0, 0);
+        });
     }
 
     void render_status() const {

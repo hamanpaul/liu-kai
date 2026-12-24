@@ -178,6 +178,55 @@ class ImeControllerTest {
     }
 
     @Test
+    fun `沒有輸入連線時不組字也不送出任何東西，實體鍵交給系統，模式仍可切換`() {
+        c.connected = false
+        assertFalse(c.imeActive)
+        assertEquals(ImeOutcome(false, emptyList()), down(keyB, 'b'))
+        assertEquals(ImeOutcome(false, emptyList()), c.keyUp(keyB))
+        for (key in listOf(SoftKey.Text('b'), SoftKey.Space, SoftKey.Backspace, SoftKey.Enter, SoftKey.Homophone)) {
+            assertEquals(emptyList(), c.softKey(key, 0, classText))
+        }
+        assertEquals(emptyList(), c.tapCandidate(0))
+        assertFalse(c.needsCandidates)
+        // 符號層進出靠中英切換鍵，漏掉一次畫面與引擎就會不一致
+        assertEquals(emptyList(), c.softKey(SoftKey.ToggleEnglish, 0, classText))
+        assertEquals(InputMode.ENGLISH, c.engine.mode)
+        assertEquals(emptyList(), c.softKey(SoftKey.ToggleEnglish, 0, classText))
+        assertEquals(InputMode.CHINESE, c.engine.mode)
+        c.connected = true
+        assertEquals(ImeOutcome(true, listOf(IcOp.SetComposing("B"))), down(keyB, 'b'))
+    }
+
+    @Test
+    fun `按住時失去輸入連線：攔下的鍵攔到放開，轉送的鍵改由系統送達`() {
+        down(enter, '\n')
+        down(keyB, 'b')
+        c.connected = false
+        c.finishInput()
+        assertEquals(ImeOutcome(true, emptyList()), down(keyB, 'b', repeat = 1))
+        assertEquals(ImeOutcome(true, emptyList()), c.keyUp(keyB))
+        assertEquals(ImeOutcome(false, emptyList()), down(keyB, 'b'))
+        assertEquals(ImeOutcome(false, emptyList()), down(enter, '\n', repeat = 1))
+        assertEquals(ImeOutcome(false, emptyList()), c.keyUp(enter))
+        c.connected = true
+        assertEquals(ImeOutcome(false, emptyList()), c.keyUp(enter))
+    }
+
+    @Test
+    fun `沒有輸入連線時單按 Shift 不切換，期間按過的鍵也算配合 Shift`() {
+        c.connected = false
+        down(shiftLeft)
+        assertEquals(ImeOutcome(false, emptyList()), c.keyUp(shiftLeft))
+        c.connected = true
+        down(shiftLeft)
+        c.connected = false
+        down(keyA, 'A')
+        c.connected = true
+        assertEquals(ImeOutcome(false, emptyList()), c.keyUp(shiftLeft))
+        assertEquals(InputMode.CHINESE, c.engine.mode)
+    }
+
+    @Test
     fun `軟鍵盤：字元鍵組字、點選候選上屏、反引號查同音`() {
         assertEquals(listOf(IcOp.SetComposing("C")), c.softKey(SoftKey.Text('c'), 0, classText))
         assertEquals(listOf(IcOp.Commit("火")), c.tapCandidate(1))

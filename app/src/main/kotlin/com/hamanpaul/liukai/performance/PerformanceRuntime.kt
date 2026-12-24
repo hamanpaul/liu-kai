@@ -26,8 +26,8 @@ internal data class PerformancePreparedExport(
 
 internal data class PerformanceResult(
     val operation: PerformanceOperation,
-    val failure: InputPerformanceStore.Failure? = null,
-    val prepared: PerformancePreparedExport? = null,
+    val failure: InputPerformanceStore.Failure?,
+    val prepared: PerformancePreparedExport?,
 ) {
     val success get() = failure == null
 }
@@ -70,6 +70,10 @@ internal class PerformanceRuntime(
     private var lastProgressNs = 0L
 
     val collectionFailed: Boolean get() = collectionFailure != null || pendingClear
+
+    /** 留著的匯出快照到期的時刻；[status] 會在那之後放掉它。 */
+    val nextExpiryNs: Long
+        get() = prepared?.let { it.preview.expiresAtElapsedMs * NS_PER_MS } ?: Long.MAX_VALUE
 
     fun markBusy() {
         busy = true

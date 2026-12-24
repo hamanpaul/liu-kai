@@ -128,7 +128,7 @@ internal class DoctorLocalReportSession(
             }
             val target = DoctorReportArtifactTarget(reportDirectory)
             val failure = writer.saveReportExport(prepared.handle, target).failure
-            val info = target.committedInfo ?: fail(failure ?: INVALID_SNAPSHOT)
+            val info = target.committedInfo ?: fail(failure!!)
             DoctorReportArtifactTarget.verify(reportDirectory, info)
             update { copy(artifactInfo = info, sourcePrepared = prepared.takeIf { failure != null }) }
             update { copy(summaryText = bounded(summaryText + artifactSummary(info), 0)) }
@@ -242,8 +242,8 @@ internal class DoctorLocalReportSession(
     }
 
     private fun causeSummary(cause: DoctorLocalReportCause): String {
-        val reason = cause.failure?.name ?: "COMMIT_REJECTED"
-        val operation = cause.operationId?.let { "操作：$it\n" } ?: ""
+        val reason = if (cause.failure == null) "COMMIT_REJECTED" else cause.failure.name
+        val operation = if (cause.operationId == null) "" else "操作：${cause.operationId}\n"
         return "本機錯誤回報\n${cause.source.description}\n原因：$reason\n問題時間：${cause.errorAtMs}\n" +
             "Epoch：${cause.epoch}\n${operation}版本：${build.version}\n" +
             "Build：${build.sourceCommit}\nAndroid $androidVersion\n"

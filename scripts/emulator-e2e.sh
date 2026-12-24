@@ -178,6 +178,8 @@ for apk in app/build/outputs/apk/debug/app-debug.apk testhost/build/outputs/apk/
   install_apk "$ROOT/$apk"
   log "已安裝 $(basename "$apk")"
 done
+# 系統選檔程式每開一次畫面都會多留幾個廣播接收器，累積到 1000 個就當掉；沿用中的模擬器先換新的程序。
+adb shell am force-stop com.google.android.documentsui </dev/null
 
 rm -rf "$COVERAGE_DIR"
 if [ ${#CASES[@]} -eq 0 ]; then
@@ -255,8 +257,9 @@ doctor-controller-boundaries|Doctor Controller real thread/queued consent/serial
 doctor-export-retry|Doctor export retry verified:
 doctor-local-report-manual|Doctor manual local report verified:
 doctor-local-report|Doctor local report verified:
+settings-boundaries|Settings boundaries verified:
 DOCTOR_PROBES
-  [ "$doctor_probe_count" -eq 4 ] || { log "Doctor 模式執行數不完整：$doctor_probe_count/4"; exit 1; }
+  [ "$doctor_probe_count" -eq 5 ] || { log "Doctor 模式執行數不完整：$doctor_probe_count/5"; exit 1; }
   ADB_EXE="$ADB_EXE" bash "$ROOT/scripts/performance-device-regressions.sh" "$SERIAL" "$COVERAGE_DIR"
 fi
 gradle :app:jacocoE2eReport

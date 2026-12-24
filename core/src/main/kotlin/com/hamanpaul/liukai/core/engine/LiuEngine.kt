@@ -21,7 +21,7 @@ data class Candidate(val text: String, val annotation: String? = null)
 
 sealed interface EngineEvent {
     data object ToggleEnglish : EngineEvent
-    /** 進入標點頁或選取常用標點，取消組字並暫時使用英文直出。 */
+    /** 從長按清單選取常用標點，取消組字並暫時使用英文直出。 */
     data object EnterSymbols : EngineEvent
 }
 

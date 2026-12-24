@@ -9,6 +9,7 @@ import java.io.File
 import java.io.FilterOutputStream
 import java.io.IOException
 import java.io.OutputStream
+import java.io.RandomAccessFile
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
@@ -70,24 +71,35 @@ internal class InputPerformanceStore(
     private class Document(val json: JSONObject, val bytes: ByteArray = json.toString().toByteArray())
 
     /** 同一批資料的時段檔與說明檔；兩份通過彼此的檢查才建得起來。 */
-    private class PairDocument(val base: String, spans: Document, details: Document, failure: Failure) {
+    private class PairDocument(base: String, spans: Document, details: Document, failure: Failure) {
         init {
             checkStore(isConsistent(base, spans.json, details.json), failure)
         }
 
-        val context = details.json
+        val files = fileNames(base).zip(listOf(spans.bytes, details.bytes)).toMap()
+        val facts = PairFacts(
+            base, details.json, spans.json.getJSONArray("samples").length(), files.values.map { it.size },
+        )
+    }
+
+    /** 配額、保留期限與統計需要的事實；兩次寫入之間只留這些，不留文件內容。 */
+    private class PairFacts(val base: String, context: JSONObject, val sampleCount: Int, sizes: List<Int>) {
         val kind: String = context.getString("kind")
         val createdUtcMs = context.getLong("createdUtcMs")
-        val sampleCount = spans.json.getJSONArray("samples").length()
-        val files = mapOf("$base-spans.json" to spans.bytes, "$base-context.json" to details.bytes)
-        val byteCount = files.values.sumOf { it.size.toLong() }
+        val run = context.getString("storeRunId") to context.getLong("generation")
+        val dropped = context.getLong("dropped")
+        val droppedEpisodes = context.getLong("droppedEpisodes")
+        val contendedDropped = context.getLong("contendedDropped")
+        val byteCount = sizes.sumOf { it.toLong() }
+        private val largestBytes = sizes.max()
 
-        fun exceeds(documentBytes: Int) = files.values.any { it.size > documentBytes }
+        fun exceeds(documentBytes: Int) = largestBytes > documentBytes
     }
 
     private val storeRunId = randomId()
     private val snapshotOwner = Any()
     private var snapshotGeneration = 0L
+    private val verified = VerifiedPairs<PairFacts>()
 
     init {
         checkStore(
@@ -108,35 +120,40 @@ internal class InputPerformanceStore(
         checkStore(sameRun && batch.episodes.size <= 8, INVALID_DATA)
         val incoming = listOf(encode(batch, null, now, resources)) +
             batch.episodes.map { encode(batch, it, now, emptyList()) }
-        val oversized = incoming.any { it.exceeds(limits.maxDocumentBytes) || it.byteCount > limits.maxTotalBytes / 2L }
+        val oversized = incoming.any {
+            it.facts.exceeds(limits.maxDocumentBytes) || it.facts.byteCount > limits.maxTotalBytes / 2L
+        }
         checkStore(!oversized, LIMIT_EXCEEDED)
         val pairs = retained(now)
         incoming.forEach {
-            makeRoom(pairs, it.kind, it.byteCount, 2)
+            makeRoom(pairs, it.facts.kind, it.facts.byteCount, 2)
             write(it)
-            pairs += it
+            pairs += it.facts
         }
         summarize(pairs)
     }
 
     fun createSnapshot(): Snapshot = io {
-        val pairs = retained(now())
+        // 要匯出的內容一律重讀並完整驗證。
+        verified.clear()
+        val contents = HashMap<String, Map<String, ByteArray>>()
+        val pairs = retained(now()) { contents[it.facts.base] = it.files }
         val documents = sortedMapOf<String, ByteArray>()
-        pairs.forEach { documents.putAll(it.files) }
+        pairs.forEach { documents.putAll(contents.getValue(it.base)) }
         Snapshot(documents, summarize(pairs), snapshotOwner, snapshotGeneration)
     }
 
-    private fun summarize(pairs: List<PairDocument>): Summary {
-        val runs = pairs.groupBy { it.context.getString("storeRunId") to it.context.getLong("generation") }.values
-        fun lost(counter: String) = runs.fold(0L) { total, run ->
-            val next = run.maxOf { it.context.getLong(counter) }
+    private fun summarize(pairs: List<PairFacts>): Summary {
+        val runs = pairs.groupBy { it.run }.values
+        fun lost(counter: (PairFacts) -> Long) = runs.fold(0L) { total, run ->
+            val next = run.fold(0L) { most, pair -> maxOf(most, counter(pair)) }
             checkStore(total <= Long.MAX_VALUE - next, LIMIT_EXCEEDED)
             total + next
         }
         val (batches, episodes) = pairs.partition { it.kind == BATCH }
         return Summary(
-            batches.sumOf { it.sampleCount.toLong() }, episodes.size.toLong(), lost("dropped"),
-            lost("droppedEpisodes"), lost("contendedDropped"), pairs.sumOf { it.byteCount }, pairs.size * 2,
+            batches.sumOf { it.sampleCount.toLong() }, episodes.size.toLong(), lost { it.dropped },
+            lost { it.droppedEpisodes }, lost { it.contendedDropped }, pairs.sumOf { it.byteCount }, pairs.size * 2,
         )
     }
 
@@ -201,7 +218,7 @@ internal class InputPerformanceStore(
             "clockDomain" to CLOCK_DOMAIN,
             "mode" to batch.mode.wireValue,
             "build" to buildJson(),
-            "samples" to (episode?.samples ?: batch.samples).map(::sampleJson),
+            "samples" to (if (episode == null) batch.samples else episode.samples).map(::sampleJson),
             "dropped" to (episode?.droppedSamples ?: batch.dropped),
         )
         val context = jsonOf(
@@ -227,9 +244,9 @@ internal class InputPerformanceStore(
         "sourceOrigin" to build.sourceOrigin,
     )
 
-    private fun retained(now: Long): MutableList<PairDocument> {
+    private fun retained(now: Long, onRead: (PairDocument) -> Unit = {}): MutableList<PairFacts> {
         ensureDirectory()
-        val pairs = readPairs().toMutableList()
+        val pairs = readPairs(onRead).toMutableList()
         pairs.filter { now - it.createdUtcMs > limits.ttlMillis || it.exceeds(limits.maxDocumentBytes) }
             .forEach { remove(pairs, it) }
         makeRoom(pairs, BATCH)
@@ -237,23 +254,28 @@ internal class InputPerformanceStore(
         return pairs
     }
 
-    private fun readPairs(): List<PairDocument> {
+    /** 每次都列出並檢查所有檔案；[onRead] 收到這次真的重讀的每一對。 */
+    private fun readPairs(onRead: (PairDocument) -> Unit): List<PairFacts> {
         val files = ownedFiles()
         val acceptable = files.size <= MAX_OWNED_FILES && files.none { it.name.endsWith(".tmp") } &&
             files.sumOf { it.length() } <= MAX_TOTAL_BYTES
         checkStore(acceptable, CORRUPT_DATA)
-        return files.groupBy { it.name.substringBeforeLast('-') }.map { (base, pair) ->
-            checkStore(pair.size == 2, CORRUPT_DATA)
-            PairDocument(base, read("$base-spans.json"), read("$base-context.json"), CORRUPT_DATA)
+        val pairs = files.groupBy { it.name.substringBeforeLast('-') }
+        checkStore(pairs.values.all { it.size == 2 }, CORRUPT_DATA)
+        return verified.load(pairs.mapValues { (base) -> fileNames(base).map(::path) }) { base ->
+            val (spans, context) = fileNames(base).map(::read)
+            PairDocument(base, spans, context, CORRUPT_DATA).also(onRead).facts
         }
     }
 
     private fun read(name: String): Document {
-        val file = File(directory, name)
-        val readable = Files.isRegularFile(file.toPath(), NOFOLLOW_LINKS) && file.length() in 1L..MAX_DOCUMENT_BYTES
-        checkStore(readable, CORRUPT_DATA)
-        val bytes = file.readBytes()
-        checkStore(bytes.size in 1..MAX_DOCUMENT_BYTES, CORRUPT_DATA)
+        checkStore(Files.isRegularFile(path(name), NOFOLLOW_LINKS), CORRUPT_DATA)
+        // 大小只取一次，再剛好讀這麼多：檢查後才變大的檔案也不會多讀。
+        val bytes = RandomAccessFile(File(directory, name), "r").use { file ->
+            val size = file.length()
+            checkStore(size in 1L..MAX_DOCUMENT_BYTES, CORRUPT_DATA)
+            ByteArray(size.toInt()).also(file::readFully)
+        }
         val json = try {
             JSONObject(String(bytes))
         } catch (_: JSONException) {
@@ -267,7 +289,7 @@ internal class InputPerformanceStore(
 
     /** 一般批次與慢速片段各用一半額度，讓大量一般資料擠不掉慢速片段。 */
     private fun makeRoom(
-        pairs: MutableList<PairDocument>,
+        pairs: MutableList<PairFacts>,
         kind: String,
         incomingBytes: Long = 0L,
         incomingFiles: Int = 0,
@@ -283,8 +305,8 @@ internal class InputPerformanceStore(
         }
     }
 
-    private fun remove(pairs: MutableList<PairDocument>, pair: PairDocument) {
-        pair.files.keys.forEach { Files.delete(path(it)) }
+    private fun remove(pairs: MutableList<PairFacts>, pair: PairFacts) {
+        fileNames(pair.base).forEach { Files.delete(path(it)) }
         pairs.remove(pair)
     }
 
@@ -554,5 +576,7 @@ private fun resourceJson(sample: InputPerformanceResources.Sample) = jsonOf(
 private fun checkStore(valid: Boolean, failure: InputPerformanceStore.Failure) {
     if (!valid) throw InputPerformanceStore.StoreException(failure)
 }
+
+private fun fileNames(base: String) = listOf("$base-spans.json", "$base-context.json")
 
 private fun randomId() = UUID.randomUUID().toString().replace("-", "")

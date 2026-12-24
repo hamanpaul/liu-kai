@@ -325,7 +325,7 @@ internal object PerformanceUiErrorDeviceProbe {
         }
     }
 
-    private fun createDocumentMonitor(result: () -> Instrumentation.ActivityResult): Instrumentation.ActivityMonitor =
+    internal fun createDocumentMonitor(result: () -> Instrumentation.ActivityResult): Instrumentation.ActivityMonitor =
         object : Instrumentation.ActivityMonitor() {
             override fun onStartActivity(intent: Intent): Instrumentation.ActivityResult? =
                 if (intent.action == Intent.ACTION_CREATE_DOCUMENT) result() else null

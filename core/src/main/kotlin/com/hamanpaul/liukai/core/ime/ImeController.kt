@@ -8,6 +8,8 @@ import com.hamanpaul.liukai.core.engine.*
  */
 class ImeController(val engine: LiuEngine) {
     var tableLoaded = false
+    /** 有輸入連線可寫入。輸入欄剛解除綁定時沒有，但已在途中的按鍵與點擊仍會送達：不組字、不送出任何東西。 */
+    var connected = true
     private var passwordField = false
     private val tracker = CompositionTracker()
     private val shift = ShiftTapDetector()
@@ -18,7 +20,7 @@ class ImeController(val engine: LiuEngine) {
     /** 完成注音讀音的實體按鍵，在 keyUp 前不可把硬體 repeat 解讀成候選選字。 */
     private val zhuyinCompletionKeys = HashSet<Int>()
 
-    val imeActive: Boolean get() = tableLoaded && !passwordField
+    val imeActive: Boolean get() = tableLoaded && !passwordField && connected
 
     /** 目前正在組字，需要顯示候選列。 */
     val needsCandidates: Boolean get() = engine.isComposing
@@ -40,7 +42,9 @@ class ImeController(val engine: LiuEngine) {
         keyCode: Int, repeatCount: Int, unicodeChar: Int, ctrl: Boolean, alt: Boolean, meta: Boolean,
     ): ImeOutcome {
         shift.onKeyDown(keyCode, repeatCount)
-        if (ShiftTapDetector.isShift(keyCode) || !imeActive) return PASS
+        if (ShiftTapDetector.isShift(keyCode)) return PASS
+        // 失去輸入連線前就攔下、還按著的鍵攔到放開
+        if (!imeActive) return if (keyCode in consumedKeys) consume(keyCode, emptyList()) else PASS
         if (repeatCount > 0 && keyCode in zhuyinCompletionKeys) return consume(keyCode, emptyList())
         val action = HardwareKeys.translate(keyCode, unicodeChar, ctrl, alt, meta)
         if (action !is KeyAction.Engine) return PASS
@@ -76,14 +80,17 @@ class ImeController(val engine: LiuEngine) {
         return when {
             shift.onKeyUp(keyCode) && imeActive -> ImeOutcome(false, dispatch(EngineEvent.ToggleEnglish))
             consumedKeys.remove(keyCode) -> ImeOutcome(true, emptyList())
-            forwardedKeys.remove(keyCode) -> ImeOutcome(true, listOf(IcOp.ForwardKey))
+            // 沒有輸入連線可轉送時由系統送達，App 才收得到成對的 keyUp
+            forwardedKeys.remove(keyCode) && connected -> ImeOutcome(true, listOf(IcOp.ForwardKey))
             else -> PASS
         }
     }
 
     fun softKey(key: SoftKey, imeOptions: Int, inputType: Int): List<IcOp> {
         val event = key.event
-        if (event is ImeEvent && !imeActive) return passThrough(key, imeOptions, inputType)
+        if (event is ImeEvent && !imeActive) {
+            return if (connected) passThrough(key, imeOptions, inputType) else emptyList()
+        }
         val result = engine.handle(event)
         val ops = tracker.sync(result, engine)
         return if (result.consumed) ops else ops + passThrough(key, imeOptions, inputType)

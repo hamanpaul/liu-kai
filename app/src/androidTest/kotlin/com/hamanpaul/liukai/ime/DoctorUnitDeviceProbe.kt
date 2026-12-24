@@ -13,7 +13,10 @@ import com.hamanpaul.liukai.doctor.DoctorProducerFunctionContractTest
 import com.hamanpaul.liukai.doctor.DoctorSettingsPresentationAdditionalTest
 import com.hamanpaul.liukai.doctor.DoctorSettingsPresentationTest
 import com.hamanpaul.liukai.doctor.DoctorSpscRingTest
+import com.hamanpaul.liukai.doctor.DoctorStatusThrottleTest
+import com.hamanpaul.liukai.doctor.DoctorWriterBatchTest
 import com.hamanpaul.liukai.doctor.DoctorWriterCoreTest
+import com.hamanpaul.liukai.doctor.DoctorWriterParkTest
 import org.junit.runner.JUnitCore
 
 /** Reuses the JVM regressions on the device; no test logic is copied. */
@@ -34,6 +37,9 @@ internal object DoctorUnitDeviceProbe {
             DoctorLocalReportSessionAdditionalTest::class.java,
             DoctorRingFunctionContractTest::class.java,
             DoctorProducerFunctionContractTest::class.java,
+            DoctorWriterBatchTest::class.java,
+            DoctorWriterParkTest::class.java,
+            DoctorStatusThrottleTest::class.java,
         )
         check(result.runCount > 0 && result.ignoreCount == 0 && result.wasSuccessful()) {
             "Doctor device regressions failed: " + result.failures.joinToString("\n")

@@ -383,6 +383,129 @@ class DoctorLocalReportSessionAdditionalTest {
         }
     }
 
+    @Test
+    fun `save before pin and pin after save are refused and leave the draft usable`() = withFixture { f ->
+        f.appendFailedCommit(101L, 102L)
+        val session = f.session(f.build)
+        val draft = session.offerManualFailure(f.manual().handle, DoctorStoreFailure.IO_ERROR, f.clock.wall).ok()
+        val early = MemoryTarget()
+
+        assertEquals(DoctorStoreResult.Error(DoctorStoreFailure.INVALID_SNAPSHOT), session.save(draft.draftId, early))
+        assertEquals(0, early.touches, "nothing may reach the destination before the report is pinned")
+
+        val pinned = session.pin(draft.draftId).ok()
+        val saved = session.save(pinned.draftId, MemoryTarget()).ok()
+        assertTrue(saved.saved)
+        assertEquals(DoctorStoreResult.Error(DoctorStoreFailure.INVALID_REQUEST), session.pin(saved.draftId))
+        assertEquals(saved, session.snapshot())
+    }
+
+    @Test
+    fun `every report source introduces itself with its own reason in the summary`() = withFixture { f ->
+        f.appendFailedCommit(101L, 102L)
+        val summaries = DoctorLocalReportSource.entries.associateWith { source ->
+            val session = f.session(f.build)
+            val commit = source == DoctorLocalReportSource.COMMIT
+            val draft = if (source == DoctorLocalReportSource.MANUAL_SAVE) {
+                session.offerManualFailure(f.manual().handle, DoctorStoreFailure.IO_ERROR, f.clock.wall).ok()
+            } else {
+                f.writer.cancelExport(f.manual().handle).ok()
+                session.beginRuntime(DoctorLocalReportCause(source, DoctorStoreFailure.IO_ERROR.takeIf { !commit },
+                    f.clock.wall, f.writer.state().epoch, OPERATION.takeIf { commit })).ok()
+            }
+            draft.summaryText
+        }
+
+        assertEquals(summaries.size, summaries.keys.map { it.description }.distinct().size)
+        for ((source, summary) in summaries) {
+            val commit = source == DoctorLocalReportSource.COMMIT
+            assertTrue(source.description in summary)
+            assertTrue((if (commit) "原因：COMMIT_REJECTED\n" else "原因：IO_ERROR\n") in summary)
+            assertEquals(commit, "操作：$OPERATION\n" in summary)
+        }
+    }
+
+    @Test
+    fun `a draft whose preparation failed stays unpinnable after a failed discard replaced its last result`() = withFixture { f ->
+        val session = f.session(f.build)
+        val draft = session.beginRuntime(f.cause()).ok()
+        assertEquals(DoctorStoreResult.Error(DoctorStoreFailure.EXPORT_LIMIT),
+            session.finishRuntimePreparation(draft.draftId, DoctorStoreResult.Error(DoctorStoreFailure.EXPORT_LIMIT)))
+        assertEquals(DoctorStoreResult.Error(DoctorStoreFailure.EXPORT_LIMIT), session.pin(draft.draftId))
+        Files.write(f.reports, byteArrayOf(1))
+        assertEquals(DoctorStoreResult.Error(DoctorStoreFailure.IO_ERROR), session.discard(draft.draftId))
+        assertEquals(DoctorLocalReportOperation.DISCARD, session.snapshot()?.lastResult?.operation)
+
+        assertEquals(DoctorStoreResult.Error(DoctorStoreFailure.INVALID_SNAPSHOT), session.pin(draft.draftId))
+
+        assertNull(assertNotNull(session.snapshot()).artifactInfo)
+        Files.delete(f.reports)
+        assertEquals(DoctorStoreResult.Ok(Unit), session.discard(draft.draftId))
+    }
+
+    @Test
+    fun `a pinned report survives a failed source cleanup and saving it later releases that source`() = withFixture { f ->
+        f.appendFailedCommit(101L, 102L)
+        val session = f.session(f.build)
+        val manual = f.manual()
+        val draft = session.offerManualFailure(manual.handle, DoctorStoreFailure.IO_ERROR, f.clock.wall).ok()
+        val exports = f.root.resolve("doctor/temp")
+        val permissions = Files.getPosixFilePermissions(exports)
+        val pinned = try {
+            Files.setPosixFilePermissions(exports, permissions - setOf(PosixFilePermission.OWNER_WRITE,
+                PosixFilePermission.GROUP_WRITE, PosixFilePermission.OTHERS_WRITE))
+            session.pin(draft.draftId).ok()
+        } finally {
+            Files.setPosixFilePermissions(exports, permissions)
+        }
+
+        assertEquals(DoctorLocalReportResult(DoctorLocalReportOperation.PIN, DoctorStoreFailure.PERMISSION_DENIED),
+            pinned.lastResult)
+        assertTrue(Files.isRegularFile(f.reports.resolve(assertNotNull(pinned.artifactInfo).fileName)))
+        assertEquals(manual, pinned.sourcePrepared, "the undeleted source must keep its owner")
+        assertTrue(f.writer.hasPreparedExport())
+        val saved = session.save(pinned.draftId, MemoryTarget()).ok()
+        assertTrue(saved.saved)
+        assertNull(saved.sourcePrepared)
+        assertFalse(f.writer.hasPreparedExport())
+    }
+
+    @Test
+    fun `runtime preparation rejects a preview that differs from the one the writer owns`() = withFixture { f ->
+        f.appendFailedCommit(101L, 102L)
+        val session = f.session(f.build)
+        val draft = session.beginRuntime(f.cause()).ok()
+        val prepared = f.writer.prepareReportExport(f.writer.markIssue(f.clock.wall).ok()).ok()
+        val altered = prepared.copy(preview = prepared.preview.copy(recordCount = prepared.preview.recordCount + 1))
+
+        assertEquals(DoctorStoreResult.Error(DoctorStoreFailure.INVALID_SNAPSHOT),
+            session.finishRuntimePreparation(draft.draftId, DoctorStoreResult.Ok(altered)))
+        assertNull(assertNotNull(session.snapshot()).sourcePrepared)
+        assertFalse(f.writer.hasPreparedExport(), "the rejected snapshot must be released")
+    }
+
+    @Test
+    fun `runtime preparation from after a clear cannot be attached to the older draft`() = withFixture { f ->
+        val session = f.session(f.build)
+        val draft = session.beginRuntime(f.cause()).ok()
+        f.writer.clear().ok()
+        f.writer.enable().ok()
+        f.appendFailedCommit(101L, 102L)
+        val prepared = f.writer.prepareReportExport(f.writer.markIssue(f.clock.wall).ok()).ok()
+
+        assertEquals(DoctorStoreResult.Error(DoctorStoreFailure.EPOCH_MISMATCH),
+            session.finishRuntimePreparation(draft.draftId, DoctorStoreResult.Ok(prepared)))
+        assertFalse(f.writer.hasPreparedExport())
+    }
+
+    @Test
+    fun `security refusals are reported as permission denied rather than a generic IO error`() {
+        assertEquals(DoctorStoreResult.Error(DoctorStoreFailure.PERMISSION_DENIED),
+            doctorResult<Unit> { throw SecurityException("synthetic") })
+        assertEquals(DoctorStoreResult.Error(DoctorStoreFailure.IO_ERROR),
+            doctorResult<Unit> { throw IllegalStateException("synthetic") })
+    }
+
     private class Fixture(val root: Path) {
         val reports: Path = root.resolve("reports")
         val build = DoctorBuildMetadata("0.0.0-test", "1234567")

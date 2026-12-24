@@ -1,6 +1,6 @@
 id: soft-wildcard-homophone
 name: 組字後符號頁的星號與反引號直接輸出
-description: a 後進 ?123、q 後進 ALT 都取消未完成組字並切英數；* 與反引號直接上屏，不作萬用字元或同音查字，回字母層恢復中文。
+description: a 後進 ?123、q 後進 ALT 都直接輸出已按的字根並切英數；* 與反引號直接上屏，不作萬用字元或同音查字，回字母層恢復中文。
 topology:
   devices:
     EMU:
@@ -62,7 +62,7 @@ steps:
 pass_criteria:
 - field: read.text
   operator: equals
-  value: '*`'
+  value: 'a*q`'
 - field: star_state.mode
   operator: equals
   value: ENGLISH

@@ -48,14 +48,32 @@ internal class DoctorWriterCore(
         return applyControl(store.clear(), refreshRetention = true)
     }
 
-    fun pumpOneBatch(limit: Int = DEFAULT_BATCH_SIZE): Int {
-        var processed = 0
-        while (processed < limit && !collectionFailed && ring.poll(::append)) processed += 1
-        if (processed > 0) {
-            if (collectionFailed) discardQueued()
-            refreshState()
+    /** [pumpOneBatch] 還會處理的事件數。 */
+    val queued: Long
+        get() = if (collectionFailed) 0L else ring.depth
+
+    /**
+     * 返回時，接受的事件都已落盤。預設把呼叫當時佇列裡的事件一次寫完，之後才到的留給下一批，
+     * 所以等候中的命令最多等一次佇列容量的寫入。
+     */
+    fun pumpOneBatch(limit: Int = ring.depth.toInt()): Int {
+        if (collectionFailed) return 0
+        val batch = ArrayList<DoctorEventRecord>()
+        while (batch.size < limit && ring.poll { batch += it.toEventRecord(producerId, sessionId) }) Unit
+        if (batch.isEmpty()) return 0
+        val result = store.appendAll(batch)
+        result.sizes.forEach { metrics.recordWritten(it.toLong()) }
+        if (result.failure != null) {
+            observedFailure = result.failure
+            collectionFailed = true
+            producer.close()
+            // 第一筆被拒絕的事件只算遺失；之後的和佇列裡剩下的一樣，還要註記序號缺口。
+            val refused = batch.drop(result.sizes.size).map { it.scope == DoctorInputScope.ORDINARY }
+            producer.recordDiscarded(refused.count { it }.toLong(), refused.size > 1, resetEpoch = false)
+            discardQueued()
         }
-        return processed
+        refreshState()
+        return result.sizes.size + if (collectionFailed) 1 else 0
     }
 
     /** 佇列中的事件不再寫入；下一筆一般事件會註記遺失與序號缺口。 */
@@ -103,12 +121,12 @@ internal class DoctorWriterCore(
     fun hasFailedCommit(prepared: DoctorPreparedExport, operationId: Long): DoctorStoreResult<Boolean> = doctorResult {
         val verified = validateReportExport(prepared.handle).orRefuse()
         if (verified != prepared || operationId <= 0L) fail(INVALID_SNAPSHOT)
-        store.readRecords(prepared.handle.epoch).orRefuse().any { event ->
-            event.producerId == producerId && event.sessionId == sessionId && event.operationId == operationId &&
-                event.wallUtcMs in prepared.preview.windowStartMs..prepared.preview.windowEndMs &&
-                event.scope == DoctorInputScope.ORDINARY && event.eventCode == DoctorEventCode.EDIT_APPLIED &&
+        val window = prepared.preview.windowStartMs..prepared.preview.windowEndMs
+        store.anyRecord(prepared.handle.epoch, operationId, window) { event ->
+            event.producerId == producerId && event.sessionId == sessionId &&
+                event.eventCode == DoctorEventCode.EDIT_APPLIED &&
                 event.phase == DoctorEventPhase.COMMIT && !event.handled
-        }
+        }.orRefuse()
     }
 
     fun handoffManualExportToReport(handle: DoctorExportHandle): DoctorStoreResult<DoctorPreparedExport> =
@@ -151,21 +169,6 @@ internal class DoctorWriterCore(
         } else {
             producer.close()
         }
-    }
-
-    private fun append(slot: DoctorQueueSlot) {
-        val event = slot.toEventRecord(producerId, sessionId)
-        val encoded = DoctorEventCodec.encodeLine(build, event)
-        val failure = store.append(event).failure
-        if (failure == null) {
-            // 儲存成功代表同一份編碼已被接受；多出的一個位元組是換行。
-            metrics.recordWritten((encoded as DoctorEventEncode.Accepted).line.toByteArray().size + 1L)
-            return
-        }
-        if (event.scope == DoctorInputScope.ORDINARY) metrics.recordDrop()
-        observedFailure = failure
-        collectionFailed = true
-        producer.close()
     }
 
     private fun prepareReport(mark: () -> DoctorIssueMark) = doctorResult {
@@ -230,7 +233,7 @@ internal class DoctorWriterCore(
     }
 
     private fun refreshState(refreshRetention: Boolean = false) {
-        val retentionFailure = if (refreshRetention) store.readRecords().failure else null
+        val retentionFailure = if (refreshRetention) store.refreshRetention().failure else null
         val status = store.status()
         val collecting = status.collecting && !collectionFailed
         val interrupted = collectionFailed || status.pendingClear || status.failure == EPOCH_COMMIT_FAILED ||
@@ -245,8 +248,4 @@ internal class DoctorWriterCore(
         val snapshot: DoctorExportSnapshot,
         val report: Boolean,
     )
-
-    companion object {
-        private const val DEFAULT_BATCH_SIZE = 32
-    }
 }

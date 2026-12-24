@@ -120,7 +120,7 @@ public:
         result.attachment_count = attachments_.size();
         for (const auto& attachment : attachments_) {
             result.queued += attachment.queue->queued();
-            result.dropped += attachment.queue->dropped();
+            result.dropped += attachment.queue->dropped() + attachment.unsaved;
         }
         return result;
     }
@@ -162,13 +162,18 @@ public:
             return {};
         last_drain_ms_ = now_ms;
 
-        for (const auto& [queue, last_dropped] : attachments_)
+        for (const auto& [queue, last_dropped, unsaved] : attachments_)
             if (queue->alive() && !queue->refresh_heartbeat(now_ms) && queue->alive()) return fail_closed(kUnexpected);
 
+        std::vector<AnalysisObserved> batch;
+        std::vector<std::uint64_t*> later; // 第一筆觀察之後讀出的，各自屬於哪個佇列的 unsaved。
+        std::size_t retry_from = next_attachment_;
+        bool readable = true;
         std::size_t processed = 0;
         std::size_t idle = 0;
         while (processed < kAnalysisBatchCapacity && idle < attachments_.size()) {
-            auto& queue = *attachments_[next_attachment_].queue;
+            auto& attachment = attachments_[next_attachment_];
+            auto& queue = *attachment.queue;
             next_attachment_ = (next_attachment_ + 1) % attachments_.size();
             if (!queue.alive()) {
                 queue.discard_all();
@@ -181,14 +186,25 @@ public:
                 ++idle;
                 continue;
             }
-            if (read != AnalysisReadResult::Read) return fail_closed(kUnexpected);
+            readable = read == AnalysisReadResult::Read;
+            if (!readable) break;
             idle = 0;
             ++processed;
+            if (batch.empty()) retry_from = next_attachment_;
+            else later.push_back(&attachment.unsaved);
             ObservationKey key;
-            if (queued.generation != status().generation || !decode_analysis_observation(queued, &key)) continue;
-            const auto observed = store_->observe(queued.generation, key, clock_.wall_utc_ms());
-            if (!observed.ok()) return fail_closed(observed);
+            if (queued.generation == state.generation && decode_analysis_observation(queued, &key))
+                batch.push_back({std::move(key), clock_.wall_utc_ms()});
         }
+        // 佇列毀損時，已經讀出的觀察仍要先存下來。
+        const auto observed = store_->observe(state.generation, batch);
+        if (!observed.ok()) {
+            // 與逐筆存檔相同：停在第一筆，其餘視同仍在佇列裡，隨佇列關閉算成丟失。
+            for (auto* unsaved : later) ++*unsaved;
+            next_attachment_ = retry_from;
+            return fail_closed(observed);
+        }
+        if (!readable) return fail_closed(kUnexpected);
         const auto noted = note_drops();
         if (!noted.ok()) return fail_closed(noted);
         reap_finished();
@@ -209,6 +225,7 @@ private:
     struct Attachment {
         std::unique_ptr<AnalysisQueueAttachment> queue;
         std::uint64_t last_dropped;
+        std::uint64_t unsaved = 0; // 讀出後沒能存檔的筆數；佇列自己的丟失計數不含這些。
     };
 
     static constexpr AnalysisStoreActionResult kUnexpected{AnalysisStoreFailure::IoError, E_UNEXPECTED};
@@ -261,7 +278,7 @@ private:
         runtime_failure_ = {};
         last_drain_ms_.reset();
         bool published = true;
-        for (auto& [queue, last_dropped] : attachments_) {
+        for (auto& [queue, last_dropped, unsaved] : attachments_) {
             last_dropped = queue->dropped();
             if (queue->publish_permit(store_->status().generation, true, now_ms)) continue;
             queue->disable();
@@ -295,7 +312,7 @@ private:
 
     bool discard_all() noexcept {
         bool discarded = true;
-        for (auto& [queue, last_dropped] : attachments_) {
+        for (auto& [queue, last_dropped, unsaved] : attachments_) {
             if (queue->discard_all()) last_dropped = queue->dropped();
             else discarded = false;
         }
@@ -350,7 +367,7 @@ private:
 
     AnalysisStoreActionResult note_drops() {
         std::int64_t total = 0;
-        for (auto& [queue, last_dropped] : attachments_) {
+        for (auto& [queue, last_dropped, unsaved] : attachments_) {
             const auto current = queue->dropped();
             const auto room = static_cast<std::uint64_t>(std::numeric_limits<std::int64_t>::max() - total);
             if (current > last_dropped) total += std::min(current - last_dropped, room);

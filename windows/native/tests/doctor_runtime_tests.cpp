@@ -505,10 +505,12 @@ static bool start_helper(
         child) != FALSE;
 }
 
+// The helper creates the file before it writes to it: wait for the contents.
 static bool wait_for_file(const fs::path &path, HANDLE process) {
     for (int attempt = 0; attempt != 1'000; ++attempt) {
-        std::error_code ignored;
-        if (fs::exists(path, ignored)) return true;
+        std::error_code missing;
+        const auto size = fs::file_size(path, missing);
+        if (!missing && size != 0) return true;
         if (WaitForSingleObject(process, 0) == WAIT_OBJECT_0) return false;
         Sleep(10);
     }

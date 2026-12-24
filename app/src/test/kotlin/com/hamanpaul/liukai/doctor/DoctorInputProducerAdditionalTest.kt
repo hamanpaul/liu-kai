@@ -73,6 +73,23 @@ class DoctorInputProducerAdditionalTest {
         assertEquals(3L,f.metrics.snapshot().dropped)
         assertTrue(touch());val clean=f.records().single();assertEquals(null,clean.dropCount);assertEquals(null,clean.gapFromSequence)
     }
+    @Test fun fullRingKeepsTheFirstStagedEventAndDropsTheRestOfTheChain() {
+        val f = Fixture(1)
+        val operation = f.producer.beginOperation()
+        fun stage() = f.producer.recordStage(
+            operation, DoctorEventCode.EDIT_APPLIED, DoctorEventPhase.COMPOSITION, true, DoctorResultCode.OK, 1L,
+        )
+        assertTrue(f.producer.beginTouchChain(operation, operation, 1, true))
+        assertTrue(stage())
+        assertTrue(stage())
+
+        f.producer.finishTouchChain(true, 5L)
+
+        assertEquals(listOf(DoctorEventCode.TOUCH), f.records().map { it.eventCode })
+        assertEquals(2L, f.metrics.snapshot().dropped)
+        assertTrue(stage())
+        assertFalse(stage(), "a direct stage must also report a full ring")
+    }
     @Test fun nestedOperationContextRestoresAfterException() {
         val f=Fixture(2)
         f.producer.withOperation(3,4,2,true) {

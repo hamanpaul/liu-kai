@@ -3,15 +3,19 @@ package com.hamanpaul.liukai.doctor
 import com.hamanpaul.liukai.core.doctor.DoctorBuildMetadata
 import com.hamanpaul.liukai.core.doctor.DoctorCallbackSource
 import com.hamanpaul.liukai.core.doctor.DoctorClock
+import com.hamanpaul.liukai.core.doctor.DoctorEventCode
 import com.hamanpaul.liukai.core.doctor.DoctorEventMode
+import com.hamanpaul.liukai.core.doctor.DoctorEventPhase
+import com.hamanpaul.liukai.core.doctor.DoctorEventRecord
 import com.hamanpaul.liukai.core.doctor.DoctorExportWindow
 import com.hamanpaul.liukai.core.doctor.DoctorInputScope
 import com.hamanpaul.liukai.core.doctor.DoctorIoFaults
 import com.hamanpaul.liukai.core.doctor.DoctorIoOperation
 import com.hamanpaul.liukai.core.doctor.DoctorIssueMark
+import com.hamanpaul.liukai.core.doctor.DoctorResultCode
 import com.hamanpaul.liukai.core.doctor.DoctorStore
-import com.hamanpaul.liukai.core.doctor.DoctorStoreLimits
 import com.hamanpaul.liukai.core.doctor.DoctorStoreFailure
+import com.hamanpaul.liukai.core.doctor.DoctorStoreLimits
 import com.hamanpaul.liukai.core.doctor.DoctorStoreResult
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -114,6 +118,47 @@ class DoctorWriterCoreTest {
                 assertEquals(1L, fixture.metrics.snapshot().written)
                 assertTrue(fixture.metrics.snapshot().writtenBytes > 0L)
             }
+        }
+    }
+
+    @Test
+    fun `an oversized record closes collection although the store itself would accept more input`() {
+        withFixture(limits = DoctorStoreLimits(maxRecordBytes = 1L)) { fixture ->
+            fixture.writer.enable().okValue()
+            fixture.enqueueTouch()
+
+            assertEquals(1, fixture.writer.pumpOneBatch())
+
+            assertTrue(fixture.store.status().collecting, "a record limit alone does not stop the store")
+            val state = fixture.writer.state()
+            assertTrue(state.enabled && state.interrupted)
+            assertFalse(state.collecting || fixture.producer.isCollecting)
+            assertEquals(DoctorStoreFailure.RECORD_LIMIT, state.failure)
+            assertTrue(fixture.records().isEmpty())
+        }
+    }
+
+    @Test
+    fun `unreadable export storage interrupts collection before any write fails and enable recovers it`() {
+        withFixture { fixture ->
+            fixture.writer.enable().okValue()
+            fixture.enqueueTouch()
+            assertEquals(1, fixture.writer.pumpOneBatch())
+            val exports = fixture.root.resolve("temp")
+            Files.deleteIfExists(exports)
+            Files.write(exports, byteArrayOf(1))
+
+            fixture.writer.refresh()
+
+            val state = fixture.writer.state()
+            assertTrue(state.enabled && state.interrupted)
+            assertFalse(state.collecting || state.pendingClear || fixture.producer.isCollecting)
+            assertNotNull(state.failure)
+            Files.delete(exports)
+            fixture.writer.enable().okValue()
+            assertTrue(fixture.writer.state().collecting && fixture.producer.isCollecting)
+            assertFalse(fixture.writer.state().interrupted)
+            assertEquals(1, fixture.records().size)
         }
     }
 
@@ -1425,6 +1470,48 @@ class DoctorWriterCoreTest {
                 assertEquals(DoctorStoreResult.Ok(Unit), fixture.writer.cancelReportExport(prepared.handle))
                 assertFalse(fixture.writer.hasPreparedExport())
                 assertEquals(records, fixture.records())
+            }
+        }
+    }
+
+    @Test
+    fun `failed commit lookup refuses a preview that differs from the one the writer owns`() = withFixture { fixture ->
+        fixture.writer.enable().okValue()
+        fixture.enqueueTouch()
+        fixture.writer.pumpOneBatch()
+        val prepared = fixture.writer
+            .prepareReportExport(fixture.writer.markIssue(fixture.clock.wall).okValue()).okValue()
+        val altered = prepared.copy(preview = prepared.preview.copy(windowStartMs = 0L))
+
+        assertEquals(
+            DoctorStoreResult.Error(DoctorStoreFailure.INVALID_SNAPSHOT),
+            fixture.writer.hasFailedCommit(altered, 1L),
+        )
+        assertEquals(DoctorStoreResult.Ok(false), fixture.writer.hasFailedCommit(prepared, 1L))
+    }
+
+    @Test
+    fun `failed commit lookup matches only a refused commit inside the preview window`() {
+        val variants = listOf<Pair<String, (DoctorEventRecord) -> DoctorEventRecord>>(
+            "before the window" to { it.copy(wallUtcMs = it.wallUtcMs - 600_000L) },
+            "another phase" to { it.copy(phase = DoctorEventPhase.COMPOSITION) },
+            "accepted" to { it.copy(handled = true, resultCode = DoctorResultCode.OK) },
+        )
+        for ((name, change) in variants) {
+            withFixture { fixture ->
+                fixture.writer.enable().okValue()
+                val refused = DoctorEventRecord(
+                    101L, 102L, fixture.writer.state().epoch, 7L, 1L, 1_000_000L, fixture.clock.wall, 0,
+                    DoctorEventCode.EDIT_APPLIED, DoctorCallbackSource.DISPATCH, DoctorInputScope.ORDINARY,
+                    DoctorEventMode.LIU, DoctorEventPhase.COMMIT, true, false, DoctorResultCode.REJECTED, 10L,
+                )
+                fixture.store.append(change(refused)).okValue()
+                fixture.store.append(refused.copy(operationId = 8L, sequence = 2L)).okValue()
+                val prepared = fixture.writer
+                    .prepareReportExport(fixture.writer.markIssue(fixture.clock.wall).okValue()).okValue()
+
+                assertEquals(DoctorStoreResult.Ok(false), fixture.writer.hasFailedCommit(prepared, 7L), name)
+                assertEquals(DoctorStoreResult.Ok(true), fixture.writer.hasFailedCommit(prepared, 8L), name)
             }
         }
     }

@@ -107,6 +107,20 @@ internal object PerformanceRuntimeDeviceProbe {
                 check(f.runtime.recover() && !f.runtime.collectionFailed)
                 val fresh = f.prepare()
                 check(f.runtime.cancel(fresh.token, 1L, false).success)
+                // 時鐘自己丟例外時，也只記成失敗，不會穿出寫入迴圈。
+                var broken = false
+                val fragile = PerformanceRuntime(f.directory,
+                    InputPerformanceStore.Build("0.0.0", "0000000", "development-synthetic"), {
+                        check(!broken) { "synthetic clock failure" }
+                        f.now
+                    })
+                check(fragile.recover())
+                broken = true
+                val rejected = fragile.prepare(1L, false)
+                check(rejected.failure == InputPerformanceStore.Failure.INVALID_DATA && rejected.prepared == null)
+                check(fragile.collectionFailed)
+                broken = false
+                check(fragile.recover() && !fragile.collectionFailed)
             }
             fixture("corrupt-retention") { f ->
                 f.append()
@@ -127,6 +141,8 @@ internal object PerformanceRuntimeDeviceProbe {
                 check(!f.runtime.recover())
                 check(f.runtime.prepare(1L, false).failure == InputPerformanceStore.Failure.STALE_SNAPSHOT)
                 check(child.delete() && blocked.delete())
+                f.append() // 清除還沒完成時，寫得進去也不代表可以恢復收集。
+                check(f.runtime.collectionFailed && f.status().pendingClear && !f.status().capturing)
                 check(f.runtime.clear() && !f.runtime.collectionFailed && !f.status().pendingClear)
                 f.append()
                 check(f.status().summary.sampleCount == 1L)

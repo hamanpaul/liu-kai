@@ -84,6 +84,10 @@ internal class InputPerformanceResources(
         )
     }
 
+    /** 下一次 [poll] 會真的讀取的時刻；沒有可取樣的欄位時為 Long.MAX_VALUE。 */
+    fun nextPollNs(): Long =
+        if (currentLease() == null) Long.MAX_VALUE else lastReadStartNs + POLL_INTERVAL_NS
+
     /** The writer must recheck immediately before persisting this same-round result. */
     fun isCurrent(sample: Sample): Boolean = currentLease() == sample.lease
 

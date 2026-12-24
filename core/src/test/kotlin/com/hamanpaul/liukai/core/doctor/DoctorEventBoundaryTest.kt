@@ -42,6 +42,20 @@ class DoctorEventBoundaryTest {
     }
 
     @Test
+    fun `剛接受過的 build 不影響下一個 build 的檢查`() {
+        val invalid = listOf(DoctorBuildMetadata(build.version, "abcdef"), DoctorBuildMetadata("0.1.0/", build.sourceCommit))
+        for (metadata in invalid) {
+            encode(build, baseEvent)
+            repeat(2) {
+                assertEquals(
+                    DoctorEventEncode.Rejected(DoctorEventFailure.INVALID_BUILD_METADATA),
+                    DoctorEventCodec.encodeLine(metadata, baseEvent),
+                )
+            }
+        }
+    }
+
+    @Test
     fun `事件數值接受 signed 邊界且逐欄拒絕負值或範圍外值`() {
         val zeroAndMaximum = baseEvent.copy(
             producerId = Long.MAX_VALUE,

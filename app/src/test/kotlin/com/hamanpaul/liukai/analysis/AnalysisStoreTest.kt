@@ -462,6 +462,120 @@ class AnalysisStoreTest {
         }
     }
 
+    @Test
+    fun `content removed while it is being read is an IO failure rather than stale consent`() {
+        for (whole in listOf(false, true)) {
+            val directory = temporary.newFolder()
+            seed(directory)
+            val interfered = InterferedDirectory(directory, after = "read $FINAL") {
+                assertTrue(File(directory, FINAL).delete())
+                if (whole) assertTrue(directory.delete())
+            }
+            val store = AnalysisStore(interfered)
+
+            expectFailure(Failure.IO) { store.load() }
+
+            assertTrue(interfered.interfered)
+            assertEquals(!whole, directory.exists())
+            assertNull(store.load(), "the next read sees a store that has never been written")
+        }
+    }
+
+    @Test
+    fun `directory swapped for a link while it is being read is refused even when the target is complete`() {
+        val directory = temporary.newFolder()
+        seed(directory)
+        val target = temporary.newFolder()
+        seed(target)
+        val store = AnalysisStore(InterferedDirectory(directory, after = "read $FINAL") {
+            assertTrue(File(directory, FINAL).delete() && directory.delete())
+            Files.createSymbolicLink(directory.toPath(), target.toPath())
+        })
+
+        expectFailure(Failure.UNSAFE_PATH) { store.load() }
+
+        assertEquals(setOf(FINAL), names(target))
+    }
+
+    @Test
+    fun `directory removed right after its creation is not acknowledged as saved`() {
+        val directory = File(temporary.newFolder(), "analysis")
+        val store = AnalysisStore(InterferedDirectory(directory, after = "mkdir analysis") { assertTrue(directory.delete()) })
+
+        expectFailure(Failure.IO) { store.save(snapshot()) }
+
+        assertFalse(directory.exists())
+        store.save(snapshot())
+        assertEquals(snapshot(), store.load())
+    }
+
+    @Test
+    fun `owned files removed before the replacement keep the old snapshot and stay incomplete`() {
+        val next = snapshot().copy(control = AnalysisControl(generation = 8L))
+        for (name in listOf(TEMP, PENDING)) {
+            val directory = temporary.newFolder()
+            val before = seed(directory)
+            val store = AnalysisStore(InterferedDirectory(directory, after = "write $TEMP") {
+                assertTrue(File(directory, name).delete())
+            })
+
+            expectFailure(Failure.IO) { store.save(next) }
+
+            assertContentEquals(before, File(directory, FINAL).readBytes())
+            expectFailure(Failure.INCOMPLETE) { store.load() }
+            store.save(next)
+            assertEquals(next, store.load())
+            assertEquals(setOf(FINAL), names(directory))
+        }
+    }
+
+    @Test
+    fun `owned files changed right after the replacement are not acknowledged as saved`() {
+        val next = snapshot().copy(control = AnalysisControl(generation = 8L))
+        val changes = mapOf<String, (File) -> Boolean>(TEMP to File::createNewFile, PENDING to File::delete)
+        for ((name, change) in changes) {
+            val directory = temporary.newFolder()
+            seed(directory)
+            val store = AnalysisStore(InterferedDirectory(directory, after = "move $TEMP") {
+                assertTrue(change(File(directory, name)))
+            })
+
+            expectFailure(Failure.IO) { store.save(next) }
+
+            assertContentEquals(AnalysisCodec.encode(next), File(directory, FINAL).readBytes())
+            store.save(next)
+            assertEquals(next, store.load())
+            assertEquals(setOf(FINAL), names(directory))
+        }
+    }
+
+    @Test
+    fun `access refused by the platform is a visible IO failure without its details`() {
+        val directory = temporary.newFolder()
+        val before = seed(directory)
+        fun refusing(after: String) =
+            AnalysisStore(InterferedDirectory(directory, after) { throw SecurityException("refused $SECRET") })
+
+        expectFailure(Failure.IO) { refusing("read $FINAL").load() }
+        expectFailure(Failure.IO) { refusing("write $TEMP").save(AnalysisSnapshot()) }
+
+        assertContentEquals(before, File(directory, FINAL).readBytes())
+    }
+
+    @Test
+    fun `content that cannot be checked counts as different until access returns`() {
+        val directory = temporary.newFolder()
+        seed(directory)
+        val store = AnalysisStore(InterferedDirectory(directory, "read $FINAL") {
+            throw SecurityException("refused $SECRET")
+        })
+
+        assertTrue(store.holds(snapshot()))
+        assertFalse(store.holds(snapshot()), "讀不到時交給 save() 處理")
+        assertTrue(store.holds(snapshot()))
+        assertFalse(store.holds(AnalysisSnapshot()))
+    }
+
     private fun expectFailure(expected: Failure, action: () -> Unit): StoreException {
         val failure = assertFailsWith<StoreException>(block = action)
         assertEquals(expected, failure.failure)

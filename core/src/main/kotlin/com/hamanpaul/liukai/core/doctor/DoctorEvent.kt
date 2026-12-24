@@ -90,6 +90,7 @@ object DoctorEventCodec {
 
     private val buildVersionPattern = Regex("[0-9A-Za-z][0-9A-Za-z.+_-]{0,127}")
     private val sourceCommitPattern = Regex("[0-9a-fA-F]{7,40}")
+    @Volatile private var validBuild: DoctorBuildMetadata? = null
     private val requiredFields = setOf(
         "schemaVersion", "version", "sourceCommit", "producerId", "sessionId", "epoch", "operationId", "sequence",
         "monotonicNs", "wallUtcMs", "timezoneOffsetMinutes", "eventCode", "callbackSource", "scope", "mode", "phase",
@@ -99,7 +100,7 @@ object DoctorEventCodec {
         setOf("gestureToken", "pointerCount", "pressed", "dropCount", "gapFromSequence", "platformResultCode")
 
     /** 非一般輸入欄只准記錄生命週期與健康事件，各自只能配這個階段。 */
-    private val restrictedPhases = mapOf(
+    internal val restrictedPhases = mapOf(
         DoctorEventCode.CREATED to DoctorEventPhase.LIFECYCLE,
         DoctorEventCode.ACTIVATE_BEGIN to DoctorEventPhase.LIFECYCLE,
         DoctorEventCode.ACTIVATE_END to DoctorEventPhase.LIFECYCLE,
@@ -204,8 +205,13 @@ object DoctorEventCodec {
         }
     }
 
-    internal fun validBuild(build: DoctorBuildMetadata): Boolean =
-        build.version.matches(buildVersionPattern) && build.sourceCommit.matches(sourceCommitPattern)
+    /** 同一個程序裡的事件都來自同一個版本；通過過一次就不必每筆再比對。 */
+    internal fun validBuild(build: DoctorBuildMetadata): Boolean {
+        if (build == validBuild) return true
+        val valid = build.version.matches(buildVersionPattern) && build.sourceCommit.matches(sourceCommitPattern)
+        if (valid) validBuild = build
+        return valid
+    }
 }
 
 /** 只接受單層物件；值只有 String、Long 與 Boolean。 */

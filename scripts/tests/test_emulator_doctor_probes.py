@@ -13,6 +13,7 @@ MODE_MARKERS = {
     "doctor-export-retry": "Doctor export retry verified:",
     "doctor-local-report-manual": "Doctor manual local report verified:",
     "doctor-local-report": "Doctor local report verified:",
+    "settings-boundaries": "Settings boundaries verified:",
 }
 
 

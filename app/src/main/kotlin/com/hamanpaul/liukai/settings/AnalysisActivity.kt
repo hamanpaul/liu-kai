@@ -18,6 +18,8 @@ import com.hamanpaul.liukai.analysis.AnalysisRuntime
 import com.hamanpaul.liukai.analysis.AndroidAnalysisController
 import com.hamanpaul.liukai.analysis.AndroidAnalysisController.Reply
 import com.hamanpaul.liukai.core.analysis.*
+import com.hamanpaul.liukai.data.LoadedTables
+import com.hamanpaul.liukai.data.TableStore
 import java.io.IOException
 import java.lang.ref.WeakReference
 import java.text.DateFormat
@@ -45,6 +47,10 @@ class AnalysisActivity : Activity() {
     private val exportWorker = lazy {
         Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "liu-kai-analysis-export") }
     }
+    private val hintWorker = lazy {
+        Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "liu-kai-analysis-hints") }
+    }
+    private val recordHints by lazy { RecordHints(applicationContext) }
     private var exportWorking = false
     private var preparedExport: ExportPreview? = null
     private var choosingLocation = false
@@ -113,7 +119,7 @@ class AnalysisActivity : Activity() {
         dialog?.setOnDismissListener(null)
         dialog?.dismiss()
         preparedExport = null
-        if (exportWorker.isInitialized()) exportWorker.value.shutdown()
+        for (worker in listOf(exportWorker, hintWorker)) if (worker.isInitialized()) worker.value.shutdown()
         super.onDestroy()
     }
 
@@ -143,37 +149,37 @@ class AnalysisActivity : Activity() {
             .show()
     }
 
-    private fun inspect(message: String? = null) = request<Reply.Viewed>(controller::inspect) { reply ->
-        showRecords(reply.snapshot)
+    private fun inspect(message: String? = null) = request(controller::inspect) { snapshot, _ ->
+        showRecords(snapshot)
         if (message != null) feedback = message
     }
 
-    private fun retryLoad() = request<Reply.Viewed>(controller::start) {
+    private fun retryLoad() = request(controller::start) { _, _ ->
         feedback = "已讀取輸入分析資料。"
         inspect()
     }
 
     private fun save(command: ((Reply) -> Unit) -> Unit, message: String) {
         feedback = ""
-        request<Reply.Saved>(command) { reply ->
-            if (reply.clearResult != null) {
+        request(command) { snapshot, clearResult ->
+            if (clearResult != null) {
                 wrong.text.clear()
                 correct.text.clear()
             }
-            showRecords(reply.snapshot)
-            val limited = reply.clearResult == ClearResult.CLEARED_AT_GENERATION_LIMIT
+            showRecords(snapshot)
+            val limited = clearResult == ClearResult.CLEARED_AT_GENERATION_LIMIT
             feedback = if (limited) "$message 已達設定更新上限。" else message
         }
     }
 
     private fun prepareExport() {
         feedback = ""
-        request<Reply.Viewed>(controller::inspect) { reply ->
-            showRecords(reply.snapshot)
+        request(controller::inspect) { snapshot, _ ->
+            showRecords(snapshot)
             feedback = "正在準備匯出預覽…"
-            runExportWork({ encodePreview(reply.snapshot) }) { preview ->
-                feedback = if (preview == null) "無法建立匯出預覽。請重試。" else ""
-                preview?.let(::showPreview)
+            runExportWork("無法建立匯出預覽。請重試。", { encodePreview(snapshot) }) { preview ->
+                feedback = ""
+                showPreview(preview)
             }
         }
     }
@@ -224,23 +230,21 @@ class AnalysisActivity : Activity() {
             else -> {
                 val resolver = applicationContext.contentResolver
                 feedback = "正在寫入輸入分析 TSV…"
-                runExportWork({
+                runExportWork("無法寫入輸入分析 TSV。請重新預覽。", {
                     val stream = resolver.openOutputStream(uri, "wt") ?: throw IOException()
                     stream.use { it.write(bytes) }
-                }) { saved ->
-                    feedback = if (saved != null) "已儲存輸入分析 TSV。" else "無法寫入輸入分析 TSV。請重新預覽。"
-                }
+                }) { feedback = "已儲存輸入分析 TSV。" }
             }
         }
         renderControls()
     }
 
-    /** 在背景執行 [work]（不可參考本頁）；失敗時以 null 呼叫 [finish]。 */
-    private fun <T : Any> runExportWork(work: () -> T, finish: AnalysisActivity.(T?) -> Unit) {
+    /** 在背景執行 [work]（不可參考本頁）；成功時以結果呼叫 [finish]，失敗時顯示 [failed]。 */
+    private fun <T : Any> runExportWork(failed: String, work: () -> T, finish: AnalysisActivity.(T) -> Unit) {
         val main = mainHandler
         val finished = whenOpen<T?> {
             exportWorking = false
-            finish(it)
+            if (it == null) feedback = failed else finish(it)
         }
         exportWorking = true
         exportWorker.value.execute {
@@ -254,43 +258,67 @@ class AnalysisActivity : Activity() {
         renderControls()
     }
 
-    /** 送出命令；失敗時顯示原因，成功時以該命令的回覆種類 [R] 呼叫 [finish]。 */
-    private inline fun <reified R : Reply> request(
+    /** 送出命令；失敗時顯示原因，成功時以回覆的快照與清除結果呼叫 [finish]。 */
+    private fun request(
         command: ((Reply) -> Unit) -> Unit,
-        crossinline finish: AnalysisActivity.(R) -> Unit,
+        finish: AnalysisActivity.(AnalysisSnapshot, ClearResult?) -> Unit,
     ) {
         command(whenOpen { reply ->
-            if (reply is Reply.NotSaved) feedback = reply.reason.message else finish(reply as R)
+            when (reply) {
+                is Reply.NotSaved -> feedback = reply.reason.message
+                is Reply.Viewed -> finish(reply.snapshot, null)
+                is Reply.Saved -> finish(reply.snapshot, reply.clearResult)
+            }
         })
         renderControls()
     }
 
-    /** 回呼只以弱參考保留本頁；頁面已關閉時略過，否則執行後更新畫面。 */
-    private fun <T> whenOpen(finish: AnalysisActivity.(T) -> Unit): (T) -> Unit {
+    /** 回呼只以弱參考保留本頁；頁面已關閉時略過。 */
+    private fun <T> ifOpen(finish: AnalysisActivity.(T) -> Unit): (T) -> Unit {
         val owner = WeakReference(this)
-        return callback@{ value ->
-            val activity = owner.get()?.takeUnless { it.isDestroyed || it.isFinishing } ?: return@callback
-            activity.finish(value)
-            activity.renderControls()
+        return { value ->
+            val activity = owner.get()
+            if (activity != null && !activity.isDestroyed && !activity.isFinishing) activity.finish(value)
         }
+    }
+
+    /** 同 [ifOpen]，執行後更新畫面。 */
+    private fun <T> whenOpen(finish: AnalysisActivity.(T) -> Unit) = ifOpen<T> {
+        finish(it)
+        renderControls()
     }
 
     private fun showRecords(snapshot: AnalysisSnapshot) {
         rows.update(listRecords(snapshot))
+        loadHints((snapshot.pairs + snapshot.observations).filter { it.hintable })
         with(snapshot.control) {
             recordStatus.text = "捨棄：$dropped　修剪：$pruned　時鐘回撥：$clockRollback"
         }
     }
 
+    /** 載入字表可能要幾秒，所以有紀錄需要推測時才在背景進行，算好後補到各列；推測不影響其他狀態，不必重畫整頁。 */
+    private fun loadHints(records: List<AnalysisRecord<*>>) {
+        if (records.isEmpty()) return
+        val main = mainHandler
+        val source = recordHints
+        val show = ifOpen<Map<Any?, String>> { rows.update(hints = it) }
+        hintWorker.value.execute {
+            val hints = source.of(records)
+            main.post { show(hints) }
+        }
+    }
+
     private fun renderControls() {
         val state = controller.state
-        savedStatus.text = when (state.savedSnapshot?.control?.enabled) {
-            true -> "已儲存設定：開啟"
-            false -> "已儲存設定：關閉"
-            null -> if (state.ready) "尚未儲存設定（預設關閉）" else "尚未讀取已儲存的設定"
+        val saved = state.savedSnapshot
+        savedStatus.text = when {
+            saved != null -> if (saved.control.enabled) "已儲存設定：開啟" else "已儲存設定：關閉"
+            state.ready -> "尚未儲存設定（預設關閉）"
+            else -> "尚未讀取已儲存的設定"
         }
         captureStatus.text = if (state.captureEnabled) "目前收集：開啟" else "目前收集：已停止"
-        val warning = state.lastNotSaved?.message ?: if (state.pending) "正在處理…" else ""
+        val notSaved = state.lastNotSaved
+        val warning = if (notSaved != null) notSaved.message else if (state.pending) "正在處理…" else ""
         hint.text = warning
         feedbackView.text = if (feedback == warning) "" else feedback
         val canManage = state.ready && !state.pending
@@ -298,11 +326,12 @@ class AnalysisActivity : Activity() {
         retryLoadButton.visibility = if (state.ready) View.GONE else View.VISIBLE
         retryLoadButton.isEnabled = !state.pending
         refreshButton.isEnabled = canManage
-        previewButton.isEnabled = canManage && !exportWorking && preparedExport == null && !choosingLocation
-        val canEnterPair = state.ready && state.captureEnabled && state.savedSnapshot?.control?.consentVersion == 1
-        wrong.isEnabled = canEnterPair
-        correct.isEnabled = canEnterPair
-        confirmButton.isEnabled = canEnterPair && !state.pending
+        // 選擇儲存位置時仍保留預覽，所以只需檢查預覽
+        previewButton.isEnabled = canManage && !exportWorking && preparedExport == null
+        // 收集開啟時必有已儲存的同意
+        wrong.isEnabled = state.captureEnabled
+        correct.isEnabled = state.captureEnabled
+        confirmButton.isEnabled = state.captureEnabled && !state.pending
         rows.update(canManage = canManage)
         // Stop and clear remain available while the controller can revoke capture before replying BUSY.
     }
@@ -319,13 +348,19 @@ class AnalysisActivity : Activity() {
     private inner class AnalysisRows(private val items: MutableList<Any>) :
         ArrayAdapter<Any>(this@AnalysisActivity, 0, items) {
         private var canManage = false
+        private var hints = emptyMap<Any?, String>()
         private val dates = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.MEDIUM)
 
-        fun update(records: List<Any> = items.toList(), canManage: Boolean = this.canManage) {
-            if (items == records && this.canManage == canManage) return
+        fun update(
+            records: List<Any> = items.toList(),
+            canManage: Boolean = this.canManage,
+            hints: Map<Any?, String> = this.hints,
+        ) {
+            if (items == records && this.canManage == canManage && this.hints == hints) return
             items.clear()
             items.addAll(records)
             this.canManage = canManage
+            this.hints = hints
             notifyDataSetChanged()
         }
 
@@ -334,17 +369,18 @@ class AnalysisActivity : Activity() {
             when (val item = items[position]) {
                 is ConfirmedPair -> row.show(
                     "錯誤：${displayField(item.key.wrong)}\n正確：${displayField(item.key.correct)}\n" +
-                        "分類：${item.category.label}　${recent(item.count, item.lastSeenUtcMs)}",
+                        "分類：${item.category.label}　${recent(item)}",
                     canManage,
                     "編輯分類" to { editCategory(item) },
                     "刪除此配對" to { save({ controller.deletePair(item.key, it) }, "已刪除錯字配對。") },
                 )
                 is EngineObservation -> with(item.key) {
-                    val code = codeSnapshot?.let(::displayField) ?: unavailableReason!!.label
+                    val snapshot = codeSnapshot
+                    val code = if (snapshot != null) displayField(snapshot) else unavailableReason!!.label
                     row.show(
                         "${kind.label}：${reason.label}\n" +
                             "${codeKind.label}／${language.label}　輸入碼：$code\n" +
-                            recent(item.count, item.lastSeenUtcMs),
+                            recent(item),
                         canManage,
                         delete = "刪除此觀察" to {
                             save({ controller.deleteObservation(this, it) }, "已刪除引擎觀察。")
@@ -356,7 +392,32 @@ class AnalysisActivity : Activity() {
             return row
         }
 
-        private fun recent(count: Long, utcMs: Long) = "次數：$count　最近：${dates.format(Date(utcMs))}"
+        /** 次數與最近時間；有推測時接在最後一行。 */
+        private fun recent(record: AnalysisRecord<*>) =
+            "次數：${record.count}　最近：${dates.format(Date(record.lastSeenUtcMs))}" +
+                (if (record.hintable) hints[record.key].orEmpty() else "")
+    }
+
+    /** 各紀錄的推測，換行開頭以便接在列尾；依紀錄的 key 保存，字表更換後重算。只在背景執行緒使用，不可參考頁面。 */
+    private class RecordHints(private val context: Context) {
+        private var tables: LoadedTables? = null
+        private val texts = HashMap<Any?, String>()
+
+        /** 沒有字表或字表損毀時沒有推測。 */
+        fun of(records: List<AnalysisRecord<*>>): Map<Any?, String> {
+            val current = runCatching { TableStore.load(context) }.getOrNull()
+            if (current !== tables) texts.clear()
+            tables = current
+            if (current == null) return emptyMap()
+            val hints = AnalysisHints(current.image.traditional, current.image.readings)
+            for (record in records) texts.getOrPut(record.key) {
+                hints.describe(record, ::readable)?.let { "\n$it" }.orEmpty()
+            }
+            return texts.filterValues { it.isNotEmpty() }
+        }
+
+        /** 推測是給人看的說明，字碼之間的一般空格照原樣顯示。 */
+        private fun readable(text: String) = text.split(' ').joinToString(" ", transform = ::escaped)
     }
 
     private class ExportPreview(val bytes: ByteArray, val lines: List<String>)
@@ -413,18 +474,18 @@ class AnalysisActivity : Activity() {
             return ExportPreview(bytes, lines)
         }
 
-        fun displayField(value: String): String = buildString {
-            append('"')
+        fun displayField(value: String): String = "\"${escaped(value)}\""
+
+        /** 標出空白、控制與格式字元等不可見字元；它們的類別編號相連。 */
+        fun escaped(value: String): String = buildString {
             value.forEach { char ->
                 when {
                     char == '"' || char == '\\' -> append('\\').append(char)
-                    Character.isWhitespace(char) || Character.isSpaceChar(char) ||
-                        Character.isISOControl(char) || Character.getType(char) == Character.FORMAT.toInt() ->
+                    Character.getType(char) in Character.SPACE_SEPARATOR..Character.FORMAT ->
                         append("\\u").append(char.code.toString(16).uppercase(Locale.ROOT).padStart(4, '0'))
                     else -> append(char)
                 }
             }
-            append('"')
         }
     }
 }
