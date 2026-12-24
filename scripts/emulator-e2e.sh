@@ -178,6 +178,8 @@ for apk in app/build/outputs/apk/debug/app-debug.apk testhost/build/outputs/apk/
   install_apk "$ROOT/$apk"
   log "已安裝 $(basename "$apk")"
 done
+# 系統選檔程式每開一次畫面都會多留幾個廣播接收器，累積到 1000 個就當掉；沿用中的模擬器先換新的程序。
+adb shell am force-stop com.google.android.documentsui </dev/null
 
 rm -rf "$COVERAGE_DIR"
 if [ ${#CASES[@]} -eq 0 ]; then
@@ -206,8 +208,6 @@ fi
 (cd "$ROOT" && LIU_KAI_TESTBED="$ROOT/testpilot/testbed.yaml" "$VENV/bin/liu-kai-coverage" --out "$COVERAGE_DIR/e2e.ec")
 if [ ${#CASES[@]} -eq 0 ]; then
   log "執行 Android framework touch instrumentation"
-  # 系統選檔程式每開一次畫面都會多留幾個廣播接收器，累積到 1000 個就當掉；沿用中的模擬器先換新的程序。
-  adb shell am force-stop com.google.android.documentsui </dev/null
   adb shell run-as com.hamanpaul.liukai rm -f files/coverage.ec
   set +e
   instrumentation_result=$(timeout -k 5s 180s "$ADB_EXE" -s "$SERIAL" shell am instrument -w -r \
