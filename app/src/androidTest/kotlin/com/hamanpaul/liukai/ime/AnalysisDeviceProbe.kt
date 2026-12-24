@@ -246,7 +246,7 @@ internal object AnalysisDeviceProbe {
                 "stage=analysis_unit tests=${result.runCount} ignored=${result.ignoreCount} failed=${result.failureCount}: " +
                     result.failures.joinToString("; ") { "${it.description.displayName}: ${it.exception.javaClass.simpleName}" }
             }
-            return "Analysis ART verified: tests=122 ignored=0 successful=true uid=${Process.myUid()} pid=${Process.myPid()}."
+            return "Analysis ART verified: tests=${result.runCount} ignored=0 successful=true uid=${Process.myUid()} pid=${Process.myPid()}."
         } finally {
             if (previous == null) System.clearProperty("java.io.tmpdir") else System.setProperty("java.io.tmpdir", previous)
             // JUnit owns its temporary folders. Leave this owned child; never recursively clean cache.

@@ -152,7 +152,7 @@ run_probe() {
 }
 
 mapfile -t probes <<'PROBES'
-analysis-unit|120s|Analysis ART verified: tests=122 ignored=0 successful=true
+analysis-unit|120s|Analysis ART verified: tests=123 ignored=0 successful=true
 analysis-doctor-cold-controller|120s|Doctor cold Controller and active-pin Clear verified: pre-core rejected, initialized OFF lease valid, exact-H report pin cleared, stale draft destination untouched, real consent unchanged, owned cache removed.
 analysis-service|180s|Analysis Service hardware verified: cases=5 observations=2 pairs=0 dropped=0.|Analysis Service soft and scope verified: cases=3 total_observations=3 rows=2 cleared=true.
 analysis-doctor-exclusion|240s|Analysis Doctor exclusion verified: actual_zip=true entries=3 doctor_positive=true analysis_pairs=1 analysis_content_absent=true snapshot_unchanged=true cleanup_analysis_off=true cleanup_doctor_restored=true original_doctor_enabled=
@@ -163,7 +163,7 @@ analysis-ui-export-errors|180s|Analysis UI export errors verified: result_fixtur
 analysis-ui-export-rotation|180s|Analysis UI rotation verified: configuration_changed=true manual_once=true drafts_empty=true review_invalidated=true destroyed_picker_caller=true late_result_rejected=true provider_bytes=0.
 analysis-ui-fault-recovery|180s|Analysis UI fault recovery verified: real_eacces=true saved_on_ram_off=true readonly_not_recovered=true retry_saved_off=true.
 analysis-ui-load-recovery|120s|Analysis UI cold recovery verified: stored_on_fixture=true initial_load_fault=true read_did_not_recover=true stop_saved_off=true.|Stored-format typed-unavailable row verified: reason=TOO_LONG count=1 clear_reset_consent=true. Analysis UI waiting pages verified: unsaved_shown=true polling_ended=true finishing_skipped=true destroyed_skipped=true collected=true. Analysis UI generation limit verified: cleared=true limit_reported=true.
-analysis-ui-hints|180s|Analysis hints verified: unit_tests=6 pairs=6 observations=7 last_line=true not_stored=true unchanged_not_rewritten=true damaged_table_silent=true recreated=true classified_hidden=true.
+analysis-ui-hints|180s|Analysis hints verified: unit_tests=7 pairs=6 observations=7 last_line=true not_stored=true unchanged_not_rewritten=true damaged_table_silent=true recreated=true classified_hidden=true.
 analysis-store-leave-incomplete|120s|Analysis ART stage=left_incomplete permission=EACCES store=IO baseline=ON7 pending=PENDING tmp=seeded mode=0600
 analysis-store-recover-incomplete|120s|Analysis ART stage=recovered baseline=EMPTY_OFF8 tmp=absent pending=absent foreign=unchanged
 PROBES

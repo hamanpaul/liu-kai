@@ -39,10 +39,10 @@ internal object AnalysisHintsDeviceProbe {
         check(unchanged.runCount == 7 && unchanged.ignoreCount == 0 && unchanged.wasSuccessful()) {
             "stage=analysis_hints_unit " + unchanged.failures.joinToString("\n")
         }
-        return Probe(inst).run()
+        return Probe(inst, unchanged.runCount).run()
     }
 
-    private class Probe(private val inst: Instrumentation) {
+    private class Probe(private val inst: Instrumentation, private val unitTests: Int) {
         private val context = inst.targetContext
         private val store = AnalysisStore(File(context.filesDir, "analysis"))
         private val snapshotFile = File(context.filesDir, "analysis/snapshot.tsv")
@@ -116,7 +116,7 @@ internal object AnalysisHintsDeviceProbe {
                 throw failure
             }
             cleanup()
-            return "Analysis hints verified: unit_tests=6 pairs=${PAIRS.size} observations=${OBSERVATIONS.size} " +
+            return "Analysis hints verified: unit_tests=$unitTests pairs=${PAIRS.size} observations=${OBSERVATIONS.size} " +
                 "last_line=true not_stored=true unchanged_not_rewritten=true damaged_table_silent=true " +
                 "recreated=true classified_hidden=true."
         }
