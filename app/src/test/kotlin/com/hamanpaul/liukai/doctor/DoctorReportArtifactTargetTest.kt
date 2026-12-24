@@ -12,7 +12,9 @@ import com.hamanpaul.liukai.core.doctor.DoctorStoreFailure
 import com.hamanpaul.liukai.core.doctor.DoctorStoreLimits
 import com.hamanpaul.liukai.core.doctor.DoctorStoreResult
 import java.io.ByteArrayOutputStream
+import java.io.FilterOutputStream
 import java.io.IOException
+import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
@@ -112,6 +114,36 @@ class DoctorReportArtifactTargetTest {
             assertFalse(Files.exists(stage.single()))
             assertTrue(Files.exists(fixture.sourceArchive()), "direct target IO cannot consume a writer source")
             assertEquals(DoctorStoreResult.Ok(Unit), fixture.writer.cancelReportExport(prepared.handle))
+        }
+    }
+
+    @Test
+    fun `a stage whose close failed is never published even when every byte reads back`() {
+        withFixture { fixture ->
+            fixture.prepareReport()
+            val original = Files.readAllBytes(fixture.sourceArchive())
+            val operations = mutableListOf<DoctorReportArtifactIoOperation>()
+            val target = DoctorReportArtifactTarget(fixture.reportDirectory, ioFault = { operations += it })
+            val output = assertNotNull(target.open())
+            // 有些檔案系統到關閉時才回報寫入失敗；本機檔案系統做不出來，改由底層輸出丟出。
+            val delegate = output.javaClass.getDeclaredField("delegate").apply { isAccessible = true }
+            delegate.set(output, object : FilterOutputStream(delegate.get(output) as OutputStream) {
+                override fun close() {
+                    super.close()
+                    throw IOException("synthetic close failure")
+                }
+            })
+            output.write(original)
+            assertFailsWith<IOException> { output.close() }
+            output.close()
+            assertContentEquals(original, Files.readAllBytes(children(fixture.reportDirectory).single()))
+
+            assertFailsWith<IOException> { target.complete() }
+
+            assertNull(target.committedInfo)
+            assertTrue(operations.isEmpty(), "a failed close cannot reach a durability step")
+            target.discard()
+            assertTrue(children(fixture.reportDirectory).isEmpty())
         }
     }
 

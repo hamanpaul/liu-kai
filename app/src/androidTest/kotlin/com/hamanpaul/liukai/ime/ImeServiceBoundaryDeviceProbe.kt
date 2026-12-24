@@ -10,6 +10,7 @@ import android.view.View
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inspector.WindowInspector
+import com.hamanpaul.liukai.data.ImePrefs
 import com.hamanpaul.liukai.doctor.AndroidDoctorController
 import com.hamanpaul.liukai.doctor.DoctorRuntimeSubscription
 import com.hamanpaul.liukai.performance.InputPerformanceRecorder.Phase
@@ -32,16 +33,19 @@ internal fun <T> withoutContention(doctor: AndroidDoctorController, attempt: () 
 
 /**
  * 以公開的 InputMethod.startInput 把可控的輸入欄接到執行中的輸入法服務：遠端輸入欄無法重現的寫入例外、
- * 同一輸入階段內輸入欄屬性改變，以及點擊還在佇列時收起鍵盤。呼叫端需已顯示鍵盤、匯入合成字表並開啟 Doctor。
+ * 同一輸入階段內輸入欄屬性改變、點擊還在佇列時收起鍵盤，以及輸入欄解除綁定後才送達的按鍵與點擊。
+ * 呼叫端需已顯示鍵盤、匯入合成字表並開啟 Doctor。
  */
 internal object ImeServiceBoundaryDeviceProbe {
     private class Field(view: View) : BaseInputConnection(view, true) {
         var commits = 0
+        var forwarded = 0
         var failing = false
         val text get() = editable.toString()
 
         override fun beginBatchEdit() = true
         override fun endBatchEdit() = true
+        override fun sendKeyEvent(event: KeyEvent?) = true.also { forwarded++ }
 
         override fun commitText(text: CharSequence?, newCursorPosition: Int): Boolean {
             commits++
@@ -148,7 +152,99 @@ internal object ImeServiceBoundaryDeviceProbe {
         check(hidden.map { it.phase } == listOf(Phase.DISPATCH, Phase.DISPATCH)) {
             "a key tapped before hiding kept recording to the hidden keyboard: ${hidden.map { it.phase }}"
         }
-        return "Service failed commit, field attribute change and key tapped before hiding verified."
+        unbound(inst, doctor, service, ime, field, plain, ::drain) { action ->
+            withoutContention(doctor) {
+                val before = lastSequence()
+                action()
+                samplesAfter(before)
+            }
+        }
+        return "Service failed commit, field attribute change, key tapped before hiding and unbound field verified."
+    }
+
+    /**
+     * 輸入欄解除綁定後服務沒有輸入連線，已在途中的實體鍵與點擊仍會送達：不寫入任何欄位、不組字、不記成提交；
+     * 先前攔下的鍵攔到放開，其他鍵交給系統；重新綁定後照常打字。
+     */
+    private fun unbound(
+        inst: Instrumentation,
+        doctor: AndroidDoctorController,
+        service: LiuKaiImeService,
+        ime: ImeView,
+        field: Field,
+        plain: EditorInfo,
+        drain: () -> Unit,
+        sampled: (() -> Unit) -> List<Sample>,
+    ) {
+        val input = service.onCreateInputMethodInterface()
+        val binding = checkNotNull(service.currentInputBinding) { "the host is not bound" }
+        fun down(code: Int, repeat: Int = 0): Boolean {
+            val now = SystemClock.uptimeMillis()
+            return service.onKeyDown(code, KeyEvent(now, now, KeyEvent.ACTION_DOWN, code, repeat))
+        }
+        fun up(code: Int): Boolean {
+            val now = SystemClock.uptimeMillis()
+            return service.onKeyUp(code, KeyEvent(now, now, KeyEvent.ACTION_UP, code, 0))
+        }
+        fun candidates() = DoctorExportRetryDeviceProbe.views(ime).count {
+            it.contentDescription?.startsWith("cand:") == true
+        }
+        fun lateInput(source: String) {
+            check(service.currentInputConnection == null) { "$source still has an input connection" }
+            check(!down(KeyEvent.KEYCODE_A) && !up(KeyEvent.KEYCODE_A)) { "$source swallowed a key it cannot write" }
+            check(candidates() == 0) { "$source composed without a connection" }
+            service.onCandidateTap(0)
+            service.onPunctuation("，")
+            service.onLanguage(ImePrefs.language(service))
+            service.onUpdateSelection(0, 0, 0, 0, -1, -1)
+        }
+
+        val commits = doctor.numericSnapshot().commitAttempts
+        lateinit var text: String
+        onMain(inst) {
+            check(down(KeyEvent.KEYCODE_ENTER) && field.forwarded == 1) { "Enter was not forwarded to the field" }
+            tap(ime, "key:q") // 點擊還在佇列中，輸入欄先解除綁定
+            check(down(KeyEvent.KEYCODE_Q) && candidates() > 0) { "the field did not compose before it was unbound" }
+            text = field.text
+            input.unbindInput()
+            service.onCreateInputMethodSessionInterface().finishInput()
+            check(down(KeyEvent.KEYCODE_Q, repeat = 1) && up(KeyEvent.KEYCODE_Q)) {
+                "a key swallowed before unbinding leaked an unpaired event"
+            }
+            check(!up(KeyEvent.KEYCODE_ENTER)) { "the release of a forwarded key was lost" }
+            lateInput("a finished field")
+        }
+        drain()
+        // 一般欄位有焦點、Doctor 照常記錄，但沒有輸入連線；按鍵重建後要等排版完才點得到
+        onMain(inst) { input.startInput(null, plain) }
+        val samples = sampled {
+            onMain(inst) {
+                lateInput("a field without a connection")
+                tap(ime, "key:q")
+            }
+            drain()
+        }
+        val phases = samples.map { it.phase }
+        check(phases.none { it == Phase.IC_READ || it == Phase.IC_WRITE || it == Phase.COMMIT_RETURN }) {
+            "input without a connection was recorded as field access: $phases"
+        }
+        // 實體鍵的按下與放開、候選、標點、語言與軟鍵盤
+        check(phases.count { it == Phase.ACTION_RETURN } == 6 && samples.none { it.result == Result.FAILED }) {
+            "input without a connection must finish normally: ${samples.map { it.phase to it.result }}"
+        }
+        onMain(inst) {
+            check(candidates() == 0) { "a key tapped before unbinding composed without a connection" }
+            check(field.text == text && field.forwarded == 1) { "input after unbinding reached the old field" }
+            check(doctor.numericSnapshot().commitAttempts == commits) { "unwritten text was counted as a commit" }
+
+            input.bindInput(binding)
+            input.startInput(field, plain)
+            for (code in listOf(KeyEvent.KEYCODE_Q, KeyEvent.KEYCODE_SPACE)) {
+                check(down(code) && up(code)) { "key $code was not consumed after rebinding" }
+            }
+            check(field.text == text + "中") { "typing did not recover after rebinding: ${field.text}" }
+            check(doctor.numericSnapshot().commitAttempts == commits + 1) { "the recovered commit was not counted" }
+        }
     }
 
     private fun tap(ime: ImeView, description: String) {

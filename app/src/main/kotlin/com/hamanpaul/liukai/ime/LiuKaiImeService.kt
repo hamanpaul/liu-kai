@@ -132,7 +132,7 @@ class LiuKaiImeService : InputMethodService(), ImeActions {
         view.applySettings(settings)
         view.resetLayout()
         view.setKeyboardVisible(super.onEvaluateInputViewShown())
-        render()
+        render(connection())
     }
 
     /**
@@ -160,7 +160,7 @@ class LiuKaiImeService : InputMethodService(), ImeActions {
         candidatesStart: Int, candidatesEnd: Int,
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd)
-        execute(controller.selectionMoved(newSelStart, newSelEnd, candidatesStart, candidatesEnd))
+        execute(connection(), controller.selectionMoved(newSelStart, newSelEnd, candidatesStart, candidatesEnd))
     }
 
     // ---- 實體鍵盤 ----
@@ -170,13 +170,14 @@ class LiuKaiImeService : InputMethodService(), ImeActions {
         try {
             return withInputPerformance(Source.HARDWARE) {
                 recorded(doctor::recordComposition) {
+                    val ic = connection()
                     val outcome = analysis.withEngineObservation(controller.engine) {
                         controller.keyDown(
                             keyCode, event.repeatCount, event.getUnicodeChar(event.metaState),
                             event.isCtrlPressed, event.isAltPressed, event.isMetaPressed,
                         )
                     }
-                    execute(outcome.ops, event)
+                    execute(ic, outcome.ops, event)
                     outcome.consumed
                 } || super.onKeyDown(keyCode, event)
             }
@@ -186,8 +187,9 @@ class LiuKaiImeService : InputMethodService(), ImeActions {
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean = withInputPerformance(Source.HARDWARE) {
+        val ic = connection()
         val outcome = analysis.withEngineObservation(controller.engine) { controller.keyUp(keyCode) }
-        execute(outcome.ops, event)
+        execute(ic, outcome.ops, event)
         outcome.consumed || super.onKeyUp(keyCode, event)
     }
 
@@ -216,8 +218,9 @@ class LiuKaiImeService : InputMethodService(), ImeActions {
     private fun screenInput(record: (Boolean, Long) -> Unit, handle: () -> List<IcOp>) {
         withInputPerformance(Source.UI) {
             recorded(record) {
+                val ic = connection()
                 val ops = analysis.withEngineObservation(controller.engine, handle)
-                execute(ops)
+                execute(ic, ops)
                 ops.isNotEmpty()
             }
         }
@@ -250,7 +253,7 @@ class LiuKaiImeService : InputMethodService(), ImeActions {
     /** 中文模式左右滑動空白鍵：切換語言模式並記住。 */
     override fun onLanguage(language: Language) {
         ImePrefs.setLanguage(this, language)
-        withInputPerformance(Source.UI) { execute(controller.selectLanguage(language)) }
+        withInputPerformance(Source.UI) { execute(connection(), controller.selectLanguage(language)) }
     }
 
     /** 退出鍵盤鍵：收起輸入法。 */
@@ -258,24 +261,34 @@ class LiuKaiImeService : InputMethodService(), ImeActions {
 
     /** 閒置時候選列的常用標點（選用設定）：直接上屏（只在沒有組字時顯示）。 */
     override fun onPunctuation(text: String) {
-        withInputPerformance(Source.UI) { execute(listOf(IcOp.Commit(text))) }
+        withInputPerformance(Source.UI) { execute(connection(), listOf(IcOp.Commit(text))) }
     }
 
     // ---- 執行 InputConnection 操作 ----
 
-    /** 依序執行操作；event 為目前的實體鍵事件（只有 ForwardKey 會用到，軟鍵盤與候選列不會產生 ForwardKey）。 */
-    private fun execute(ops: List<IcOp>, event: KeyEvent? = null) {
-        val ic = currentInputConnection
-        write { ic.beginBatchEdit() }
+    /**
+     * 目前的輸入連線；同時讓 [controller] 知道能不能寫入，所以要在交給它處理之前取得。輸入欄解除綁定後為 null，
+     * 但已在途中的實體鍵、候選與軟鍵盤點擊仍會送達。
+     */
+    private fun connection(): InputConnection? = currentInputConnection.also { controller.connected = it != null }
+
+    /**
+     * 依序執行操作；沒有輸入連線時不寫入，只更新畫面。event 為目前的實體鍵事件（只有 ForwardKey 會用到，
+     * 軟鍵盤與候選列不會產生 ForwardKey）。
+     */
+    private fun execute(ic: InputConnection?, ops: List<IcOp>, event: KeyEvent? = null) {
         doctor.updateMode(doctorMode())
-        try {
-            for (op in ops) perform(op, ic, event)
-        } finally {
-            write { ic.endBatchEdit() }
+        if (ic != null) {
+            write { ic.beginBatchEdit() }
+            try {
+                for (op in ops) perform(op, ic, event)
+            } finally {
+                write { ic.endBatchEdit() }
+            }
         }
         // 實體鍵盤直接打字時輸入畫面可能尚未顯示；開始組字就主動顯示候選列。
         if (controller.needsCandidates && !isInputViewShown) requestShowSelf(0)
-        render()
+        render(ic)
     }
 
     private fun perform(op: IcOp, ic: InputConnection, event: KeyEvent?) = when (op) {
@@ -362,14 +375,13 @@ class LiuKaiImeService : InputMethodService(), ImeActions {
     /** 輸入欄有文字（含組字）：每次 render 時由 InputConnection 讀取（中文模式空白鍵的底線）。 */
     private var fieldHasText = false
 
-    private fun render() {
-        val ic = currentInputConnection
-        fieldHasText = controller.engine.isComposing ||
-            hasText { ic.getTextBeforeCursor(1, 0) } || hasText { ic.getTextAfterCursor(1, 0) }
+    private fun render(ic: InputConnection?) {
+        fieldHasText = controller.engine.isComposing || ic != null &&
+            (hasText { ic.getTextBeforeCursor(1, 0) } || hasText { ic.getTextAfterCursor(1, 0) })
         measurePerformance(Phase.CANDIDATE_UPDATE) { view.render(uiState()) }
         // 英文自動大寫（設定「自動大寫」）：依欄位的大寫設定與游標位置（句首、欄位開頭等）決定
         val english = controller.engine.mode == InputMode.ENGLISH || !controller.tableLoaded
-        val caps = english && settings.autoCap &&
+        val caps = ic != null && english && settings.autoCap &&
             measurePerformance(Phase.IC_READ) { ic.getCursorCapsMode(currentInputEditorInfo.inputType) } != 0
         view.setAutoCaps(caps)
     }
