@@ -115,6 +115,38 @@ class DoctorSegmentIndexTest {
         assertEquals("outside", outside.readText())
     }
 
+    @Test fun `an oversized or linked index is ignored and replaced`() {
+        val outside = temporary.newFolder().toPath().resolve("index")
+        fun oversized(text: String): String {
+            val filler = (1..110_000).joinToString("") { "doctor-record-${90_000_000 + it}.jsonl 1 2 3 4 5\n" }
+            val body = text.substringBeforeLast('\n') + "\n" + filler
+            return body + CRC32().apply { update(body.toByteArray()) }.value
+        }
+        val replacements = listOf<(Path) -> Unit>(
+            { it.writeText(oversized(it.readText())) },
+            { it.moveTo(outside).also { target -> it.createSymbolicLinkPointingTo(target) } },
+        )
+        for (replace in replacements) {
+            val context = filled()
+            val segment = context.doctorRecordFiles().first()
+            val time = segment.getLastModifiedTime()
+            segment.writeBytes("{bad}\n".padStart(segment.fileSize().toInt()).toByteArray())
+            segment.setLastModifiedTime(time)
+            replace(index(context))
+            // 內容本身有效，採用它就不會重讀、也不會發現壞掉的段。
+            assertEquals(1L, context.open().status().ignoredLines)
+            context.open()
+            assertTrue(index(context).isRegularFile(LinkOption.NOFOLLOW_LINKS))
+            assertTrue(index(context).fileSize() < 4_096)
+        }
+        assertTrue(outside.readText().startsWith("LIUKAI_DOCTOR_INDEX_V1 0\n"), "the link target is not ours to change")
+
+        val nothingSettled = filled(settled = false)
+        index(nothingSettled).writeText(oversized("LIUKAI_DOCTOR_INDEX_V1 0\n0"))
+        nothingSettled.open()
+        assertFalse(index(nothingSettled).exists(), "an ignored index must not stay behind")
+    }
+
     @Test fun `clear removes a populated index and a stale one cannot describe the next epoch`() {
         val context = filled()
         val stale = index(context).readText()

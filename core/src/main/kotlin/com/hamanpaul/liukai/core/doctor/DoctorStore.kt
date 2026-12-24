@@ -149,7 +149,9 @@ class DoctorStore private constructor(
     private val records = root.resolve("records")
     private val exports = root.resolve("temp")
     private val indexFile = root.resolve(INDEX_NAME)
-    private var savedIndex = ""
+
+    /** 磁碟上的索引內容；空字串代表沒有檔案，null 代表沒有可採用的索引，下次存檔會寫入新的或刪除。 */
+    private var savedIndex: String? = ""
 
     /** 磁碟上的索引記載的段。 */
     private var indexed = emptyMap<Path, DoctorRecordSummary>()
@@ -651,17 +653,22 @@ class DoctorStore private constructor(
     /** 目前 epoch 的記錄。 */
     private fun DoctorLines.current() = lines.filter { it.epoch == control.epoch }
 
-    /** 索引只是省下啟動時的重讀；讀不到、毀損或過時都等於沒有索引。 */
+    /** 索引只是省下啟動時的重讀；讀不到、過大、不是一般檔案、毀損或過時都等於沒有索引。 */
     private fun loadIndex(): Map<Path, DoctorRecordSummary> = try {
-        savedIndex = indexFile.readText()
-        val lines = savedIndex.lines()
-        check(indexText(lines.subList(1, lines.size - 1)) == savedIndex)
+        savedIndex = null
+        check(indexFile.fileSize() <= MAX_INDEX_BYTES)
+        val text = Files.newInputStream(indexFile, NOFOLLOW_LINKS).use { it.readBytes() }.decodeToString()
+        val lines = text.lines()
+        check(indexText(lines.subList(1, lines.size - 1)) == text)
         lines.subList(1, lines.size - 1).associate { line ->
             val fields = line.split(' ')
             val (bytes, modifiedNs, count, oldestMs, newestMs) = fields.drop(1).map { it.toLong() }
             records.resolve(fields[0]) to DoctorRecordSummary(
                 bytes, count.toInt(), oldestMs, newestMs, stamp = DoctorStamp(bytes, modifiedNs))
-        }.also { indexed = it }
+        }.also {
+            indexed = it
+            savedIndex = text
+        }
     } catch (_: Exception) {
         emptyMap()
     }
@@ -893,6 +900,9 @@ class DoctorStore private constructor(
         private const val EARLY_TRIM_FRACTION = 7L * 24 * 60
         private const val INDEX_NAME = "doctor-index-v1"
         private const val INDEX_MAGIC = "LIUKAI_DOCTOR_INDEX_V1"
+
+        /** 正常只有幾 KB；上限與 Windows 相同，免得被換掉的檔案耗盡記憶體。 */
+        private const val MAX_INDEX_BYTES = 4L * 1024 * 1024
         private const val CONTROL_MAGIC = "LIUKAI_DOCTOR_CONTROL_V1"
         private const val UUID_PATTERN = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
         private val CONTROL_STAGING_NAME = Regex("\\.doctor-control-v1(?:\\.$UUID_PATTERN)?\\.tmp")
