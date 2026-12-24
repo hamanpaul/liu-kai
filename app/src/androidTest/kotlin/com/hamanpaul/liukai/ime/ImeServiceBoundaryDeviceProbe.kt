@@ -131,6 +131,21 @@ internal object ImeServiceBoundaryDeviceProbe {
             check(doctor.performanceCapturing && !doctor.performance.isCurrent(lease))
         }
 
+        // 組字失敗：不寫入文字，該次引擎處理記為失敗。不能靠先前案例留下的 Doctor 啟用狀態才走到
+        val rejected = withoutContention(doctor) {
+            val before = lastSequence()
+            val text = field.text
+            onMain(inst) {
+                type(KeyEvent.KEYCODE_Q, KeyEvent.KEYCODE_9) // 候選不到十個
+                check(field.text == text) { "a rejected composition wrote ${field.text}" }
+            }
+            drain()
+            samplesAfter(before)
+        }
+        check(rejected.filter { it.phase == Phase.ENGINE_HANDLE }.map { it.result } == listOf(Result.OK, Result.FAILED)) {
+            "a rejected composition was not timed as failed: ${rejected.map { it.phase to it.result }}"
+        }
+
         val hidden = withoutContention(doctor) {
             val before = lastSequence()
             val text = field.text
@@ -159,7 +174,7 @@ internal object ImeServiceBoundaryDeviceProbe {
                 samplesAfter(before)
             }
         }
-        return "Service failed commit, field attribute change, key tapped before hiding and unbound field verified."
+        return "Service failed commit, rejected composition, field attribute change, key tapped before hiding and unbound field verified."
     }
 
     /**
