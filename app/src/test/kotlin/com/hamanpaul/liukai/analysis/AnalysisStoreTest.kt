@@ -562,6 +562,20 @@ class AnalysisStoreTest {
         assertContentEquals(before, File(directory, FINAL).readBytes())
     }
 
+    @Test
+    fun `content that cannot be checked counts as different until access returns`() {
+        val directory = temporary.newFolder()
+        seed(directory)
+        val store = AnalysisStore(InterferedDirectory(directory, "read $FINAL") {
+            throw SecurityException("refused $SECRET")
+        })
+
+        assertTrue(store.holds(snapshot()))
+        assertFalse(store.holds(snapshot()), "讀不到時交給 save() 處理")
+        assertTrue(store.holds(snapshot()))
+        assertFalse(store.holds(AnalysisSnapshot()))
+    }
+
     private fun expectFailure(expected: Failure, action: () -> Unit): StoreException {
         val failure = assertFailsWith<StoreException>(block = action)
         assertEquals(expected, failure.failure)

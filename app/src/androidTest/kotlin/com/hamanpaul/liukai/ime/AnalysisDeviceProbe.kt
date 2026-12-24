@@ -242,7 +242,7 @@ internal object AnalysisDeviceProbe {
                 AnalysisControllerTest::class.java,
                 AnalysisWorkerTest::class.java,
             )
-            check(result.runCount == 122 && result.ignoreCount == 0 && result.wasSuccessful()) {
+            check(result.runCount == 123 && result.ignoreCount == 0 && result.wasSuccessful()) {
                 "stage=analysis_unit tests=${result.runCount} ignored=${result.ignoreCount} failed=${result.failureCount}: " +
                     result.failures.joinToString("; ") { "${it.description.displayName}: ${it.exception.javaClass.simpleName}" }
             }

@@ -51,9 +51,11 @@ internal class AnalysisStore(directory: File) {
 
     /** 磁碟上只有一份內容就是 [snapshot] 的檔案；讀不到或路徑不安全時為 false，由 [save] 補存或回報失敗。 */
     fun holds(snapshot: AnalysisSnapshot): Boolean = try {
-        checkDirectory()
-        inspectOwnedPaths() == listOf(snapshotFile) && readBounded().contentEquals(AnalysisCodec.encode(snapshot))
-    } catch (_: IOException) {
+        withIoFailure {
+            checkDirectory()
+            inspectOwnedPaths() == listOf(snapshotFile) && readBounded().contentEquals(AnalysisCodec.encode(snapshot))
+        }
+    } catch (_: StoreException) {
         false
     }
 
