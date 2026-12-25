@@ -6,10 +6,10 @@
 
 | 平台 | 正式版、標籤與來源 | 下載檔 | 系統升級身分 |
 | --- | --- | --- | --- |
-| Android | [android-v0.1.4](https://github.com/hamanpaul/liu-kai/releases/tag/android-v0.1.4) | `liu-kai-android-0.1.4.apk` | `com.hamanpaul.liukai`，versionName 0.1.4、versionCode 6；保留相容簽章 |
-| Windows x64 | [windows-v0.1.5](https://github.com/hamanpaul/liu-kai/releases/tag/windows-v0.1.5) | `liu-kai-windows-0.1.5-x64-setup.exe` | MSI／Burn 70.1.7；沿用原 MSI 與 Bundle 的 UpgradeCode |
+| Android | [android-v0.1.5](https://github.com/hamanpaul/liu-kai/releases/tag/android-v0.1.5) | `liu-kai-android-0.1.5.apk` | `com.hamanpaul.liukai`，versionName 0.1.5、versionCode 7；保留相容簽章 |
+| Windows x64 | [windows-v0.1.6](https://github.com/hamanpaul/liu-kai/releases/tag/windows-v0.1.6) | `liu-kai-windows-0.1.6-x64-setup.exe` | MSI／Burn 70.1.8；沿用原 MSI 與 Bundle 的 UpgradeCode |
 
-本表隨發行 PR 更新為目前來源的目標版本，成品是否已公開以對應 GitHub Release 為準。Android 公開版號在 [app/VERSION](app/VERSION)，Android 內部安裝序號在 [app/VERSION_CODE](app/VERSION_CODE)，每個正式版須大於所有已分發 APK 的安裝序號。Windows 公開版號在 [windows/VERSION](windows/VERSION)，安裝版號的換算與驗證見 [Windows 發行說明](windows/RELEASE_FLOW.md)。根層 [VERSION](VERSION) 和無平台前綴的 annotated tag 是 paulsha-conventions 的整合批次，本次為 `v0.1.9`；兩個產品各自使用自己的 lightweight tag 和 GitHub Release。
+本表隨發行 PR 更新為目前來源的目標版本，成品是否已公開以對應 GitHub Release 為準。Android 公開版號在 [app/VERSION](app/VERSION)，Android 內部安裝序號在 [app/VERSION_CODE](app/VERSION_CODE)，每個正式版須大於所有已分發 APK 的安裝序號。Windows 公開版號在 [windows/VERSION](windows/VERSION)，安裝版號的換算與驗證見 [Windows 發行說明](windows/RELEASE_FLOW.md)。根層 [VERSION](VERSION) 和無平台前綴的 annotated tag 是 paulsha-conventions 的整合批次，本次為 `v0.1.10`；兩個產品各自使用自己的 lightweight tag 和 GitHub Release。
 
 ### Android 0.1.1
 
@@ -48,6 +48,14 @@
 Android App 端對端覆蓋率為行 98.2%、分支 91.0%，100% gate 仍為 FAIL，沒有降低門檻或宣稱全覆蓋；[0.1.2 的驗收決定](docs/android-coverage-acceptance-20261130.md)不自動適用本批，使用者於 2026-12-23 得知上述數字後指示兩端發版。效能與記憶體只在模擬器與本機測試環境量測，沒有 Android 實機數字。
 
 使用者同日表示 GitHub Actions 額度不足，指示本批以本機 `preflight-ci` 全數通過及審查完成作為合併條件。兩端成品的來源與雜湊以各自 Release 的 `SOURCE.txt` 和 `SHA256SUMS.txt` 為準。
+
+### Android 0.1.5 與 Windows 0.1.6
+
+整合批次 `0.1.10` 同時更新兩端，內容為 [PR 44](https://github.com/hamanpaul/liu-kai/pull/44)：Doctor 靠索引檔沿用檢查過的紀錄，開啟、匯出與批次寫入變快；輸入分析頁會推測未分類錯字的原因。Android 組字中按 `?123` 會直接輸出字根，並修正輸入欄剛關閉或切換時可能當掉的錯誤。設定與字表格式不變，既有的 Doctor 與輸入分析紀錄可直接沿用。
+
+Android App 端對端測試的行與分支覆蓋率為 100%，重新通過 0.1.1 起未達成的 100% gate，門檻與排除清單沒有更動。Doctor 的單筆寫入與停用沒有變快。Android 的效能只在模擬器量測，沒有實機數字。Windows 收集程式停頓超過五秒（例如電腦睡眠後喚醒）時，部分程式可能停止收集，切換 Doctor 開關即可恢復；先前版本也有這個限制。
+
+兩端成品的來源與雜湊以各自 Release 的 `SOURCE.txt` 和 `SHA256SUMS.txt` 為準。
 
 ### 發行流程
 
