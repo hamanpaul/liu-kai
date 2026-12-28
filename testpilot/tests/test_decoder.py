@@ -96,6 +96,16 @@ def test_reference_boundaries(subject, monkeypatch, tmp_path):
             assert "private" not in response["output"]
 
 
+def test_sandbox_install_is_not_retried(subject, monkeypatch):
+    p, cases = subject
+    job = dict(cases["windows-sandbox"], _attempt_index=2)
+    worker = Mock()
+    monkeypatch.setattr(subprocess, "run", worker)
+    result = p.execute_step(job, job["steps"][0], None)
+    assert not result["success"] and "attempt-1" in result["output"]
+    worker.assert_not_called()
+
+
 def test_metrics_and_isolation(subject, monkeypatch, tmp_path):
     p, cases = subject
     fake_inputs(tmp_path)

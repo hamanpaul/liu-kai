@@ -28,6 +28,7 @@ New-Item -ItemType Directory -Force build/testpilot | Out-Null
 | `decoder-a2-compat` | 凍結公式後一次性移轉原版，核對合成 A2 與直接編譯的位元組、C++ 正反查、Kotlin／JNI 逐碼輸入及 Windows 主機上的原生逐碼輸入 |
 | `decoder-a2-product` | 比對例外表重建與 Windows 既有公開資料產生的產品索引，逐一核對 71,897 筆配對與兩端輸入，不允許新增字碼或更動候選順序 |
 | `decoder-windows-package` | 驗證 WiX 建置輸出、封裝索引、TSF DLL 在隔離文件上屏及檔案卸載交易。未安裝或註冊輸入法 |
+| `decoder-windows-sandbox` | 在一個全新離線 Windows Sandbox 核對安裝後的 DLL、索引及八個真實輸入案例。含 WinForms、RichEdit、WPF、長英文、同音、注音、Shift 及切回視窗後的 Shift |
 | `decoder-android-package` | 透過 Gradle 建置 A2 debug APK、測試 APK 與 JVM 單元測試，核對字表、報告以及 arm64-v8a、armeabi-v7a、x86、x86_64 的原生庫 |
 | `decoder-android-storage` | 在指定模擬器的 debug APK 執行隔離儲存測試，驗證升級、自訂詞、使用者匯入損壞與恢復。完整 E2E 在設定 `LIUKAI_A2_BASE` 時一併執行並收集覆蓋率 |
 | `hw-a2-product`（`liu_kai` 外掛） | 透過實體鍵盤事件在模擬器輸入框確認「對嘸中」 |
@@ -134,7 +135,12 @@ $env:LIUKAI_REFERENCE_TSV = (Resolve-Path 'windows/assets/dictionary.tsv').Path
 # 按 Windows 發版流程完成 WiX 建置後，指定含 source、wix 和 release 的目錄。
 $env:LIUKAI_WINDOWS_DIST = (Resolve-Path 'windows/dist/platform').Path
 & $tp --root build/testpilot liu_kai_decoder --case decoder-windows-package
+# 以下需 Windows Sandbox CLI，且目前沒有執行中的沙盒。
+$env:LIUKAI_WSB = "$env:LOCALAPPDATA\Microsoft\WindowsApps\wsb.exe"
+& $tp --root build/testpilot liu_kai_decoder --case decoder-windows-sandbox
 ```
+
+沙盒案例先在主機編譯既有輸入測試宿主並驗證測試契約，只在新建的沙盒內安裝。測試包唯讀，只有此次的 `guest/` 輸出資料夾可寫。結束時只停止此次建立的沙盒。這個案例測全新安裝，跨版升級與解除安裝另外驗收。
 
 Windows 會優先使用 `LIUKAI_A2_BASE`，未設定時使用 repo 原有的公開資產產生相同索引。安裝目錄只含一份 `dictionary.a2`。舊目錄可繼續讀取 TSV；若目錄內已有 A2 但內容毀損，禁止切到同目錄的舊檔。測試涵蓋資料移除後的既有工作階段、重開、兩種查詢工具與封裝 DLL。上述回放與隔離文件驗證不能取代沙盒升級測試。
 

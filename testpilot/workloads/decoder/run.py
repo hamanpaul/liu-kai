@@ -254,7 +254,7 @@ def windows_events(tmp):
     return json.loads(result.read_bytes())
 
 
-def windows_package(tmp, output):
+def windows_dist():
     root = ROOT / "windows"
     dist = Path(os.environ["LIUKAI_WINDOWS_DIST"]).resolve()
     check(dist.is_relative_to((root / "dist").resolve()), "expected a build under windows/dist")
@@ -265,6 +265,48 @@ def windows_package(tmp, output):
     check(not (runtime / "dictionary.tsv").exists(), "duplicate dictionary")
     check(hashlib.sha256(image.read_bytes()).hexdigest() == PRODUCT_SHA256, "packaged A2 differs")
     installer = dist / "release" / f"liu-kai-windows-{version}-x64-setup.exe"
+    return version, dist, runtime, installer
+
+
+def windows_sandbox(tmp, output):
+    version, dist, runtime, installer = windows_dist()
+    check(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version), "invalid product version")
+    packet = tmp / "packet"
+    scripts = packet / "windows/native/tests"
+    scripts.mkdir(parents=True)
+    tests = ROOT / "windows/native/tests"
+    host = tmp / "host"
+    toolchain = Path(shutil.which(os.environ.get("CXX", "g++"))).parent
+    run("pwsh", "-NoProfile", "-File", tests / "run-input-host-tests.ps1",
+        "-ToolchainBin", toolchain, "-WorkDir", host)
+    for name in ("input_host_fixture.exe", "input_host_identity.dll", "host-contract-result.json"):
+        shutil.copyfile(host / name, packet / name)
+    for name in ("input_host_identity.cpp", "input_host_fixture.cs", "input_host_oracle.hpp",
+                 "input-host-process.ps1", "run-input-sandbox-tests.ps1"):
+        shutil.copyfile(tests / name, scripts / name)
+    shutil.copyfile(HERE / "sandbox-guest.ps1", packet / "guest.ps1")
+    shutil.copyfile(installer, packet / "setup.exe")
+    expected = {"version": version, "image": PRODUCT_SHA256,
+                "setup": hashlib.sha256((packet / "setup.exe").read_bytes()).hexdigest(),
+                "dll": hashlib.sha256((runtime / "BoshiamyTsf.dll").read_bytes()).hexdigest()}
+    check((dist / "release/SHA256SUMS.txt").read_text().strip().split() ==
+          [expected["setup"], installer.name], "release setup mismatch")
+    write(packet / "expected.json", expected)
+    write(output / "expected.json", expected)
+    guest = output / "guest"
+    guest.mkdir()
+    run("pwsh", "-NoProfile", "-File", HERE / "sandbox.ps1", "-Packet", packet, "-Guest", guest)
+    result = json.loads((guest / "result.json").read_bytes())
+    check(result["verified"] == expected, "unexpected installation")
+    return {"installed_image": 1, "os_input_cases": len(result["passed"]),
+            "focus_shift": int("winforms_textbox-shift_english-focus_away_back" in result["passed"])}
+
+
+def windows_package(tmp, output):
+    root = ROOT / "windows"
+    _, dist, runtime, installer = windows_dist()
+    package = dist / "source/bundle/package"
+    image = runtime / "dictionary.a2"
     tests = root / "native/tests"
     flags = subprocess.check_output(["pwsh", "-NoProfile", "-NonInteractive", "-File",
                                      root / "native/windows-target-flags.ps1"], text=True).splitlines()
@@ -742,6 +784,8 @@ def main(action, output):
             metrics = windows_events(tmp)
         elif action == "windows-package":
             metrics = windows_package(tmp, output)
+        elif action == "windows-sandbox":
+            metrics = windows_sandbox(tmp, output)
         elif action == "windows-delta":
             metrics = windows_gradle_delta(tmp, output)
         elif action == "ndk":

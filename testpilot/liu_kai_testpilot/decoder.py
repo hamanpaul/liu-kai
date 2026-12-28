@@ -43,6 +43,7 @@ REQUIREMENTS = {
     "events": ("JAVA_HOME",),
     "windows-events": (),
     "windows-package": ("LIUKAI_WINDOWS_DIST",),
+    "windows-sandbox": ("LIUKAI_WINDOWS_DIST", "LIUKAI_WSB"),
     "control": (DATA, REFERENCE, "JAVA_HOME"),
 }
 
@@ -85,17 +86,19 @@ class Plugin(PluginBase):
             for filename in INPUT_FILES:
                 if not (Path(os.environ[DATA]) / filename).is_file():
                     return fail(case, "FailEnv", f"Missing {DATA}/{filename}")
-        if action in ("windows", "windows-delta", "windows-events", "windows-package", "layouts") and sys.platform != "win32":
+        if action in ("windows", "windows-delta", "windows-events", "windows-package", "windows-sandbox", "layouts") and sys.platform != "win32":
             return fail(case, "FailEnv", "Windows with MinGW-w64 required")
         if action in ("contract", "benchmark", "ranking", "demand", "b4", "b4-compare",
                       "a2-compat", "a2-rebuild", "a2-product", "jni", "windows", "events",
-                      "windows-events", "windows-package", "control", "layouts") and not shutil.which(os.environ.get("CXX", "g++")):
+                      "windows-events", "windows-package", "windows-sandbox", "control", "layouts") and not shutil.which(os.environ.get("CXX", "g++")):
             return fail(case, "FailEnv", "C++17 compiler not found. Set CXX.")
         if action in ("android", "android-storage") and not re.fullmatch(r"emulator-\d+", os.getenv("LIUKAI_EMULATOR", "")):
             return fail(case, "FailEnv", "Set LIUKAI_EMULATOR to a running Android emulator serial")
         return True
 
     def execute_step(self, case, step, topology):
+        if step["action"] == "windows-sandbox" and case["_attempt_index"] > 1:
+            return {"success": False, "output": "Sandbox installs run once. Inspect attempt-1 before rerunning."}
         output = Path(case["_artifact_dir"]).resolve() / f"attempt-{case['_attempt_index']}"
         output.mkdir(parents=True, exist_ok=False)
         cmd = [sys.executable, "-B", "-I", "-X", "utf8", "testpilot/workloads/decoder/run.py",
