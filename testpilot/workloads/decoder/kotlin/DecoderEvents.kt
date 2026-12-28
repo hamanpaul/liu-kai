@@ -45,6 +45,33 @@ private fun replay(before: CodeLookup, after: CodeLookup, scripts: List<String>)
     return events
 }
 
+private fun checkPhrases(entries: List<TableEntry>, native: NativeTable) {
+    val first = entries.first()
+    val phrases = listOf(
+        UserPhrase("x", "自訂"), UserPhrase(first.code, first.text), UserPhrase("x", "自訂"),
+        UserPhrase("x", "𠮷"), UserPhrase("x123456", "長碼"), UserPhrase("x", "優先"),
+        UserPhrase("x3", "優先"), UserPhrase("a", first.text), UserPhrase("q", "𠮷")
+    )
+    val old = CompiledTable.build(UserPhrases.merge(entries, phrases))
+    check(native.withUserPhrases(emptyList()) === native)
+    val new = native.withUserPhrases(phrases)
+    check(old.alphabet == new.alphabet && old.maxCodeLength == new.maxCodeLength)
+    for (code in phrases.map { it.code } + listOf("", "x1", "x9", "xv", "xx")) {
+        check(old.candidates(code) == new.candidates(code))
+        check(old.hasPrefix(code) == new.hasPrefix(code))
+        check(old.isCode(code) == new.isCode(code))
+        check(old.nextChars(code) == new.nextChars(code))
+    }
+    for (text in phrases.map { it.text } + listOf("星", "佳", "不存在")) {
+        check(old.codesOf(text) == new.codesOf(text))
+        check(old.readingRank(text) == new.readingRank(text))
+    }
+    for (pattern in listOf("*", "x*", "*x*", "*1*", "x*6", "a*", "q*", "*z", "x**"))
+        for (limit in listOf(1, 2, 6, 200))
+            check(old.wildcard(pattern, limit) == new.wildcard(pattern, limit))
+    replay(old, new, listOf("x ", "x1", "x123456 ", "x** ", "x> ", "a ", "q "))
+}
+
 fun main(args: Array<String>) {
     val scripts = listOf(
         "x ", "xv ", "xra ", "xx ", "x1", "x> ", "x>< ", "x>!", "x#", "xra~ ",
@@ -63,6 +90,7 @@ fun main(args: Array<String>) {
             val entries = input.getValue(language.name).map { TableEntry(it[1], it[2], it[3].toLong()) }
             val table = CompiledTable.build(entries)
             val native = NativeTable(index, language.ordinal)
+            if (language == Language.TRADITIONAL) checkPhrases(entries, native)
             check(table.alphabet == native.alphabet && table.maxCodeLength == native.maxCodeLength)
             val allPrefixes = mutableSetOf("", "#", "xxxxx", "字")
             val codes = entries.map { it.code }.distinct()

@@ -9,6 +9,10 @@ plugins {
 
 val doctorSourceProperty = providers.gradleProperty("liukai.doctorSourceCommit")
 val distributionBuild = providers.gradleProperty("liukai.signForDistribution")
+val a2Base = providers.environmentVariable("LIUKAI_A2_BASE")
+if (distributionBuild.isPresent && !a2Base.isPresent) {
+    throw GradleException("A distribution build requires LIUKAI_A2_BASE")
+}
 val performanceInstrumentation = providers.gradleProperty("liukai.performanceInstrumentation").orNull
 if (performanceInstrumentation != null && performanceInstrumentation != "release") {
     throw GradleException("liukai.performanceInstrumentation must be release when specified")
@@ -37,6 +41,14 @@ if (!doctorSourceCommit.matches(Regex("[0-9a-f]{7,40}"))) {
 android {
     namespace = "com.hamanpaul.liukai"
     compileSdk = 35
+    sourceSets["main"].java.srcDir("../shared/decoder/jni")
+    if (a2Base.isPresent) {
+        ndkVersion = "27.0.12077973"
+        externalNativeBuild.cmake {
+            path = rootProject.file("shared/decoder/jni/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
 
     defaultConfig {
         applicationId = "com.hamanpaul.liukai"
@@ -51,6 +63,10 @@ android {
         }
         buildConfigField("String", "DOCTOR_SOURCE_COMMIT", "\"$doctorSourceCommit\"")
         buildConfigField("String", "DOCTOR_SOURCE_COMMIT_ORIGIN", "\"$doctorSourceCommitOrigin\"")
+        buildConfigField("boolean", "BUNDLED_A2", a2Base.isPresent.toString())
+        if (a2Base.isPresent) {
+            externalNativeBuild.cmake.arguments += "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON"
+        }
     }
 
     buildTypes {
@@ -122,6 +138,12 @@ if (releasePerformanceTests) {
 // LIU_KAI_DATA 指定），建置前以 liu-kai-cli bundle 編譯成 assets/bundled.liutable 內建進 APK。
 // 字表原始檔不進 git；沒有字表時（例如 CI）略過，APK 不內建字表，需在設定頁匯入。
 abstract class BundleTableTask @Inject constructor(private val execOps: ExecOperations) : DefaultTask() {
+    @get:Optional @get:InputFile
+    abstract val base: RegularFileProperty
+
+    @get:InputFile
+    abstract val compiler: RegularFileProperty
+
     @get:InputFiles
     abstract val sources: ConfigurableFileCollection
 
@@ -136,6 +158,14 @@ abstract class BundleTableTask @Inject constructor(private val execOps: ExecOper
         val dir = outputDir.get().asFile
         dir.deleteRecursively()
         dir.mkdirs()
+        if (base.isPresent) {
+            execOps.exec {
+                executable = if (File.separatorChar == '\\') "python" else "python3"
+                args("-I", "-S", "-B", "-X", "utf8", compiler.get().asFile, "product", base.get().asFile,
+                    File(dir, "dictionary.a2"), "--report", File(dir, "dictionary-report.txt"))
+            }
+            return
+        }
         val files = sources.files.toList()
         if (!files.all { it.exists() }) {
             logger.lifecycle("找不到字表 ${files.joinToString()}：APK 不內建字表")
@@ -165,7 +195,12 @@ val tableDir = providers.gradleProperty("liukai.tableDir")
     .orElse(System.getProperty("user.home") + "/prj_pri/liu-kai-data")
 
 val bundleTable by tasks.registering(BundleTableTask::class) {
-    sources.from(tableDir.map { dir -> listOf("liu_ibus_final.txt", "lime_liu7.txt").map { File(dir, it) } })
+    compiler.set(rootProject.layout.projectDirectory.file("shared/decoder/compile_index.py"))
+    if (a2Base.isPresent) {
+        base.set(rootProject.file(a2Base.get()))
+    } else {
+        sources.from(tableDir.map { dir -> listOf("liu_ibus_final.txt", "lime_liu7.txt").map { File(dir, it) } })
+    }
     cliClasspath.from(cliRuntime)
     outputDir.set(layout.buildDirectory.dir("generated/liukai-table"))
 }

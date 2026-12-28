@@ -2,7 +2,7 @@ package com.hamanpaul.liukai.core.analysis
 
 import com.hamanpaul.liukai.core.engine.Language
 import com.hamanpaul.liukai.core.reading.Readings
-import com.hamanpaul.liukai.core.table.CompiledTable
+import com.hamanpaul.liukai.core.table.CodeLookup
 import kotlin.math.abs
 
 private const val BOTH = "%1\$s → %2\$s"
@@ -47,7 +47,7 @@ private val HINTED_REASONS = setOf(ObservationReason.NO_MATCH_AT_CONFIRMATION, O
  * 「輸入分析」頁的推測：只讀已存的紀錄與目前字表，不是確認過的事實，所以不儲存也不改動紀錄。
  * Windows 版有同一套規則；成本、順序與上限改動時兩邊要一起改，並重新產生 shared/testdata/analysis/hints-v1.tsv。
  */
-class AnalysisHints(private val table: CompiledTable, private val readings: Readings) {
+class AnalysisHints(private val table: CodeLookup, private val readings: Readings) {
     private val keys = table.alphabet.sorted().map(Char::toString)
 
     /** [hintable] 紀錄的推測文字，推測不出來時為 null；[escape] 處理其中的文字與字碼。 */

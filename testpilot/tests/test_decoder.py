@@ -91,7 +91,7 @@ def test_reference_boundaries(subject, monkeypatch, tmp_path):
         assert (decoder.REFERENCE in child) == (key in readers)
         assert (decoder.APK in child) == (key == "bundle-identity")
         assert (decoder.PATCH in child) == (key == "a2-rebuild")
-        assert (decoder.BASE in child) == (key == "a2-product")
+        assert (decoder.BASE in child) == (key in ("a2-product", "android-package"))
         if key in readers or key == "a2-rebuild":
             assert "private" not in response["output"]
 

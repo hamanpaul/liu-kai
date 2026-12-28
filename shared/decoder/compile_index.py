@@ -174,7 +174,7 @@ def link(primary, directory):
     return result
 
 
-def product(path):
+def product(path, report):
     """Apply only approved additions, after checking the immutable compatibility base."""
     # The Windows release runner can bootstrap from the existing public
     # Windows asset. Offline builds can instead use a formula + exception link.
@@ -185,7 +185,15 @@ def product(path):
     traditional = sections["TRADITIONAL"]
     # #46: 亻 + 土 + 土. Keep ve as the shortest code and retain its frequency.
     traditional.append((key("pyy"), ord("佳"), 0, len(traditional), 3))
-    return encode(sections)
+    result = encode(sections)
+    if report:
+        lines = ["來源：", "  dictionary.a2", f"  sha256 {digest(result).hex()[:16]}…", "載入區段："]
+        for name, rows in sections.items():
+            codes = len({r[0] for r in rows})
+            texts = len({r[1] for r in rows})
+            lines.append(f"  {name}：{len(rows)} 組、{codes} 碼、{texts} 字（原始 {len(rows)} 列）")
+        report.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    return result
 
 
 def main():
@@ -193,8 +201,9 @@ def main():
         parser = argparse.ArgumentParser(description=__doc__)
         parser.add_argument("base", type=Path)
         parser.add_argument("output", type=Path)
+        parser.add_argument("--report", type=Path)
         args = parser.parse_args(sys.argv[2:])
-        image = product(args.base)
+        image = product(args.base, args.report)
         with args.output.open("xb") as stream:
             stream.write(image)
         return

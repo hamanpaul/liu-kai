@@ -588,6 +588,25 @@ def compatibility(tmp, output, rebuild=False):
     return metrics
 
 
+def android_package(output):
+    gradle(":app:testDebugUnitTest", ":app:assembleDebug", ":app:assembleDebugAndroidTest")
+    apk = ROOT / "app/build/outputs/apk/debug/app-debug.apk"
+    sizes = {}
+    with zipfile.ZipFile(apk) as archive:
+        check("assets/bundled.liutable" not in archive.namelist(), "duplicate bundled data")
+        image = archive.read("assets/dictionary.a2")
+        check(hashlib.sha256(image).hexdigest() == PRODUCT_SHA256, "wrong APK dictionary")
+        check(PRODUCT_SHA256[:16] in archive.read("assets/dictionary-report.txt").decode(), "wrong report")
+        for abi, machine in (("armeabi-v7a", 40), ("arm64-v8a", 183), ("x86", 3), ("x86_64", 62)):
+            data = archive.read(f"lib/{abi}/libliukai_decoder.so")
+            check(data[:4] == b"\x7fELF" and int.from_bytes(data[18:20], "little") == machine, "ABI mismatch")
+            check(b"Java_com_hamanpaul_liukai_decoder_NativeIndex_lookup\0" in data, "missing JNI")
+            sizes[abi] = len(data)
+    write(output / "payload.json", {"dictionary_sha256": PRODUCT_SHA256, "native_bytes": sizes,
+                                   "apk_bytes": apk.stat().st_size, "apk_sha256": hashlib.sha256(apk.read_bytes()).hexdigest()})
+    return {"image_verified": 1, "abis": len(sizes), "dictionary_bytes": len(image)}
+
+
 def ndk(tmp, target=None):
     sdk = Path(os.environ["ANDROID_HOME"])
     toolchain = sdk / "ndk/27.0.12077973/build/cmake/android.toolchain.cmake"
@@ -661,6 +680,8 @@ def main(action, output):
             metrics = {"verified": 1}
         elif action == "a2-product":
             metrics = product_index(tmp, output)
+        elif action == "android-package":
+            metrics = android_package(output)
         elif action == "gradle":
             gradle(":core:check", ":cli:check", ":app:testDebugUnitTest", "assembleDebug")
             metrics = {"verified": 1}

@@ -63,7 +63,8 @@ class Readings internal constructor(data: Lazy<CompiledTable>) {
         }
 
         /** 讀取打包在 core 內的 `/readings.tsv`（由 cli gen-readings 產生，隨 core 一起發佈）。 */
-        fun loadBundled(): Readings =
-            parse(Readings::class.java.getResource("/readings.tsv")!!.readText().lineSequence())
+        fun loadBundled(): Readings = Readings(lazy {
+            parse(Readings::class.java.getResource("/readings.tsv")!!.readText().lineSequence()).data
+        })
     }
 }

@@ -23,6 +23,7 @@ REQUIREMENTS = {
     "a2-compat": (DATA, REFERENCE, "JAVA_HOME"),
     "a2-rebuild": (DATA, PATCH),
     "a2-product": (BASE, REFERENCE, "JAVA_HOME"),
+    "android-package": (BASE, "ANDROID_HOME", "JAVA_HOME"),
     "reproduce": (DATA,),
     "compare": (DATA, REFERENCE),
     "ranking": (DATA, REFERENCE),

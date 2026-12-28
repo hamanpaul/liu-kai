@@ -13,9 +13,9 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = (ROOT / "app/VERSION").read_text().strip()
 VERSION_CODE = int((ROOT / "app/VERSION_CODE").read_text().strip())
-# From the signed public v0.1.1 APK. Update the table digest only after reviewing
-# a data or compiler change against the independently approved dictionary.
-TABLE_SHA256 = "eb6cd2c28724a992a7864e33e6bf6b123a87f2aa3281a80053287d856786db28"
+# #46: Windows and Android product A2, verified against the approved legacy
+# data with exactly one additional traditional pair (pyy).
+TABLE_SHA256 = "af7a2c3f42e7246b61ccaafd4a79eddc51c465f47a6ab0d3bdcf2c92183548f5"
 SIGNER_SHA256 = "a61ee662f83fd693890e1272e4d150d9797915d00f2655a2b4a32ff5c5eee222"
 
 
@@ -50,7 +50,10 @@ def check_signer(certs):
 
 def verify(apk):
     with zipfile.ZipFile(apk) as archive:
-        table = "assets/bundled.liutable"
+        table = "assets/dictionary.a2"
+        require("assets/bundled.liutable" not in archive.namelist(), "Unexpected legacy dictionary")
+        for abi in ("arm64-v8a", "armeabi-v7a", "x86_64", "x86"):
+            require(archive.namelist().count(f"lib/{abi}/libliukai_decoder.so") == 1, f"Missing decoder for {abi}")
         require(archive.namelist().count(table) == 1, "Expected exactly one bundled dictionary in the distribution APK")
         require(sha256(archive.read(table)).hexdigest() == TABLE_SHA256,
                 "Packaged dictionary differs from the approved release dictionary")

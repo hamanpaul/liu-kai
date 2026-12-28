@@ -28,6 +28,7 @@ New-Item -ItemType Directory -Force build/testpilot | Out-Null
 | `decoder-a2-compat` | 凍結公式後一次性移轉原版，核對合成 A2 與直接編譯的位元組、C++ 正反查、Kotlin／JNI 逐碼輸入及 Windows 主機上的原生逐碼輸入 |
 | `decoder-a2-product` | 比對例外表重建與 Windows 既有公開資料產生的產品索引，逐一核對 71,898 筆配對與兩端輸入，唯一變更為繁中加入 `pyy → 佳` |
 | `decoder-windows-package` | 驗證 WiX 建置輸出、封裝索引、TSF DLL 在隔離文件上屏及檔案卸載交易。未安裝或註冊輸入法 |
+| `decoder-android-package` | 透過 Gradle 建置 A2 debug APK、測試 APK 與 JVM 單元測試，核對字表、報告以及 arm64-v8a、armeabi-v7a、x86、x86_64 的原生庫 |
 | `decoder-a2-rebuild` | 僅從公開資料和獨立的例外層重建，驗證原始碼表路徑沒有傳入，核對整個執行期檔案的 SHA-256 |
 | `decoder-jni-host` | JDK 17 載入同一個 C++17 核心，核對 Unicode、順序、反查、輸入邊界、重複關閉與 JNI 查詢時間 |
 | `decoder-ndk` | 以 CMake 3.22.1、NDK 27.0.12077973、API 30 建置兩種 ABI，檢查 ELF 架構及 JNI 入口 |
@@ -127,12 +128,15 @@ $env:LIUKAI_A2_PATCH = (Resolve-Path 'build/decoder/compat/3f1de18e3e25524d/exce
 $env:LIUKAI_A2_BASE = (Resolve-Path 'build/decoder/compat/3f1de18e3e25524d/lookup.a2').Path
 $env:LIUKAI_REFERENCE_TSV = (Resolve-Path 'windows/assets/dictionary.tsv').Path
 & $tp --root build/testpilot liu_kai_decoder --case decoder-a2-product
+& $tp --root build/testpilot liu_kai_decoder --case decoder-android-package
 # 按 Windows 發版流程完成 WiX 建置後，指定含 source、wix 和 release 的目錄。
 $env:LIUKAI_WINDOWS_DIST = (Resolve-Path 'windows/dist/platform').Path
 & $tp --root build/testpilot liu_kai_decoder --case decoder-windows-package
 ```
 
 Windows 會優先使用 `LIUKAI_A2_BASE`，未設定時使用 repo 原有的公開資產產生相同索引。安裝目錄只含一份 `dictionary.a2`。舊目錄可繼續讀取 TSV；若目錄內已有 A2 但內容毀損，禁止切到同目錄的舊檔。測試涵蓋資料移除後的既有工作階段、重開、兩種查詢工具與封裝 DLL。上述回放與隔離文件驗證不能取代沙盒升級測試。
+
+Android 發行建置需要 `LIUKAI_A2_BASE`、NDK 27.0.12077973 和 CMake 3.22.1。未設定時保留原有的本地字表及無字表開發建置。內建 A2 只載入一次，自訂詞在繁中查詢時合併，匯入的字表優先，清除後回到內建資料。以 TestPilot 的 Kotlin 逐鍵測例和原先 `CompiledTable` 的合併結果對照，涵蓋同碼優先、長碼、反查、同音排序、萬用字及翻頁。
 
 ## B4 部件實驗
 

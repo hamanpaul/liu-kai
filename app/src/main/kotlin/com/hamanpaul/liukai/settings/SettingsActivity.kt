@@ -78,7 +78,7 @@ class SettingsActivity : Activity() {
                 { "損毀（${it.message}），請重新匯入" },
             )
             status.text = "輸入法：${if (enabled) "已啟用" else "未啟用"}／${if (selected) "使用中" else "未切換"}\n字表：$table"
-            loaded.getOrNull()?.let { if (report.text.isEmpty()) report.text = it.image.report }
+            loaded.getOrNull()?.let { if (report.text.isEmpty()) report.text = it.report }
         }
     }
 
