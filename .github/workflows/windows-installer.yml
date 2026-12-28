@@ -42,6 +42,22 @@ jobs:
         with:
           msystem: MINGW64
           install: mingw-w64-x86_64-gcc mingw-w64-x86_64-binutils
+      - name: Replay Windows candidates and commits through both decoders
+        shell: pwsh
+        working-directory: ${{ github.workspace }}
+        env:
+          PYTHONUTF8: "1"
+        run: |
+          python -m venv build/testpilot-env
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $python = '.\build\testpilot-env\Scripts\python.exe'
+          & $python -m pip install 'testpilot-core @ https://github.com/hamanpaul/testpilot-core/releases/download/v1.0.0/testpilot_core-1.0.0-py3-none-any.whl' -e testpilot
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $toolchain = Join-Path '${{ steps.msys.outputs.msys2-location }}' 'mingw64\bin'
+          $env:PATH = $toolchain + ';' + $env:PATH
+          New-Item -ItemType Directory -Path build/testpilot -Force | Out-Null
+          & .\build\testpilot-env\Scripts\testpilot.exe --root build/testpilot liu_kai_decoder --case decoder-windows-events
+          exit $LASTEXITCODE
       - name: Acquire and verify WiX 6.0.2
         shell: pwsh
         env:

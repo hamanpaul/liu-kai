@@ -73,4 +73,4 @@ jobs:
       - name: Shared decoder contract (synthetic inputs only)
         run: |
           mkdir -p build/testpilot
-          testpilot --root build/testpilot liu_kai_decoder --case decoder-contract --case decoder-jni-host --case decoder-windows-events --case decoder-kotlin-events
+          testpilot --root build/testpilot liu_kai_decoder --case decoder-contract --case decoder-jni-host --case decoder-kotlin-events

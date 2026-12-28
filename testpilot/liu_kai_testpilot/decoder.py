@@ -69,7 +69,7 @@ class Plugin(PluginBase):
             for filename in INPUT_FILES:
                 if not (Path(os.environ[DATA]) / filename).is_file():
                     return fail(case, "FailEnv", f"Missing {DATA}/{filename}")
-        if action in ("windows", "windows-delta") and sys.platform != "win32":
+        if action in ("windows", "windows-delta", "windows-events") and sys.platform != "win32":
             return fail(case, "FailEnv", "Windows with MinGW-w64 required")
         if action in ("contract", "benchmark", "jni", "windows", "events", "windows-events", "control") and not shutil.which(os.environ.get("CXX", "g++")):
             return fail(case, "FailEnv", "C++17 compiler not found. Set CXX.")
@@ -96,7 +96,7 @@ class Plugin(PluginBase):
             # Never echo interpreter diagnostics containing a private reference path.
             if REFERENCE in env:
                 return {"success": False, "output": "Check public input hashes and the offline reference SHA-256"}
-            return {"success": False, "output": run.stderr.decode("utf-8", "replace")[-1600:]}
+            return {"success": False, "output": run.stderr.decode("utf-8", "replace")[:1600]}
         metrics = json.loads((output / "metrics.json").read_bytes())
         return {"success": True, "metrics": metrics, "output": json.dumps(metrics, sort_keys=True)}
 

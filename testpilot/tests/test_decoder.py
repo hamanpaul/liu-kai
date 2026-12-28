@@ -64,6 +64,7 @@ def test_environment(subject, monkeypatch, tmp_path):
     assert p.verify_env(cases["android"], None)
     monkeypatch.setattr(decoder.sys, "platform", "linux")
     assert not p.verify_env(cases["windows-profile"], None)
+    assert not p.verify_env(cases["windows-events"], None)
     monkeypatch.setattr(decoder.shutil, "which", lambda _: None)
     assert not p.verify_env(cases["contract"], None)
 

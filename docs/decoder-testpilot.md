@@ -42,7 +42,7 @@ New-Item -ItemType Directory -Force build/testpilot | Out-Null
 
 ## 平台驗證
 
-Gradle 以隔離的 `decoderProbe` source set 封裝 [Kotlin 測例](../testpilot/workloads/decoder/kotlin/DecoderEvents.kt) 和 [JNI 介面](../shared/decoder/jni)。需要 JDK 17 和專案的 Android SDK。若依賴已齊，可設 `LIUKAI_GRADLE_OFFLINE=1`。Windows 的等效測例使用 [原生輸入引擎](../windows/native/engine.hpp) 和 [唯讀索引介面](../windows/native/indexed_table.hpp)，可在 Windows 或 x86-64 Linux 執行。
+Gradle 以隔離的 `decoderProbe` source set 封裝 [Kotlin 測例](../testpilot/workloads/decoder/kotlin/DecoderEvents.kt) 和 [JNI 介面](../shared/decoder/jni)。需要 JDK 17 和專案的 Android SDK。若依賴已齊，可設 `LIUKAI_GRADLE_OFFLINE=1`。Windows 的等效測例使用 [原生輸入引擎](../windows/native/engine.hpp) 和 [唯讀索引介面](../windows/native/indexed_table.hpp)，其中 CP950 判斷需使用 Windows 系統 API，因此在 Windows CI 執行。
 
 ```powershell
 & $tp --root build/testpilot liu_kai_decoder --case decoder-kotlin-events --case decoder-windows-events
