@@ -92,6 +92,8 @@ $env:LIUKAI_REFERENCE_APK = (Resolve-Path '<本機 liu-kai-android-0.1.5.apk>').
 
 B1 到 B4 使用隔離的 Python 行程、檔案白名單及雜湊檢查。生成行程不接收原表或 APK 路徑。需要對照資料的測例都在各自的生成與核對完成後才讀取原表。只有 `decoder-bundle-identity` 需要 APK。B3 的兩次生成清單 SHA-256 都須等於 `6b773f9746c5bb14ba5d342a47999d9b08d3806d9e2a2b1d094f94b15fd52a91`。這些檢查界定生成器的資料流，不代表已取得各項資料的散布授權。
 
+Windows 的 `decoder-windows-profile`、`decoder-windows-layouts` 及 `decoder-a2-product` 需要本機有 [Windows 0.1.6 原始碼](https://github.com/hamanpaul/liu-kai/commit/9217964f96665fbbfb409d47bfd9591fb0f13f0d) 的 Git 物件。三者在比對階段只取該版本的 C++ 標頭，以當時的 TSV 查詢方式作為基準。`decoder-a2-product` 另將實際相容索引的量測存入 `windows-profile.json`，原始資料在 `windows-load.csv` 和 `windows-stroke.csv`。載入時間為五個新程序的中位數，未清系統快取。逐鍵時間為九輪查詢平均耗時的中位數，不涵蓋輸入視窗及螢幕繪製。
+
 ## A2 相容例外表
 
 正式資料移轉使用 [編譯器](../shared/decoder/compile_index.py) 的 `split` 和 `link`。先獨立執行兩次 B4，再各取原生 C++ 結構推導的第一個碼，未完成的拆法略過。此步不採用猜測的簡碼、候選替代順位或 B4 擴張清單。只有兩次生成相同且通過版本核對後，移轉程序才能開啟指定對照資料。

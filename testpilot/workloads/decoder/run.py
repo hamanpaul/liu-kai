@@ -24,6 +24,7 @@ PYTHON = [sys.executable, "-B", "-I", "-S", "-X", "utf8"]
 FREEZE = "6b773f9746c5bb14ba5d342a47999d9b08d3806d9e2a2b1d094f94b15fd52a91"
 B4_FREEZE = "93ba8e860db3f72afedaa063481b824250dbbef50f41a171c87867bb331d2f18"
 PRODUCT_SHA256 = "3f1de18e3e25524d14e71602272f21d95a039af905664f571647283415b07e6a"
+BASE_COMMIT = "9217964f96665fbbfb409d47bfd9591fb0f13f0d"
 EXE = ".exe" if os.name == "nt" else ""
 
 
@@ -328,15 +329,33 @@ def windows_package(tmp, output):
     return {"image_verified": 1, "tsf_verified": 1, "inventory_verified": 1}
 
 
+def baseline(tmp, *paths):
+    archive = tmp / "base.zip"
+    run("git", "archive", "--format=zip", "-o", archive, BASE_COMMIT, *paths)
+    base = tmp / "base"
+    with zipfile.ZipFile(archive) as source:
+        source.extractall(base)
+    return base
+
+
+def build_comparison(tmp, source, binary):
+    # Use the actual pre-A2 TSV reader. Never measure the new adapter as the old release.
+    old = baseline(tmp, "windows/native/*.hpp")
+    build(source, binary, "-I", old / "windows/native", "-lpsapi")
+
+
 def windows(tmp, output):
-    binary = tmp / "profile.exe"
-    build(HERE / "windows.cpp", binary, "-I", ROOT / "windows/native", "-lpsapi")
     files, metrics = prepare_images(tmp, ("b3",))
-    table = tmp / "b3.tsv"
-    metrics["tsv_bytes"] = table.stat().st_size
+    return {**metrics, **windows_profile(tmp, output, tmp / "b3.tsv", files[0])}
+
+
+def windows_profile(tmp, output, table, image):
+    binary = tmp / "profile.exe"
+    build_comparison(tmp, HERE / "windows.cpp", binary)
+    metrics = {"tsv_bytes": table.stat().st_size, "baseline_commit": BASE_COMMIT}
 
     def collect(action):
-        return subprocess.check_output([binary, action, table, files[0]], text=True)
+        return subprocess.check_output([binary, action, table, image], text=True)
 
     timings = "round,shared,pairs,keys,strokes,ns\n" + collect("compare")
     (output / "windows-stroke.csv").write_text(timings, encoding="ascii")
@@ -367,11 +386,7 @@ def gradle(*tasks):
 
 def windows_gradle_delta(tmp, output):
     # Compare baseline failures, never use this control as a release gate.
-    revision = "9217964f96665fbbfb409d47bfd9591fb0f13f0d"
-    run("git", "archive", "--format=zip", "-o", tmp / "base.zip", revision)
-    base = tmp / "base"
-    with zipfile.ZipFile(tmp / "base.zip") as archive:
-        archive.extractall(base)
+    base = baseline(tmp)
 
     def failures(root):
         try:
@@ -386,7 +401,7 @@ def windows_gradle_delta(tmp, output):
                 for t in tests if t.find("failure") is not None}
 
     before, after = failures(base), failures(ROOT)
-    write(output / "core-failures.json", {"revision": revision, "before": before, "after": after})
+    write(output / "core-failures.json", {"revision": BASE_COMMIT, "before": before, "after": after})
     return {"baseline_failed": len(before), "current_failed": len(after),
             "new_failures": len(after.items() - before.items())}
 
@@ -462,7 +477,7 @@ def layouts(tmp, output):
     table = control_table(tmp)
     subprocess.run([*PYTHON, HERE / "layouts/images.py"], cwd=tmp, check=True)
     binary = tmp / "layouts.exe"
-    build(HERE / "layouts/bench.cpp", binary, "-I", ROOT / "windows/native", "-lpsapi")
+    build_comparison(tmp, HERE / "layouts/bench.cpp", binary)
     names = ["tsv", "sorted", "prefix", "tight", "mph", "trie", "hint"]
     metrics = {"layouts": len(names), "rounds": 9}
     seen = {}
@@ -551,6 +566,11 @@ def product_index(tmp, output):
     check(image.read_bytes() == clean_build.read_bytes(), "bootstrap differs from rebuilt A2")
     metrics = verify_image(tmp, output, table, image, replay_windows=True)
     check(hashlib.sha256(image.read_bytes()).hexdigest() == PRODUCT_SHA256, "unexpected product A2")
+    if os.name == "nt":
+        profile = windows_profile(tmp, output, table, image)
+        check(profile["pairs"] == metrics["control_pairs"] and profile["keys"] == metrics["control_keys"],
+              "incomplete Windows profile")
+        write(output / "windows-profile.json", profile)
     write(output / "a2-sha256.json", {"dictionary.a2": PRODUCT_SHA256})
     return {**metrics, "product_identical": 1}
 
