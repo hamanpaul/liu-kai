@@ -1,0 +1,9 @@
+id: decoder-b4-release-parity
+name: 驗證 B4 既有候選完全相符、空碼不變且僅擴充繁中 pyy
+steps:
+  - id: run
+    action: b4-compare
+    timeout: 360
+pass_criteria:
+  - {metric: b4_target_differences, equals: 0}
+  - {metric: b4_alias, equals: 1}

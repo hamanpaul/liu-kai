@@ -22,6 +22,7 @@ DECODER = ROOT / "shared/decoder"
 SYNTHETIC = ROOT / "shared/testdata/decoder/entries.tsv"
 PYTHON = [sys.executable, "-B", "-I", "-S", "-X", "utf8"]
 FREEZE = "6b773f9746c5bb14ba5d342a47999d9b08d3806d9e2a2b1d094f94b15fd52a91"
+B4_FREEZE = "93ba8e860db3f72afedaa063481b824250dbbef50f41a171c87867bb331d2f18"
 EXE = ".exe" if os.name == "nt" else ""
 
 
@@ -90,15 +91,67 @@ def reproduce(tmp, output):
                               for k in ("pairs", "keys")}}
 
 
-def compare(tmp, output, ranking=False):
+def component_rules(tmp, output):
+    # The two independent runs only see public inputs and B2/B3 outputs.
+    folder = tmp / "b4"
+    folder.mkdir()
+    clean = {k: v for k, v in os.environ.items() if not k.startswith("LIUKAI_")}
+    sources = {
+        "features.py": HERE / "b4/features.py", "geometry.py": tmp / "b3/geometry.py",
+        "graphics.txt": tmp / INPUT_FILES[2], "shapes.tsv": tmp / "b2/first/shapes.tsv",
+        "scope.tsv": tmp / "b2/first/scope.tsv", "b3.tsv": tmp / "b3/first/dictionary.tsv",
+        "changes.tsv": tmp / "b3/first/changes.tsv", "formula.hpp": DECODER / "formula.hpp",
+        "compose.cpp": HERE / "b4/compose.cpp",
+    }
+    binary = folder / ("compose" + EXE)
+    build(sources["compose.cpp"], binary)
+    manifest = {"inputs": {key: hashlib.sha256(src.read_bytes()).hexdigest() for key, src in sources.items()}}
+    for attempt in ("first", "repeat"):
+        job = folder / attempt
+        job.mkdir()
+        for key, source in sources.items():
+            shutil.copyfile(source, job / key)
+
+        def invoke(*command, data=b""):
+            return subprocess.check_output(command, input=data, env=clean, cwd=job).replace(b"\r\n", b"\n")
+
+        features = invoke(*PYTHON, "features.py", "features")
+        codes = invoke(binary, data=features)
+        (job / "codes.tsv").write_bytes(codes)
+        files = {"features": features, "native": codes}
+        for profile, filename in (("inclusive", "dictionary.tsv"), ("compact", "compact.tsv")):
+            files[filename] = invoke(*PYTHON, "features.py", profile)
+            (job / filename).write_bytes(files[filename])
+        hashes = {name: hashlib.sha256(buf).hexdigest() for name, buf in files.items()}
+        check(manifest.setdefault("files", hashes) == hashes, "non-reproducible B4")
+    frozen = (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode()
+    check(hashlib.sha256(frozen).hexdigest() == B4_FREEZE, "unknown B4 freeze")
+    (output / "b4-freeze.json").write_bytes(frozen)
+    native = codes.decode("ascii").splitlines()
+    scope = (folder / "first/scope.tsv").read_text(encoding="utf-8").splitlines()
+    aliases = {tuple(s.split("\t")[:2]): k.split("\t") for s, k in zip(scope, native, strict=True)}
+    check("pyy" in aliases["TRADITIONAL", "佳"], "component expansion")
+    result = {"structural_alias": 1, "b4_reproducible": 1}
+    for name in ("dictionary.tsv", "compact.tsv"):
+        entries = [row.split("\t") for row in files[name].decode().splitlines()[1:]]
+        prefix = "b4" if name == "dictionary.tsv" else "compact"
+        result[prefix + "_alias"] = int(any(row[:3] == ["TRADITIONAL", "pyy", "佳"] for row in entries))
+        result[prefix + "_pairs"] = len(entries)
+        result[prefix + "_keys"] = len({(s, k) for s, k, *_ in entries})
+    return result
+
+
+def compare(tmp, output, profile="b3"):
     b3 = tmp / "b3"
     shutil.copyfile(HERE / "b3/evaluate.py", b3 / "evaluate.py")
-    run(*PYTHON, b3 / "evaluate.py", "ranking" if ranking else "b3")
+    run(*PYTHON, b3 / "evaluate.py", profile)
     shutil.copyfile(b3 / "evaluation.json", output / "evaluation.json")
     results = json.loads((output / "evaluation.json").read_bytes())
-    if ranking:
+    if profile == "ranking":
         return {name + "_" + k: v for name, scores in results.items() for k, v in scores.items()}
     stats = results["ALL"]
+    if profile == "b4":
+        return {name.lower() + "_" + k: v for name, scores in stats.items() for k, v in scores.items()}
     metrics = stats["B3"]
     metrics["different_lists"] = metrics["ref_keys"] - metrics["full"]
     for rule in ("geometry", "order", "short"):
@@ -177,7 +230,7 @@ def benchmark(tmp, output, names=("b2", "b3")):
         records = list(csv.DictReader(f))
     if names[1] == "extension":
         return {**metrics, **demand_metrics(records)}
-    for scenario in ("stroke", "exact", "reverse"):
+    for scenario in ("stroke", "exact", "reverse", "next"):
         for name in names:
             series = [r for r in records if r["scenario"] == scenario and r["index"] == name]
             check([int(r["round"]) for r in series] == list(range(9)), "missing timing sample")
@@ -468,13 +521,19 @@ def main(action, output):
             gradle(":core:check", ":cli:check", ":app:testDebugUnitTest", "assembleDebug")
             metrics = {"verified": 1}
         elif action in ("reproduce", "compare", "benchmark", "windows", "control", "ranking",
-                        "bundle", "layouts", "demand"):
+                        "bundle", "layouts", "demand", "b4", "b4-compare"):
             metrics = reproduce(tmp, output)
+            if action in ("b4", "b4-compare"):
+                metrics.update(component_rules(tmp, output))
+                if action == "b4":
+                    metrics.update(benchmark(tmp, output, ("b3", "b4")))
+                else:
+                    metrics.update(compare(tmp, output, "b4"))
             if action == "compare":
                 metrics.update(compare(tmp, output))
             if action == "ranking":
                 metrics.update(benchmark(tmp, output, ("plain", "layered")))
-                metrics.update(compare(tmp, output, ranking=True))
+                metrics.update(compare(tmp, output, "ranking"))
             if action == "benchmark":
                 metrics.update(benchmark(tmp, output))
             if action == "demand":

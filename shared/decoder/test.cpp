@@ -1,4 +1,5 @@
 #include "index.hpp"
+#include "formula.hpp"
 #include <cassert>
 #include <fstream>
 #include <iostream>
@@ -24,6 +25,19 @@ static void reject_resealed(std::string data) {
 }
 int main(int argc, char** argv) {
     assert(argc == 2);
+    using namespace formula;
+    assert(compose("v",'e') == "ve");
+    assert(expand("v",0,"pyy",'e') == "pyy");
+    assert(expand("av",1,"pyy",'e') == "apyy");
+    assert(expand("abcde",3,"xx",'e').empty());
+    assert(expand("abcde",4,"xy",'e') == "abcy");
+    assert(expand("x",1,"xy",'e').empty());
+    assert(compose("e",'e',true) == "e");
+    assert(compose("ab",'j') == "abj");
+    assert(compose("abc",0) == "abc");
+    assert(compose("abc??z",0) == "abcz");
+    assert(compose("ab?dz",'x').empty());
+    assert(compose("ab",0).empty() && compose("",'o').empty());
     auto bytes = read(argv[1]);
     const Index index(bytes);
     auto& t = index[0];

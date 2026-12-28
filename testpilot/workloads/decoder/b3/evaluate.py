@@ -46,14 +46,42 @@ def stat(ref,base,table):
             relative_comparable=len(pos)>=2,relative_ok=len(pos)>=2 and pos==sorted(pos),
             comparisons=len(pos)*(len(pos)-1)//2,inversions=sum(i>j for i,j in combinations(pos,2)))
     return dict(a)
+def components(m, truth, base, expanded, compact):
+    # Only aggregate counts leave the local comparison. Keep the requested
+    # additional Traditional alias separate from the strict historical score.
+    expected = dict(truth)
+    alias = ('TRADITIONAL','pyy')
+    require(alias not in expected, 'changed alias baseline')
+    expected[alias] = ['佳']
+    out = {}
+    for mode in ('ALL', *m['sections']):
+        def select(table):
+            return {k:v for k,v in table.items() if mode == 'ALL' or k[0] == mode}
+        ref, prior, target = map(select, (truth, base, expected))
+        scores = out[mode] = {}
+        for name, table in (('B3',prior), ('B4',select(expanded)), ('Compact',select(compact))):
+            result = scores[name] = stat(ref,prior,table)
+            result['extra_keys'] = len(table.keys()-ref.keys())
+            result['different_lists'] = len(ref)-result['full']
+            result['order_only'] = result['matched']-result['exact_order']
+            result['target_differences'] = sum(target.get(k)!=table.get(k) for k in target.keys()|table.keys())
+    Path('evaluation.json').write_text(json.dumps(out,indent=2)+'\n',encoding='utf8')
+
 def main():
     m=frozen()
     base=read('../b2/first/dictionary.tsv')
     new=read('first/dictionary.tsv')
     require(all(new[k][:len(v)]==v for k,v in base.items()),'lost B2 positions')
+    if sys.argv[1:]==['b4']:
+        folder=Path('../b4/first')
+        expanded,compact=read(folder/'dictionary.tsv'),read(folder/'compact.tsv')
+        require(all(expanded[k][:len(v)]==v for k,v in new.items()),'lost B3 positions')
     ref=Path(os.environ['LIUKAI_REFERENCE_TSV'])
     require(sha(ref)=='e2457a8f88fbca1f529d8350f25cdd9d1ef2542d287c7c09f76d60d943f73261','baseline')
     truth=read(ref)
+    if sys.argv[1:]==['b4']:
+        components(m, truth, new, expanded, compact)
+        return
     if sys.argv[1:]==['ranking']:
         tables={name:read('../b2/first/'+name+'.tsv') for name in ('plain','blended','layered')}
         plain=tables['plain']

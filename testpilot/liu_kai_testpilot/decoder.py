@@ -23,6 +23,8 @@ REQUIREMENTS = {
     "layouts": (DATA, REFERENCE),
     "bundle": (DATA, REFERENCE, APK),
     "benchmark": (DATA,),
+    "b4": (DATA,),
+    "b4-compare": (DATA, REFERENCE),
     "demand": (DATA,),
     "jni": ("JAVA_HOME",),
     "ndk": ("ANDROID_HOME",),
@@ -76,7 +78,7 @@ class Plugin(PluginBase):
                     return fail(case, "FailEnv", f"Missing {DATA}/{filename}")
         if action in ("windows", "windows-delta", "windows-events", "layouts") and sys.platform != "win32":
             return fail(case, "FailEnv", "Windows with MinGW-w64 required")
-        if action in ("contract", "benchmark", "ranking", "demand", "jni", "windows", "events",
+        if action in ("contract", "benchmark", "ranking", "demand", "b4", "b4-compare", "jni", "windows", "events",
                       "windows-events", "control", "layouts") and not shutil.which(os.environ.get("CXX", "g++")):
             return fail(case, "FailEnv", "C++17 compiler not found. Set CXX.")
         if action == "android" and not re.fullmatch(r"emulator-\d+", os.getenv("LIUKAI_EMULATOR", "")):

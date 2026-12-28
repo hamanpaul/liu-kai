@@ -41,6 +41,9 @@ New-Item -ItemType Directory -Force build/testpilot | Out-Null
 | `decoder-b3-speed` | 逐碼、反查、前綴、遮罩及輔助選字核對。另量測完全同輸出的逐鍵、正查與反查 |
 | `decoder-windows-profile` | Windows 原生 CodeTable 和新核心使用相同 B3 資料，核對結果並量測記憶體、載入與逐鍵成本 |
 | `decoder-release-parity` | 純公式取代的必要條件。原有字碼的候選與順序須完全一致，也不能擅自占用原先的空碼 |
+| `decoder-b4-formula` | 以部件再拆與末筆推導兩種 B4。核對兩次生成、繁中佳的結構碼、全鍵空間及與 B3 同輸出的速度 |
+| `decoder-b4-compare` | 兩個版本全數凍結後才比較原表。分開統計新增命中、失去的候選、純排序差異、額外字碼 |
+| `decoder-b4-release-parity` | B4 上線檢查要求四模式的字碼聯集、順序全部相符。只有繁中新增 `pyy → 佳` 是指定變更 |
 
 `decoder-android` 使用 `ANDROID_HOME` 下的 build-tools 35.0.0、platforms/android-35、platform-tools，以及上述 NDK 和 CMake。另需 `JAVA_HOME`。以 `LIUKAI_EMULATOR` 指定 adb 列出的單一 `emulator-<port>`，不接受實體裝置。測例不會開新模擬器、安裝 APK 或更換預設輸入法。裝置與桌面皆以同一個三候選合成碼暖機，九批各十萬次，保留 `jni-batches-ns.json`。完整 Android IME 的端對端測試仍由 `liu_kai` 外掛及 `scripts/emulator-e2e.sh` 執行。
 
@@ -78,7 +81,27 @@ $env:LIUKAI_REFERENCE_APK = (Resolve-Path '<本機 liu-kai-android-0.1.5.apk>').
 & $tp --root build/testpilot liu_kai_decoder --case decoder-release-parity
 ```
 
-B1、B2 和 B3 使用隔離的 Python 行程、檔案白名單及雜湊檢查。生成行程不接收原表或 APK 路徑。六個需要對照資料的測例都在 B3 重建及核對完成後才讀取原表。只有 `decoder-bundle-identity` 需要 APK。B3 的兩次生成清單 SHA-256 都須等於 `6b773f9746c5bb14ba5d342a47999d9b08d3806d9e2a2b1d094f94b15fd52a91`。這些檢查界定生成器的資料流，不代表已取得各項資料的散布授權。
+B1 到 B4 使用隔離的 Python 行程、檔案白名單及雜湊檢查。生成行程不接收原表或 APK 路徑。需要對照資料的測例都在各自的生成與核對完成後才讀取原表。只有 `decoder-bundle-identity` 需要 APK。B3 的兩次生成清單 SHA-256 都須等於 `6b773f9746c5bb14ba5d342a47999d9b08d3806d9e2a2b1d094f94b15fd52a91`。這些檢查界定生成器的資料流，不代表已取得各項資料的散布授權。
+
+## B4 部件實驗
+
+沿用 [取大根、截長與補短](https://noworneverev.github.io/learnliu/) 的基本做法。從 IDS 的地區字形拆出部件，利用部件末筆的幾何判斷和下一層結構，測試不同拆法。程式只讀前述的公開形狀資料及自行生成的中間檔。共用 [C++17 取碼函式](../shared/decoder/formula.hpp) 以整個字為單位取前三根及末根，短碼只補一次，必要位置含未知部件時不輸出。例子為 `佳 → 亻圭 → 亻土土`，部件拆法可產生 `pyy`。這只證明能推導這個字碼，尚未證明實際選字順位。
+
+完整版本在 B3 既有候選尾端增加部件變體。精簡對照只保留主要拆法、獨立簡碼和主要部件推導。兩者同步凍結，比對前須通過清單 SHA-256 `93ba8e860db3f72afedaa063481b824250dbbef50f41a171c87867bb331d2f18`。
+
+```powershell
+& $tp --root build/testpilot liu_kai_decoder --case decoder-b4-formula
+& $tp --root build/testpilot liu_kai_decoder --case decoder-b4-compare
+& $tp --root build/testpilot liu_kai_decoder --case decoder-b4-release-parity
+```
+
+| 方案 | 命中配對 | 首選相同 | 完整清單相同 | 原表外字碼 |
+|---|---:|---:|---:|---:|
+| B3 | 29,343 | 22,901 | 18,694 | 38,229 |
+| B4 完整 | 29,837 | 23,144 | 18,652 | 47,634 |
+| B4 精簡 | 26,120 | 20,621 | 17,976 | 10,045 |
+
+完整版本多產生 16,078 筆，494 筆命中，244 組清單轉為完全相符，另有 286 組從相符變為不符。精簡版本減少額外字碼，但少了 3,223 筆既有命中。兩者都不能切換到正式輸入。效能測例的 `next` 欄只比較兩邊具有相同非空合法後繼集合的前綴，包含四種模式，每輪核對完整位元遮罩的校驗值。
 
 ## 歷次實驗的重跑範圍
 

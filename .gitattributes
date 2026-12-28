@@ -1,6 +1,8 @@
 * text=auto
 /gradlew text eol=lf
 /testpilot/workloads/decoder/b3/*.py text eol=lf
+/testpilot/workloads/decoder/b4/* text eol=lf
+/shared/decoder/formula.hpp text eol=lf
 /testpilot/workloads/decoder/b2/*.py text eol=lf
 /shared/testdata/decoder/*.tsv text eol=lf
 /shared/testdata/analysis/*.tsv text eol=lf

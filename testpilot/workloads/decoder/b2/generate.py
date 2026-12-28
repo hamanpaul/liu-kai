@@ -368,6 +368,7 @@ def parse_shape(expr,i=0):
     return tuple(parts),i
 
 UNKNOWN='?'
+structural=[]
 def refined(region):
     @functools.lru_cache(None)
     def splits(t):
@@ -404,9 +405,17 @@ def refined(region):
             if len(unique)==3:break
         return tuple(unique.values())
 
+    # Export shapes, never reference codes, for the native component experiment.
+    # Each reusable root gets at most one alternative decomposition per region.
+    for token,letter in sorted(family.items()):
+        alternatives=derive(token,10)
+        split=next((p for _,p in alternatives if len(p)>1 and UNKNOWN not in p and token not in p),'')
+        structural.append(('R',region,token,letter,ending.get(token,'?'),split or '-'))
     def predict(ch):
         out={}
         choices=derive(ch,10)
+        if choices:
+            structural.append(('G',region,ch,str(int(ch in digits)),ending.get(ch,'?'),choices[0][1]))
         for cost,parts in choices:
             if out and cost>choices[0][0]+1:continue  # no speculative splits of a known root
             if ch in digits and out:break
@@ -424,6 +433,9 @@ def refined(region):
     return predict
 
 new=generate(refined)
+write('shapes.tsv',''.join('\t'.join(row)+'\n' for row in structural))
+write('scope.tsv',''.join('\t'.join((s,c,r,scopes[s,c][0],str(score(c))))+'\n'
+                        for s,scope,r in modes for c in sorted(scope)))
 for ch,parts in [('天','干乀'),('機','木幺幺丶𭠍人'),('靈','雨口口口巫'),('學','𦥑㐅乂冖子')]:
     require(next(iter(new['TRADITIONAL',ch].values()))[1]==parts,'shape test '+ch)
 merged={}

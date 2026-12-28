@@ -1,0 +1,16 @@
+id: decoder-b4-formula
+name: 以部件位置和筆畫推導次級拆法並核對 B3 和 B4 同輸出速度
+steps:
+  - id: run
+    action: b4
+    timeout: 360
+pass_criteria:
+  - {metric: structural_alias, equals: 1}
+  - {metric: b4_reproducible, equals: 1}
+  - {metric: b4_alias, equals: 1}
+  - {metric: b4_keys, equals: 78955}
+  - {metric: b4_pairs, equals: 102229}
+  - {metric: compact_keys, equals: 36325}
+  - {metric: compact_pairs, equals: 42100}
+  - {metric: probes_per_index, equals: 3817216}
+  - {metric: rounds, equals: 9}

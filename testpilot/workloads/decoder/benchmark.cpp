@@ -16,7 +16,7 @@ using Codes = vector<string>;
 using Forward = map<string, u32string>;
 struct Job { unsigned mode; string key; char32_t ch = 0; };
 using Jobs = vector<Job>;
-struct Work { Jobs exact, stroke, reverse; };
+struct Work { Jobs exact, stroke, reverse, next; };
 
 void check(bool ok, const char* reason) {
     if (!ok) throw runtime_error(reason);
@@ -89,6 +89,7 @@ Work verify(const Index& index, const string& filename, ofstream& stats) {
         string query;
         probes+=probe(s,table,query);
         for (const auto& [prefix,expected]:prefixes[m]) {
+            if (expected.second) work.next.push_back({m,prefix});
             auto range=s.prefix(prefix);
             check(range.size()==expected.first && s.next(prefix)==expected.second,"prefix or mask");
             for (auto i=range.first;i<range.end;++i)
@@ -188,15 +189,17 @@ void demand(const Section& main, const Section& extra, const Work& base, const W
     }
 }
 
-enum Kind { Exact, Stroke, Reverse };
+enum Kind { Exact, Stroke, Reverse, Next };
 template<Kind K> auto answer(const Section& section, const Job& job) {
     if constexpr (K==Reverse) return codes(section,job.ch);
+    else if constexpr (K==Next) return section.next(job.key);
     else return values(section,K==Exact ? section.exact(job.key) : section.typed(job.key));
 }
 template<Kind K> void measure(Jobs jobs, const Index& a, const Index& b, const char* kind, ofstream& out, char** labels) {
     jobs.erase(remove_if(jobs.begin(),jobs.end(),[&](const Job& j) {
         auto one=answer<K>(a[j.mode],j);
-        return one.empty() || one!=answer<K>(b[j.mode],j);
+        if constexpr (K==Next) return !one || one!=answer<K>(b[j.mode],j);
+        else return one.empty() || one!=answer<K>(b[j.mode],j);
     }),jobs.end());
     check(!jobs.empty(),"no equal results");
     mt19937 rng(46);
@@ -209,7 +212,9 @@ template<Kind K> void measure(Jobs jobs, const Index& a, const Index& b, const c
         const auto start=Clock::now();
         for (int batch=0;batch<9;++batch) for (const auto& j:jobs) {
             const auto& s=index[j.mode];
-            if constexpr (K==Reverse) {
+            if constexpr (K==Next) {
+                digest=digest*31+s.next(j.key);
+            } else if constexpr (K==Reverse) {
                 auto r=s.reverse(j.ch);
                 for (auto i=r.first;i<r.end;++i)
                     for (auto c:s.code(s.reverse_row(i))) digest=digest*31+c;
@@ -251,6 +256,7 @@ int main(int argc,char** argv) try {
     measure<Stroke>(move(work.stroke),a,b,"stroke",speed,argv+7);
     measure<Exact>(move(work.exact),a,b,"exact",speed,argv+7);
     measure<Reverse>(move(work.reverse),a,b,"reverse",speed,argv+7);
+    measure<Next>(move(work.next),a,b,"next",speed,argv+7);
     return 0;
 } catch (const exception& error) {
     cerr<<error.what()<<'\n';
