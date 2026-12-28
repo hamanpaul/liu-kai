@@ -93,6 +93,8 @@ inline Row checksum(std::string_view bytes) {
 class Section {
     friend class Index;
     Row n_=0, stride_=6, alphabet_=0, max_length_=0;
+    // Index 0 is the empty prefix. The remaining entries are first-key ids.
+    std::array<Row,32> starts_{};
     detail::Bytes records_=nullptr, reverse_=nullptr, buckets_=nullptr, hints_=nullptr;
 
     Row bucket(Row i) const { return detail::u16(buckets_+2*i); }
@@ -117,6 +119,7 @@ class Section {
         const auto b=key>>10;
         Row lo=bucket(b),hi=bucket(b+1);
         const auto wanted=key&1023;
+        if (!wanted) return lo;
         while (lo<hi) {
             const auto mid=(lo+hi)/2;
             if (suffix(mid)<wanted) lo=mid+1;
@@ -133,6 +136,12 @@ class Section {
         for (Row b=0;b<1024;++b) {
             const auto end=bucket(b+1);
             require(bucket(b)<=end && end<=n_);
+            if (bucket(b)!=end) {
+                const auto first=b>>5, second=b&31;
+                require(first!=0);
+                starts_[0]|=1u<<(first-1);
+                if (second) starts_[first]|=1u<<(second-1);
+            }
             for (Row i=bucket(b);i<end;++i) {
                 if (!(i%32)) require(hint(i/32)==b);
                 if (i+1==n_) require(hint((n_+31)/32)==b);
@@ -225,14 +234,19 @@ public:
     }
     Row next(std::string_view code) const {
         if (code.size()>=4 || !n_) return 0;
+        if (code.empty()) return starts_[0];
         const auto k=detail::pack(code);
-        if (!k && !code.empty()) return 0;
+        if (!k) return 0;
+        if (code.size()==1) return starts_[k>>15];
         const unsigned shift=5*(3-code.size());
         Row mask=0;
-        // At most 31 buckets. Skip entire subtrees of a short prefix.
-        for (Row id=1;id<=31;++id) {
-            auto begin=k+(id<<shift);
-            if (lower(begin)!=lower(begin+(1u<<shift))) mask|=1u<<(id-1);
+        // Only the last two symbols remain. Scan short runs and skip dense
+        // groups by jumping to the next distinct child in the sorted rows.
+        const auto end=lower(k+(32u<<shift));
+        for (Row i=lower(k);i<end;) {
+            const auto id=(suffix(i)>>shift)&31;
+            if (id) mask|=1u<<(id-1);
+            i=end-i>64 ? lower(k+((id+1)<<shift)) : i+1;
         }
         return mask;
     }

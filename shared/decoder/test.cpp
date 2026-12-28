@@ -50,6 +50,13 @@ int main(int argc, char** argv) {
     assert(t.text(t.exact("zzzz").first) == U'天');
     assert(t.exact("x").first != t.exact("xv").first);
     assert(t.exact("").empty() && t.exact("X").empty() && t.exact("xxxxx").empty());
+    assert(t.next("")==(symbol_bit('x')|symbol_bit('z')|symbol_bit('\'')));
+    assert(t.next("z")==(symbol_bit('z')|symbol_bit('\'')));
+    assert(t.next("zz")==symbol_bit('z') && t.next("zzz")==symbol_bit('z'));
+    assert(t.next("'[")==symbol_bit('.') && t.next("'[.")==symbol_bit(']'));
+    assert(!t.next("xv") && !t.next("zzzz") && !t.next("a") && !t.next("X"));
+    assert(!t.next("a.") && !t.next("x?") && !t.next("\xff"));
+    assert(!Section{}.next("") && !Section{}.next("z"));
     assert(t.prefix("x").size() == 7 && t.prefix("xr").size() == 1);
     assert(t.prefix("").size()==11 && t.prefix("x#").empty());
     assert(t.next("x") == (symbol_bit('a')|symbol_bit('r')|symbol_bit('v')|symbol_bit('z')));

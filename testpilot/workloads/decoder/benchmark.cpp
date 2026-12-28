@@ -38,7 +38,8 @@ Codes codes(const Section& s, char32_t cp) {
     return result;
 }
 
-size_t probe(const Section& s, const Forward& table, string& key) {
+using Prefixes = map<string,pair<Row,Row>>;
+size_t probe(const Section& s, const Forward& table, const Prefixes& prefixes, string& key) {
     size_t count=0;
     if (!key.empty()) {
         auto found=table.find(key);
@@ -46,9 +47,12 @@ size_t probe(const Section& s, const Forward& table, string& key) {
         check(found==table.end() ? r.empty() : values(s,r)==found->second, "forward");
         ++count;
     }
-    if (key.size()<4) for (char next:alphabet) {
+    if (key.size()==4) return count;
+    auto prefix=prefixes.find(key);
+    check(s.next(key)==(prefix==prefixes.end()?0:prefix->second.second),"mask on every prefix");
+    for (char next:alphabet) {
         key.push_back(next);
-        count+=probe(s,table,key);
+        count+=probe(s,table,prefixes,key);
         key.pop_back();
     }
     return count;
@@ -57,7 +61,7 @@ size_t probe(const Section& s, const Forward& table, string& key) {
 Work verify(const Index& index, const string& filename, ofstream& stats) {
     array<Forward,4> tables;
     array<map<char32_t,Codes>,4> back;
-    array<map<string,pair<Row,Row>>,4> prefixes;
+    array<Prefixes,4> prefixes;
     ifstream input(filename);
     unsigned mode, scalar, freq, order;
     string key;
@@ -87,11 +91,11 @@ Work verify(const Index& index, const string& filename, ofstream& stats) {
         const auto& table=tables[m];
         total+=s.size();
         string query;
-        probes+=probe(s,table,query);
+        probes+=probe(s,table,prefixes[m],query);
         for (const auto& [prefix,expected]:prefixes[m]) {
             if (expected.second) work.next.push_back({m,prefix});
             auto range=s.prefix(prefix);
-            check(range.size()==expected.first && s.next(prefix)==expected.second,"prefix or mask");
+            check(range.size()==expected.first,"prefix");
             for (auto i=range.first;i<range.end;++i)
                 check(s.code(i).compare(0,prefix.size(),prefix)==0,"prefix rows");
         }

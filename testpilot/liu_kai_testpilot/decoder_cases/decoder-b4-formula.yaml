@@ -9,6 +9,7 @@ pass_criteria:
   - {metric: b4_reproducible, equals: 1}
   - {metric: b4_alias, equals: 1}
   - {metric: b4_keys, equals: 78955}
+  - {metric: next_queries, equals: 16441}
   - {metric: b4_pairs, equals: 102229}
   - {metric: compact_keys, equals: 36325}
   - {metric: compact_pairs, equals: 42100}
