@@ -129,13 +129,23 @@ static bool scenario(const fs::path& package,const fs::path& sandbox) {
     std::string manifest=f::detail::read_text(older/L"package-manifest.json");
     size_t at=0;
     while((at=manifest.find(plan.installed.version,at))!=std::string::npos){manifest.replace(at,plan.installed.version.size(),"older-fixture");at+=13;}
+    for(const auto& arch:{"x64","x86"}) {
+        if (!fs::exists(older/arch)) continue;
+        const auto name=std::string(arch)+"/dictionary.a2";
+        const auto pos=manifest.find(name);
+        CHECK(pos!=std::string::npos);
+        manifest.replace(pos,name.size(),std::string(arch)+"/dictionary.tsv");
+        fs::rename(older/arch/L"dictionary.a2",older/arch/L"dictionary.tsv");
+    }
+    f::detail::Package text_package;
+    CHECK(!f::detail::parse_manifest(manifest,false,&text_package));
     {std::ofstream out(older/L"package-manifest.json",std::ios::binary|std::ios::trunc);out<<manifest;}
     {std::ofstream out(older/L".liukai-version-owner",std::ios::binary|std::ios::trunc);out<<f::detail::version_owner_contents("LiuKai-TSF-v1","older-fixture");}
     CHECK(p::run(backend,root,false,&plan,&categories).operation==S_OK);
     CHECK(std::any_of(plan.inventory.begin(),plan.inventory.end(),[](const p::File& x){return x.relative_path=="versions/older-fixture/package-manifest.json";}));
     {std::ofstream out(older/L"x64"/L"dictionary.tsv",std::ios::binary|std::ios::app);out<<"drift";}
     CHECK(p::run(backend,root,true,&plan,&categories).operation!=S_OK&&backend.writes==initial_writes);
-    fs::copy_file(current/L"x64"/L"dictionary.tsv",older/L"x64"/L"dictionary.tsv",fs::copy_options::overwrite_existing);
+    fs::copy_file(current/L"x64"/L"dictionary.a2",older/L"x64"/L"dictionary.tsv",fs::copy_options::overwrite_existing);
 
     // A valid but unresolved transaction must be preserved and refuse removal.
     i::InstallRequest remove;remove.owner=L"LiuKai-TSF-v1";remove.include_x86=false;remove.include_machine_com_x64=true;

@@ -1,7 +1,7 @@
 #pragma once
 #include "../../shared/decoder/index.hpp"
-#include "engine.hpp"
 #include "utf8.hpp"
+#include <memory>
 
 namespace boshiamy {
 // The four immutable sections share their image across engine copies.
@@ -16,9 +16,9 @@ class IndexedTable {
         return section_.reverse(scalar);
     }
 public:
-    IndexedTable() = default;
     IndexedTable(std::shared_ptr<const liukai::Image> image, std::size_t section)
         : image_(std::move(image)), section_(image_->index[section]) {}
+    const liukai::Section& section() const { return section_; }
 
     std::string text(liukai::Row row) const {
         const auto c=section_.text(row);
@@ -62,13 +62,4 @@ public:
     }
 };
 
-using IndexedEngine = InputEngine<IndexedTable>;
-
-inline IndexedEngine indexed_engine(std::string bytes) {
-    auto image=std::make_shared<const liukai::Image>(std::move(bytes));
-    IndexedEngine::Sections sections;
-    for (std::size_t s=0;s<sections.size();++s)
-        sections[s]=LazyTable<IndexedTable>(IndexedTable(image,s));
-    return IndexedEngine(sections);
-}
 } // namespace boshiamy

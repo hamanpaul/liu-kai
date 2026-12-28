@@ -23,6 +23,7 @@ SYNTHETIC = ROOT / "shared/testdata/decoder/entries.tsv"
 PYTHON = [sys.executable, "-B", "-I", "-S", "-X", "utf8"]
 FREEZE = "6b773f9746c5bb14ba5d342a47999d9b08d3806d9e2a2b1d094f94b15fd52a91"
 B4_FREEZE = "93ba8e860db3f72afedaa063481b824250dbbef50f41a171c87867bb331d2f18"
+PRODUCT_SHA256 = "af7a2c3f42e7246b61ccaafd4a79eddc51c465f47a6ab0d3bdcf2c92183548f5"
 EXE = ".exe" if os.name == "nt" else ""
 
 
@@ -248,7 +249,41 @@ def windows_events(tmp):
     run(binary, SYNTHETIC, image, result)
     build(ROOT / "windows/native/tests/engine_long_english_tests.cpp", binary)
     run(binary)
+    build(ROOT / "windows/native/tests/engine_loader_tests.cpp", binary)
+    run(binary)
     return json.loads(result.read_bytes())
+
+
+def windows_package(tmp, output):
+    root = ROOT / "windows"
+    dist = Path(os.environ["LIUKAI_WINDOWS_DIST"]).resolve()
+    check(dist.is_relative_to((root / "dist").resolve()), "expected a build under windows/dist")
+    version = (root / "VERSION").read_text().strip()
+    package = dist / "source/bundle/package"
+    runtime = package / "versions" / version / "x64"
+    image = runtime / "dictionary.a2"
+    check(not (runtime / "dictionary.tsv").exists(), "duplicate dictionary")
+    check(hashlib.sha256(image.read_bytes()).hexdigest() == PRODUCT_SHA256, "packaged A2 differs")
+    installer = dist / "release" / f"liu-kai-windows-{version}-x64-setup.exe"
+    tests = root / "native/tests"
+    flags = subprocess.check_output(["pwsh", "-NoProfile", "-NonInteractive", "-File",
+                                     root / "native/windows-target-flags.ps1"], text=True).splitlines()
+    (root / "build").mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=root / "build", prefix="decoder-tsf-") as work:
+        exe = Path(work) / "test.exe"
+        for test in ("tsf_binary_uiless_input_tests", "installer_package_uninstall_tests"):
+            run(os.environ.get("CXX", "g++"), *flags, "-std=c++17", "-static", "-municode", "-O2",
+                tests / (test + ".cpp"), "-lole32", "-loleaut32", "-luuid", "-lgdi32",
+                "-ladvapi32", "-lbcrypt", "-lshlwapi", "-o", exe)
+            if test == "tsf_binary_uiless_input_tests":
+                run("pwsh", "-NoProfile", "-NonInteractive", "-File", tests / "run-tsf-binary-uiless-tests.ps1",
+                    "-TestExe", exe, "-ReleaseRoot", dist / "source")
+            else:
+                run(exe, package, tmp / "inventory")
+    files = (image, runtime / "BoshiamyTsf.dll", dist / "wix/LiuKai.msi", installer)
+    write(output / "payload.json", {f.name: {"bytes": f.stat().st_size,
+          "sha256": hashlib.sha256(f.read_bytes()).hexdigest()} for f in files})
+    return {"image_verified": 1, "tsf_verified": 1, "inventory_verified": 1}
 
 
 def windows(tmp, output):
@@ -437,7 +472,7 @@ def offline_control(tmp, output):
     return verify_image(tmp, output, table, image)
 
 
-def verify_image(tmp, output, table, image):
+def verify_image(tmp, output, table, image, *, replay_windows=False):
     oracle = tmp / "control.rows"
     modes = ("TRADITIONAL", "SIMPLIFIED", "TW_SIMPLIFIED", "JAPANESE")
     with oracle.open("w", encoding="ascii") as rows:
@@ -451,7 +486,38 @@ def verify_image(tmp, output, table, image):
         metrics = {"control_" + k: int(v) for k, v in next(csv.DictReader(f)).items()}
     kotlin = events(tmp, table, image)
     metrics.update({"kotlin_" + k: v for k, v in kotlin.items()})
+    if replay_windows and os.name == "nt":
+        binary, replay = tmp / "events.exe", tmp / "windows.json"
+        build(HERE / "events.cpp", binary, "-I", ROOT / "windows/native")
+        run(binary, table, image, replay, "--all")
+        windows = json.loads(replay.read_bytes())
+        check(windows["codes"] == metrics["control_keys"], "incomplete Windows key replay")
+        check(windows["events"] == metrics["kotlin_typed"], "different replay lengths")
+        metrics.update({"windows_" + k: v for k, v in windows.items()})
     return {**metrics, "control_bytes": image.stat().st_size}
+
+
+def product_index(tmp, output):
+    base = Path(os.environ.pop("LIUKAI_A2_BASE"))
+    check(base.suffix == ".a2", "use the rebuilt A2 image")
+    image = tmp / "dictionary.a2"
+    compiler = [*PYTHON, DECODER / "compile_index.py", "product"]
+    run(*compiler, base, image)
+    table = control_table(tmp)
+    clean_build = tmp / "bootstrap.a2"
+    run(*compiler, table, clean_build)
+    check(image.read_bytes() == clean_build.read_bytes(), "bootstrap differs from rebuilt A2")
+    # The oracle is the unchanged release plus one independently specified row.
+    lines = table.read_text(encoding="utf-8-sig").splitlines()
+    pos = next(i for i, line in enumerate(lines[1:], 1) if not line.startswith("TRADITIONAL\t"))
+    check(not any(line.startswith("TRADITIONAL\tpyy\t") for line in lines), "pyy collision")
+    lines.insert(pos, f"TRADITIONAL\tpyy\t佳\t0\t{pos-1}")
+    oracle = tmp / "expected.tsv"
+    oracle.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    metrics = verify_image(tmp, output, oracle, image, replay_windows=True)
+    check(hashlib.sha256(image.read_bytes()).hexdigest() == PRODUCT_SHA256, "unexpected product A2")
+    write(output / "a2-sha256.json", {"dictionary.a2": PRODUCT_SHA256})
+    return {**metrics, "product_identical": 1}
 
 
 def primary_source(job):
@@ -499,17 +565,9 @@ def compatibility(tmp, output, rebuild=False):
         direct = tmp / "direct.a2"
         compile_index(table, direct)
         check(image.read_bytes() == direct.read_bytes(), "different A2 bytes")
-        metrics = verify_image(tmp, output, table, image)
+        metrics = verify_image(tmp, output, table, image, replay_windows=True)
         for name in ("formula", "exceptions", "excluded"):
             metrics[name] = sum(section[name] for section in report.values())
-        if os.name == "nt":
-            binary, replay = tmp / "events.exe", tmp / "windows.json"
-            build(HERE / "events.cpp", binary, "-I", ROOT / "windows/native")
-            run(binary, table, image, replay, "--all")
-            windows = json.loads(replay.read_bytes())
-            check(windows["codes"] == metrics["control_keys"], "incomplete Windows key replay")
-            check(windows["events"] == metrics["kotlin_typed"], "different replay lengths")
-            metrics.update({"windows_" + k: v for k, v in windows.items()})
     metrics["exceptions_bytes"] = (patch / "exceptions.a2").stat().st_size
     metrics["ranks_bytes"] = (patch / "ranks.bin").stat().st_size
     metrics["byte_identical"] = 1
@@ -601,6 +659,8 @@ def main(action, output):
         elif action == "a2-contract":
             run(*PYTHON, HERE / "compat_contract.py", tmp, DECODER / "compile_index.py")
             metrics = {"verified": 1}
+        elif action == "a2-product":
+            metrics = product_index(tmp, output)
         elif action == "gradle":
             gradle(":core:check", ":cli:check", ":app:testDebugUnitTest", "assembleDebug")
             metrics = {"verified": 1}
@@ -638,6 +698,8 @@ def main(action, output):
             metrics = events(tmp)
         elif action == "windows-events":
             metrics = windows_events(tmp)
+        elif action == "windows-package":
+            metrics = windows_package(tmp, output)
         elif action == "windows-delta":
             metrics = windows_gradle_delta(tmp, output)
         elif action == "ndk":

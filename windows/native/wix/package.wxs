@@ -149,7 +149,7 @@
               <Component Id="Tsf"><File Id="TsfFile" Source="$(var.RuntimeRoot)\BoshiamyTsf.dll" /></Component>
               <Component Id="Lookup"><File Source="$(var.RuntimeRoot)\LiuKaiLookup.exe" /></Component>
               <Component Id="Settings"><File Source="$(var.RuntimeRoot)\LiuKaiSettings.exe" /></Component>
-              <Component Id="Dictionary"><File Source="$(var.RuntimeRoot)\dictionary.tsv" /></Component>
+              <Component Id="DictionaryA2"><File Source="$(var.RuntimeRoot)\dictionary.a2" /></Component>
               <Component Id="Readings"><File Source="$(var.RuntimeRoot)\readings.tsv" /></Component>
               <Component Id="RecommendedCodes"><File Source="$(var.RuntimeRoot)\recommended-codes.tsv" /></Component>
               <Component Id="RecommendedSource">

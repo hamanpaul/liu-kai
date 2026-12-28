@@ -1,14 +1,14 @@
 // Drive the same Windows composition state machine with its original and binary providers.
-#include "dictionary.hpp"
-#include "indexed_table.hpp"
+#include "engine_loader.hpp"
+#include "lookup.hpp"
+#include "analysis_hints.hpp"
 #include <fstream>
 #include <sstream>
 
 namespace {
 using namespace boshiamy;
-void check(bool value) {
-    if (!value) throw std::runtime_error("Windows key replay mismatch");
-}
+#define check(value) do { if (!(value)) throw std::runtime_error(\
+    "Windows key replay mismatch at line " + std::to_string(__LINE__)); } while(false)
 bool same(const std::vector<Candidate>& a,const std::vector<Candidate>& b) {
     return a.size()==b.size() && std::equal(a.begin(),a.end(),b.begin(),[](auto& x,auto& y){
         return x.text==y.text && x.reverse_code==y.reverse_code;
@@ -41,10 +41,42 @@ Outcome step(Input& engine,char event) {
 
 int main(int argc,char** argv) {
     check(argc==4 || (argc==5 && std::string_view(argv[4])=="--all"));
-    std::ifstream table(argv[1],std::ios::binary),bytes(argv[2],std::ios::binary);
+    std::ifstream table(argv[1],std::ios::binary);
     auto dictionary=load_dictionary(table);
-    auto legacy=dictionary.make_engine();
-    auto shared=indexed_engine(std::string(std::istreambuf_iterator<char>(bytes),{}));
+    const auto directory=std::filesystem::absolute(argv[2]).parent_path()/"installed";
+    std::filesystem::create_directory(directory);
+    const auto load=[&]{ return load_engine_from(directory, [] { return std::filesystem::path{}; }); };
+    const auto asset=directory/"dictionary.a2";
+    std::filesystem::copy_file(argv[2],asset);
+    auto host=load();
+    check(bool(host));
+    auto shared=*host;
+    auto installed=load_indexed_dictionary(source_of(asset));
+    check(installed.entries==dictionary.entries);
+    Lookup original(dictionary), binary(installed);
+    for (auto mode:{Mode::Traditional,Mode::Simplified,Mode::TradToSimplified,Mode::Japanese}) {
+        for (auto pattern:{"*","?","a*","???"}) {
+            const auto a=original.match(pattern,mode), b=binary.match(pattern,mode);
+            check(a.size()==b.size());
+            for (std::size_t i=0;i<a.size();++i)
+                check(a[i].code==b[i].code && a[i].text==b[i].text);
+        }
+    }
+    analysis::HintTable hints(installed.sections[0],Readings{});
+    check(hints.has(argc==5?"a":"x"));
+    std::filesystem::remove(asset);
+    check(!load());
+    // A stale text file must not mask a damaged A2. Old sessions keep their image.
+    std::filesystem::copy_file(argv[1],directory/"dictionary.tsv");
+    std::ofstream(asset,std::ios::binary)<<"broken";
+    bool rejected=false;
+    try { rejected=!load(); }
+    catch (const std::exception&) { rejected=true; }
+    check(rejected);
+    std::filesystem::remove(asset);
+    auto previous=load();
+    check(bool(previous));
+    auto legacy=*previous;
     if (argc==5) {
         unsigned codes=0,events=0;
         for (auto mode:{Mode::Traditional,Mode::Simplified,Mode::TradToSimplified,Mode::Japanese}) {

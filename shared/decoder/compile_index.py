@@ -15,6 +15,7 @@ RANK_MAGIC = b"LKOR0001"
 RANK_HEADER = struct.Struct("<8s32s32s32s4H")
 RANK_ENTRY = struct.Struct("<HHB")
 RECORDS = (struct.Struct("<IH"), struct.Struct("<II"))
+BASE_SHA256 = "3f1de18e3e25524d14e71602272f21d95a039af905664f571647283415b07e6a"
 
 
 def key(code):
@@ -173,7 +174,30 @@ def link(primary, directory):
     return result
 
 
+def product(path):
+    """Apply only approved additions, after checking the immutable compatibility base."""
+    # The Windows release runner can bootstrap from the existing public
+    # Windows asset. Offline builds can instead use a formula + exception link.
+    image = encode(read_rows(path)) if path.suffix == ".tsv" else path.read_bytes()
+    if digest(image).hex() != BASE_SHA256:
+        raise ValueError("unapproved compatibility base")
+    sections = source_rows(image)
+    traditional = sections["TRADITIONAL"]
+    # #46: 亻 + 土 + 土. Keep ve as the shortest code and retain its frequency.
+    traditional.append((key("pyy"), ord("佳"), 0, len(traditional), 3))
+    return encode(sections)
+
+
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "product":
+        parser = argparse.ArgumentParser(description=__doc__)
+        parser.add_argument("base", type=Path)
+        parser.add_argument("output", type=Path)
+        args = parser.parse_args(sys.argv[2:])
+        image = product(args.base)
+        with args.output.open("xb") as stream:
+            stream.write(image)
+        return
     if len(sys.argv) > 1 and sys.argv[1] in ("split", "link"):
         parser = argparse.ArgumentParser(description=__doc__)
         parser.add_argument("command", choices=("split", "link"))

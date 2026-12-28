@@ -80,10 +80,13 @@ using AnalysisHints = std::shared_ptr<const analysis::HintTable>;
 /** 從目錄讀繁體中文字表與讀音；缺任何一個或內容損壞時是空的，頁面就沒有推測。 */
 inline AnalysisHints load_analysis_hints(const std::filesystem::path& directory) {
     try {
-        const auto dictionary = source_of(directory / L"dictionary.tsv");
+        const bool indexed = has_index(directory);
+        const auto dictionary = source_of(directory / (indexed ? L"dictionary.a2" : L"dictionary.tsv"));
         Readings readings([=] { return source_of(directory / L"readings.tsv"); });
         if (!dictionary || readings.empty()) return nullptr;
-        return std::make_shared<analysis::HintTable>(load_dictionary(dictionary, 0).sections[0], std::move(readings));
+        auto data = indexed ? load_indexed_dictionary(dictionary) : load_dictionary(dictionary, 0);
+        if (!data.entries) return nullptr;
+        return std::make_shared<analysis::HintTable>(data.sections[0], std::move(readings));
     } catch (...) {
         return nullptr;
     }

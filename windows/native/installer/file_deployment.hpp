@@ -316,15 +316,17 @@ struct Package : InstallState {
     std::string manifest_sha256;
     bool has_x86 = true;
     bool legacy = false;
+    bool text_dictionary = false;
 
     std::vector<std::string> architectures() const {
         return has_x86 ? std::vector<std::string>{"x64", "x86"} : std::vector<std::string>{"x64"};
     }
 };
 /** 每個架構目錄的檔案，依複製順序；前三個是程式。舊版沒有 phonetic-candidates，但仍要認得已安裝的舊版本。 */
-inline std::vector<std::string> arch_files(bool legacy = false) {
+inline std::vector<std::string> arch_files(bool legacy = false, bool text_dictionary = false) {
     std::vector<std::string> names = {"BoshiamyTsf.dll", "LiuKaiLookup.exe", "LiuKaiSettings.exe",
-                                      "dictionary.tsv", "readings.tsv", "recommended-codes.tsv",
+                                      legacy || text_dictionary ? "dictionary.tsv" : "dictionary.a2",
+                                      "readings.tsv", "recommended-codes.tsv",
                                       "recommended-codes-source.json", "THIRD_PARTY_NOTICES.md"};
     if (!legacy) names.insert(names.end() - 1, {"phonetic-candidates.tsv", "phonetic-candidates-source.json"});
     return names;
@@ -348,11 +350,16 @@ inline bool parse_manifest(const std::string& image, bool allow_legacy, Package*
         architectures.size() != package.architectures().size())
         return false;
     package.legacy = allow_legacy && rows.size() == 2 + architectures.size() * arch_files(true).size();
+    // Only an existing installation may have a TSV. All architectures must
+    // agree on the layout, and the file is still covered by manifest hashes.
+    package.text_dictionary = allow_legacy && std::any_of(rows.begin(), rows.end(), [&](const Json& row) {
+        return row["path"].string == version_prefix(package.version, "x64") + "dictionary.tsv";
+    });
     std::set<std::string> expected = {"LiuKaiInstaller.exe", "shared/branding.dll"};
     for (size_t i = 0; i < architectures.size(); ++i) {
         const std::string arch = package.architectures()[i];
         if (architectures[i].string != arch) return false;
-        for (const auto& name : arch_files(package.legacy))
+        for (const auto& name : arch_files(package.legacy, package.text_dictionary))
             expected.insert(version_prefix(package.version, arch) + name);
     }
     for (const Json& item : rows) {
@@ -376,7 +383,7 @@ inline bool matches(const fs::path& file, const Row& row) {
 }
 /** 每個架構的內容完整、程式的架構正確、兩個架構的資料檔相同，而且除了 markers 沒有其他檔案或目錄。 */
 inline bool valid_version_contents(const fs::path& version_root, const Package& package, std::set<fs::path> markers) {
-    const auto names = arch_files(package.legacy);
+    const auto names = arch_files(package.legacy, package.text_dictionary);
     const auto hash = [&](const char* arch, const std::string& name) {
         return package.files.at(version_prefix(package.version, arch) + name).hash;
     };

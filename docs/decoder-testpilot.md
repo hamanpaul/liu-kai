@@ -1,6 +1,6 @@
 # 共用解碼器的 TestPilot 測例
 
-[議題 #46](https://github.com/hamanpaul/liu-kai/issues/46) 的 C++17 原型位於 [shared/decoder](../shared/decoder)。測試從 [YAML 案例](../testpilot/liu_kai_testpilot/decoder_cases) 進入，透過 [plugin](../testpilot/liu_kai_testpilot/decoder.py) 呼叫 [repo 內的工作程式](../testpilot/workloads/decoder)。目前沒有把實驗字碼、測試版 JNI 或測量程式打包到正式輸入法。
+[議題 #46](https://github.com/hamanpaul/liu-kai/issues/46) 的 C++17 核心位於 [shared/decoder](../shared/decoder)。測試從 [YAML 案例](../testpilot/liu_kai_testpilot/decoder_cases) 進入，透過 [plugin](../testpilot/liu_kai_testpilot/decoder.py) 呼叫 [repo 內的工作程式](../testpilot/workloads/decoder)。Windows 建置會封裝產品 A2。實驗字碼、測量程式及建置用例外表不進入輸入法。
 
 ## 環境
 
@@ -26,6 +26,8 @@ New-Item -ItemType Directory -Force build/testpilot | Out-Null
 | `decoder-contract` | 合成字表編譯、四模式、正反查、輔助鍵優先序、前綴、萬用字、非 BMP、截斷、重算 CRC 後的非法索引 |
 | `decoder-a2-contract` | 在合成案例拆出額外配對與順位，刪除基準輸入後重建。另驗證混合候選、全例外、無例外、空區段、錯版與損壞 |
 | `decoder-a2-compat` | 凍結公式後一次性移轉原版，核對合成 A2 與直接編譯的位元組、C++ 正反查、Kotlin／JNI 逐碼輸入及 Windows 主機上的原生逐碼輸入 |
+| `decoder-a2-product` | 比對例外表重建與 Windows 既有公開資料產生的產品索引，逐一核對 71,898 筆配對與兩端輸入，唯一變更為繁中加入 `pyy → 佳` |
+| `decoder-windows-package` | 驗證 WiX 建置輸出、封裝索引、TSF DLL 在隔離文件上屏及檔案卸載交易。未安裝或註冊輸入法 |
 | `decoder-a2-rebuild` | 僅從公開資料和獨立的例外層重建，驗證原始碼表路徑沒有傳入，核對整個執行期檔案的 SHA-256 |
 | `decoder-jni-host` | JDK 17 載入同一個 C++17 核心，核對 Unicode、順序、反查、輸入邊界、重複關閉與 JNI 查詢時間 |
 | `decoder-ndk` | 以 CMake 3.22.1、NDK 27.0.12077973、API 30 建置兩種 ABI，檢查 ELF 架構及 JNI 入口 |
@@ -116,6 +118,21 @@ $env:LIUKAI_A2_PATCH = (Resolve-Path 'build/decoder/compat/3f1de18e3e25524d/exce
 `decoder-a2-compat` 逐一回放四種模式的 56,620 組完整字碼，每組追加空白鍵，共 252,132 次按鍵。Kotlin／JNI 在主機上和現行 LiuEngine 對照。Windows 主機還會用同一組輸入比對原生 InputEngine，核對兩端回放次數。這些測試涵蓋出字引擎，尚未涵蓋系統輸入框或安裝流程。
 
 獨立重建只需公開輸入和 `LIUKAI_A2_PATCH` 指向的目錄，首輪匯出的 `lookup.a2` 不參與生成。成品 SHA-256 為 `3f1de18e3e25524d14e71602272f21d95a039af905664f571647283415b07e6a`。原有純公式相容檢查單獨保留，不因採例外表而放寬。
+
+## 產品索引
+
+相容基準保持唯讀。`compile_index.py product` 核對基準雜湊後，在繁中末尾新增一筆 `pyy → 佳`，頻率設為零以保留「佳」原有的最高權重及最短反查。產品雜湊為 `af7a2c3f42e7246b61ccaafd4a79eddc51c465f47a6ab0d3bdcf2c92183548f5`。只有 Windows 既有的公開資產或已驗證的重建索引能通過基準檢查。
+
+```powershell
+$env:LIUKAI_A2_BASE = (Resolve-Path 'build/decoder/compat/3f1de18e3e25524d/lookup.a2').Path
+$env:LIUKAI_REFERENCE_TSV = (Resolve-Path 'windows/assets/dictionary.tsv').Path
+& $tp --root build/testpilot liu_kai_decoder --case decoder-a2-product
+# 按 Windows 發版流程完成 WiX 建置後，指定含 source、wix 和 release 的目錄。
+$env:LIUKAI_WINDOWS_DIST = (Resolve-Path 'windows/dist/platform').Path
+& $tp --root build/testpilot liu_kai_decoder --case decoder-windows-package
+```
+
+Windows 會優先使用 `LIUKAI_A2_BASE`，未設定時使用 repo 原有的公開資產產生相同索引。安裝目錄只含一份 `dictionary.a2`。舊目錄可繼續讀取 TSV；若目錄內已有 A2 但內容毀損，禁止切到同目錄的舊檔。測試涵蓋資料移除後的既有工作階段、重開、兩種查詢工具與封裝 DLL。上述回放與隔離文件驗證不能取代沙盒升級測試。
 
 ## B4 部件實驗
 

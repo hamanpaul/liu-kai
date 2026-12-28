@@ -9,7 +9,7 @@ New-Item -ItemType Directory -Path $package | Out-Null
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 $version = '0.0.0-dev.wrapper-fixture'
 $names = @('BoshiamyTsf.dll','LiuKaiLookup.exe','LiuKaiSettings.exe',
-    'dictionary.tsv','readings.tsv','recommended-codes.tsv','recommended-codes-source.json',
+    'dictionary.a2','readings.tsv','recommended-codes.tsv','recommended-codes-source.json',
     'phonetic-candidates.tsv','phonetic-candidates-source.json','THIRD_PARTY_NOTICES.md')
 $paths = @('LiuKaiInstaller.exe','shared/branding.dll')
 foreach($name in $names){$paths += "versions/$version/x64/$name"}

@@ -8,6 +8,8 @@ WiX 的 MSI 與 Burn 依數字版號決定能否原地升級。舊版使用過 `
 
 ## 從指定 commit 建置
 
+建置工具另需 Python 3.11。Windows 以共用編譯器產生 `dictionary.a2`，輸入法、查碼與設定共用此檔。可指定 `LIUKAI_A2_BASE` 使用公式及例外表重建的相容索引，未指定時由 repo 原有公開字表建置。兩條路徑固定使用相同基準雜湊。詳見[產品索引與 TestPilot 核對](../docs/decoder-testpilot.md#產品索引)。
+
 1. 更新 Windows 的 `VERSION` 及版本文件，合併通過檢查的變更。首次整合及之後的跨平台功能在同一張 issue 記錄兩端結果。
 2. 從目標 commit 建立 `windows-vX.Y.Z` tag。根目錄的 [Windows installer workflow](../.github/workflows/windows-installer.yml) 讀取 `windows/VERSION`，執行既有測試與套件核對。它也能由 GitHub Actions 手動啟動；對正在審查的 PR 會自動執行。
 3. 下載該 workflow 的 `windows-x64-<commit>` 成品，內含 EXE、`SOURCE.txt` 及 `SHA256SUMS.txt`。將這三個檔案放進同版號的草稿 Release。依照下一節用草稿下載的檔案實測、比對 SHA-256，通過後才公開。已發版的 tag 與檔案保留原狀。
