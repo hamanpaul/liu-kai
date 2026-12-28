@@ -5,4 +5,9 @@ steps:
     action: android
     timeout: 300
 pass_criteria:
+  - {metric: events, equals: 396}
+  - {metric: keys, equals: 13}
+  - {metric: prefixes, equals: 86}
+  - {metric: reverse, equals: 11}
+  - {metric: absent, equals: 12}
   - {metric: verified, equals: 1}

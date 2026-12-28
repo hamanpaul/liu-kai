@@ -1,0 +1,12 @@
+id: decoder-kotlin-events
+name: 在 Kotlin 輸入引擎比較合成字表與原生共用核心的逐鍵狀態
+steps:
+  - id: run
+    action: events
+    timeout: 600
+pass_criteria:
+  - {metric: events, equals: 396}
+  - {metric: prefixes, equals: 86}
+  - {metric: reverse, equals: 11}
+  - {metric: absent, equals: 12}
+  - {metric: keys, equals: 13}

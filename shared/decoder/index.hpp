@@ -7,6 +7,8 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace liukai {
@@ -90,7 +92,7 @@ inline Row checksum(std::string_view bytes) {
 // The only valid row arguments are ids from this section's ranges.
 class Section {
     friend class Index;
-    Row n_=0, stride_=6;
+    Row n_=0, stride_=6, alphabet_=0, max_length_=0;
     detail::Bytes records_=nullptr, reverse_=nullptr, buckets_=nullptr, hints_=nullptr;
 
     Row bucket(Row i) const { return detail::u16(buckets_+2*i); }
@@ -122,7 +124,7 @@ class Section {
         }
         return lo;
     }
-    void validate() const {
+    void validate() {
         using detail::require;
         require(bucket(0)==0 && bucket(1024)==n_);
         std::vector<bool> seen(n_);
@@ -138,8 +140,13 @@ class Section {
                 require(k!=0 && (lastKey<k || (k==lastKey && lastOrder<ord)));
                 require(ord<n_ && !seen[ord]);
                 require(cp && cp<=0x10ffff && (cp<0xd800 || cp>0xdfff));
-                for (unsigned j=5;j<=15;j+=5)
-                    require(((k>>j)&31) || !(k&((1u<<j)-1)));
+                const auto length=detail::length(k);
+                max_length_=std::max(max_length_,length);
+                for (unsigned j=0;j<length;++j) {
+                    auto id=(k>>(15-5*j))&31;
+                    require(id!=0);
+                    alphabet_|=1u<<(id-1);
+                }
                 seen[ord]=true;
                 lastKey=k;lastOrder=ord;
             }
@@ -176,6 +183,8 @@ class Section {
     }
 public:
     Row size() const { return n_; }
+    Row alphabet_mask() const { return alphabet_; }
+    Row max_length() const { return max_length_; }
     char32_t text(Row row) const { return value(row)&0x7fffffffu; }
     Row order(Row row) const { return ((word(row)>>7)&32767) | ((value(row)>>31)<<15); }
     Row frequency(Row row) const { return word(row)&127; }
@@ -189,16 +198,24 @@ public:
         while (hi<limit && suffix(hi)==(k&1023)) ++hi;
         return {lo,hi};
     }
-    // Unfiltered Windows lookup. An assigned key always wins over an assist.
-    Range typed(std::string_view code) const {
+    // An assigned key always wins over an assist, even if the UI hides its rows.
+    template<class Shown>
+    Range typed(std::string_view code, Shown shown) const {
         auto r=exact(code);
         if (!r.empty() || code.size()<2) return r;
         auto at=std::string_view("vrsfwlcb").find(code.back());
         if (at==code.npos) return {};
         r=exact(code.substr(0,code.size()-1));
-        if (at+1>=r.size()) return {};
-        const auto row=r.first+static_cast<Row>(at)+1;
-        return {row,row+1};
+        auto skip=at+1;
+        for (auto i=r.first;i<r.end;++i) {
+            if (!shown(i)) continue;
+            if (skip==0) return {i,i+1};
+            --skip;
+        }
+        return {};
+    }
+    Range typed(std::string_view code) const {
+        return typed(code,[](Row){return true;});
     }
     Range prefix(std::string_view code) const {
         if (code.empty()) return {0,n_};
@@ -218,6 +235,24 @@ public:
             if (lower(begin)!=lower(begin+(1u<<shift))) mask|=1u<<(id-1);
         }
         return mask;
+    }
+    // Android keeps the first code for each scalar, preferring shorter codes.
+    std::vector<Row> wildcard_shortest(std::string_view pattern, Row limit) const {
+        std::vector<Row> hits;
+        if (!limit) return hits;
+        const auto range=prefix(pattern.substr(0,pattern.find('*')));
+        const auto minimum=std::count_if(pattern.begin(),pattern.end(),[](char c){return c!='*';});
+        if (minimum>max_length_) return hits;
+        std::unordered_set<char32_t> seen;
+        for (Row length=static_cast<Row>(minimum);length<=max_length_;++length) {
+            for (auto i=range.first;i<range.end;++i) {
+                auto key=full_key(i);
+                if (detail::length(key)!=length || !wildcard(pattern,detail::unpack(key),'*',false)) continue;
+                if (seen.insert(text(i)).second) hits.push_back(i);
+                if (hits.size()==limit) return hits;
+            }
+        }
+        return hits;
     }
     Range reverse(char32_t ch) const {
         Row lo=0,hi=n_;
@@ -246,5 +281,15 @@ public:
     }
     Index(std::string&&)=delete;
     const Section& operator[](std::size_t i) const { return sections_.at(i); }
+};
+
+// Stable storage for adapters that own a loaded image rather than a mapping.
+class Image {
+    const std::string bytes_;
+public:
+    const Index index;
+    explicit Image(std::string bytes): bytes_(std::move(bytes)), index(bytes_) {}
+    Image(const Image&)=delete;
+    Image& operator=(const Image&)=delete;
 };
 } // namespace liukai

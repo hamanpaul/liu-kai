@@ -26,7 +26,12 @@ New-Item -ItemType Directory -Force build/testpilot | Out-Null
 | `decoder-contract` | 合成字表編譯、四模式、正反查、輔助鍵優先序、前綴、萬用字、非 BMP、截斷、重算 CRC 後的非法索引 |
 | `decoder-jni-host` | JDK 17 載入同一個 C++17 核心，核對 Unicode、順序、反查、輸入邊界、重複關閉與 JNI 查詢時間 |
 | `decoder-ndk` | 以 CMake 3.22.1、NDK 27.0.12077973、API 30 建置兩種 ABI，檢查 ELF 架構及 JNI 入口 |
-| `decoder-android` | 只在指定且已開機的模擬器用 ART 載入合成資料、DEX 及共享程式庫，使用與桌面相同的 Java 測試。結束清除暫存檔 |
+| `decoder-android` | 只在指定且已開機的模擬器用 ART 載入合成資料、DEX 及共享程式庫，執行與桌面相同的 Java 與 Kotlin 逐鍵測試。結束清除暫存檔 |
+| `decoder-kotlin-events` | 在 Kotlin 的 LiuEngine 依序換用原有 CompiledTable 和 JNI 查詢，逐鍵核對上屏、事件消耗、智慧鍵盤、組字、頁面、提示及候選。另驗證讀音排序權重與萬用字 |
+| `decoder-windows-events` | Windows 的 InputEngine 分別使用 CodeTable 與二進位索引，跨五種模式比對 3,000 個事件，另跑長英文測試 |
+| `decoder-offline-control` | B3 凍結後才把原版對照資料暫時編成測試索引，逐筆核對 C++ 與 Kotlin 原有查詢。只用於區分資料誤差與查詢誤差，結束即刪除 |
+| `decoder-gradle` | 以 Linux 執行 core 和 cli 的 check、Android JVM 測試與完整 debug 建置 |
+| `decoder-windows-gradle-delta` | 在 Windows 對照基準提交及目前 Gradle core 失敗的測試名稱和例外類型。需有基準提交的 Git 物件，此診斷無法取代 Linux 的完整驗收 |
 | `decoder-b3-reproduce` | 重建 B1 分層加權對照與 B2，獨立生成兩次 B3，核對讀檔清單與所有產物雜湊 |
 | `decoder-b3-compare` | 凍結後才核對原表與 B2、B3 各自的配對、首選、完整清單、順位及分項貢獻 |
 | `decoder-b3-speed` | 逐碼、反查、前綴、遮罩及輔助選字核對。另量測完全同輸出的逐鍵、正查與反查 |
@@ -34,6 +39,17 @@ New-Item -ItemType Directory -Force build/testpilot | Out-Null
 | `decoder-release-parity` | 純公式取代的必要條件。原有字碼的候選與順序須完全一致，也不能擅自占用原先的空碼 |
 
 `decoder-android` 使用 `ANDROID_HOME` 下的 build-tools 35.0.0、platforms/android-35、platform-tools，以及上述 NDK 和 CMake。另需 `JAVA_HOME`。以 `LIUKAI_EMULATOR` 指定 adb 列出的單一 `emulator-<port>`，不接受實體裝置。測例不會開新模擬器、安裝 APK 或更換預設輸入法。裝置與桌面皆以同一個三候選合成碼暖機，九批各十萬次，保留 `jni-batches-ns.json`。完整 Android IME 的端對端測試仍由 `liu_kai` 外掛及 `scripts/emulator-e2e.sh` 執行。
+
+## 平台驗證
+
+Gradle 以隔離的 `decoderProbe` source set 封裝 [Kotlin 測例](../testpilot/workloads/decoder/kotlin/DecoderEvents.kt) 和 [JNI 介面](../shared/decoder/jni)。需要 JDK 17 和專案的 Android SDK。若依賴已齊，可設 `LIUKAI_GRADLE_OFFLINE=1`。Windows 的等效測例使用 [原生輸入引擎](../windows/native/engine.hpp) 和 [唯讀索引介面](../windows/native/indexed_table.hpp)，可在 Windows 或 x86-64 Linux 執行。
+
+```powershell
+& $tp --root build/testpilot liu_kai_decoder --case decoder-kotlin-events --case decoder-windows-events
+& $tp --root build/testpilot liu_kai_decoder --case decoder-ndk --case decoder-android
+```
+
+對照重點包括輔助選字與前綴衝突。合成資料的 `xv` 已有完整字碼，`xr` 沒有完整字碼但可接成 `xra`。Windows 將 `xr` 視為選第三字，Android 保留組字。兩端各自與原有行為比對。這些測例走輸入引擎，不模擬 TSF 宿主、觸控或畫面繪製。發版還須另驗收裝置完整輸入流程。
 
 ## 盲測輸入
 
@@ -50,6 +66,7 @@ $env:LIUKAI_BENCH_DATA = (Resolve-Path '<研究資料夾>').Path
 & $tp --root build/testpilot liu_kai_decoder --case decoder-b3-reproduce --case decoder-b3-speed --case decoder-windows-profile
 $env:LIUKAI_REFERENCE_TSV = (Resolve-Path '<本機 0.1.6 的 dictionary.tsv>').Path
 & $tp --root build/testpilot liu_kai_decoder --case decoder-b3-compare
+& $tp --root build/testpilot liu_kai_decoder --case decoder-offline-control
 & $tp --root build/testpilot liu_kai_decoder --case decoder-release-parity
 ```
 

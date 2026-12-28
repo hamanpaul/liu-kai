@@ -3,11 +3,7 @@
 #include <memory>
 
 namespace {
-struct Image {
-    const std::string bytes;
-    const liukai::Index index;
-    explicit Image(std::string data): bytes(std::move(data)), index(bytes) {}
-};
+using liukai::Image;
 const liukai::Section& mode(jlong handle, jint id) {
     return reinterpret_cast<const Image*>(handle)->index[id];
 }
@@ -35,6 +31,40 @@ std::string_view key(JNIEnv* env,jstring input,char (&ascii)[4]) {
 
 #define JNI_METHOD(name) Java_com_hamanpaul_liukai_decoder_NativeIndex_##name
 extern "C" {
+JNIEXPORT jstring JNICALL JNI_METHOD(symbols)(JNIEnv* env,jclass) {
+    return env->NewStringUTF(liukai::alphabet.data());
+}
+JNIEXPORT jlong JNICALL JNI_METHOD(metadata)(JNIEnv*,jclass,jlong handle,jint id) {
+    const auto& s=mode(handle,id);
+    return (jlong(s.max_length())<<32)|s.alphabet_mask();
+}
+JNIEXPORT jint JNICALL JNI_METHOD(frequency)(JNIEnv*,jclass,jlong handle,jint id,jint scalar) {
+    const auto& s=mode(handle,id);
+    auto range=s.reverse(scalar);
+    liukai::Row weight=0;
+    for (auto i=range.first;i<range.end;++i)
+        weight=std::max(weight,s.frequency(s.reverse_row(i)));
+    return static_cast<jint>(weight);
+}
+JNIEXPORT jlongArray JNICALL JNI_METHOD(matches)(JNIEnv* env,jclass,jlong handle,jint id,jstring input,jint limit) {
+    const auto& s=mode(handle,id);
+    try {
+        auto size=env->GetStringUTFLength(input);
+        std::string pattern(size,'\0');
+        env->GetStringUTFRegion(input,0,env->GetStringLength(input),pattern.data());
+        if (env->ExceptionCheck()) return nullptr;
+        auto rows=s.wildcard_shortest(pattern,std::max(0,limit));
+        std::vector<jlong> values;
+        values.reserve(rows.size());
+        for (auto row:rows) values.push_back((jlong(s.text(row))<<32)|liukai::detail::pack(s.code(row)));
+        auto result=env->NewLongArray(static_cast<jsize>(values.size()));
+        if (result && !values.empty()) env->SetLongArrayRegion(result,0,static_cast<jsize>(values.size()),values.data());
+        return result;
+    } catch (...) {
+        error(env,"java/lang/OutOfMemoryError","Cannot allocate wildcard results");
+        return nullptr;
+    }
+}
 JNIEXPORT jlong JNICALL JNI_METHOD(open)(JNIEnv* env,jclass,jbyteArray data) {
     try {
         std::string bytes(env->GetArrayLength(data),'\0');

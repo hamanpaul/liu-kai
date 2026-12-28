@@ -46,6 +46,11 @@ int main(int argc, char** argv) {
     assert(t.exact("xr").empty());
     assert(t.text(t.typed("xr").first)==U'雲' && t.typed("xv").first==t.exact("xv").first);
     assert(t.typed("xs").empty() && t.typed("xx").empty() && t.typed("v").empty());
+    assert(t.typed("xr",[&](auto i){return t.text(i)!=U'河';}).empty());
+    assert(t.wildcard_shortest("*",0).empty());
+    assert(t.wildcard_shortest("xxxxx",1).empty());
+    const auto hits=t.wildcard_shortest("*z",3);
+    assert(hits.size()==3 && t.code(hits[0])=="z" && t.code(hits[1])=="xaz" && t.code(hits[2])=="zzzz");
     assert(index[1].text(index[1].exact("x").first)==U'云');
     assert(index[2].text(index[2].exact(".").first)==U'齿');
     const auto pair=index[3].reverse(U'𠮷');

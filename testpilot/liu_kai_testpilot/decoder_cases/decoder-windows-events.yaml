@@ -1,0 +1,10 @@
+id: decoder-windows-events
+name: Windows 原生輸入引擎逐鍵比較候選、選字與輸出
+steps:
+  - id: run
+    action: windows-events
+    timeout: 120
+pass_criteria:
+  - {metric: events, equals: 3000}
+  - {metric: commits, equals: 240}
+  - {metric: verified, equals: 1}

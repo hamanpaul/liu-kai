@@ -10,6 +10,8 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
+import zipfile
 
 from liu_kai_testpilot.decoder import INPUT_FILES
 
@@ -148,6 +150,16 @@ def benchmark(tmp, output):
     return metrics
 
 
+def windows_events(tmp):
+    binary, image, result = tmp / ("events" + EXE), tmp / "test.bin", tmp / "result.json"
+    compile_index(SYNTHETIC, image)
+    build(HERE / "events.cpp", binary, "-I", ROOT / "windows/native")
+    run(binary, SYNTHETIC, image, result)
+    build(ROOT / "windows/native/tests/engine_long_english_tests.cpp", binary)
+    run(binary)
+    return json.loads(result.read_bytes())
+
+
 def windows(tmp, output):
     binary = tmp / "profile.exe"
     build(HERE / "windows.cpp", binary, "-I", ROOT / "windows/native", "-lpsapi")
@@ -178,6 +190,39 @@ def windows(tmp, output):
     return metrics
 
 
+def gradle(*tasks):
+    wrapper = ROOT / ("gradlew.bat" if os.name == "nt" else "gradlew")
+    options = ["--offline"] if os.environ.get("LIUKAI_GRADLE_OFFLINE") == "1" else []
+    run(wrapper, "--no-daemon", "--max-workers=2", "-Pkotlin.compiler.execution.strategy=in-process",
+        "--console=plain", *options, *tasks)
+
+
+def windows_gradle_delta(tmp, output):
+    # Compare baseline failures, never use this control as a release gate.
+    revision = "9217964f96665fbbfb409d47bfd9591fb0f13f0d"
+    run("git", "archive", "--format=zip", "-o", tmp / "base.zip", revision)
+    base = tmp / "base"
+    with zipfile.ZipFile(tmp / "base.zip") as archive:
+        archive.extractall(base)
+
+    def failures(root):
+        try:
+            gradle("--project-dir", root, ":core:test")
+        except subprocess.CalledProcessError as exc:
+            if exc.returncode != 1:
+                raise
+        reports = root / "core/build/test-results/test"
+        tests = [test for xml in reports.glob("TEST-*.xml") for test in ET.parse(xml).iter("testcase")]
+        check(tests, "missing core test reports")
+        return {t.get("classname") + "." + t.get("name"): t.find("failure").get("type")
+                for t in tests if t.find("failure") is not None}
+
+    before, after = failures(base), failures(ROOT)
+    write(output / "core-failures.json", {"revision": revision, "before": before, "after": after})
+    return {"baseline_failed": len(before), "current_failed": len(after),
+            "new_failures": len(after.items() - before.items())}
+
+
 def java_probe(tmp):
     java = Path(os.environ["JAVA_HOME"])
     run(java / "bin" / ("javac" + EXE), "--release", "8", "-encoding", "UTF-8", "-d", tmp,
@@ -193,17 +238,62 @@ def jni_metrics(times):
     return {"verified": 1, "jni_exact_ns": statistics.median(ns) / 100000}
 
 
-def jni(tmp, output):
+def host_library(tmp):
     java = Path(os.environ["JAVA_HOME"])
     include, src = java / "include", DECODER / "jni"
     platform, library = {"win32": ("win32", "liukai_decoder.dll"),
                          "linux": ("linux", "libliukai_decoder.so")}[sys.platform]
     flags = ["-static"] if os.name == "nt" else ["-fPIC"]
     build(src / "decoder.cpp", tmp / library, "-shared", "-I", include, "-I", include / platform, *flags)
+    return java / "bin" / ("java" + EXE)
+
+
+def jni(tmp, output):
+    java = host_library(tmp)
     image, times = java_probe(tmp), output / "jni-batches-ns.json"
-    run(java / "bin" / ("java" + EXE), "-Djava.library.path=" + str(tmp), "-cp", tmp,
+    run(java, "-Djava.library.path=" + str(tmp), "-cp", tmp,
         "DecoderSmoke", image, times)
     return jni_metrics(times)
+
+
+def event_jar():
+    gradle(":core:decoderProbeJar")
+    return ROOT / "core/build/libs/decoder-probe.jar"
+
+
+def events(tmp, source=SYNTHETIC, compiled=None):
+    java = host_library(tmp)
+    image = compiled or tmp / "synthetic.bin"
+    if not compiled:
+        compile_index(source, image)
+    run(java, "-Djava.library.path=" + str(tmp), "-cp", event_jar(), "DecoderEventsKt",
+        source, image, tmp / "events.json")
+    return json.loads((tmp / "events.json").read_bytes())
+
+
+def offline_control(tmp, output):
+    # This is an independent *reader* check after the B3 freeze. Never ship this image.
+    source = Path(os.environ.pop("LIUKAI_REFERENCE_TSV"))
+    content = source.read_bytes()
+    check(hashlib.sha256(content).hexdigest() == "e2457a8f88fbca1f529d8350f25cdd9d1ef2542d287c7c09f76d60d943f73261",
+          "unrecognised reference")
+    table = tmp / "control.tsv"
+    table.write_bytes(content)
+    image, oracle = tmp / "control.bin", tmp / "control.rows"
+    compile_index(table, image)
+    modes = ("TRADITIONAL", "SIMPLIFIED", "TW_SIMPLIFIED", "JAPANESE")
+    with oracle.open("w", encoding="ascii") as rows:
+        for line in content.decode("utf-8-sig").splitlines()[1:]:
+            mode, key, text, weight, rank = line.split("\t")
+            rows.write(f"{modes.index(mode)} {key} {ord(text)} {weight} {rank}\n")
+    binary, checks = tmp / ("verify" + EXE), output / "control.csv"
+    build(HERE / "benchmark.cpp", binary)
+    run(binary, image, oracle, checks)
+    with checks.open(encoding="ascii") as f:
+        metrics = {"control_" + k: int(v) for k, v in next(csv.DictReader(f)).items()}
+    kotlin = events(tmp, table, image)
+    metrics.update({"kotlin_" + k: v for k, v in kotlin.items()})
+    return {**metrics, "control_bytes": image.stat().st_size}
 
 
 def ndk(tmp, target=None):
@@ -245,22 +335,26 @@ def android(tmp, output):
     image, times = java_probe(tmp), output / "jni-batches-ns.json"
     run(java / "bin" / ("java" + EXE), "-cp", sdk / "build-tools/35.0.0/lib/d8.jar",
         "com.android.tools.r8.D8", "--min-api", "30", "--lib", sdk / "platforms/android-35/android.jar",
-        "--output", tmp, *tmp.rglob("*.class"))
+        "--output", tmp, tmp / "DecoderSmoke.class", event_jar())
     ndk(tmp, abi)
     # Only stage synthetic input on the explicitly selected emulator. No APK or IME changes.
     remote = "/data/local/tmp/" + tmp.name
     run(*adb, "shell", "mkdir", remote)
     try:
-        run(*adb, "push", image, tmp / abi / "libliukai_decoder.so", tmp / "classes.dex", remote + "/")
+        run(*adb, "push", SYNTHETIC, image, tmp / abi / "libliukai_decoder.so", tmp / "classes.dex", remote + "/")
         run(*adb, "shell", "chmod", "444", remote + "/classes.dex")
         run(*adb, "shell", "dalvikvm", "-Djava.library.path=" + remote, "-cp", remote + "/classes.dex",
             "DecoderSmoke", remote + "/synthetic.bin", remote + "/samples.json")
         run(*adb, "pull", remote + "/samples.json", times)
+        run(*adb, "shell", "dalvikvm", "-Djava.library.path=" + remote, "-cp", remote + "/classes.dex",
+            "DecoderEventsKt", remote + "/entries.tsv", remote + "/synthetic.bin", remote + "/events.json")
+        run(*adb, "pull", remote + "/events.json", tmp / "events.json")
     finally:
         run(*adb, "shell", "rm", "-f", *(remote + "/" + f for f in
-            ("classes.dex", "libliukai_decoder.so", "synthetic.bin", "samples.json")))
+            ("classes.dex", "libliukai_decoder.so", "synthetic.bin", "samples.json", "entries.tsv", "events.json")))
         run(*adb, "shell", "rmdir", remote)
-    return {**jni_metrics(times), "android_api": int(prop("ro.build.version.sdk")), "abi": abi}
+    return {**jni_metrics(times), **json.loads((tmp / "events.json").read_bytes()),
+            "android_api": int(prop("ro.build.version.sdk")), "abi": abi}
 
 
 def main(action, output):
@@ -270,7 +364,10 @@ def main(action, output):
         tmp = Path(scratch)
         if action == "contract":
             metrics = contract(tmp)
-        elif action in ("reproduce", "compare", "benchmark", "windows"):
+        elif action == "gradle":
+            gradle(":core:check", ":cli:check", ":app:testDebugUnitTest", "assembleDebug")
+            metrics = {"verified": 1}
+        elif action in ("reproduce", "compare", "benchmark", "windows", "control"):
             metrics = reproduce(tmp, output)
             if action == "compare":
                 metrics.update(compare(tmp, output))
@@ -278,8 +375,16 @@ def main(action, output):
                 metrics.update(benchmark(tmp, output))
             if action == "windows":
                 metrics.update(windows(tmp, output))
+            if action == "control":
+                metrics.update(offline_control(tmp, output))
         elif action == "jni":
             metrics = jni(tmp, output)
+        elif action == "events":
+            metrics = events(tmp)
+        elif action == "windows-events":
+            metrics = windows_events(tmp)
+        elif action == "windows-delta":
+            metrics = windows_gradle_delta(tmp, output)
         elif action == "ndk":
             metrics = ndk(tmp)
         elif action == "android":

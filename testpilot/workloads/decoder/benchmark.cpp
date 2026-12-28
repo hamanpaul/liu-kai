@@ -162,6 +162,14 @@ template<Kind K> void measure(Jobs jobs, const Index& a, const Index& b, const c
 } // namespace
 
 int main(int argc,char** argv) try {
+    if (argc==4) {
+        auto data=read(argv[1]);
+        const Index index(data);
+        ofstream stats(argv[3]);
+        stats<<"pairs,keys,reverse,probes,assists\n";
+        verify(index,argv[2],stats);
+        return 0;
+    }
     check(argc==7,"arguments");
     auto first=read(argv[1]), second=read(argv[3]);
     const Index a(first), b(second);
