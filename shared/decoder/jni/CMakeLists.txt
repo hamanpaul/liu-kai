@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.22)
+project(liukai_decoder LANGUAGES CXX)
+add_library(liukai_decoder SHARED decoder.cpp)
+target_compile_features(liukai_decoder PRIVATE cxx_std_17)
+target_compile_options(liukai_decoder PRIVATE -Wall -Wextra -Werror)

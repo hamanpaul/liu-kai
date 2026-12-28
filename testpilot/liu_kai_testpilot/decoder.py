@@ -1,0 +1,105 @@
+"""TestPilot host and Android emulator cases for the shared decoder."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+from testpilot.api import CaseValidationError, OutcomeUnknown, PluginBase, fail, load_cases_dir
+
+DATA = "LIUKAI_BENCH_DATA"
+REFERENCE = "LIUKAI_REFERENCE_TSV"
+INPUT_FILES = ("inputs/Unihan.zip", "inputs/ids.txt", "inputs/graphics-bddc96d.txt")
+REQUIREMENTS = {
+    "contract": (),
+    "reproduce": (DATA,),
+    "compare": (DATA, REFERENCE),
+    "benchmark": (DATA,),
+    "jni": ("JAVA_HOME",),
+    "ndk": ("ANDROID_HOME",),
+    "android": ("ANDROID_HOME", "JAVA_HOME"),
+    "windows": (DATA,),
+}
+
+
+class Plugin(PluginBase):
+    api_version = "2.0"
+    name = "liu_kai_decoder"
+    version = "1.0.0"
+
+    def register_cli(self, registrar):
+        from liu_kai_testpilot.host_cli import register
+        register(registrar, self.name)
+
+    def discover_cases(self):
+        return load_cases_dir(self.plugin_root / "decoder_cases")
+
+    def validate_case(self, case):
+        steps = case["steps"]
+        if len(steps) != 1 or steps[0].get("action") not in REQUIREMENTS or "command" in steps[0]:
+            raise CaseValidationError("expected one known decoder workload")
+        timeout = steps[0].get("timeout")
+        if type(timeout) is not int or not 0 < timeout <= 900:
+            raise CaseValidationError("expected a timeout in seconds (1..900)")
+        for check in case["pass_criteria"]:
+            if not isinstance(check, dict) or not check.get("metric") or type(check.get("equals")) is not int:
+                raise CaseValidationError("expected metric and integer equals")
+
+    @property
+    def root(self):
+        return Path(os.environ.get("LIUKAI_REPO", self.plugin_root.parents[1])).resolve()
+
+    def verify_env(self, case, topology):
+        action = case["steps"][0]["action"]
+        if not (self.root / "testpilot/workloads/decoder/run.py").is_file():
+            return fail(case, "FailEnv", "Set LIUKAI_REPO to the Liu-Kai checkout")
+        for name in REQUIREMENTS[action]:
+            if not os.environ.get(name) or not Path(os.environ[name]).exists():
+                return fail(case, "FailEnv", f"Missing {name}")
+        if DATA in REQUIREMENTS[action]:
+            for filename in INPUT_FILES:
+                if not (Path(os.environ[DATA]) / filename).is_file():
+                    return fail(case, "FailEnv", f"Missing {DATA}/{filename}")
+        if action == "windows" and sys.platform != "win32":
+            return fail(case, "FailEnv", "Windows with MinGW-w64 required")
+        if action in ("contract", "benchmark", "jni", "windows") and not shutil.which(os.environ.get("CXX", "g++")):
+            return fail(case, "FailEnv", "C++17 compiler not found. Set CXX.")
+        if action == "android" and not re.fullmatch(r"emulator-\d+", os.getenv("LIUKAI_EMULATOR", "")):
+            return fail(case, "FailEnv", "Set LIUKAI_EMULATOR to a running Android emulator serial")
+        return True
+
+    def execute_step(self, case, step, topology):
+        output = Path(case["_artifact_dir"]).resolve() / f"attempt-{case['_attempt_index']}"
+        output.mkdir(parents=True, exist_ok=False)
+        cmd = [sys.executable, "-B", "-I", "-X", "utf8", "testpilot/workloads/decoder/run.py",
+               step["action"], str(output)]
+        env = os.environ.copy()
+        for key in (DATA, REFERENCE):
+            if key in REQUIREMENTS[step["action"]]:
+                env[key] = str(Path(env[key]).resolve())
+            else:
+                env.pop(key, None)
+        try:
+            run = subprocess.run(cmd, cwd=self.root, env=env, capture_output=True, timeout=step["timeout"])
+        except subprocess.TimeoutExpired as exc:
+            raise OutcomeUnknown("decoder workload timed out") from exc
+        if run.returncode:
+            # Never echo interpreter diagnostics containing a private reference path.
+            if REFERENCE in env:
+                return {"success": False, "output": "Check public input hashes and the offline reference SHA-256"}
+            return {"success": False, "output": run.stderr.decode("utf-8", "replace")[-1600:]}
+        metrics = json.loads((output / "metrics.json").read_bytes())
+        return {"success": True, "metrics": metrics, "output": json.dumps(metrics, sort_keys=True)}
+
+    def evaluate(self, case, results):
+        metrics = results["steps"][case["steps"][0]["id"]]["metrics"]
+        for check in case["pass_criteria"]:
+            key, expected = check["metric"], check["equals"]
+            actual = metrics.get(key)
+            if type(actual) is not int or actual != expected:
+                return fail(case, "FailTest", f"{key} expected {expected}, got {actual}")
+        return True

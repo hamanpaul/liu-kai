@@ -1,0 +1,126 @@
+import json
+import subprocess
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import click
+import pytest
+from click.testing import CliRunner
+from testpilot.api import CaseValidationError, OutcomeUnknown
+
+from liu_kai_testpilot import decoder, host_cli, plugin
+
+
+@pytest.fixture
+def subject(tmp_path, monkeypatch):
+    monkeypatch.delenv("LIUKAI_REPO", raising=False)
+    p = decoder.Plugin()
+    cases = p.discover_cases()
+    assert (p.name, p.version, p.api_version) == ("liu_kai_decoder", "1.0.0", "2.0")
+    assert {c["steps"][0]["action"] for c in cases} == set(decoder.REQUIREMENTS)
+    for c in cases:
+        p.validate_case(c)
+    return p, {c["id"][8:]: dict(c, _artifact_dir=str(tmp_path), _attempt_index=1) for c in cases}
+
+
+def test_validation(subject):
+    p, cases = subject
+    case = cases["contract"]
+    step = case["steps"][0]
+    for change in ({"action": "shell"}, {"command": "oops"}, {"timeout": False}, {"timeout": 0}):
+        with pytest.raises(CaseValidationError):
+            p.validate_case(dict(case, steps=[{**step, **change}]))
+    with pytest.raises(CaseValidationError):
+        p.validate_case(dict(case, pass_criteria=[{"metric": "hit", "equals": True}]))
+
+
+def fake_inputs(tmp_path):
+    for name in decoder.INPUT_FILES:
+        path = tmp_path / name
+        path.parent.mkdir(exist_ok=True)
+        path.touch()
+
+
+def test_environment(subject, monkeypatch, tmp_path):
+    p, cases = subject
+    monkeypatch.setenv("LIUKAI_REPO", str(tmp_path))
+    assert not p.verify_env(cases["contract"], None)
+    monkeypatch.delenv("LIUKAI_REPO")
+    monkeypatch.delenv(decoder.DATA, raising=False)
+    assert not p.verify_env(cases["b3-compare"], None)
+    monkeypatch.setenv(decoder.DATA, str(tmp_path))
+    monkeypatch.setenv(decoder.REFERENCE, str(tmp_path / "missing"))
+    assert not p.verify_env(cases["b3-compare"], None)
+    monkeypatch.setenv(decoder.REFERENCE, __file__)
+    assert not p.verify_env(cases["b3-compare"], None)
+    fake_inputs(tmp_path)
+    assert p.verify_env(cases["b3-compare"], None)
+    for name in ("JAVA_HOME", "ANDROID_HOME"):
+        monkeypatch.setenv(name, str(tmp_path))
+    monkeypatch.setenv("LIUKAI_EMULATOR", "physical-device")
+    assert not p.verify_env(cases["android"], None)
+    monkeypatch.setenv("LIUKAI_EMULATOR", "emulator-5554")
+    assert p.verify_env(cases["android"], None)
+    monkeypatch.setattr(decoder.sys, "platform", "linux")
+    assert not p.verify_env(cases["windows-profile"], None)
+    monkeypatch.setattr(decoder.shutil, "which", lambda _: None)
+    assert not p.verify_env(cases["contract"], None)
+
+
+def test_metrics_and_isolation(subject, monkeypatch, tmp_path):
+    p, cases = subject
+    fake_inputs(tmp_path)
+    monkeypatch.setenv(decoder.DATA, str(tmp_path))
+    monkeypatch.setenv(decoder.REFERENCE, "private")
+    case = cases["b3-reproduce"]
+
+    def worker(cmd, **kw):
+        assert decoder.REFERENCE not in kw["env"]
+        assert Path(kw["env"][decoder.DATA]).is_absolute()
+        metrics = {"identical": 1, "pairs": 86151, "keys": 68926}
+        (Path(cmd[-1]) / "metrics.json").write_text(json.dumps(metrics))
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(subprocess, "run", worker)
+    result = p.execute_step(case, case["steps"][0], None)
+    assert result["success"]
+    attempt = dict(case, _artifact_dir=str(Path(case["_artifact_dir"]) / "pipeline"))
+    assert p.run_pipeline(attempt, None)["verdict"]
+    for metrics in ({"verified": 0}, {"verified": True}, {}):
+        assert not p.evaluate(cases["contract"], {"steps": {"run": {"metrics": metrics}}})
+
+
+def test_failed_or_uncertain(subject, monkeypatch):
+    p, cases = subject
+    case = cases["contract"]
+    worker = Mock(return_value=SimpleNamespace(returncode=2, stderr=b"failed"))
+    monkeypatch.setattr(subprocess, "run", worker)
+    assert not p.execute_step(case, case["steps"][0], None)["success"]
+    for name in (decoder.DATA, decoder.REFERENCE):
+        monkeypatch.setenv(name, "private")
+    hidden = cases["b3-compare"]
+    hidden["_attempt_index"] = 3
+    assert "private" not in p.execute_step(hidden, hidden["steps"][0], None)["output"]
+    worker.side_effect = subprocess.TimeoutExpired("test", 1)
+    case["_attempt_index"] += 1
+    with pytest.raises(OutcomeUnknown):
+        p.execute_step(case, case["steps"][0], None)
+
+
+@pytest.mark.parametrize("cls", [plugin.Plugin, decoder.Plugin])
+def test_native_commands(cls, monkeypatch):
+    group = click.Group()
+    host = cls()
+    host.register_cli(group)
+    runner = CliRunner()
+    orch = Mock()
+    monkeypatch.setattr(host_cli, "get_orchestrator", lambda ctx, name: orch)
+    result = dict(status="ok", overall="PASS", results=[{}], unfinished_case_ids=[], artifact_dir="path")
+    orch.run.return_value = result
+    assert runner.invoke(group, [host.name, "--case", "abc", "--repeat", "2"]).exit_code == 0
+    orch.run.assert_called_with(host.name, ["abc"], repeat=2)
+    result.update(overall="FAIL")
+    assert runner.invoke(group, [host.name]).exit_code == 1
+    result.update(unfinished_case_ids=["abc"])
+    assert runner.invoke(group, [host.name]).exit_code == 3

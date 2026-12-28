@@ -17,3 +17,5 @@ liu70_*
 liu5.db
 *.lime
 e2e-out/
+# TestPilot Core creates a default testbed during CLI discovery.
+/configs/testbed.yaml

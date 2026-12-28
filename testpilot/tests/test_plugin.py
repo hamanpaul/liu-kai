@@ -37,10 +37,28 @@ def case(**extra):
 
 def test_plugin_contract():
     p = Plugin(testbed=TESTBED)
-    assert (p.name, p.version, p.api_version) == ("liu_kai", "0.1.0", "1.2")
+    assert (p.name, p.version, p.api_version) == ("liu_kai", "1.0.0", "2.0")
     assert p.report_formats() == ["json", "md"]
     assert isinstance(p.create_runner(), LiuKaiRunner)
     assert p._sleep is time.sleep
+
+
+def test_adb_timeout_is_uncertain(plugin, monkeypatch):
+    from testpilot.api import OutcomeUnknown
+
+    def stalled(command):
+        raise subprocess.TimeoutExpired(command, 10)
+
+    monkeypatch.setattr(plugin.adb, "shell", stalled)
+    with pytest.raises(OutcomeUnknown):
+        plugin.executor.execute({"action": "shell", "command": "echo test"})
+
+
+def test_cleanup_failure_invalidates_cache(plugin):
+    plugin._applied_table = "demo"
+    result = plugin.teardown(case(cleanup=[{"action": "unknown"}]), None)
+    assert result["status"] == "failed" and "unknown" in result["comment"]
+    assert plugin._applied_table is None
 
 
 def test_bundled_cases_are_schema_valid_and_unique():

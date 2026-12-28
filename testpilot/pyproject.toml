@@ -4,11 +4,12 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "liu-kai-testpilot"
-version = "0.1.0"
-description = "liu-kai（Android 嘸蝦米 IME）的 TestPilot plugin：以 adb 驅動模擬器執行 YAML 案例並產出報告"
+version = "1.0.0"
+description = "Liu-Kai 的 TestPilot 外掛包，含 Android IME 與跨平台解碼器測例"
 requires-python = ">=3.11"
 dependencies = [
-    "testpilot-core>=0.3.9,<0.4.0",
+    "testpilot-core==1.0.0",
+    "click>=8",
     "pyyaml>=6.0",
 ]
 
@@ -21,12 +22,13 @@ liu-kai-diff = "liu_kai_testpilot.diff:main"
 
 [project.entry-points."testpilot.plugins"]
 liu_kai = "liu_kai_testpilot.plugin:Plugin"
+liu_kai_decoder = "liu_kai_testpilot.decoder:Plugin"
 
 [tool.setuptools.packages.find]
 include = ["liu_kai_testpilot*"]
 
 [tool.setuptools.package-data]
-liu_kai_testpilot = ["cases/*.yaml", "diff_cases.yaml", "testbed.yaml.example"]
+liu_kai_testpilot = ["cases/*.yaml", "decoder_cases/*.yaml", "diff_cases.yaml", "testbed.yaml.example"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

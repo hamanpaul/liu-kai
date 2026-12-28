@@ -169,7 +169,9 @@ fi
 if [ ! -x "$VENV/bin/testpilot" ]; then
   log "建立 TestPilot 環境 $VENV"
   uv venv -q "$VENV" --python 3.12
-  VIRTUAL_ENV="$VENV" uv pip install -q -e "$ROOT/testpilot[test]"
+fi
+if ! "$VENV/bin/python" -c 'from importlib.metadata import version; assert version("testpilot-core")=="1.0.0" and version("liu-kai-testpilot")=="1.0.0"' 2>/dev/null; then
+  VIRTUAL_ENV="$VENV" uv pip install -q "testpilot-core @ https://github.com/hamanpaul/testpilot-core/releases/download/v1.0.0/testpilot_core-1.0.0-py3-none-any.whl" -e "$ROOT/testpilot[test]"
 fi
 create_avd
 boot_emulator
@@ -196,7 +198,7 @@ set +e
 (cd "$ROOT" && LIU_KAI_TESTBED="$ROOT/testpilot/testbed.yaml" "$VENV/bin/testpilot" run liu_kai "${CASES[@]}")
 status=$?
 set -e
-# testpilot 的結束碼不反映案例判定：以本次產生的 report.json 為準，沒有產生報告也算失敗
+# 保留 TestPilot 1.0 結束碼，另核對這次的裝置證據報告。
 latest=$(find "$ROOT/testpilot/reports" -mindepth 1 -maxdepth 1 -type d -newer "$ROOT/e2e-out/.run-start" 2>/dev/null | sort | tail -1)
 if [ -z "$latest" ]; then
   log "本次執行沒有產生報告"

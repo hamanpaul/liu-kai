@@ -54,7 +54,7 @@ jobs:
       - name: Install TestPilot core and plugin
         run: |
           python -m pip install --upgrade pip
-          python -m pip install "testpilot-core @ https://github.com/hamanpaul/testpilot-core/releases/download/v0.3.9/testpilot_core-0.3.9-py3-none-any.whl"
+          python -m pip install "testpilot-core @ https://github.com/hamanpaul/testpilot-core/releases/download/v1.0.0/testpilot_core-1.0.0-py3-none-any.whl"
           python -m pip install -e "testpilot[test]"
 
       - name: Platform release integrity checks
@@ -63,3 +63,14 @@ jobs:
       - name: Plugin tests with 100% coverage gate
         working-directory: testpilot
         run: python -m pytest
+
+      - name: Setup JDK for JNI smoke test
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Shared decoder contract (synthetic inputs only)
+        run: |
+          mkdir -p build/testpilot
+          testpilot --root build/testpilot liu_kai_decoder --case decoder-contract --case decoder-jni-host

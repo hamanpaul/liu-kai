@@ -1,12 +1,13 @@
 """TestPilot step 動作：以 adb 黑箱驅動模擬器上的 liu-kai 與 testhost。
 
 每個 step 回傳 `{"success", "output", "captured"}`：output 是寫進報告的證據摘要，
-captured 供 pass_criteria 判定。任何例外都轉成失敗的 step（附上錯誤），不中斷整批執行。
+captured 供 pass_criteria 判定。逾時回報結果未定，其他例外保留為失敗證據。
 """
 from __future__ import annotations
 
 import os
 import re
+import subprocess
 import time
 from dataclasses import dataclass
 from typing import Any, Callable
@@ -125,7 +126,10 @@ class StepExecutor:
             return {"success": False, "output": f"未知的 action：{action}", "captured": {}}
         try:
             output, captured = handler(step)
-        except Exception as e:  # noqa: BLE001 — 任何錯誤都成為失敗 step 的證據
+        except (TimeoutError, subprocess.TimeoutExpired):
+            from testpilot.api import OutcomeUnknown
+            raise OutcomeUnknown(f"{action} 逾時，裝置狀態未確認") from None
+        except Exception as e:  # noqa: BLE001 — 一般錯誤成為失敗 step 的證據
             return {"success": False, "output": f"{type(e).__name__}: {e}", "captured": {}}
         return {"success": True, "output": output, "captured": captured}
 

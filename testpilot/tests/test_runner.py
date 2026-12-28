@@ -1,5 +1,6 @@
 import json
 from datetime import datetime
+from types import SimpleNamespace
 
 from liu_kai_testpilot.plugin import Plugin
 from liu_kai_testpilot.runner import LiuKaiRunner
@@ -21,11 +22,23 @@ def fixed_clock():
     return datetime(2026, 9, 26, 12, 34, 56)
 
 
+def context(plugin, case_ids=None):
+    def run_case(c):
+        outcome = plugin.run_pipeline(c, c["topology"])
+        return SimpleNamespace(retry=SimpleNamespace(**outcome))
+
+    return SimpleNamespace(
+        cases=[c for c in plugin.discover_cases() if case_ids is None or c["id"] in case_ids],
+        run_case=run_case,
+        plugin_name=plugin.name,
+    )
+
+
 def test_runner_runs_cases_and_writes_reports(adb, tmp_path):
     good = case(id="good", name="讀到日", pass_criteria=[{"field": "read.text", "operator": "equals", "value": "日"}])
     bad = case(id="bad", name="讀不到月", pass_criteria=[{"field": "read.text", "operator": "equals", "value": "月"}])
     p = make_plugin(adb, tmp_path, [good, bad])
-    result = LiuKaiRunner(p, clock=fixed_clock).run(None, "liu_kai", None, None, None)
+    result = LiuKaiRunner(p, clock=fixed_clock).run(context(p))
     assert result["overall"] == "FAIL"
     assert [(r["case_id"], r["verdict"]) for r in result["results"]] == [("good", True), ("bad", False)]
     report_dir = tmp_path / "reports" / "20260926-123456"
@@ -46,17 +59,19 @@ def test_runner_filters_case_ids_and_passes_when_all_pass(adb, tmp_path):
     good = case(id="good", pass_criteria=[{"field": "read.text", "operator": "equals", "value": "日"}])
     other = case(id="other")
     p = make_plugin(adb, tmp_path, [good, other])
-    result = LiuKaiRunner(p, clock=fixed_clock).run(None, "liu_kai", ["good"], None, None)
+    result = LiuKaiRunner(p, clock=fixed_clock).run(context(p, ["good"]))
     assert result["overall"] == "PASS"
     assert [r["case_id"] for r in result["results"]] == ["good"]
 
 
 def test_runner_with_no_cases_fails(adb, tmp_path):
-    result = LiuKaiRunner(make_plugin(adb, tmp_path, []), clock=fixed_clock).run(None, "liu_kai", ["x"], None, None)
+    p = make_plugin(adb, tmp_path, [])
+    result = LiuKaiRunner(p, clock=fixed_clock).run(context(p, ["x"]))
     assert result["overall"] == "FAIL"
 
 
 def test_runner_default_clock(adb, tmp_path):
-    result = LiuKaiRunner(make_plugin(adb, tmp_path, [])).run(None, "liu_kai", None, None, None)
+    p = make_plugin(adb, tmp_path, [])
+    result = LiuKaiRunner(p).run(context(p))
     assert result["report"].endswith("report.md")
 

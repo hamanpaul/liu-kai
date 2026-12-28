@@ -1,0 +1,250 @@
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <cstring>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace liukai {
+using Row = std::uint32_t;
+inline constexpr std::string_view alphabet = "',.[]abcdefghijklmnopqrstuvwxyz";
+inline constexpr auto symbols = [] {
+    std::array<unsigned char,256> a{};
+    for (unsigned i=0; i<alphabet.size(); ++i) a[static_cast<unsigned char>(alphabet[i])] = i+1;
+    return a;
+}();
+inline Row symbol_bit(char c) {
+    const auto id = symbols[static_cast<unsigned char>(c)];
+    return id ? Row(1) << (id-1) : 0;
+}
+
+struct Range {
+    Row first = 0, end = 0;
+    Row size() const { return end-first; }
+    bool empty() const { return first==end; }
+};
+
+// Windows accepts '?' as a single-key wildcard. Android only enables 'many'.
+inline bool wildcard(std::string_view pattern, std::string_view code, char many='*', bool one=true) {
+    std::size_t p=0, c=0, star=pattern.npos, retry=0;
+    while (c<code.size()) {
+        if (p<pattern.size() && pattern[p]==many) { star=p++; retry=c; }
+        else if (p<pattern.size() && ((one && pattern[p]=='?') || pattern[p]==code[c])) { ++p; ++c; }
+        else if (star!=pattern.npos) { p=star+1; c=++retry; }
+        else return false;
+    }
+    return pattern.find_first_not_of(many,p)==pattern.npos;
+}
+
+namespace detail {
+using Bytes = const unsigned char*;
+inline Row u16(Bytes p) { return Row(p[0]) | Row(p[1])<<8; }
+inline Row u32(Bytes p) { return u16(p) | u16(p+2)<<16; }
+inline void require(bool ok) {
+    if (!ok) throw std::invalid_argument("invalid Liu-Kai lookup image");
+}
+inline Row pack(std::string_view code) {
+    if (code.size()>4) return 0;
+    Row key=0;
+    for (unsigned char c: code) {
+        auto id=symbols[c];
+        if (!id) return 0;
+        key=(key<<5)|id;
+    }
+    return key << (5*(4-code.size()));
+}
+inline unsigned length(Row key) {
+    return (key&31) ? 4 : (key&1023) ? 3 : (key&32767) ? 2 : 1;
+}
+inline std::string unpack(Row key) {
+    std::string s;
+    for (int shift=15;shift>=0;shift-=5) {
+        auto id=(key>>shift)&31;
+        if (!id) break;
+        s.push_back(alphabet[id-1]);
+    }
+    return s;
+}
+inline Row checksum(std::string_view bytes) {
+    static constexpr auto table=[] {
+        std::array<Row,256> result{};
+        for (Row i=0;i<256;++i) {
+            Row c=i;
+            for (unsigned j=0;j<8;++j) c=(c>>1)^((c&1)?0xedb88320u:0u);
+            result[i]=c;
+        }
+        return result;
+    }();
+    Row result=0xffffffffu;
+    for (auto part:{bytes.substr(0,28),bytes.substr(32)})
+        for (unsigned char c:part) result=table[(result^c)&255]^(result>>8);
+    return ~result;
+}
+} // namespace detail
+
+// The caller retains the immutable backing bytes. Row ids are section-local.
+// The only valid row arguments are ids from this section's ranges.
+class Section {
+    friend class Index;
+    Row n_=0, stride_=6;
+    detail::Bytes records_=nullptr, reverse_=nullptr, buckets_=nullptr, hints_=nullptr;
+
+    Row bucket(Row i) const { return detail::u16(buckets_+2*i); }
+    Row hint(Row i) const { return detail::u16(hints_+2*i); }
+    Row word(Row row) const { return detail::u32(records_+stride_*row); }
+    Row suffix(Row row) const { return word(row)>>22; }
+    Row value(Row row) const {
+        auto p=records_+stride_*row+4;
+        return stride_==6 ? detail::u16(p) : detail::u32(p);
+    }
+    Row full_key(Row row) const {
+        Row lo=hint(row/32),hi=1+hint(row/32+1);
+        while (lo+1<hi) {
+            const auto m=(lo+hi)/2;
+            if (bucket(m)<=row) lo=m;
+            else hi=m;
+        }
+        return (lo<<10)|suffix(row);
+    }
+    Row lower(Row key) const {
+        if (key>=1u<<20 || !n_) return n_;
+        const auto b=key>>10;
+        Row lo=bucket(b),hi=bucket(b+1);
+        const auto wanted=key&1023;
+        while (lo<hi) {
+            const auto mid=(lo+hi)/2;
+            if (suffix(mid)<wanted) lo=mid+1;
+            else hi=mid;
+        }
+        return lo;
+    }
+    void validate() const {
+        using detail::require;
+        require(bucket(0)==0 && bucket(1024)==n_);
+        std::vector<bool> seen(n_);
+        Row lastKey=0, lastOrder=0;
+        // Check every boundary and hint before using them in a binary search.
+        for (Row b=0;b<1024;++b) {
+            const auto end=bucket(b+1);
+            require(bucket(b)<=end && end<=n_);
+            for (Row i=bucket(b);i<end;++i) {
+                if (!(i%32)) require(hint(i/32)==b);
+                if (i+1==n_) require(hint((n_+31)/32)==b);
+                Row k=(b<<10)|suffix(i), ord=order(i), cp=text(i);
+                require(k!=0 && (lastKey<k || (k==lastKey && lastOrder<ord)));
+                require(ord<n_ && !seen[ord]);
+                require(cp && cp<=0x10ffff && (cp<0xd800 || cp>0xdfff));
+                for (unsigned j=5;j<=15;j+=5)
+                    require(((k>>j)&31) || !(k&((1u<<j)-1)));
+                seen[ord]=true;
+                lastKey=k;lastOrder=ord;
+            }
+        }
+        std::fill(seen.begin(),seen.end(),false);
+        Row prev=0;
+        for (Row i=0;i<n_;++i) {
+            const auto a=reverse_row(i);
+            require(a<n_ && !seen[a]);
+            seen[a]=true;
+            if (i) {
+                require(text(prev)<=text(a));
+                if (text(prev)==text(a)) {
+                    const auto x=detail::length(full_key(prev)),y=detail::length(full_key(a));
+                    require(x<y || (x==y && prev<a));
+                }
+            }
+            prev=a;
+        }
+    }
+    void bind(Row descriptor,std::string_view& bytes) {
+        detail::require(!(descriptor&0x7fff0000u));
+        n_=descriptor&65535;
+        stride_=(descriptor>>31)?8:6;
+        if (!n_) {detail::require(descriptor==0);return;}
+        const auto size=n_*(stride_+2)+2*(1025+(n_+31)/32+1);
+        detail::require(size<=bytes.size());
+        records_=reinterpret_cast<detail::Bytes>(bytes.data());
+        reverse_=records_+n_*stride_;
+        buckets_=reverse_+n_*2;
+        hints_=buckets_+1025*2;
+        validate();
+        bytes.remove_prefix(size);
+    }
+public:
+    Row size() const { return n_; }
+    char32_t text(Row row) const { return value(row)&0x7fffffffu; }
+    Row order(Row row) const { return ((word(row)>>7)&32767) | ((value(row)>>31)<<15); }
+    Row frequency(Row row) const { return word(row)&127; }
+    std::string code(Row row) const { return detail::unpack(full_key(row)); }
+    Row reverse_row(Row i) const { return detail::u16(reverse_+i*2); }
+    Range exact(std::string_view code) const {
+        const auto k=detail::pack(code);
+        if (!k || !n_) return {};
+        const auto lo=lower(k),limit=bucket((k>>10)+1);
+        auto hi=lo;
+        while (hi<limit && suffix(hi)==(k&1023)) ++hi;
+        return {lo,hi};
+    }
+    // Unfiltered Windows lookup. An assigned key always wins over an assist.
+    Range typed(std::string_view code) const {
+        auto r=exact(code);
+        if (!r.empty() || code.size()<2) return r;
+        auto at=std::string_view("vrsfwlcb").find(code.back());
+        if (at==code.npos) return {};
+        r=exact(code.substr(0,code.size()-1));
+        if (at+1>=r.size()) return {};
+        const auto row=r.first+static_cast<Row>(at)+1;
+        return {row,row+1};
+    }
+    Range prefix(std::string_view code) const {
+        if (code.empty()) return {0,n_};
+        const auto k=detail::pack(code);
+        if (!k) return {};
+        return {lower(k),lower(k+(1u<<(5*(4-code.size()))))};
+    }
+    Row next(std::string_view code) const {
+        if (code.size()>=4 || !n_) return 0;
+        const auto k=detail::pack(code);
+        if (!k && !code.empty()) return 0;
+        const unsigned shift=5*(3-code.size());
+        Row mask=0;
+        // At most 31 buckets. Skip entire subtrees of a short prefix.
+        for (Row id=1;id<=31;++id) {
+            auto begin=k+(id<<shift);
+            if (lower(begin)!=lower(begin+(1u<<shift))) mask|=1u<<(id-1);
+        }
+        return mask;
+    }
+    Range reverse(char32_t ch) const {
+        Row lo=0,hi=n_;
+        while (lo<hi) {
+            auto mid=(lo+hi)/2;
+            if (text(reverse_row(mid))<ch) lo=mid+1;
+            else hi=mid;
+        }
+        hi=lo;
+        while (hi<n_ && text(reverse_row(hi))==ch) ++hi;
+        return {lo,hi};
+    }
+};
+
+class Index {
+    std::array<Section,4> sections_;
+public:
+    explicit Index(std::string_view bytes) {
+        using namespace detail;
+        require(bytes.size()>=32 && bytes.substr(0,8)=="LKAI0001");
+        auto start=reinterpret_cast<Bytes>(bytes.data());
+        require(u32(start+24)==bytes.size()-32 && u32(start+28)==checksum(bytes));
+        bytes.remove_prefix(32);
+        for (unsigned i=0;i<4;++i) sections_[i].bind(u32(start+8+4*i),bytes);
+        require(bytes.empty());
+    }
+    Index(std::string&&)=delete;
+    const Section& operator[](std::size_t i) const { return sections_.at(i); }
+};
+} // namespace liukai

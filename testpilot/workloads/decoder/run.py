@@ -1,0 +1,293 @@
+"""Host workloads invoked by the liu_kai_decoder TestPilot plugin."""
+import csv
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import statistics
+import subprocess
+import sys
+import tempfile
+
+from liu_kai_testpilot.decoder import INPUT_FILES
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+DECODER = ROOT / "shared/decoder"
+SYNTHETIC = ROOT / "shared/testdata/decoder/entries.tsv"
+PYTHON = [sys.executable, "-B", "-I", "-S", "-X", "utf8"]
+FREEZE = "6b773f9746c5bb14ba5d342a47999d9b08d3806d9e2a2b1d094f94b15fd52a91"
+EXE = ".exe" if os.name == "nt" else ""
+
+
+def check(ok, reason):
+    if not ok:
+        raise ValueError(reason)
+
+
+def run(*command, env=None):
+    subprocess.run(command, check=True, env=env, stdout=subprocess.DEVNULL)
+
+
+def write(path, obj):
+    path.write_text(json.dumps(obj, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def build(source, binary, *flags):
+    run(os.environ.get("CXX", "g++"), "-std=c++17", "-O3", "-Wall", "-Wextra", "-Werror",
+        "-pedantic-errors", "-finput-charset=UTF-8", "-I", DECODER, source, *flags, "-o", binary)
+
+
+def compile_index(source, dest):
+    run(*PYTHON, DECODER / "compile_index.py", source, dest)
+
+
+def contract(tmp):
+    image = tmp / "test.bin"
+    binary = tmp / ("test" + EXE)
+    compile_index(SYNTHETIC, image)
+    build(DECODER / "test.cpp", binary)
+    run(binary, image)
+    return {"verified": 1, "bytes": image.stat().st_size}
+
+
+def reproduce(tmp, output):
+    # No baseline or evaluator is staged until BOTH blinded generations finish.
+    data = Path(os.environ["LIUKAI_BENCH_DATA"])
+    b3 = tmp / "b3"
+    b3.mkdir()
+    for name in INPUT_FILES:
+        target = tmp / name
+        target.parent.mkdir(exist_ok=True, parents=True)
+        shutil.copyfile(data / name, target)
+    for name in ("geometry.py", "generate.py"):
+        shutil.copyfile(HERE / "b3" / name, b3 / name)
+    clean = {k: v for k, v in os.environ.items() if not k.startswith("LIUKAI_")}
+    b2 = tmp / "b2"
+    b2.mkdir()
+    shutil.copyfile(HERE / "b2/generate.py", b2 / "generate.py")
+    # B2 regenerates its B1 layered control. B3 pins both intermediate hashes.
+    run(*PYTHON, b2 / "generate.py", "first", env=clean)
+    shutil.copyfile(b2 / "first/freeze.json", output / "b2-freeze.json")
+    for attempt in ("first", "repeat"):
+        run(*PYTHON, b3 / "generate.py", attempt, env=clean)
+    first, repeat = b3 / "first", b3 / "repeat"
+    freeze = (first / "freeze.json").read_bytes()
+    check(hashlib.sha256(freeze).hexdigest() == FREEZE, "unknown B3 freeze")
+    manifest = json.loads(freeze)
+    check(manifest["reads"] == sorted(manifest["inputs"]), "unexpected generator reads")
+    for file, digest in {**manifest["files"], "freeze.json": FREEZE}.items():
+        payload = (first / file).read_bytes()
+        check(payload == (repeat / file).read_bytes(), "non-reproducible generation")
+        check(hashlib.sha256(payload).hexdigest() == digest, "changed generated data")
+    (output / "freeze.json").write_bytes(freeze)
+    return {"identical": 1, **{k: sum(s[k] for s in manifest["sections"].values())
+                              for k in ("pairs", "keys")}}
+
+
+def compare(tmp, output):
+    b3 = tmp / "b3"
+    shutil.copyfile(HERE / "b3/evaluate.py", b3 / "evaluate.py")
+    run(*PYTHON, b3 / "evaluate.py")
+    shutil.copyfile(b3 / "evaluation.json", output / "evaluation.json")
+    stats = json.loads((output / "evaluation.json").read_bytes())["ALL"]
+    metrics = stats["B3"]
+    metrics["different_lists"] = metrics["ref_keys"] - metrics["full"]
+    for rule in ("geometry", "order", "short"):
+        metrics[rule] = stats[rule]["new_hits"]
+    return metrics
+
+
+def prepare_images(tmp, names):
+    files, metrics = [], {}
+    modes = ("TRADITIONAL", "SIMPLIFIED", "TW_SIMPLIFIED", "JAPANESE")
+    for name in names:
+        rows = tmp / (name + ".tsv")
+        expected = tmp / (name + ".rows")
+        image = tmp / (name + ".bin")
+        counts = dict.fromkeys(modes, 0)
+        with rows.open("w", encoding="utf-8") as table, expected.open("w", encoding="ascii") as oracle:
+            table.write("section\tcode\ttext\tfreq\torder\n")
+            source = tmp / name / "first/dictionary.tsv"
+            for line in source.read_text(encoding="utf-8").splitlines()[1:]:
+                mode, code, text, pos, _ = line.split("\t")
+                freq, order = 64 - int(pos), counts[mode]
+                table.write(f"{mode}\t{code}\t{text}\t{freq}\t{order}\n")
+                oracle.write(f"{modes.index(mode)} {code} {ord(text)} {freq} {order}\n")
+                counts[mode] += 1
+        compile_index(rows, image)
+        metrics[name + "_bytes"] = image.stat().st_size
+        files.extend((image, expected))
+    return files, metrics
+
+
+def benchmark(tmp, output):
+    binary = tmp / ("bench" + EXE)
+    build(HERE / "benchmark.cpp", binary)
+    files, metrics = prepare_images(tmp, ("b2", "b3"))
+    metrics["rounds"] = 9
+    checks, speed = output / "checks.csv", output / "speed.csv"
+    run(binary, *files, checks, speed)
+    with checks.open(encoding="ascii") as f:
+        for name, row in zip(("b2", "b3"), csv.DictReader(f), strict=True):
+            metrics.update({name + "_" + k: int(v) for k, v in row.items()})
+    check(metrics["b2_probes"] == metrics["b3_probes"], "probe counts")
+    metrics["probes_per_index"] = metrics["b3_probes"]
+    with speed.open(encoding="ascii") as f:
+        records = list(csv.DictReader(f))
+    for scenario in ("stroke", "exact", "reverse"):
+        for name in ("B2", "B3"):
+            series = [r for r in records if r["scenario"] == scenario and r["index"] == name]
+            check([int(r["round"]) for r in series] == list(range(9)), "missing timing sample")
+            ns = [float(r["ns"]) for r in series]
+            check(min(ns) > 0, "invalid timing")
+            metrics[scenario + "_queries"] = int(series[0]["count"])
+            metrics[name.lower() + "_" + scenario + "_ns"] = statistics.median(ns)
+    return metrics
+
+
+def windows(tmp, output):
+    binary = tmp / "profile.exe"
+    build(HERE / "windows.cpp", binary, "-I", ROOT / "windows/native", "-lpsapi")
+    files, metrics = prepare_images(tmp, ("b3",))
+    table = tmp / "b3.tsv"
+    metrics["tsv_bytes"] = table.stat().st_size
+
+    def collect(action):
+        return subprocess.check_output([binary, action, table, files[0]], text=True)
+
+    timings = "round,shared,pairs,keys,strokes,ns\n" + collect("compare")
+    (output / "windows-stroke.csv").write_text(timings, encoding="ascii")
+    rows = list(csv.DictReader(timings.splitlines()))
+    check(len(rows) == 18, "missing timing samples")
+    metrics.update({k: int(rows[0][k]) for k in ("pairs", "keys", "strokes")})
+    samples = ["format,pairs,load_us,private_delta,working_set_delta\n"]
+    for trial in range(5):
+        for name in (("index", "tsv") if trial % 2 else ("tsv", "index")):
+            samples.append(name + "," + collect(name))
+    (output / "windows-load.csv").write_text("".join(samples), encoding="ascii")
+    for which, name in enumerate(("tsv", "index")):
+        metrics[name + "_stroke_ns"] = statistics.median(
+            float(r["ns"]) for r in rows if int(r["shared"]) == which)
+        loads = [s for s in csv.DictReader(samples) if s["format"] == name]
+        check(len(loads) == 5 and all(int(s["pairs"]) == metrics["pairs"] for s in loads), "load samples")
+        for key in ("load_us", "private_delta", "working_set_delta"):
+            metrics[name + "_" + key] = statistics.median(int(s[key]) for s in loads)
+    return metrics
+
+
+def java_probe(tmp):
+    java = Path(os.environ["JAVA_HOME"])
+    run(java / "bin" / ("javac" + EXE), "--release", "8", "-encoding", "UTF-8", "-d", tmp,
+        DECODER / "jni/NativeIndex.java", HERE / "DecoderSmoke.java")
+    image = tmp / "synthetic.bin"
+    compile_index(SYNTHETIC, image)
+    return image
+
+
+def jni_metrics(times):
+    ns = json.loads(times.read_bytes())
+    check(len(ns) == 9 and min(ns) > 0, "invalid JNI timing")
+    return {"verified": 1, "jni_exact_ns": statistics.median(ns) / 100000}
+
+
+def jni(tmp, output):
+    java = Path(os.environ["JAVA_HOME"])
+    include, src = java / "include", DECODER / "jni"
+    platform, library = {"win32": ("win32", "liukai_decoder.dll"),
+                         "linux": ("linux", "libliukai_decoder.so")}[sys.platform]
+    flags = ["-static"] if os.name == "nt" else ["-fPIC"]
+    build(src / "decoder.cpp", tmp / library, "-shared", "-I", include, "-I", include / platform, *flags)
+    image, times = java_probe(tmp), output / "jni-batches-ns.json"
+    run(java / "bin" / ("java" + EXE), "-Djava.library.path=" + str(tmp), "-cp", tmp,
+        "DecoderSmoke", image, times)
+    return jni_metrics(times)
+
+
+def ndk(tmp, target=None):
+    sdk = Path(os.environ["ANDROID_HOME"])
+    toolchain = sdk / "ndk/27.0.12077973/build/cmake/android.toolchain.cmake"
+    tools = sdk / "cmake/3.22.1/bin"
+    cmake = tools / ("cmake" + EXE)
+    abis = {"arm64-v8a": 183, "x86_64": 62}
+    metrics = {}
+    for abi, machine in abis.items():
+        if target and target != abi:
+            continue
+        dest = tmp / abi
+        run(cmake, "-S", DECODER / "jni", "-B", dest, "-G", "Ninja",
+            "-DCMAKE_MAKE_PROGRAM=" + (tools / ("ninja" + EXE)).as_posix(),
+            "-DCMAKE_TOOLCHAIN_FILE=" + toolchain.as_posix(), "-DANDROID_ABI=" + abi,
+            "-DANDROID_PLATFORM=android-30", "-DCMAKE_BUILD_TYPE=Release")
+        run(cmake, "--build", dest, "--parallel", "2")
+        data = (dest / "libliukai_decoder.so").read_bytes()
+        check(data[:6] == b"\x7fELF\x02\x01" and int.from_bytes(data[18:20], "little") == machine,
+              "unexpected target architecture")
+        check(b"Java_com_hamanpaul_liukai_decoder_NativeIndex_lookup\0" in data, "missing JNI entry")
+        metrics[abi + "_bytes"] = len(data)
+    return {"abis": len(abis), **metrics}
+
+
+def android(tmp, output):
+    sdk, java = Path(os.environ["ANDROID_HOME"]), Path(os.environ["JAVA_HOME"])
+    serial = os.environ["LIUKAI_EMULATOR"]
+    check(re.fullmatch(r"emulator-\d+", serial), "emulator only")
+    adb = [sdk / "platform-tools" / ("adb" + EXE), "-s", serial]
+
+    def prop(name):
+        return subprocess.check_output([*adb, "shell", "getprop", name], timeout=15).decode().strip()
+
+    check(prop("ro.kernel.qemu") == "1" and prop("sys.boot_completed") == "1", "emulator not ready")
+    abi = prop("ro.product.cpu.abi")
+    check(abi in ("x86_64", "arm64-v8a"), "unsupported ABI")
+    image, times = java_probe(tmp), output / "jni-batches-ns.json"
+    run(java / "bin" / ("java" + EXE), "-cp", sdk / "build-tools/35.0.0/lib/d8.jar",
+        "com.android.tools.r8.D8", "--min-api", "30", "--lib", sdk / "platforms/android-35/android.jar",
+        "--output", tmp, *tmp.rglob("*.class"))
+    ndk(tmp, abi)
+    # Only stage synthetic input on the explicitly selected emulator. No APK or IME changes.
+    remote = "/data/local/tmp/" + tmp.name
+    run(*adb, "shell", "mkdir", remote)
+    try:
+        run(*adb, "push", image, tmp / abi / "libliukai_decoder.so", tmp / "classes.dex", remote + "/")
+        run(*adb, "shell", "chmod", "444", remote + "/classes.dex")
+        run(*adb, "shell", "dalvikvm", "-Djava.library.path=" + remote, "-cp", remote + "/classes.dex",
+            "DecoderSmoke", remote + "/synthetic.bin", remote + "/samples.json")
+        run(*adb, "pull", remote + "/samples.json", times)
+    finally:
+        run(*adb, "shell", "rm", "-f", *(remote + "/" + f for f in
+            ("classes.dex", "libliukai_decoder.so", "synthetic.bin", "samples.json")))
+        run(*adb, "shell", "rmdir", remote)
+    return {**jni_metrics(times), "android_api": int(prop("ro.build.version.sdk")), "abi": abi}
+
+
+def main(action, output):
+    folder = ROOT / "build"
+    folder.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=folder, prefix="decoder-") as scratch:
+        tmp = Path(scratch)
+        if action == "contract":
+            metrics = contract(tmp)
+        elif action in ("reproduce", "compare", "benchmark", "windows"):
+            metrics = reproduce(tmp, output)
+            if action == "compare":
+                metrics.update(compare(tmp, output))
+            if action == "benchmark":
+                metrics.update(benchmark(tmp, output))
+            if action == "windows":
+                metrics.update(windows(tmp, output))
+        elif action == "jni":
+            metrics = jni(tmp, output)
+        elif action == "ndk":
+            metrics = ndk(tmp)
+        elif action == "android":
+            metrics = android(tmp, output)
+        else:
+            raise ValueError("unsupported workload")
+        write(output / "metrics.json", metrics)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1], Path(sys.argv[2]))

@@ -1,0 +1,8 @@
+id: decoder-android
+name: Android 模擬器實際載入 JNI、反查與輸入候選
+steps:
+  - id: run
+    action: android
+    timeout: 300
+pass_criteria:
+  - {metric: verified, equals: 1}

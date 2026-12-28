@@ -1,0 +1,70 @@
+#include "index.hpp"
+#include <cassert>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <string>
+#include <vector>
+
+using namespace liukai;
+static std::string read(const char* path) {
+    std::ifstream f(path, std::ios::binary);
+    assert(f);
+    return {std::istreambuf_iterator<char>(f), {}};
+}
+static void reject(const std::string& data) {
+    try { Index index(data); (void)index; }
+    catch (const std::invalid_argument&) {return;}
+    throw std::logic_error("invalid image accepted");
+}
+static void reject_resealed(std::string data) {
+    auto crc=detail::checksum(data);
+    for (unsigned i=0;i<4;++i) data[28+i]=static_cast<char>(crc>>(i*8));
+    reject(data);
+}
+int main(int argc, char** argv) {
+    assert(argc == 2);
+    auto bytes = read(argv[1]);
+    const Index index(bytes);
+    auto& t = index[0];
+    assert(t.size() == 11);
+    const auto x = t.exact("x");
+    assert(x.size() == 3);
+    assert(t.text(x.first) == U'星' && t.order(x.first) == 1 && t.frequency(x.first) == 30);
+    assert(t.text(x.first+1) == U'河' && t.text(x.first+2) == U'雲');
+    assert(t.text(t.exact("'[.]").first) == U'。');
+    assert(t.text(t.exact("zzzz").first) == U'天');
+    assert(t.exact("x").first != t.exact("xv").first);
+    assert(t.exact("").empty() && t.exact("X").empty() && t.exact("xxxxx").empty());
+    assert(t.prefix("x").size() == 7 && t.prefix("xr").size() == 1);
+    assert(t.prefix("").size()==11 && t.prefix("x#").empty());
+    assert(t.next("x") == (symbol_bit('a')|symbol_bit('r')|symbol_bit('v')|symbol_bit('z')));
+    assert(t.next("zzzz") == 0 && t.next("xx") == 0);
+    const auto keys = t.reverse(U'海');
+    assert(keys.size()==2 && t.code(t.reverse_row(keys.first))=="z");
+    assert(t.code(t.reverse_row(keys.first+1))=="xz" && t.reverse(U'雁').empty());
+    assert(t.exact("xr").empty());
+    assert(t.text(t.typed("xr").first)==U'雲' && t.typed("xv").first==t.exact("xv").first);
+    assert(t.typed("xs").empty() && t.typed("xx").empty() && t.typed("v").empty());
+    assert(index[1].text(index[1].exact("x").first)==U'云');
+    assert(index[2].text(index[2].exact(".").first)==U'齿');
+    const auto pair=index[3].reverse(U'𠮷');
+    assert(pair.size()==2 && index[3].code(index[3].reverse_row(pair.first))=="a");
+    assert(index[3].frequency(index[3].reverse_row(pair.first+1))==127);
+    assert(wildcard("x*z","xz") && wildcard("x*z","xaz") && !wildcard("x?z","xz"));
+    assert(wildcard("x?z","xaz") && !wildcard("x?z","xaz",'*',false));
+    assert(wildcard("**","x") && !wildcard("xx","x"));
+    for (auto n: {0u, 7u, 20u, 31u, 32u, unsigned(bytes.size()-1)}) reject(bytes.substr(0,n));
+    for (auto n: {0u, 8u, 24u, 28u, 32u, unsigned(bytes.size()-1)}) {
+        auto bad=bytes; bad[n]^=1; reject(bad);
+    }
+    // A correct checksum alone cannot authorize out-of-bounds indices or invalid text.
+    const auto reverse=32+6*t.size(), buckets=reverse+2*t.size();
+    for (auto n: {10u,reverse,buckets,buckets+2048u,buckets+2050u}) {
+        auto bad=bytes; bad[n]=static_cast<char>(255); reject_resealed(bad);
+    }
+    auto surrogate=bytes;
+    surrogate[37]=static_cast<char>(0xd8);
+    reject_resealed(surrogate);
+    std::cout<<"shared decoder tests passed\n";
+}

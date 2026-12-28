@@ -1,0 +1,8 @@
+id: decoder-contract
+name: 共用 C++17 索引與損毀輸入測試
+steps:
+  - id: run
+    action: contract
+    timeout: 120
+pass_criteria:
+  - {metric: verified, equals: 1}
