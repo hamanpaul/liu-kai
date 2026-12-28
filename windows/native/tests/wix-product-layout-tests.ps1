@@ -11,6 +11,9 @@ if(-not $LegacyMigration){
 $view=$db.OpenView('SELECT `FileName` FROM `File`');$view.Execute();$actual=@()
 while($row=$view.Fetch()){$parts=$row.StringData(1).Split('|');$actual+= $parts[$parts.Length-1]}
 $expected=@('LiuKaiInstaller.exe','LiuKaiRegister.exe','branding.dll','package-manifest.json','BoshiamyTsf.dll','LiuKaiLookup.exe','LiuKaiSettings.exe','dictionary.a2','readings.tsv','recommended-codes.tsv','recommended-codes-source.json','phonetic-candidates.tsv','phonetic-candidates-source.json','THIRD_PARTY_NOTICES.md','recover-legacy-profile.ps1','legacy-prepared-root.ps1','legacy-recovery-policy.ps1','legacy-recovery-observe.ps1','legacy-recovery-transaction.ps1','legacy-recovery-adapter.ps1','legacy-recovery-backup.ps1','legacy-recovery-registry.ps1','legacy-owner-marker.ps1','legacy-history-probe.exe','collect-install-diagnostics.ps1')
+# The R64 migration patch only updates its uninstall action. Its original
+# payload must retain the TSV, while every newly built MSI must contain A2.
+if($LegacyMigration){$expected[$expected.IndexOf('dictionary.a2')]='dictionary.tsv'}
 if($actual.Count -ne $expected.Count -or @($actual|Select-Object -Unique).Count -ne $expected.Count){throw 'Unexpected MSI file count or duplicate names.'}
 foreach($name in $expected){if($name -cnotin $actual){throw "Expected MSI payload file missing: $name"}}
 $view=$db.OpenView('SELECT `Condition` FROM `LaunchCondition`');$view.Execute();$conditions=@()
