@@ -1,16 +1,16 @@
 id: decoder-a2-product
-name: 比對重建與封裝用的索引，繁中只允許補上 pyy 對應佳
+name: 比對重建與封裝用的索引，四模式皆須符合原有字碼與順序
 steps:
   - id: run
     action: a2-product
     timeout: 240
 pass_criteria:
   - {metric: product_identical, equals: 1}
-  - {metric: control_pairs, equals: 71898}
-  - {metric: control_keys, equals: 56621}
+  - {metric: control_pairs, equals: 71897}
+  - {metric: control_keys, equals: 56620}
   - {metric: control_reverse, equals: 41446}
   - {metric: control_probes, equals: 3817216}
-  - {metric: control_assists, equals: 452968}
-  - {metric: kotlin_keys, equals: 56621}
-  - {metric: kotlin_typed, equals: 252136}
+  - {metric: control_assists, equals: 452960}
+  - {metric: kotlin_keys, equals: 56620}
+  - {metric: kotlin_typed, equals: 252132}
   - {metric: kotlin_reverse, equals: 41446}

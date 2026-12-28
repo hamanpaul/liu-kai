@@ -96,13 +96,13 @@ int wmain(int argc,wchar_t** argv) {
     std::wstring text;CHECK(read_context(context,client,&text)==S_OK&&text==L"\u5c0d");
     CHECK(press('O')&&press('E')&&press('K')&&press(VK_SPACE));
     CHECK(read_context(context,client,&text)==S_OK&&text==L"\u5c0d\u5638");
-    CHECK(press('P')&&press('Y')&&press('Y')&&press(VK_SPACE));
-    CHECK(read_context(context,client,&text)==S_OK&&text==L"\u5c0d\u5638\u4f73");
+    CHECK(press('C')&&press('I')&&press(VK_SPACE));
+    CHECK(read_context(context,client,&text)==S_OK&&text==L"\u5c0d\u5638\u4e2d");
     std::wstring english;
     for(int i=0;i<600;++i){const auto c=static_cast<wchar_t>(L'a'+i%26);english.push_back(c);CHECK(press(static_cast<WPARAM>(L'A'+i%26)));}
     CHECK(press(VK_BACK));english.pop_back();
     CHECK(press(VK_RETURN));
-    CHECK(read_context(context,client,&text)==S_OK&&text==L"\u5c0d\u5638\u4f73"+english);
+    CHECK(read_context(context,client,&text)==S_OK&&text==L"\u5c0d\u5638\u4e2d"+english);
     CHECK(tip->Deactivate()==S_OK);
     CHECK(service_manager->unadvised_once());
     CHECK(service_manager->preserved_key_count()==0);

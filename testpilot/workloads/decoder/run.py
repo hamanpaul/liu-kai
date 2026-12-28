@@ -23,7 +23,7 @@ SYNTHETIC = ROOT / "shared/testdata/decoder/entries.tsv"
 PYTHON = [sys.executable, "-B", "-I", "-S", "-X", "utf8"]
 FREEZE = "6b773f9746c5bb14ba5d342a47999d9b08d3806d9e2a2b1d094f94b15fd52a91"
 B4_FREEZE = "93ba8e860db3f72afedaa063481b824250dbbef50f41a171c87867bb331d2f18"
-PRODUCT_SHA256 = "af7a2c3f42e7246b61ccaafd4a79eddc51c465f47a6ab0d3bdcf2c92183548f5"
+PRODUCT_SHA256 = "3f1de18e3e25524d14e71602272f21d95a039af905664f571647283415b07e6a"
 EXE = ".exe" if os.name == "nt" else ""
 
 
@@ -507,14 +507,7 @@ def product_index(tmp, output):
     clean_build = tmp / "bootstrap.a2"
     run(*compiler, table, clean_build)
     check(image.read_bytes() == clean_build.read_bytes(), "bootstrap differs from rebuilt A2")
-    # The oracle is the unchanged release plus one independently specified row.
-    lines = table.read_text(encoding="utf-8-sig").splitlines()
-    pos = next(i for i, line in enumerate(lines[1:], 1) if not line.startswith("TRADITIONAL\t"))
-    check(not any(line.startswith("TRADITIONAL\tpyy\t") for line in lines), "pyy collision")
-    lines.insert(pos, f"TRADITIONAL\tpyy\t佳\t0\t{pos-1}")
-    oracle = tmp / "expected.tsv"
-    oracle.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    metrics = verify_image(tmp, output, oracle, image, replay_windows=True)
+    metrics = verify_image(tmp, output, table, image, replay_windows=True)
     check(hashlib.sha256(image.read_bytes()).hexdigest() == PRODUCT_SHA256, "unexpected product A2")
     write(output / "a2-sha256.json", {"dictionary.a2": PRODUCT_SHA256})
     return {**metrics, "product_identical": 1}
@@ -649,11 +642,11 @@ def emulator():
     check(prop("ro.kernel.qemu") == "1" and prop("sys.boot_completed") == "1", "emulator not ready")
     abi = prop("ro.product.cpu.abi")
     check(abi in ANDROID_ABIS, "unsupported ABI")
-    return adb, abi
+    return adb, abi, int(prop("ro.build.version.sdk"))
 
 
 def android_storage(output):
-    adb, _ = emulator()
+    adb, _, _ = emulator()
     package = "com.hamanpaul.liukai"
     runner = f"{package}.test/{package}.ime.TouchDiagnosticsFrameworkTest"
     log = subprocess.check_output([*adb, "shell", "am", "instrument", "-w", "-r", "-e", "mode",
@@ -668,7 +661,7 @@ def android_storage(output):
 
 def android(tmp, output):
     sdk, java = Path(os.environ["ANDROID_HOME"]), Path(os.environ["JAVA_HOME"])
-    adb, abi = emulator()
+    adb, abi, api = emulator()
     image, times = java_probe(tmp), output / "jni-batches-ns.json"
     run(java / "bin" / ("java" + EXE), "-cp", sdk / "build-tools/35.0.0/lib/d8.jar",
         "com.android.tools.r8.D8", "--min-api", "30", "--lib", sdk / "platforms/android-35/android.jar",
@@ -691,7 +684,7 @@ def android(tmp, output):
             ("classes.dex", "libliukai_decoder.so", "synthetic.bin", "samples.json", "entries.tsv", "events.json")))
         run(*adb, "shell", "rmdir", remote)
     return {**jni_metrics(times), **json.loads((tmp / "events.json").read_bytes()),
-            "android_api": int(prop("ro.build.version.sdk")), "abi": abi}
+            "android_api": api, "abi": abi}
 
 
 def main(action, output):

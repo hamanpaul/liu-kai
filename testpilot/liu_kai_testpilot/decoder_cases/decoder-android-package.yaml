@@ -7,4 +7,4 @@ steps:
 pass_criteria:
   - {metric: image_verified, equals: 1}
   - {metric: abis, equals: 4}
-  - {metric: dictionary_bytes, equals: 587920}
+  - {metric: dictionary_bytes, equals: 587912}

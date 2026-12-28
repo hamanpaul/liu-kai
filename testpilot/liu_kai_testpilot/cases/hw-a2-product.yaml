@@ -1,6 +1,6 @@
 id: hw-a2-product
-name: 內建 A2 的繁中補碼和原本的字碼都能上屏
-description: 使用 APK 內建索引，逐字輸入 a、oek 和新碼 pyy，核對實際輸入框內容。
+name: 內建 A2 的繁中單碼與多碼皆能上屏
+description: 使用 APK 內建索引，逐字輸入 a、oek 和 ci，核對實際輸入框內容。
 topology:
   devices:
     EMU:
@@ -17,7 +17,7 @@ steps:
 - id: type
   action: keys
   target: EMU
-  keys: [a, SPACE, o, e, k, SPACE, p, y, y, SPACE]
+  keys: [a, SPACE, o, e, k, SPACE, c, i, SPACE]
 - id: read
   action: read_field
   target: EMU
@@ -28,4 +28,4 @@ pass_criteria:
   value: true
 - field: read.text
   operator: equals
-  value: 對嘸佳
+  value: 對嘸中

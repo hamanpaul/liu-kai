@@ -13,9 +13,8 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = (ROOT / "app/VERSION").read_text().strip()
 VERSION_CODE = int((ROOT / "app/VERSION_CODE").read_text().strip())
-# #46: Windows and Android product A2, verified against the approved legacy
-# data with exactly one additional traditional pair (pyy).
-TABLE_SHA256 = "af7a2c3f42e7246b61ccaafd4a79eddc51c465f47a6ab0d3bdcf2c92183548f5"
+# #46: Both platforms must ship the unchanged compatibility index.
+TABLE_SHA256 = "3f1de18e3e25524d14e71602272f21d95a039af905664f571647283415b07e6a"
 SIGNER_SHA256 = "a61ee662f83fd693890e1272e4d150d9797915d00f2655a2b4a32ff5c5eee222"
 
 
