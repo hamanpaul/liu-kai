@@ -156,7 +156,8 @@ internal object InputPerformanceMatrixDeviceProbe {
             val text = Bundle().apply {
                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "")
             }
-            check(checkNotNull(find("plain")).performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, text))
+            // The IME window can briefly cover the field after focus or a layer change.
+            check(awaitNode("clear-plain", "plain").performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, text))
             inst.waitForIdleSync()
             exactText("")
             waitFor("empty-composition") { stateOrNull()?.optString("composing") == "" }
