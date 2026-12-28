@@ -637,18 +637,38 @@ def ndk(tmp, target=None):
     return {"abis": len(metrics), **metrics}
 
 
-def android(tmp, output):
-    sdk, java = Path(os.environ["ANDROID_HOME"]), Path(os.environ["JAVA_HOME"])
+def emulator():
+    sdk = Path(os.environ["ANDROID_HOME"])
     serial = os.environ["LIUKAI_EMULATOR"]
     check(re.fullmatch(r"emulator-\d+", serial), "emulator only")
-    adb = [sdk / "platform-tools" / ("adb" + EXE), "-s", serial]
+    adb = [os.environ.get("ADB_EXE", sdk / "platform-tools" / ("adb" + EXE)), "-s", serial]
 
     def prop(name):
         return subprocess.check_output([*adb, "shell", "getprop", name], timeout=15).decode().strip()
 
     check(prop("ro.kernel.qemu") == "1" and prop("sys.boot_completed") == "1", "emulator not ready")
     abi = prop("ro.product.cpu.abi")
-    check(abi in ("x86_64", "arm64-v8a"), "unsupported ABI")
+    check(abi in ANDROID_ABIS, "unsupported ABI")
+    return adb, abi
+
+
+def android_storage(output):
+    adb, _ = emulator()
+    package = "com.hamanpaul.liukai"
+    runner = f"{package}.test/{package}.ime.TouchDiagnosticsFrameworkTest"
+    log = subprocess.check_output([*adb, "shell", "am", "instrument", "-w", "-r", "-e", "mode",
+                                   "decoder-a2", runner], text=True, timeout=120)
+    if "INSTRUMENTATION_CODE: -1" not in log or "A2 migration, custom phrases, import and reset verified." not in log:
+        raise RuntimeError("Android A2 storage failed: " + log[-1100:])
+    coverage = subprocess.check_output([*adb, "exec-out", "run-as", package, "cat", "files/coverage.ec"])
+    check(coverage.startswith(b"\x01\xc0\xc0"), "missing JaCoCo data")
+    (output / "decoder-a2.ec").write_bytes(coverage)
+    return {"migration": 1, "coverage_exported": 1}
+
+
+def android(tmp, output):
+    sdk, java = Path(os.environ["ANDROID_HOME"]), Path(os.environ["JAVA_HOME"])
+    adb, abi = emulator()
     image, times = java_probe(tmp), output / "jni-batches-ns.json"
     run(java / "bin" / ("java" + EXE), "-cp", sdk / "build-tools/35.0.0/lib/d8.jar",
         "com.android.tools.r8.D8", "--min-api", "30", "--lib", sdk / "platforms/android-35/android.jar",
@@ -688,6 +708,8 @@ def main(action, output):
             metrics = product_index(tmp, output)
         elif action == "android-package":
             metrics = android_package(output)
+        elif action == "android-storage":
+            metrics = android_storage(output)
         elif action == "gradle":
             gradle(":core:check", ":cli:check", ":app:testDebugUnitTest", "assembleDebug")
             metrics = {"verified": 1}

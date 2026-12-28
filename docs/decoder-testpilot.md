@@ -29,6 +29,8 @@ New-Item -ItemType Directory -Force build/testpilot | Out-Null
 | `decoder-a2-product` | 比對例外表重建與 Windows 既有公開資料產生的產品索引，逐一核對 71,898 筆配對與兩端輸入，唯一變更為繁中加入 `pyy → 佳` |
 | `decoder-windows-package` | 驗證 WiX 建置輸出、封裝索引、TSF DLL 在隔離文件上屏及檔案卸載交易。未安裝或註冊輸入法 |
 | `decoder-android-package` | 透過 Gradle 建置 A2 debug APK、測試 APK 與 JVM 單元測試，核對字表、報告以及 arm64-v8a、armeabi-v7a、x86、x86_64 的原生庫 |
+| `decoder-android-storage` | 在指定模擬器的 debug APK 執行隔離儲存測試，驗證升級、自訂詞、使用者匯入損壞與恢復。完整 E2E 在設定 `LIUKAI_A2_BASE` 時一併執行並收集覆蓋率 |
+| `hw-a2-product`（`liu_kai` 外掛） | 透過實體鍵盤事件在模擬器輸入框確認「對嘸佳」 |
 | `decoder-a2-rebuild` | 僅從公開資料和獨立的例外層重建，驗證原始碼表路徑沒有傳入，核對整個執行期檔案的 SHA-256 |
 | `decoder-jni-host` | JDK 17 載入同一個 C++17 核心，核對 Unicode、順序、反查、輸入邊界、重複關閉與 JNI 查詢時間 |
 | `decoder-ndk` | 以 CMake 3.22.1、NDK 27.0.12077973、API 30 建置四種 ABI，檢查 ELF 架構及 JNI 入口 |

@@ -1,0 +1,9 @@
+id: decoder-android-storage
+name: 在模擬器驗證 APK 內建 A2、舊版升級、自訂詞與匯入清除
+steps:
+  - id: run
+    action: android-storage
+    timeout: 180
+pass_criteria:
+  - {metric: migration, equals: 1}
+  - {metric: coverage_exported, equals: 1}

@@ -188,14 +188,22 @@ if [ ${#CASES[@]} -eq 0 ]; then
   install_apk "$INSTRUMENTATION_APK"
   # 先驗證輸入分析 fixture，再執行可能透過 IME 改寫資料的 TestPilot 案例。
   ADB_EXE="$ADB_EXE" bash "$ROOT/scripts/analysis-device-regressions.sh" "$SERIAL" "$COVERAGE_DIR"
+  if [ -n "${LIUKAI_A2_BASE:-}" ]; then
+    mkdir -p "$ROOT/e2e-out"
+    decoder_run=$(mktemp -d "$ROOT/e2e-out/decoder-XXXXXXXX")
+    (cd "$ROOT" && ADB_EXE="$ADB_EXE" LIUKAI_EMULATOR="$SERIAL" "$VENV/bin/testpilot" \
+        --root "$decoder_run" liu_kai_decoder --case decoder-android-storage)
+    find "$decoder_run" -name decoder-a2.ec -size +0c -exec cp {} "$COVERAGE_DIR/decoder-a2.ec" \;
+    test -s "$COVERAGE_DIR/decoder-a2.ec"
+  fi
 fi
 select_test_ime
 
 log "執行 TestPilot 案例"
-mkdir -p "$ROOT/e2e-out"
+mkdir -p "$ROOT/e2e-out" "$ROOT/build/testpilot"
 touch "$ROOT/e2e-out/.run-start"
 set +e
-(cd "$ROOT" && LIU_KAI_TESTBED="$ROOT/testpilot/testbed.yaml" "$VENV/bin/testpilot" run liu_kai "${CASES[@]}")
+(cd "$ROOT" && LIU_KAI_TESTBED="$ROOT/testpilot/testbed.yaml" "$VENV/bin/testpilot" --root "$ROOT/build/testpilot" run liu_kai "${CASES[@]}")
 status=$?
 set -e
 # 保留 TestPilot 1.0 結束碼，另核對這次的裝置證據報告。

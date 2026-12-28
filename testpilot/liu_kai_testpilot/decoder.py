@@ -24,6 +24,7 @@ REQUIREMENTS = {
     "a2-rebuild": (DATA, PATCH),
     "a2-product": (BASE, REFERENCE, "JAVA_HOME"),
     "android-package": (BASE, "ANDROID_HOME", "JAVA_HOME"),
+    "android-storage": ("ANDROID_HOME",),
     "reproduce": (DATA,),
     "compare": (DATA, REFERENCE),
     "ranking": (DATA, REFERENCE),
@@ -90,7 +91,7 @@ class Plugin(PluginBase):
                       "a2-compat", "a2-rebuild", "a2-product", "jni", "windows", "events",
                       "windows-events", "windows-package", "control", "layouts") and not shutil.which(os.environ.get("CXX", "g++")):
             return fail(case, "FailEnv", "C++17 compiler not found. Set CXX.")
-        if action == "android" and not re.fullmatch(r"emulator-\d+", os.getenv("LIUKAI_EMULATOR", "")):
+        if action in ("android", "android-storage") and not re.fullmatch(r"emulator-\d+", os.getenv("LIUKAI_EMULATOR", "")):
             return fail(case, "FailEnv", "Set LIUKAI_EMULATOR to a running Android emulator serial")
         return True
 
