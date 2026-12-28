@@ -40,10 +40,33 @@ Outcome step(Input& engine,char event) {
 }
 
 int main(int argc,char** argv) {
-    check(argc==4);
+    check(argc==4 || (argc==5 && std::string_view(argv[4])=="--all"));
     std::ifstream table(argv[1],std::ios::binary),bytes(argv[2],std::ios::binary);
-    auto legacy=load_dictionary(table).make_engine();
+    auto dictionary=load_dictionary(table);
+    auto legacy=dictionary.make_engine();
     auto shared=indexed_engine(std::string(std::istreambuf_iterator<char>(bytes),{}));
+    if (argc==5) {
+        unsigned codes=0,events=0;
+        for (auto mode:{Mode::Traditional,Mode::Simplified,Mode::TradToSimplified,Mode::Japanese}) {
+            const auto& source=dictionary.sections[section_of(mode)].get();
+            std::string previous;
+            for (auto row:source.ordered()) {
+                std::string code(source.code(row));
+                if (code==previous) continue;
+                previous=code;
+                legacy.set_mode(mode);
+                shared.set_mode(mode);
+                for (char c:code+" ") {
+                    compare(step(legacy,c),step(shared,c));
+                    ++events;
+                }
+                ++codes;
+            }
+        }
+        std::ofstream out(argv[3]);
+        out<<"{\"codes\":"<<codes<<",\"events\":"<<events<<"}\n";
+        return 0;
+    }
     std::istringstream source("星\tㄇㄚ\t1\n河\tㄇㄚ\t2\n雲\tㄇㄚ\t3\n海\tㄇㄚ\t1\n");
     auto readings=Readings::parse(source);
     legacy.set_readings(readings);

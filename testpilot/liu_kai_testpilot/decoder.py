@@ -14,9 +14,13 @@ from testpilot.api import CaseValidationError, OutcomeUnknown, PluginBase, fail,
 DATA = "LIUKAI_BENCH_DATA"
 REFERENCE = "LIUKAI_REFERENCE_TSV"
 APK = "LIUKAI_REFERENCE_APK"
+PATCH = "LIUKAI_A2_PATCH"
 INPUT_FILES = ("inputs/Unihan.zip", "inputs/ids.txt", "inputs/graphics-bddc96d.txt")
 REQUIREMENTS = {
     "contract": (),
+    "a2-contract": (),
+    "a2-compat": (DATA, REFERENCE, "JAVA_HOME"),
+    "a2-rebuild": (DATA, PATCH),
     "reproduce": (DATA,),
     "compare": (DATA, REFERENCE),
     "ranking": (DATA, REFERENCE),
@@ -78,7 +82,8 @@ class Plugin(PluginBase):
                     return fail(case, "FailEnv", f"Missing {DATA}/{filename}")
         if action in ("windows", "windows-delta", "windows-events", "layouts") and sys.platform != "win32":
             return fail(case, "FailEnv", "Windows with MinGW-w64 required")
-        if action in ("contract", "benchmark", "ranking", "demand", "b4", "b4-compare", "jni", "windows", "events",
+        if action in ("contract", "benchmark", "ranking", "demand", "b4", "b4-compare",
+                      "a2-compat", "a2-rebuild", "jni", "windows", "events",
                       "windows-events", "control", "layouts") and not shutil.which(os.environ.get("CXX", "g++")):
             return fail(case, "FailEnv", "C++17 compiler not found. Set CXX.")
         if action == "android" and not re.fullmatch(r"emulator-\d+", os.getenv("LIUKAI_EMULATOR", "")):
@@ -91,7 +96,7 @@ class Plugin(PluginBase):
         cmd = [sys.executable, "-B", "-I", "-X", "utf8", "testpilot/workloads/decoder/run.py",
                step["action"], str(output)]
         env = os.environ.copy()
-        for key in (DATA, REFERENCE, APK):
+        for key in (DATA, REFERENCE, APK, PATCH):
             if key in REQUIREMENTS[step["action"]]:
                 env[key] = str(Path(env[key]).resolve())
             else:
@@ -102,8 +107,8 @@ class Plugin(PluginBase):
             raise OutcomeUnknown("decoder workload timed out") from exc
         if run.returncode:
             # Never echo interpreter diagnostics containing a private reference path.
-            if REFERENCE in env:
-                return {"success": False, "output": "Check public input hashes and the offline reference SHA-256"}
+            if REFERENCE in env or PATCH in env:
+                return {"success": False, "output": "Check public input hashes and offline reference or patch version"}
             return {"success": False, "output": run.stderr.decode("utf-8", "replace")[:1600]}
         metrics = json.loads((output / "metrics.json").read_bytes())
         return {"success": True, "metrics": metrics, "output": json.dumps(metrics, sort_keys=True)}

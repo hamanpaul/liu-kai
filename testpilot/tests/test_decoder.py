@@ -76,10 +76,10 @@ def test_environment(subject, monkeypatch, tmp_path):
 
 def test_reference_boundaries(subject, monkeypatch, tmp_path):
     p, cases = subject
-    for name in (decoder.DATA, decoder.REFERENCE, decoder.APK):
+    for name in (decoder.DATA, decoder.REFERENCE, decoder.APK, decoder.PATCH):
         monkeypatch.setenv(name, str(tmp_path / name))
     readers = {"b1-ranking", "b3-compare", "release-parity", "offline-control",
-               "bundle-identity", "windows-layouts", "b4-compare", "b4-release-parity"}
+               "bundle-identity", "windows-layouts", "b4-compare", "b4-release-parity", "a2-compat"}
     assert {key for key, case in cases.items()
             if decoder.REFERENCE in decoder.REQUIREMENTS[case["steps"][0]["action"]]} == readers
     worker = Mock(return_value=SimpleNamespace(returncode=2, stderr=b"private"))
@@ -90,7 +90,8 @@ def test_reference_boundaries(subject, monkeypatch, tmp_path):
         child = worker.call_args.kwargs["env"]
         assert (decoder.REFERENCE in child) == (key in readers)
         assert (decoder.APK in child) == (key == "bundle-identity")
-        if key in readers:
+        assert (decoder.PATCH in child) == (key == "a2-rebuild")
+        if key in readers or key == "a2-rebuild":
             assert "private" not in response["output"]
 
 

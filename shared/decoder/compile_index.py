@@ -1,13 +1,20 @@
 """Build the portable, read-only Liu-Kai lookup image. No external modules."""
 import argparse
 import bisect
+import hashlib
+import json
 import struct
+import sys
 import zlib
 from pathlib import Path
 
 ALPHABET = "',.[]abcdefghijklmnopqrstuvwxyz"
 MODES = ("TRADITIONAL", "SIMPLIFIED", "TW_SIMPLIFIED", "JAPANESE")
 MAGIC = b"LKAI0001"
+RANK_MAGIC = b"LKOR0001"
+RANK_HEADER = struct.Struct("<8s32s32s32s4H")
+RANK_ENTRY = struct.Struct("<HHB")
+RECORDS = (struct.Struct("<IH"), struct.Struct("<II"))
 
 
 def key(code):
@@ -54,7 +61,7 @@ def encode(sections):
             # Compact: 10 suffix bits, 15 order bits, 7 frequency bits, BMP text.
             # Wide: use the extra 16 bits for full scalar and one more order bit.
             prefix = (k & 1023) << 22 | (order & 32767) << 7 | freq
-            body.extend(struct.pack("<II" if wide else "<IH", prefix, cp | (order >> 15) << 31))
+            body.extend(RECORDS[wide].pack(prefix, cp | (order >> 15) << 31))
         rev = sorted(range(n), key=lambda i: (rows[i][1], rows[i][4], rows[i][0], rows[i][3]))
         body.extend(words(rev))
         keys = [r[0] for r in rows]
@@ -65,7 +72,123 @@ def encode(sections):
     return bytes(header) + struct.pack("<I", checksum) + body
 
 
+def digest(data):
+    return hashlib.sha256(data).digest()
+
+
+def source_rows(image):
+    """Build-time inverse of encode. Only canonical, byte-exact images are accepted."""
+    if len(image) < 32 or image[:8] != MAGIC:
+        raise ValueError("invalid A2 header")
+    offset = 32
+    sections = {}
+    for name, desc in zip(MODES, struct.unpack_from("<4I", image, 8)):
+        count = desc & 65535
+        rows = sections[name] = [None] * count
+        if not count:
+            continue
+        record = RECORDS[desc >> 31]
+        buckets = offset + count * (record.size + 2)
+        end = buckets + 2 * (1025 + (count + 31) // 32 + 1)
+        if end > len(image):
+            raise ValueError("short A2 section")
+        bounds = struct.unpack_from("<1025H", image, buckets)
+        if bounds[0] or bounds[-1] != count:
+            raise ValueError("bad A2 boundaries")
+        for group, (lo, hi) in enumerate(zip(bounds, bounds[1:])):
+            if not lo <= hi <= count:
+                raise ValueError("bad A2 bucket")
+            for i in range(lo, hi):
+                word, cp = record.unpack_from(image, offset + record.size * i)
+                order = (word >> 7 & 32767) | (cp >> 31 << 15)
+                if order >= count or rows[order] is not None:
+                    raise ValueError("bad A2 source order")
+                k = group << 10 | word >> 22
+                length = sum(bool(k >> shift & 31) for shift in (0, 5, 10, 15))
+                rows[order] = (k, cp & 0x7fffffff, word & 127, order, length)
+        offset = end
+    if encode(sections) != image:
+        raise ValueError("noncanonical A2 image")
+    return sections
+
+
+def split(primary, target, directory):
+    """Extract the compatibility layer after formula generation is complete."""
+    missing, ranks, counts = {}, bytearray(), []
+    report = {}
+    for mode in MODES:
+        # A pair is identified by both the complete code and the scalar.
+        available = {(k, cp): i for k, cp, _, i, _ in primary[mode]}
+        if len(available) != len(primary[mode]):
+            raise ValueError("ambiguous formula pair")
+        extra = missing[mode] = []
+        for k, cp, freq, pos, length in target[mode]:
+            row = available.pop((k, cp), None)
+            if row is None:
+                extra.append((k, cp, freq, len(extra), length))
+            else:
+                ranks.extend(RANK_ENTRY.pack(pos, row, freq))
+        counts.append(len(target[mode]) - len(extra))
+        report[mode] = {"formula": counts[-1], "exceptions": len(extra), "excluded": len(available)}
+    image = encode(missing)
+    header = RANK_HEADER.pack(RANK_MAGIC, digest(encode(primary)), digest(image),
+                              digest(encode(target)), *counts)
+    directory.mkdir()
+    (directory / "exceptions.a2").write_bytes(image)
+    (directory / "ranks.bin").write_bytes(header + ranks)
+    return report
+
+
+def link(primary, directory):
+    """Recover original source order without consulting any original dictionary."""
+    plan = (directory / "ranks.bin").read_bytes()
+    image = (directory / "exceptions.a2").read_bytes()
+    if len(plan) < RANK_HEADER.size:
+        raise ValueError("short rank header")
+    magic, base, delta, expected, *counts = RANK_HEADER.unpack_from(plan)
+    if magic != RANK_MAGIC or base != digest(encode(primary)) or delta != digest(image):
+        raise ValueError("wrong A2 inputs")
+    if len(plan) != RANK_HEADER.size + sum(counts) * RANK_ENTRY.size:
+        raise ValueError("bad rank length")
+    missing = source_rows(image)
+    entries = RANK_ENTRY.iter_unpack(plan[RANK_HEADER.size:])
+    output = {}
+    for mode, count in zip(MODES, counts):
+        rows = output[mode] = [None] * (count + len(missing[mode]))
+        previous, used = -1, set()
+        for _ in range(count):
+            pos, index, freq = next(entries)
+            if not previous < pos < len(rows) or index >= len(primary[mode]) or index in used or freq > 127:
+                raise ValueError("bad formula rank")
+            previous = pos
+            used.add(index)
+            k, cp, _, _, length = primary[mode][index]
+            rows[pos] = (k, cp, freq, pos, length)
+        gaps = (i for i, row in enumerate(rows) if row is None)
+        for pos, (k, cp, freq, _, length) in zip(gaps, missing[mode], strict=True):
+            rows[pos] = (k, cp, freq, pos, length)
+    result = encode(output)
+    if digest(result) != expected:
+        raise ValueError("reconstructed image mismatch")
+    return result
+
+
 def main():
+    if len(sys.argv) > 1 and sys.argv[1] in ("split", "link"):
+        parser = argparse.ArgumentParser(description=__doc__)
+        parser.add_argument("command", choices=("split", "link"))
+        parser.add_argument("primary", type=Path)
+        parser.add_argument("source", type=Path, help="reference TSV for split, patch directory for link")
+        parser.add_argument("output", type=Path)
+        args = parser.parse_args()
+        primary = read_rows(args.primary)
+        if args.command == "split":
+            print(json.dumps(split(primary, read_rows(args.source), args.output)))
+        else:
+            image = link(primary, args.source)
+            with args.output.open("xb") as stream:
+                stream.write(image)
+        return
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", type=Path)
     parser.add_argument("output", type=Path)

@@ -432,8 +432,13 @@ def layouts(tmp, output):
 
 def offline_control(tmp, output):
     table = control_table(tmp)
-    image, oracle = tmp / "control.bin", tmp / "control.rows"
+    image = tmp / "control.bin"
     compile_index(table, image)
+    return verify_image(tmp, output, table, image)
+
+
+def verify_image(tmp, output, table, image):
+    oracle = tmp / "control.rows"
     modes = ("TRADITIONAL", "SIMPLIFIED", "TW_SIMPLIFIED", "JAPANESE")
     with oracle.open("w", encoding="ascii") as rows:
         for line in table.read_text(encoding="utf-8-sig").splitlines()[1:]:
@@ -447,6 +452,82 @@ def offline_control(tmp, output):
     kotlin = events(tmp, table, image)
     metrics.update({"kotlin_" + k: v for k, v in kotlin.items()})
     return {**metrics, "control_bytes": image.stat().st_size}
+
+
+def primary_source(job):
+    # Only the first unshortened root reading for each regional character is
+    # structural. No B3 guesses for short codes, no candidate ordering input.
+    scope = (job / "scope.tsv").read_text(encoding="utf-8").splitlines()
+    codes = (job / "codes.tsv").read_text(encoding="ascii").splitlines()
+    counts = {}
+    rows = ["section\tcode\ttext\tfreq\torder\n"]
+    for source, choices in zip(scope, codes, strict=True):
+        name, char, *_ = source.split("\t")
+        primary = choices.partition("\t")[0]
+        if primary:
+            pos = counts.get(name, 0)
+            rows.append(f"{name}\t{primary}\t{char}\t0\t{pos}\n")
+            counts[name] = pos + 1
+    return "".join(rows).encode()
+
+
+def compatibility(tmp, output, rebuild=False):
+    raw = primary_source(tmp / "b4/first")
+    check(raw == primary_source(tmp / "b4/repeat"), "unstable primary readings")
+    primary = tmp / "primary.tsv"
+    primary.write_bytes(raw)
+    compiler = [*PYTHON, DECODER / "compile_index.py"]
+    patch = tmp / "exceptions"
+    if rebuild:
+        check("LIUKAI_REFERENCE_TSV" not in os.environ, "reference leaked into rebuild")
+        source = Path(os.environ.pop("LIUKAI_A2_PATCH"))
+        patch.mkdir()
+        for name in ("exceptions.a2", "ranks.bin"):
+            shutil.copyfile(source / name, patch / name)
+    else:
+        table = control_table(tmp)
+        report = json.loads(subprocess.check_output([*compiler, "split", primary, table, patch]))
+        write(output / "sources.json", report)
+    # Link with no path to the reference or user data.
+    image = tmp / "lookup.a2"
+    run(*compiler, "link", primary, patch, image)
+    check(hashlib.sha256(image.read_bytes()).hexdigest() ==
+          "3f1de18e3e25524d14e71602272f21d95a039af905664f571647283415b07e6a", "wrong A2 version")
+    if rebuild:
+        metrics = {"reference_free": 1, "control_bytes": image.stat().st_size}
+    else:
+        direct = tmp / "direct.a2"
+        compile_index(table, direct)
+        check(image.read_bytes() == direct.read_bytes(), "different A2 bytes")
+        metrics = verify_image(tmp, output, table, image)
+        for name in ("formula", "exceptions", "excluded"):
+            metrics[name] = sum(section[name] for section in report.values())
+        if os.name == "nt":
+            binary, replay = tmp / "events.exe", tmp / "windows.json"
+            build(HERE / "events.cpp", binary, "-I", ROOT / "windows/native")
+            run(binary, table, image, replay, "--all")
+            windows = json.loads(replay.read_bytes())
+            check(windows["codes"] == metrics["control_keys"], "incomplete Windows key replay")
+            check(windows["events"] == metrics["kotlin_typed"], "different replay lengths")
+            metrics.update({"windows_" + k: v for k, v in windows.items()})
+    metrics["exceptions_bytes"] = (patch / "exceptions.a2").stat().st_size
+    metrics["ranks_bytes"] = (patch / "ranks.bin").stat().st_size
+    metrics["byte_identical"] = 1
+    files = [patch / "exceptions.a2", patch / "ranks.bin", image]
+    sums = {f.relative_to(tmp).as_posix(): hashlib.sha256(f.read_bytes()).hexdigest() for f in files}
+    write(output / "a2-sha256.json", sums)
+    if os.environ.get("LIUKAI_A2_EXPORT") == "1":
+        # Never include real tables in the TestPilot report or in version control.
+        dest = ROOT / "build/decoder/compat" / sums["lookup.a2"][:16]
+        dest.mkdir(parents=True, exist_ok=True)
+        for name, expected in sums.items():
+            target = dest / name
+            target.parent.mkdir(exist_ok=True)
+            if not target.exists():
+                with target.open("xb") as stream:
+                    stream.write((tmp / name).read_bytes())
+            check(hashlib.sha256(target.read_bytes()).hexdigest() == expected, "conflicting local export")
+    return metrics
 
 
 def ndk(tmp, target=None):
@@ -517,15 +598,20 @@ def main(action, output):
         tmp = Path(scratch)
         if action == "contract":
             metrics = contract(tmp)
+        elif action == "a2-contract":
+            run(*PYTHON, HERE / "compat_contract.py", tmp, DECODER / "compile_index.py")
+            metrics = {"verified": 1}
         elif action == "gradle":
             gradle(":core:check", ":cli:check", ":app:testDebugUnitTest", "assembleDebug")
             metrics = {"verified": 1}
         elif action in ("reproduce", "compare", "benchmark", "windows", "control", "ranking",
-                        "bundle", "layouts", "demand", "b4", "b4-compare"):
+                        "bundle", "layouts", "demand", "b4", "b4-compare", "a2-compat", "a2-rebuild"):
             metrics = reproduce(tmp, output)
-            if action in ("b4", "b4-compare"):
+            if action in ("b4", "b4-compare", "a2-compat", "a2-rebuild"):
                 metrics.update(component_rules(tmp, output))
-                if action == "b4":
+                if action in ("a2-compat", "a2-rebuild"):
+                    metrics.update(compatibility(tmp, output, rebuild=action == "a2-rebuild"))
+                elif action == "b4":
                     metrics.update(benchmark(tmp, output, ("b3", "b4")))
                 else:
                     metrics.update(compare(tmp, output, "b4"))

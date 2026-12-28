@@ -24,6 +24,9 @@ New-Item -ItemType Directory -Force build/testpilot | Out-Null
 | 測例 | 驗證範圍 |
 |---|---|
 | `decoder-contract` | 合成字表編譯、四模式、正反查、輔助鍵優先序、前綴、萬用字、非 BMP、截斷、重算 CRC 後的非法索引 |
+| `decoder-a2-contract` | 在合成案例拆出額外配對與順位，刪除基準輸入後重建。另驗證混合候選、全例外、無例外、空區段、錯版與損壞 |
+| `decoder-a2-compat` | 凍結公式後一次性移轉原版，核對合成 A2 與直接編譯的位元組、C++ 正反查、Kotlin／JNI 逐碼輸入及 Windows 主機上的原生逐碼輸入 |
+| `decoder-a2-rebuild` | 僅從公開資料和獨立的例外層重建，驗證原始碼表路徑沒有傳入，核對整個執行期檔案的 SHA-256 |
 | `decoder-jni-host` | JDK 17 載入同一個 C++17 核心，核對 Unicode、順序、反查、輸入邊界、重複關閉與 JNI 查詢時間 |
 | `decoder-ndk` | 以 CMake 3.22.1、NDK 27.0.12077973、API 30 建置兩種 ABI，檢查 ELF 架構及 JNI 入口 |
 | `decoder-android` | 只在指定且已開機的模擬器用 ART 載入合成資料、DEX 及共享程式庫，執行與桌面相同的 Java 與 Kotlin 逐鍵測試。結束清除暫存檔 |
@@ -82,6 +85,37 @@ $env:LIUKAI_REFERENCE_APK = (Resolve-Path '<本機 liu-kai-android-0.1.5.apk>').
 ```
 
 B1 到 B4 使用隔離的 Python 行程、檔案白名單及雜湊檢查。生成行程不接收原表或 APK 路徑。需要對照資料的測例都在各自的生成與核對完成後才讀取原表。只有 `decoder-bundle-identity` 需要 APK。B3 的兩次生成清單 SHA-256 都須等於 `6b773f9746c5bb14ba5d342a47999d9b08d3806d9e2a2b1d094f94b15fd52a91`。這些檢查界定生成器的資料流，不代表已取得各項資料的散布授權。
+
+## A2 相容例外表
+
+正式資料移轉使用 [編譯器](../shared/decoder/compile_index.py) 的 `split` 和 `link`。先獨立執行兩次 B4，再各取原生 C++ 結構推導的第一個碼，未完成的拆法略過。此步不採用猜測的簡碼、候選替代順位或 B4 擴張清單。只有兩次生成相同且通過版本核對後，移轉程序才能開啟指定對照資料。
+
+每一區段以完整字碼與 Unicode 純量配對。移轉時，公式命中的 25,750 筆只在順位檔留下索引與權重。原版另有 46,147 筆配對放入例外索引，其中包含簡碼、容錯碼及公式未能還原的普通字碼。原版沒有標示用途，因此不以碼長推測分類。未在原版出現的 13,905 筆主要推導不會占用空碼或影響合法前綴。
+
+| 產物 | 位元組 | 內容 |
+|---|---:|---|
+| `exceptions/exceptions.a2` | 380,304 | 標準 `LKAI0001` 四區段。依原始出現順序收錄未命中配對與權重，保留各自反查 |
+| `exceptions/ranks.bin` | 128,862 | `LKOR0001` 小端序。記錄公式、例外、合成成品三個 SHA-256、四個區段的保留筆數，接續每筆 5 位元組的目標順位、公式列號與原始權重 |
+| `lookup.a2` | 587,912 | 兩端共用的執行期索引，查詢不需讀取建置期的兩份例外檔 |
+
+合成時按順位放回公式列，再依序把例外列填入空位。排序可以把簡碼和公式字交錯排列，無須把任一類固定放前面。使用全表原始順序同時保留反查、同音查字的權重和重碼選字。例外層固定配對公式版本，錯版或損壞會停止建置。這只能驗證重建一致性，資料供應者及散布權仍須獨立確認。
+
+先依上節設好 `LIUKAI_BENCH_DATA`。以下以原版 Windows 0.1.6、Android 0.1.5 為基準，沒有套用新增碼。只有明確設定匯出才會在本機保留相容產物。報告只含彙總與雜湊，例外表和成品均不得提交到公開 repo 或 CI。
+
+```powershell
+& $tp --root build/testpilot liu_kai_decoder --case decoder-a2-contract
+$env:LIUKAI_A2_EXPORT = '1'
+$env:LIUKAI_REFERENCE_TSV = (Resolve-Path 'windows/assets/dictionary.tsv').Path
+& $tp --root build/testpilot liu_kai_decoder --case decoder-a2-compat
+if ($LASTEXITCODE) { throw '移轉驗證未通過' }
+Remove-Item Env:LIUKAI_REFERENCE_TSV
+$env:LIUKAI_A2_PATCH = (Resolve-Path 'build/decoder/compat/3f1de18e3e25524d/exceptions').Path
+& $tp --root build/testpilot liu_kai_decoder --case decoder-a2-rebuild
+```
+
+`decoder-a2-compat` 逐一回放四種模式的 56,620 組完整字碼，每組追加空白鍵，共 252,132 次按鍵。Kotlin／JNI 在主機上和現行 LiuEngine 對照。Windows 主機還會用同一組輸入比對原生 InputEngine，核對兩端回放次數。這些測試涵蓋出字引擎，尚未涵蓋系統輸入框或安裝流程。
+
+獨立重建只需公開輸入和 `LIUKAI_A2_PATCH` 指向的目錄，首輪匯出的 `lookup.a2` 不參與生成。成品 SHA-256 為 `3f1de18e3e25524d14e71602272f21d95a039af905664f571647283415b07e6a`。原有純公式相容檢查單獨保留，不因採例外表而放寬。
 
 ## B4 部件實驗
 
