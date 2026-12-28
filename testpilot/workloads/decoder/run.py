@@ -588,6 +588,16 @@ def compatibility(tmp, output, rebuild=False):
     return metrics
 
 
+ANDROID_ABIS = {"armeabi-v7a": 40, "arm64-v8a": 183, "x86": 3, "x86_64": 62}
+
+
+def check_abi(abi, data):
+    kind = 2 if abi.endswith("64") or abi == "arm64-v8a" else 1
+    check(data[:6] == b"\x7fELF" + bytes([kind, 1]) and
+          int.from_bytes(data[18:20], "little") == ANDROID_ABIS[abi], "ABI mismatch")
+    check(b"Java_com_hamanpaul_liukai_decoder_NativeIndex_lookup\0" in data, "missing JNI")
+
+
 def android_package(output):
     gradle(":app:testDebugUnitTest", ":app:assembleDebug", ":app:assembleDebugAndroidTest")
     apk = ROOT / "app/build/outputs/apk/debug/app-debug.apk"
@@ -597,10 +607,9 @@ def android_package(output):
         image = archive.read("assets/dictionary.a2")
         check(hashlib.sha256(image).hexdigest() == PRODUCT_SHA256, "wrong APK dictionary")
         check(PRODUCT_SHA256[:16] in archive.read("assets/dictionary-report.txt").decode(), "wrong report")
-        for abi, machine in (("armeabi-v7a", 40), ("arm64-v8a", 183), ("x86", 3), ("x86_64", 62)):
+        for abi in ANDROID_ABIS:
             data = archive.read(f"lib/{abi}/libliukai_decoder.so")
-            check(data[:4] == b"\x7fELF" and int.from_bytes(data[18:20], "little") == machine, "ABI mismatch")
-            check(b"Java_com_hamanpaul_liukai_decoder_NativeIndex_lookup\0" in data, "missing JNI")
+            check_abi(abi, data)
             sizes[abi] = len(data)
     write(output / "payload.json", {"dictionary_sha256": PRODUCT_SHA256, "native_bytes": sizes,
                                    "apk_bytes": apk.stat().st_size, "apk_sha256": hashlib.sha256(apk.read_bytes()).hexdigest()})
@@ -612,9 +621,8 @@ def ndk(tmp, target=None):
     toolchain = sdk / "ndk/27.0.12077973/build/cmake/android.toolchain.cmake"
     tools = sdk / "cmake/3.22.1/bin"
     cmake = tools / ("cmake" + EXE)
-    abis = {"arm64-v8a": 183, "x86_64": 62}
     metrics = {}
-    for abi, machine in abis.items():
+    for abi in ANDROID_ABIS:
         if target and target != abi:
             continue
         dest = tmp / abi
@@ -624,11 +632,9 @@ def ndk(tmp, target=None):
             "-DANDROID_PLATFORM=android-30", "-DCMAKE_BUILD_TYPE=Release")
         run(cmake, "--build", dest, "--parallel", "2")
         data = (dest / "libliukai_decoder.so").read_bytes()
-        check(data[:6] == b"\x7fELF\x02\x01" and int.from_bytes(data[18:20], "little") == machine,
-              "unexpected target architecture")
-        check(b"Java_com_hamanpaul_liukai_decoder_NativeIndex_lookup\0" in data, "missing JNI entry")
+        check_abi(abi, data)
         metrics[abi + "_bytes"] = len(data)
-    return {"abis": len(abis), **metrics}
+    return {"abis": len(metrics), **metrics}
 
 
 def android(tmp, output):

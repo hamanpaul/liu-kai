@@ -255,7 +255,7 @@ public:
         std::vector<Row> hits;
         if (!limit) return hits;
         const auto range=prefix(pattern.substr(0,pattern.find('*')));
-        const auto minimum=std::count_if(pattern.begin(),pattern.end(),[](char c){return c!='*';});
+        const std::size_t minimum=std::count_if(pattern.begin(),pattern.end(),[](char c){return c!='*';});
         if (minimum>max_length_) return hits;
         std::unordered_set<char32_t> seen;
         for (Row length=static_cast<Row>(minimum);length<=max_length_;++length) {

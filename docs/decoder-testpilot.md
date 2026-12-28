@@ -31,7 +31,7 @@ New-Item -ItemType Directory -Force build/testpilot | Out-Null
 | `decoder-android-package` | 透過 Gradle 建置 A2 debug APK、測試 APK 與 JVM 單元測試，核對字表、報告以及 arm64-v8a、armeabi-v7a、x86、x86_64 的原生庫 |
 | `decoder-a2-rebuild` | 僅從公開資料和獨立的例外層重建，驗證原始碼表路徑沒有傳入，核對整個執行期檔案的 SHA-256 |
 | `decoder-jni-host` | JDK 17 載入同一個 C++17 核心，核對 Unicode、順序、反查、輸入邊界、重複關閉與 JNI 查詢時間 |
-| `decoder-ndk` | 以 CMake 3.22.1、NDK 27.0.12077973、API 30 建置兩種 ABI，檢查 ELF 架構及 JNI 入口 |
+| `decoder-ndk` | 以 CMake 3.22.1、NDK 27.0.12077973、API 30 建置四種 ABI，檢查 ELF 架構及 JNI 入口 |
 | `decoder-android` | 只在指定且已開機的模擬器用 ART 載入合成資料、DEX 及共享程式庫，執行與桌面相同的 Java 與 Kotlin 逐鍵測試。結束清除暫存檔 |
 | `decoder-kotlin-events` | 在 Kotlin 的 LiuEngine 依序換用原有 CompiledTable 和 JNI 查詢，逐鍵核對上屏、事件消耗、智慧鍵盤、組字、頁面、提示及候選。另驗證讀音排序權重與萬用字 |
 | `decoder-windows-events` | Windows 的 InputEngine 分別使用 CodeTable 與二進位索引，跨五種模式比對 3,000 個事件，另跑長英文測試 |
