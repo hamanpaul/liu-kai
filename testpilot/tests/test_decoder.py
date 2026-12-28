@@ -56,6 +56,10 @@ def test_environment(subject, monkeypatch, tmp_path):
     assert not p.verify_env(cases["b3-compare"], None)
     fake_inputs(tmp_path)
     assert p.verify_env(cases["b3-compare"], None)
+    monkeypatch.delenv(decoder.APK, raising=False)
+    assert not p.verify_env(cases["bundle-identity"], None)
+    monkeypatch.setenv(decoder.APK, __file__)
+    assert p.verify_env(cases["bundle-identity"], None)
     for name in ("JAVA_HOME", "ANDROID_HOME"):
         monkeypatch.setenv(name, str(tmp_path))
     monkeypatch.setenv("LIUKAI_EMULATOR", "physical-device")
@@ -64,9 +68,30 @@ def test_environment(subject, monkeypatch, tmp_path):
     assert p.verify_env(cases["android"], None)
     monkeypatch.setattr(decoder.sys, "platform", "linux")
     assert not p.verify_env(cases["windows-profile"], None)
+    assert not p.verify_env(cases["windows-layouts"], None)
     assert not p.verify_env(cases["windows-events"], None)
     monkeypatch.setattr(decoder.shutil, "which", lambda _: None)
     assert not p.verify_env(cases["contract"], None)
+
+
+def test_reference_boundaries(subject, monkeypatch, tmp_path):
+    p, cases = subject
+    for name in (decoder.DATA, decoder.REFERENCE, decoder.APK):
+        monkeypatch.setenv(name, str(tmp_path / name))
+    readers = {"b1-ranking", "b3-compare", "release-parity", "offline-control",
+               "bundle-identity", "windows-layouts"}
+    assert {key for key, case in cases.items()
+            if decoder.REFERENCE in decoder.REQUIREMENTS[case["steps"][0]["action"]]} == readers
+    worker = Mock(return_value=SimpleNamespace(returncode=2, stderr=b"private"))
+    monkeypatch.setattr(subprocess, "run", worker)
+    for key, case in cases.items():
+        job = dict(case, _artifact_dir=str(tmp_path / key))
+        response = p.execute_step(job, job["steps"][0], None)
+        child = worker.call_args.kwargs["env"]
+        assert (decoder.REFERENCE in child) == (key in readers)
+        assert (decoder.APK in child) == (key == "bundle-identity")
+        if key in readers:
+            assert "private" not in response["output"]
 
 
 def test_metrics_and_isolation(subject, monkeypatch, tmp_path):

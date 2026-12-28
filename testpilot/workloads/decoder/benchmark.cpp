@@ -123,12 +123,77 @@ Work verify(const Index& index, const string& filename, ofstream& stats) {
     return work;
 }
 
+// A request opens an independent results list only at the last keystroke.
+// Eager probes discard unrequested rows. Consume their ranges to force real work.
+enum Policy { MainOnly, OnDemand, Eager };
+struct Key { string code; bool request; };
+struct Batch {
+    uint64_t primary=0, expanded=0, fetched=0;
+    size_t reads=0;
+};
+template<Policy P>
+Batch replay(const Section& main, const Section& extra, const vector<Key>& trace) {
+    Batch batch;
+    for (const auto& key:trace) {
+        auto r=main.typed(key.code);
+        batch.primary=batch.primary*31+r.size();
+        for (auto i=r.first;i<r.end;++i) batch.primary=batch.primary*31+main.text(i);
+        if (P==MainOnly || (P==OnDemand && !key.request)) continue;
+        auto more=extra.exact(key.code);
+        ++batch.reads;
+        batch.fetched=batch.fetched*31+more.size();
+        if (key.request) {
+            check(!more.empty(),"missing requested expansion");
+            for (auto i=more.first;i<more.end;++i) batch.expanded=batch.expanded*31+extra.text(i);
+        }
+    }
+    return batch;
+}
+
+void demand(const Section& main, const Section& extra, const Work& base, const Work& extension, ofstream& out) {
+    vector<string> codes, added;
+    for (const auto& job:base.exact) if (!job.mode) codes.push_back(job.key);
+    for (const auto& job:extension.exact) if (!job.mode) added.push_back(job.key);
+    check(!codes.empty() && !added.empty(),"missing traditional codes");
+    mt19937 rng(46);
+    shuffle(codes.begin(),codes.end(),rng);
+    shuffle(added.begin(),added.end(),rng);
+    const array<const char*,3> labels={"main","demand","eager"};
+    const array<decltype(&replay<MainOnly>),3> policies={replay<MainOnly>,replay<OnDemand>,replay<Eager>};
+    out<<"percent,requests,keys,policy,round,batch,reads,primary,expanded,fetched,ns\n";
+    for (unsigned percent:{0,1,10,100}) {
+        const auto requests=codes.size()*percent/100;
+        vector<Key> segments, trace;
+        for (size_t i=0;i<codes.size();++i)
+            segments.push_back({i<requests?added[i%added.size()]:codes[i],i<requests});
+        shuffle(segments.begin(),segments.end(),rng);
+        for (const auto& item:segments)
+            for (size_t n=1;n<=item.code.size();++n)
+                trace.push_back({item.code.substr(0,n),item.request && n==item.code.size()});
+        const auto primary=replay<MainOnly>(main,extra,trace);
+        const auto full=replay<Eager>(main,extra,trace);
+        for (int round=0;round<9;++round) for (int turn=0;turn<3;++turn) {
+            int p=(round+turn)%3;
+            for (int batch=-1;batch<9;++batch) {
+                const auto start=Clock::now();
+                auto a=policies[p](main,extra,trace);
+                auto ns=chrono::duration<double,nano>(Clock::now()-start).count()/trace.size();
+                check(a.primary==primary.primary && a.expanded==(p==MainOnly?0:full.expanded),"policy outputs");
+                check(a.reads==(p==MainOnly?0:p==OnDemand?requests:trace.size()),"unexpected extension read");
+                if (batch>=0)
+                    out<<percent<<','<<requests<<','<<trace.size()<<','<<labels[p]<<','<<round<<','
+                       <<batch<<','<<a.reads<<','<<a.primary<<','<<a.expanded<<','<<a.fetched<<','<<ns<<'\n';
+            }
+        }
+    }
+}
+
 enum Kind { Exact, Stroke, Reverse };
 template<Kind K> auto answer(const Section& section, const Job& job) {
     if constexpr (K==Reverse) return codes(section,job.ch);
     else return values(section,K==Exact ? section.exact(job.key) : section.typed(job.key));
 }
-template<Kind K> void measure(Jobs jobs, const Index& a, const Index& b, const char* kind, ofstream& out) {
+template<Kind K> void measure(Jobs jobs, const Index& a, const Index& b, const char* kind, ofstream& out, char** labels) {
     jobs.erase(remove_if(jobs.begin(),jobs.end(),[&](const Job& j) {
         auto one=answer<K>(a[j.mode],j);
         return one.empty() || one!=answer<K>(b[j.mode],j);
@@ -156,7 +221,7 @@ template<Kind K> void measure(Jobs jobs, const Index& a, const Index& b, const c
         const auto ns=chrono::duration<double,nano>(Clock::now()-start).count()/(9*jobs.size());
         if (round<0 && turn==0) control=digest;
         check(digest==control,"timed output mismatch");
-        if (round>=0) out<<kind<<','<<round<<",B"<<which+2<<','<<jobs.size()<<','<<digest<<','<<ns<<'\n';
+        if (round>=0) out<<kind<<','<<round<<','<<labels[which]<<','<<jobs.size()<<','<<digest<<','<<ns<<'\n';
     }
 }
 } // namespace
@@ -170,17 +235,22 @@ int main(int argc,char** argv) try {
         verify(index,argv[2],stats);
         return 0;
     }
-    check(argc==7,"arguments");
+    check(argc==9,"arguments");
     auto first=read(argv[1]), second=read(argv[3]);
     const Index a(first), b(second);
     ofstream stats(argv[5]), speed(argv[6]);
     stats<<"pairs,keys,reverse,probes,assists\n";
-    speed<<"scenario,round,index,count,checksum,ns\n"<<fixed<<setprecision(4);
+    speed<<fixed<<setprecision(4);
     auto work=verify(a,argv[2],stats);
-    verify(b,argv[4],stats);
-    measure<Stroke>(move(work.stroke),a,b,"stroke",speed);
-    measure<Exact>(move(work.exact),a,b,"exact",speed);
-    measure<Reverse>(move(work.reverse),a,b,"reverse",speed);
+    auto extension=verify(b,argv[4],stats);
+    if (string_view(argv[8])=="extension") {
+        demand(a[0],b[0],work,extension,speed);
+        return 0;
+    }
+    speed<<"scenario,round,index,count,checksum,ns\n";
+    measure<Stroke>(move(work.stroke),a,b,"stroke",speed,argv+7);
+    measure<Exact>(move(work.exact),a,b,"exact",speed,argv+7);
+    measure<Reverse>(move(work.reverse),a,b,"reverse",speed,argv+7);
     return 0;
 } catch (const exception& error) {
     cerr<<error.what()<<'\n';

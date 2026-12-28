@@ -1,0 +1,17 @@
+id: decoder-windows-layouts
+name: Windows 比較歷代查詢索引的位元組數、記憶體、正查、反查與逐鍵時間
+steps:
+  - id: run
+    action: layouts
+    timeout: 600
+pass_criteria:
+  - {metric: verified, equals: 1}
+  - {metric: layouts, equals: 7}
+  - {metric: rounds, equals: 9}
+  - {metric: tsv_bytes, equals: 2063156}
+  - {metric: sorted_bytes, equals: 719098}
+  - {metric: prefix_bytes, equals: 727298}
+  - {metric: tight_bytes, equals: 583504}
+  - {metric: hint_bytes, equals: 588008}
+  - {metric: mph_bytes, equals: 870120}
+  - {metric: trie_bytes, equals: 1061966}

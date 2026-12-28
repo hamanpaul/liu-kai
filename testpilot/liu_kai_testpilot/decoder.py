@@ -13,12 +13,17 @@ from testpilot.api import CaseValidationError, OutcomeUnknown, PluginBase, fail,
 
 DATA = "LIUKAI_BENCH_DATA"
 REFERENCE = "LIUKAI_REFERENCE_TSV"
+APK = "LIUKAI_REFERENCE_APK"
 INPUT_FILES = ("inputs/Unihan.zip", "inputs/ids.txt", "inputs/graphics-bddc96d.txt")
 REQUIREMENTS = {
     "contract": (),
     "reproduce": (DATA,),
     "compare": (DATA, REFERENCE),
+    "ranking": (DATA, REFERENCE),
+    "layouts": (DATA, REFERENCE),
+    "bundle": (DATA, REFERENCE, APK),
     "benchmark": (DATA,),
+    "demand": (DATA,),
     "jni": ("JAVA_HOME",),
     "ndk": ("ANDROID_HOME",),
     "android": ("ANDROID_HOME", "JAVA_HOME"),
@@ -69,9 +74,10 @@ class Plugin(PluginBase):
             for filename in INPUT_FILES:
                 if not (Path(os.environ[DATA]) / filename).is_file():
                     return fail(case, "FailEnv", f"Missing {DATA}/{filename}")
-        if action in ("windows", "windows-delta", "windows-events") and sys.platform != "win32":
+        if action in ("windows", "windows-delta", "windows-events", "layouts") and sys.platform != "win32":
             return fail(case, "FailEnv", "Windows with MinGW-w64 required")
-        if action in ("contract", "benchmark", "jni", "windows", "events", "windows-events", "control") and not shutil.which(os.environ.get("CXX", "g++")):
+        if action in ("contract", "benchmark", "ranking", "demand", "jni", "windows", "events",
+                      "windows-events", "control", "layouts") and not shutil.which(os.environ.get("CXX", "g++")):
             return fail(case, "FailEnv", "C++17 compiler not found. Set CXX.")
         if action == "android" and not re.fullmatch(r"emulator-\d+", os.getenv("LIUKAI_EMULATOR", "")):
             return fail(case, "FailEnv", "Set LIUKAI_EMULATOR to a running Android emulator serial")
@@ -83,7 +89,7 @@ class Plugin(PluginBase):
         cmd = [sys.executable, "-B", "-I", "-X", "utf8", "testpilot/workloads/decoder/run.py",
                step["action"], str(output)]
         env = os.environ.copy()
-        for key in (DATA, REFERENCE):
+        for key in (DATA, REFERENCE, APK):
             if key in REQUIREMENTS[step["action"]]:
                 env[key] = str(Path(env[key]).resolve())
             else:

@@ -54,6 +54,13 @@ def main():
     ref=Path(os.environ['LIUKAI_REFERENCE_TSV'])
     require(sha(ref)=='e2457a8f88fbca1f529d8350f25cdd9d1ef2542d287c7c09f76d60d943f73261','baseline')
     truth=read(ref)
+    if sys.argv[1:]==['ranking']:
+        tables={name:read('../b2/first/'+name+'.tsv') for name in ('plain','blended','layered')}
+        plain=tables['plain']
+        require(all(pairs(t)==pairs(plain) for t in tables.values()),'B1 candidate membership')
+        scores={k:stat(truth,plain,t) for k,t in tables.items()}
+        Path('evaluation.json').write_text(json.dumps(scores,indent=2)+'\n',encoding='utf8')
+        return
     rules={}
     for row in Path('first/changes.tsv').read_text(encoding='utf8').splitlines()[1:]:
         s,k,c,origin,why=row.split('\t')

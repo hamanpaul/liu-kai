@@ -30,6 +30,10 @@ New-Item -ItemType Directory -Force build/testpilot | Out-Null
 | `decoder-kotlin-events` | 在 Kotlin 的 LiuEngine 依序換用原有 CompiledTable 和 JNI 查詢，逐鍵核對上屏、事件消耗、智慧鍵盤、組字、頁面、提示及候選。另驗證讀音排序權重與萬用字 |
 | `decoder-windows-events` | Windows 的 InputEngine 分別使用 CodeTable 與二進位索引，跨五種模式比對 3,000 個事件，另跑長英文測試 |
 | `decoder-offline-control` | B3 凍結後才把原版對照資料暫時編成測試索引，逐筆核對 C++ 與 Kotlin 原有查詢。只用於區分資料誤差與查詢誤差，結束即刪除 |
+| `decoder-bundle-identity` | 在本機直接讀取 Android 0.1.5 APK 內建資料，和 Windows 0.1.6 的四區段逐列核對字碼、文字、頻率及原始位置 |
+| `decoder-windows-layouts` | Windows 重建 TSV 及六種二進位索引的比較，驗證每筆結果、整體大小、分段記憶體及速度 |
+| `decoder-on-demand` | 比較只查主表、按需與每鍵雙查。核對實際查詢次數、主表輸出及指定擴充結果 |
+| `decoder-b1-ranking` | 重建原始、混合加權、分層加權三種 B1 順位，驗證各自凍結雜湊，測量原始與分層加權同輸出的查詢時間 |
 | `decoder-gradle` | 以 Linux 執行 core 和 cli 的 check、Android JVM 測試與完整 debug 建置 |
 | `decoder-windows-gradle-delta` | 在 Windows 對照基準提交及目前 Gradle core 失敗的測試名稱和例外類型。需有基準提交的 Git 物件，此診斷無法取代 Linux 的完整驗收 |
 | `decoder-b3-reproduce` | 重建 B1 分層加權對照與 B2，獨立生成兩次 B3，核對讀檔清單與所有產物雜湊 |
@@ -64,13 +68,23 @@ Gradle 以隔離的 `decoderProbe` source set 封裝 [Kotlin 測例](../testpilo
 ```powershell
 $env:LIUKAI_BENCH_DATA = (Resolve-Path '<研究資料夾>').Path
 & $tp --root build/testpilot liu_kai_decoder --case decoder-b3-reproduce --case decoder-b3-speed --case decoder-windows-profile
+& $tp --root build/testpilot liu_kai_decoder --case decoder-on-demand
 $env:LIUKAI_REFERENCE_TSV = (Resolve-Path '<本機 0.1.6 的 dictionary.tsv>').Path
+& $tp --root build/testpilot liu_kai_decoder --case decoder-b1-ranking --case decoder-windows-layouts
+$env:LIUKAI_REFERENCE_APK = (Resolve-Path '<本機 liu-kai-android-0.1.5.apk>').Path
+& $tp --root build/testpilot liu_kai_decoder --case decoder-bundle-identity
 & $tp --root build/testpilot liu_kai_decoder --case decoder-b3-compare
 & $tp --root build/testpilot liu_kai_decoder --case decoder-offline-control
 & $tp --root build/testpilot liu_kai_decoder --case decoder-release-parity
 ```
 
-B2 和 B3 使用獨立 Python 行程、隔離模式、檔案白名單及雜湊檢查。生成行程不接收原表路徑，只有最後兩個測例的評估階段可開啟固定的 0.1.6 對照資料。B3 的兩次生成清單 SHA-256 都須等於 `6b773f9746c5bb14ba5d342a47999d9b08d3806d9e2a2b1d094f94b15fd52a91`。這些檢查界定生成器的資料流，不代表已取得各項資料的散布授權。
+B1、B2 和 B3 使用隔離的 Python 行程、檔案白名單及雜湊檢查。生成行程不接收原表或 APK 路徑。六個需要對照資料的測例都在 B3 重建及核對完成後才讀取原表。只有 `decoder-bundle-identity` 需要 APK。B3 的兩次生成清單 SHA-256 都須等於 `6b773f9746c5bb14ba5d342a47999d9b08d3806d9e2a2b1d094f94b15fd52a91`。這些檢查界定生成器的資料流，不代表已取得各項資料的散布授權。
+
+## 歷次實驗的重跑範圍
+
+- B1 的三個版本命中同樣的 19,750 筆配對。原始、混合、分層的首選命中依次為 15,335、15,377、15,495 組，完整清單命中為 12,655、12,737、12,730 組。`evaluation.json` 也保留順位翻轉統計。
+- 歷代索引測例針對相同的離線資料比較 TSV、排序陣列、首兩碼分層、A1、最小完美雜湊、字首樹與 A2。字首樹只衡量資料結構。舊實驗曾從原表擷取例外的步驟不會進入公式生成。每種索引逐筆核對後，分九輪打散順序，分開啟動行程，輸出 `verified.csv`、`memory.csv`、`timings.csv` 與 `metrics.json`。歷史格式限固定版本的 BMP 單字資料，只在測試暫存目錄建立。
+- 按需實驗固定使用 B2 主表和 B3 額外生成的 6,345 筆。依序使用 0%、1%、10%、100% 的合成擴充請求比例，各自對三種策略跑九輪、每輪九批。每輪交替起始順序，記錄 972 筆原始樣本。按需只在要求擴充的最後一鍵查詢。每鍵雙查會讀取全部擴充範圍。只查主表的策略僅核對主表結果。此處計算已載入索引的查詢成本，不包含冷啟動或罕字操作介面。
 
 B3 從筆畫中線判斷交叉、端點、封框、末筆與折鉤，以筆順和形狀分節。筆順來源以中國大陸寫法為主。簡碼以字頻和地區權重分配空位，考慮首碼、略補根、前二和首尾。新候選附於 B2 後方。每字的推導上限從三碼組提高至六碼組。分項結果可在 `evaluation.json` 查閱。
 
@@ -86,6 +100,6 @@ B3 額外推導 6,345 筆，命中 904 筆。其中筆畫幾何 397 筆、筆順
 ## 量測解讀
 
 - 共用索引使用 `LKAI0001` 格式，由 [編譯器](../shared/decoder/compile_index.py) 建立。實驗中四個模式均以合成順位權重編譯。每份索引核對 3,817,216 組一至四鍵的完整輸入空間，並另測輔助鍵。B3 沒有取代產品匯入、長碼、詞組或個人權重的處理。
-- `speed.csv` 保留九輪、每輪九批、輪流先跑 B2 或 B3 的每次結果。每筆輸入在兩版的非空結果和順序必須相同，並核對輸出校驗值。這個比較只變動生成資料。
+- B1 和 B2／B3 的 `speed.csv` 保留九輪各九批的平均時間，每輪交換先後順序。每筆輸入在兩版的非空結果和順序必須相同，並核對輸出校驗值。這個比較只變動生成資料。
 - `windows-load.csv` 分別以五個新行程讀取全表並建好兩個方向的索引。記錄微秒、私有位元組與工作集增量，保留作業系統檔案快取。`windows-stroke.csv` 核對繁中每個有效字碼的全部前綴，含空結果，九輪交錯測量。兩者都回傳 Unicode 純量，現行 TSV 路徑包含 UTF-8 轉換。這個比較只變動查詢實作。
 - 以上量測不含 TSF、編輯框、候選視窗或 Android IME 事件。雙端正式接入及發版另需各自的操作回歸、隱私和打包驗收。

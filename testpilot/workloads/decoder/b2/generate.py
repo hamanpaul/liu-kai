@@ -242,7 +242,7 @@ control=generate(formula)
 local={'T':{c for c,v in u['kCNS1986'].items() if v.startswith('1-')},
        'G':{c for c,v in u['kTGH'].items() if v.startswith('2013:') and int(v[5:])<=3500},
        'J':set(u['kJoyoKanji'])}
-def ordered(proposals):
+def ordered(proposals,bonus=32):
     index=collections.defaultdict(dict)
     for (s,c),d in proposals.items():
         for v,k in enumerate(d):index[s,k][c]=v
@@ -253,17 +253,26 @@ def ordered(proposals):
             if sec!=s:continue
             items=index[s,k]
             def weight(c):
-                points=32*(items[c]==0)+score(c).bit_length()+3*(c in local[tag])+(tag in u['kIICore'].get(c,'')[1:])
+                if bonus is None:return (items[c]!=0,*rank(c))
+                points=bonus*(items[c]==0)+score(c).bit_length()+3*(c in local[tag])+(tag in u['kIICore'].get(c,'')[1:])
                 return (-points,items[c]!=0,*rank(c))
             for pos,c in enumerate(sorted(items,key=weight),1):
                 rows.append((s,k,c,str(pos),str(items[c])))
     return rows
 def serialize(rows):
     return ('section\tcode\ttext\tposition\tvariant\n'+''.join('\t'.join(row)+'\n' for row in rows)).encode()
-control_digest=digest(serialize(ordered(control)))
+layered=serialize(ordered(control))
+control_digest=digest(layered)
 require(control_digest=='a15fef04b50ab08dc227ba284025d71f71e0591e0fccbd72122e147869262a7e',
         'B1 layered regeneration '+control_digest)
 meta['control_sha256']=control_digest
+write('layered.tsv',layered)
+for name,bonus,expected in (
+    ('plain',None,'347e40de0f2562c3aecea58512ccd548c6685cfbd52392df83cdd19e3d87b2f3'),
+    ('blended',4,'89cc3c39114007017c4244ec6d8e5c9b4ec3ce5e8d2b51116d0c3357366e65e7')):
+    payload=serialize(ordered(control,bonus))
+    require(digest(payload)==expected,'B1 ranking '+name)
+    write(name+'.tsv',payload)
 
 # B2. Refinements to primitive families and visual allographs, not whole-character codes.
 extra={

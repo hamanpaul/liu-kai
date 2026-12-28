@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import random
 import re
 import shutil
 import statistics
@@ -89,12 +90,15 @@ def reproduce(tmp, output):
                               for k in ("pairs", "keys")}}
 
 
-def compare(tmp, output):
+def compare(tmp, output, ranking=False):
     b3 = tmp / "b3"
     shutil.copyfile(HERE / "b3/evaluate.py", b3 / "evaluate.py")
-    run(*PYTHON, b3 / "evaluate.py")
+    run(*PYTHON, b3 / "evaluate.py", "ranking" if ranking else "b3")
     shutil.copyfile(b3 / "evaluation.json", output / "evaluation.json")
-    stats = json.loads((output / "evaluation.json").read_bytes())["ALL"]
+    results = json.loads((output / "evaluation.json").read_bytes())
+    if ranking:
+        return {name + "_" + k: v for name, scores in results.items() for k, v in scores.items()}
+    stats = results["ALL"]
     metrics = stats["B3"]
     metrics["different_lists"] = metrics["ref_keys"] - metrics["full"]
     for rule in ("geometry", "order", "short"):
@@ -112,7 +116,8 @@ def prepare_images(tmp, names):
         counts = dict.fromkeys(modes, 0)
         with rows.open("w", encoding="utf-8") as table, expected.open("w", encoding="ascii") as oracle:
             table.write("section\tcode\ttext\tfreq\torder\n")
-            source = tmp / name / "first/dictionary.tsv"
+            source = (tmp / "b2/first" / (name + ".tsv") if name in ("plain", "layered")
+                      else tmp / name / "first/dictionary.tsv")
             for line in source.read_text(encoding="utf-8").splitlines()[1:]:
                 mode, code, text, pos, _ = line.split("\t")
                 freq, order = 64 - int(pos), counts[mode]
@@ -125,22 +130,55 @@ def prepare_images(tmp, names):
     return files, metrics
 
 
-def benchmark(tmp, output):
+def split_extension(tmp):
+    # Use only frozen B2 and B3. No production data or user input in this trace.
+    def lines(stage):
+        return (tmp / stage / "first/dictionary.tsv").read_text(encoding="utf-8").splitlines()
+
+    base, new = lines("b2"), lines("b3")
+    known = {tuple(line.split("\t")[:3]) for line in base[1:]}
+    delta = [line for line in new[1:] if tuple(line.split("\t")[:3]) not in known]
+    check(len(base) + len(delta) == len(new), "lost primary entries")
+    folder = tmp / "extension/first"
+    folder.mkdir(parents=True)
+    (folder / "dictionary.tsv").write_text("\n".join([new[0], *delta]) + "\n", encoding="utf-8")
+
+
+def demand_metrics(records):
+    metrics = {}
+    for percent in (0, 1, 10, 100):
+        for name in ("main", "demand", "eager"):
+            series = [r for r in records if int(r["percent"]) == percent and r["policy"] == name]
+            check([(int(r["round"]), int(r["batch"])) for r in series] ==
+                  [(i, j) for i in range(9) for j in range(9)], "missing policy sample")
+            ns = [float(r["ns"]) for r in series]
+            check(min(ns) > 0, "invalid timing")
+            key = f"{name}_{percent}_"
+            metrics[key + "ns"] = statistics.median(statistics.median(ns[i:i+9]) for i in range(0, 81, 9))
+            metrics[key + "reads"] = int(series[0]["reads"])
+    return {**metrics, "samples": len(records)}
+
+
+def benchmark(tmp, output, names=("b2", "b3")):
+    if names[1] == "extension":
+        split_extension(tmp)
     binary = tmp / ("bench" + EXE)
     build(HERE / "benchmark.cpp", binary)
-    files, metrics = prepare_images(tmp, ("b2", "b3"))
+    files, metrics = prepare_images(tmp, names)
     metrics["rounds"] = 9
     checks, speed = output / "checks.csv", output / "speed.csv"
-    run(binary, *files, checks, speed)
+    run(binary, *files, checks, speed, *names)
     with checks.open(encoding="ascii") as f:
-        for name, row in zip(("b2", "b3"), csv.DictReader(f), strict=True):
+        for name, row in zip(names, csv.DictReader(f), strict=True):
             metrics.update({name + "_" + k: int(v) for k, v in row.items()})
-    check(metrics["b2_probes"] == metrics["b3_probes"], "probe counts")
-    metrics["probes_per_index"] = metrics["b3_probes"]
+    check(metrics[names[0]+"_probes"] == metrics[names[1]+"_probes"], "probe counts")
+    metrics["probes_per_index"] = metrics[names[0]+"_probes"]
     with speed.open(encoding="ascii") as f:
         records = list(csv.DictReader(f))
+    if names[1] == "extension":
+        return {**metrics, **demand_metrics(records)}
     for scenario in ("stroke", "exact", "reverse"):
-        for name in ("B2", "B3"):
+        for name in names:
             series = [r for r in records if r["scenario"] == scenario and r["index"] == name]
             check([int(r["round"]) for r in series] == list(range(9)), "missing timing sample")
             ns = [float(r["ns"]) for r in series]
@@ -271,7 +309,7 @@ def events(tmp, source=SYNTHETIC, compiled=None):
     return json.loads((tmp / "events.json").read_bytes())
 
 
-def offline_control(tmp, output):
+def control_table(tmp):
     # This is an independent *reader* check after the B3 freeze. Never ship this image.
     source = Path(os.environ.pop("LIUKAI_REFERENCE_TSV"))
     content = source.read_bytes()
@@ -279,11 +317,73 @@ def offline_control(tmp, output):
           "unrecognised reference")
     table = tmp / "control.tsv"
     table.write_bytes(content)
+    return table
+
+
+def bundle(tmp):
+    control_table(tmp)
+    apk = os.environ.pop("LIUKAI_REFERENCE_APK")
+    subprocess.run([*PYTHON, HERE / "layouts/images.py", apk], cwd=tmp, check=True)
+    return {"bundle_identical": 1}
+
+
+def layouts(tmp, output):
+    """Only the frozen comparison phase can create historical format images."""
+    table = control_table(tmp)
+    subprocess.run([*PYTHON, HERE / "layouts/images.py"], cwd=tmp, check=True)
+    binary = tmp / "layouts.exe"
+    build(HERE / "layouts/bench.cpp", binary, "-I", ROOT / "windows/native", "-lpsapi")
+    names = ["tsv", "sorted", "prefix", "tight", "mph", "trie", "hint"]
+    metrics = {"layouts": len(names), "rounds": 9}
+    seen = {}
+
+    def probe(action, name):
+        raw = subprocess.check_output([binary, action, name, table.name, ".", "9"], cwd=tmp, encoding="ascii")
+        return list(csv.reader(raw.splitlines()))
+
+    with (output / "verified.csv").open("w", newline="", encoding="ascii") as f:
+        writer = csv.writer(f)
+        writer.writerow(["type", "rows", "codes", "reverse", "negative", "assist_probes", "assist_matches"])
+        for name in names:
+            row, = probe("verify", name)
+            check(len(row) == 7 and row[0] == name and seen.setdefault("verified", row[1:]) == row[1:],
+                  "layout verification")
+            writer.writerow(row)
+            path = table if name == "tsv" else tmp / (name + ".bin")
+            metrics[name + "_bytes"] = path.stat().st_size
+    rng = random.Random(2601)
+    with (output / "timings.csv").open("w", newline="", encoding="ascii") as t, \
+            (output / "memory.csv").open("w", newline="", encoding="ascii") as m:
+        timings, memory = csv.writer(t), csv.writer(m)
+        timings.writerow(["trial", "type", "test", "queries", "checksum", "batch", "ns_per_query"])
+        memory.writerow(["trial", "type", "scope", "first_ns", "private0", "private1",
+                         "ws0", "ws1", "peak_ws", "mapped_resident", "guard"])
+        for trial in range(metrics["rounds"]):
+            rng.shuffle(names)
+            for name in names:
+                for scope in ("trad", "full"):
+                    row, = probe(scope, name)
+                    check(len(row) == 10 and row[:2] == [name, scope], "memory sample")
+                    memory.writerow([trial, *row])
+                rows = probe("speed", name)
+                expected = {(test, i) for test in ("all", "trad", "mixed", "stroke", "reverse")
+                            for i in range(9)}
+                for label, test, count, digest, batch, ns in rows:
+                    expected.remove((test, int(batch)))
+                    check(label == name and float(ns) > 0 and
+                          seen.setdefault(test, (count, digest)) == (count, digest), "timing mismatch")
+                    timings.writerow([trial, label, test, count, digest, batch, ns])
+                check(not expected, "missing timings")
+    return {**metrics, "verified": 1}
+
+
+def offline_control(tmp, output):
+    table = control_table(tmp)
     image, oracle = tmp / "control.bin", tmp / "control.rows"
     compile_index(table, image)
     modes = ("TRADITIONAL", "SIMPLIFIED", "TW_SIMPLIFIED", "JAPANESE")
     with oracle.open("w", encoding="ascii") as rows:
-        for line in content.decode("utf-8-sig").splitlines()[1:]:
+        for line in table.read_text(encoding="utf-8-sig").splitlines()[1:]:
             mode, key, text, weight, rank = line.split("\t")
             rows.write(f"{modes.index(mode)} {key} {ord(text)} {weight} {rank}\n")
     binary, checks = tmp / ("verify" + EXE), output / "control.csv"
@@ -367,16 +467,26 @@ def main(action, output):
         elif action == "gradle":
             gradle(":core:check", ":cli:check", ":app:testDebugUnitTest", "assembleDebug")
             metrics = {"verified": 1}
-        elif action in ("reproduce", "compare", "benchmark", "windows", "control"):
+        elif action in ("reproduce", "compare", "benchmark", "windows", "control", "ranking",
+                        "bundle", "layouts", "demand"):
             metrics = reproduce(tmp, output)
             if action == "compare":
                 metrics.update(compare(tmp, output))
+            if action == "ranking":
+                metrics.update(benchmark(tmp, output, ("plain", "layered")))
+                metrics.update(compare(tmp, output, ranking=True))
             if action == "benchmark":
                 metrics.update(benchmark(tmp, output))
+            if action == "demand":
+                metrics.update(benchmark(tmp, output, ("b2", "extension")))
             if action == "windows":
                 metrics.update(windows(tmp, output))
             if action == "control":
                 metrics.update(offline_control(tmp, output))
+            if action == "bundle":
+                metrics.update(bundle(tmp))
+            if action == "layouts":
+                metrics.update(layouts(tmp, output))
         elif action == "jni":
             metrics = jni(tmp, output)
         elif action == "events":
