@@ -11,3 +11,9 @@ pass_criteria:
   - {metric: b4_preserved, equals: 1}
   - {metric: single_reading, equals: 1}
   - {metric: basic_preserved, equals: 1}
+  - {metric: integrated_rows, equals: 147419}
+  - {metric: largest_mode, equals: 63976}
+  - {metric: picked_proposed, equals: 94164}
+  - {metric: borrowed_proposed, equals: 1687}
+  - {metric: picked_assigned_proposed, equals: 54}
+  - {metric: borrowed_assigned_proposed, equals: 2}

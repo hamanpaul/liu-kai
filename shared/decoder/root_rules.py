@@ -33,8 +33,8 @@ def sound_key(root, reading):
     return reading[0]
 
 
-def primitives(archive, visual):
-    sounds, variants = {}, defaultdict(set)
+def lexical_data(archive):
+    sounds, variants, simplified = {}, defaultdict(set), set()
     with zipfile.ZipFile(archive) as z:
         for name in ("Readings", "Variants"):
             for line in z.read("Unihan_" + name + ".txt").decode().splitlines():
@@ -44,8 +44,16 @@ def primitives(archive, visual):
                 if field == "kMandarin":
                     sounds[chr(int(cp[2:], 16))] = value.split()
                 elif field in ("kTraditionalVariant", "kSimplifiedVariant"):
-                    variants[chr(int(cp[2:], 16))].update(
-                        chr(int(n, 16)) for n in re.findall(r"U\+([0-9A-F]+)", value))
+                    char = chr(int(cp[2:], 16))
+                    variants[char].update(chr(int(n, 16)) for n in re.findall(r"U\+([0-9A-F]+)", value))
+                    if field == "kSimplifiedVariant":
+                        simplified.add(char)
+    unique = {c: other for c, choices in variants.items() if len(choices) == 1
+              for other in choices if c != other and variants.get(other) == {c}}
+    return sounds, unique, {c: unique[c] for c in simplified if c in unique}
+
+
+def primitives(visual, sounds, aliases):
     for region in visual:
         keys = dict(visual[region])
         for root in SOUND:
@@ -55,13 +63,7 @@ def primitives(archive, visual):
         keys.update(NUMBERS)
         # Propagate only one-to-one, reversible primitive variants. Do not
         # propagate through chains or overwrite a distinct regional shape.
-        inherited = {}
-        for root, choices in variants.items():
-            if root in keys or len(choices) != 1:
-                continue
-            other, = choices
-            if other in keys and variants.get(other) == {root}:
-                inherited[root] = keys[other]
+        inherited = {c: keys[other] for c, other in aliases.items() if c not in keys and other in keys}
         yield region, keys | inherited
 
 
@@ -80,7 +82,9 @@ def features(geo, strokes, optics):
             ends[region, ch] = last
         else:
             shapes[region, ch] = (flag, last, parts)
-    keys = dict(primitives("Unihan.zip", visual))
+    sounds, aliases, simplified = lexical_data("Unihan.zip")
+    keys = dict(primitives(visual, sounds, aliases))
+    Path("simplified.tsv").write_text("".join(f"{c}\t{v}\n" for c, v in sorted(simplified.items())), encoding="utf-8")
     boxes, expressions = set(), {r: {} for r in visual}
     for row in rows("ids.txt"):
         if not row[0].startswith("U+"):

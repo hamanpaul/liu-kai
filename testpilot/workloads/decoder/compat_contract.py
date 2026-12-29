@@ -25,6 +25,11 @@ def execute(*args, ok=True):
 
 t, s, j = "TRADITIONAL", "SIMPLIFIED", "JAPANESE"
 structural = runpy.run_path(str(Path(__file__).with_name("shortcuts.py")))["structural_source"]
+proposals = runpy.run_path(str(compiler.with_name("proposals.py")))
+merge = proposals["union"]
+short = proposals["two_keys"]({(t, "星"): "abcd", (t, "河"): "aaa", (s, "雪"): "zxy"}, {"星": "雪"})
+assert short["picked"] == {(t, k, "星") for k in ("ac", "bc", "bd", "cd")} | {(s, "xy", "雪")}
+assert short["borrowed"] == {(t, "zx", "星"), (t, "zy", "星")}
 # Overlapping IDS variants must not steal positions, duplicate a full code or
 # leak an unassigned abbreviation into the output. Column two is a tail guess.
 (root / "scope.tsv").write_text(f"{t}\t星\n{t}\t河\n{s}\t雪\n", encoding="utf-8")
@@ -37,6 +42,19 @@ assert generated == fixture("structural.tsv", [
     (t, "abcd", "星", 0, 0), (t, "mist", "星", 0, 1), (t, "ab", "星", 0, 2),
     (t, "abcd", "河", 0, 3), (t, "ab", "河", 0, 4), (s, "qq", "雪", 0, 0),
 ]).read_text(encoding="utf-8").encode()
+scope = [(t, "星"), (t, "河"), (s, "雪")]
+codes = [["ab", "", "ab", "cd"], ["cd", "cd"], ["ab"]]
+ranked = [["section", "code", "text"], [t, "cd", "星"], [s, "ab", "星"]]
+merged, counts = merge(generated, scope, codes, iter(ranked))
+assert counts == {t: 7, s: 3}
+assert merged == generated + (f"{t}\tcd\t星\t0\t5\n{t}\tcd\t河\t0\t6\n"
+                              f"{s}\tab\t雪\t0\t1\n{s}\tab\t星\t0\t2\n").encode()
+for short, values in ((scope, codes[:-1]), (scope[:-1], codes)):
+    try:
+        merge(generated, short, values)
+    except ValueError:
+        continue
+    raise AssertionError("misaligned rule columns accepted")
 try:
     structural(root, expand=True, tree=["ab\t\t"])
 except ValueError:

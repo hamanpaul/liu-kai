@@ -26,6 +26,12 @@ pass_criteria:
   - {metric: derived_excluded, equals: 94484}
   - {metric: derived_han_matched, equals: 14334}
   - {metric: derived_tw_matched, equals: 12473}
+  - {metric: integrated_formula, equals: 32063}
+  - {metric: integrated_added, equals: 3200}
+  - {metric: integrated_exceptions, equals: 39834}
+  - {metric: integrated_excluded, equals: 115356}
+  - {metric: integrated_han_matched, equals: 15290}
+  - {metric: integrated_tw_matched, equals: 13303}
   - {metric: han_in_scope, equals: 20026}
   - {metric: han_generated, equals: 19828}
   - {metric: han_shipped, equals: 19191}

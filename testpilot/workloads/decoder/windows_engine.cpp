@@ -4,6 +4,10 @@
 #include <psapi.h>
 #include <fstream>
 #include <iostream>
+#ifdef LIUKAI_PROFILE_INDEX
+#include <random>
+#include "index.hpp"
+#endif
 
 using namespace boshiamy;
 // MinGW steady_clock can round to microseconds, longer than most key events.
@@ -73,6 +77,29 @@ int main(int argc, char** argv) try {
               << int64_t(used.PrivateUsage)-int64_t(base.PrivateUsage) << ','
               << int64_t(used.WorkingSetSize)-int64_t(base.WorkingSetSize) << ',' << times.size();
     for (auto p : {50,95,99}) std::cout << ',' << times[(times.size()*p-1)/100]*ns;
+#ifdef LIUKAI_PROFILE_INDEX
+    // Measure the actual prefix masks separately, after the full-engine trace.
+    std::ifstream file(directory / "dictionary.a2", std::ios::binary);
+    const std::string bytes{std::istreambuf_iterator<char>(file), {}};
+    const liukai::Index index(bytes);
+    script.clear();
+    script.seekg(0);
+    std::vector<std::pair<unsigned, std::string>> prefixes;
+    while (script >> mode >> code)
+        for (std::size_t n=1; n<=code.size() && n<4; ++n)
+            prefixes.emplace_back(mode, code.substr(0,n));
+    if (!script.eof() || prefixes.empty()) return 2;
+    std::shuffle(prefixes.begin(), prefixes.end(), std::mt19937(46));
+    std::uint64_t digest = 0;
+    const auto begin = ticks();
+    for (int round=0; round<16; ++round)
+        for (const auto& job : prefixes)
+            digest = digest*31 + index[job.first].next(job.second);
+    const auto elapsed = (ticks()-begin)*ns/(16*prefixes.size());
+    std::cout << ',' << prefixes.size() << ',' << digest << ',' << elapsed;
+#else
+    std::cout << ",0,0,0";
+#endif
     std::cout << '\n';
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';

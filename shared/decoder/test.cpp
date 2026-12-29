@@ -64,10 +64,14 @@ int main(int argc, char** argv) {
     assert(t.next("")==(symbol_bit('x')|symbol_bit('z')|symbol_bit('\'')));
     assert(t.next("z")==(symbol_bit('z')|symbol_bit('\'')));
     assert(t.next("zz")==symbol_bit('z') && t.next("zzz")==symbol_bit('z'));
+    assert(!t.next("zzy") && !t.next("zz'")); // The next row belongs to zzz.
+    assert(t.next("xa")==symbol_bit('z') && !t.next("xay") && !t.next("xaz"));
+    assert(t.next("xr")==symbol_bit('a') && !t.next("xra") && !t.next("xrb"));
     assert(t.next("'[")==symbol_bit('.') && t.next("'[.")==symbol_bit(']'));
     assert(!t.next("xv") && !t.next("zzzz") && !t.next("a") && !t.next("X"));
     assert(!t.next("a.") && !t.next("x?") && !t.next("\xff"));
     assert(!Section{}.next("") && !Section{}.next("z"));
+    assert(!Section{}.next("zz") && !Section{}.next("zzz"));
     assert(t.prefix("x").size() == 7 && t.prefix("xr").size() == 1);
     assert(t.prefix("").size()==11 && t.prefix("x#").empty());
     assert(t.next("x") == (symbol_bit('a')|symbol_bit('r')|symbol_bit('v')|symbol_bit('z')));

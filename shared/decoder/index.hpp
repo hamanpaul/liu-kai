@@ -100,8 +100,9 @@ inline Row checksum(std::string_view bytes) {
 class Section {
     friend class Index;
     Row n_=0, stride_=6, alphabet_=0, max_length_=0;
-    // Index 0 is the empty prefix. The remaining entries are first-key ids.
-    std::array<Row,32> starts_{};
+    // Empty, one- and two-key prefixes have disjoint packed ids (0, 1..31,
+    // 33..1023). Build their masks once while validating the sorted rows.
+    std::array<Row,1024> starts_{};
     detail::Bytes records_=nullptr, reverse_=nullptr, buckets_=nullptr, hints_=nullptr;
 
     Row bucket(Row i) const { return detail::u16(buckets_+2*i); }
@@ -162,6 +163,7 @@ class Section {
                     auto id=(k>>(15-5*j))&31;
                     if (!id) return false;
                     alphabet_|=1u<<(id-1);
+                    if (j==2) starts_[b]|=1u<<(id-1);
                 }
                 seen[ord]=true;
                 lastKey=k;lastOrder=ord;
@@ -248,15 +250,16 @@ public:
         const auto k=detail::pack(code);
         if (!k) return 0;
         if (code.size()==1) return starts_[k>>15];
-        const unsigned shift=5*(3-code.size());
+        if (code.size()==2) return starts_[k>>10];
         Row mask=0;
-        // Only the last two symbols remain. Scan short runs and skip dense
-        // groups by jumping to the next distinct child in the sorted rows.
-        const auto end=lower(k+(32u<<shift));
+        // Three keys leave just one suffix symbol to collect.
+        const auto end=bucket((k>>10)+1);
+        const auto base=k&1023;
         for (Row i=lower(k);i<end;) {
-            const auto id=(suffix(i)>>shift)&31;
+            const auto id=suffix(i)-base;
+            if (id>31) break;
             if (id) mask|=1u<<(id-1);
-            i=end-i>64 ? lower(k+((id+1)<<shift)) : i+1;
+            i=end-i>64 && suffix(i+64)==base+id ? lower(k+id+1) : i+1;
         }
         return mask;
     }

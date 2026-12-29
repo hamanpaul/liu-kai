@@ -23,6 +23,15 @@ pass_criteria:
   - {metric: alternative_hits, equals: 1129}
   - {metric: alternative_unsupported, equals: 4572}
   - {metric: matched, equals: 30777}
+  - {metric: integrated_matches, equals: 32063}
+  - {metric: picked_matched, equals: 114}
+  - {metric: picked_contains_first, equals: 94}
+  - {metric: picked_assigned_matched, equals: 2}
+  - {metric: picked_assigned_extra, equals: 52}
+  - {metric: borrowed_matched, equals: 5}
+  - {metric: borrowed_contains_first, equals: 4}
+  - {metric: borrowed_assigned_matched, equals: 0}
+  - {metric: borrowed_assigned_extra, equals: 2}
   - {metric: recovered_mode_chars, equals: 1015}
   - {metric: b4_preserved, equals: 1}
   - {metric: b4_ranked_hit, equals: 29837}

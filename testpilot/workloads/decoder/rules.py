@@ -14,6 +14,8 @@ ORDER_FREEZE = "54e288789dddfe8f6996c2b8fac078485e9986c85b0725568343b9a3c0c06855
 RANK_FREEZE = "565ec32d6239dcc0a7c0e5c19c6caff67ff3f6b278373de560484c58e0dd371b"
 SINGLE_FREEZE = "a6c8148c807bf8dff8427d99bd54567112dfca3dd9b62d189511f7060f305d66"
 SUPPLEMENT_FREEZE = "fd11af001dd235d09bf0d3349cfa67fab2930b27e245608419ab3d7d91b0021a"
+INTEGRATED_FREEZE = "ba6922ed85c282d582930e1da45af0bb29466c7780adbfa2f9515f25b28c66ee"
+SHORT_FREEZE = "6da022585dd4b40e79333b120713515ff60b3c87c9994523d2dcf3235028fc84"
 RULES = ("roots", "ending", "segments", "visual", "interleaved", "alternative1", "alternative2")
 
 
@@ -97,15 +99,43 @@ def generate(tmp, job, here, decoder, compiler, python):
     return raw, int((work / "tested.txt").read_text(encoding="ascii")), ranked, single
 
 
-def measure(tmp, output, here, decoder, build, reader, write, python):
+def freeze(tmp, output, here, decoder, build, write, python, *, stages=False, blind=False):
+    """Run both derivations without a reference reader, including the A2 source."""
     previous = runpy.run_path(str(here / "shortcuts.py"))
     rows = previous["rows"]
+    merge = runpy.run_path(str(decoder / "proposals.py"))["union"]
+    binary = tmp / ("tree" + (".exe" if os.name == "nt" else ""))
+    build(decoder / "hierarchy.cpp", binary)
     compiler = tmp / ("rules" + (".exe" if os.name == "nt" else ""))
     build(here / "b4/compose.cpp", compiler)
-    first = tmp / "b4/first"
-    raw, classified, ranked, single = generate(tmp, first, here, decoder, compiler, python)
-    if (raw, classified, ranked, single) != generate(tmp, tmp / "b4/repeat", here, decoder, compiler, python):
-        raise ValueError("unstable rule output")
+    names = ("primary", "structural", "ids", "derived") if stages else ("derived",)
+    sources = {name: tmp / (name + ".tsv") for name in (*names, "integrated")}
+    frozen = {}
+    for attempt in ("first", "repeat"):
+        job = tmp / "b4" / attempt
+        generated = generate(tmp, job, here, decoder, compiler, python)
+        if attempt == "first":
+            raw, classified, ranked, single = generated
+        elif generated != (raw, classified, ranked, single):
+            raise ValueError("unstable rule output")
+        tree = previous["hierarchy"](tmp, job, binary, python)
+        content = {name: previous["structural_source"](job, expand=name != "primary",
+                    tree=tree if name in ("ids", "derived") else None, abbreviate=name == "derived")
+                   for name in names}
+        layer = tmp / "b5" / attempt
+        content["integrated"], counts = merge(
+            content["derived"], rows(job / "scope.tsv"), rows(layer / "codes.tsv"),
+            rows(layer / "dictionary.tsv"), rows(tmp / "sectioned" / attempt / "dictionary.tsv"))
+        for name, path in sources.items():
+            if attempt == "first":
+                path.write_bytes(content[name])
+                frozen[name] = hashlib.sha256(content[name]).hexdigest()
+            elif content[name] != path.read_bytes():
+                raise ValueError("unstable " + name + " readings")
+    write(output / "derived-freeze.json", frozen)
+    write(output / "proposals.json", counts)
+    if frozen["derived"] != BASE:
+        raise ValueError("changed baseline rules")
     sha = hashlib.sha256(raw).hexdigest()
     ordered_sha = hashlib.sha256(ranked).hexdigest()
     write(output / "rules-freeze.json", {"codes_sha256": sha, "columns": RULES, "ranked_sha256": ordered_sha,
@@ -115,10 +145,51 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
         previous_rows = (line for i, line in enumerate(raw.splitlines(keepends=True)) if i % len(RULES) < count)
         if hashlib.sha256(b"".join(previous_rows)).hexdigest() != expected:
             raise ValueError("unexpected change to preceding rule families")
-    scope = list(rows(first / "scope.tsv"))
+    scope = list(rows(tmp / "b4/first/scope.tsv"))
     if len(features) != len(scope) * len(RULES):
         raise ValueError("incomplete root hypotheses")
-    result = {"repeatable": 1, "reference_free": int(reader is None), "tail_classes": classified}
+    if not blind and (sha != ORDER_FREEZE or ordered_sha != RANK_FREEZE or
+                      single != (SINGLE_FREEZE, SUPPLEMENT_FREEZE) or frozen["integrated"] != INTEGRATED_FREEZE):
+        raise ValueError("run reference-free rules first and verify the frozen hash")
+    return sources, features, scope, classified, counts
+
+
+def shortcut_controls(tmp, attempt, decoder, previous, evaluation, known, ranked, scores):
+    rows = previous["rows"]
+    variants = dict(rows(tmp / ("rules-" + attempt) / "simplified.tsv"))
+    basic = evaluation["read"](tmp / "basic" / attempt / "dictionary.tsv")
+    primary = {(m, c): k for m, k, c in evaluation["pairs"](basic)}
+    choices = runpy.run_path(str(decoder / "proposals.py"))["two_keys"](primary, variants)
+    assist = "vrsfwlcb"
+    claimed = {(m, c) for m, _, c in previous["b3_shortcuts"](tmp / "b4" / attempt)}
+    out = {}
+    for family, proposals in choices.items():
+        # Both proposals and their assignments must be independent of the
+        # original dictionary, including whether an assist is occupied.
+        novel = out[family] = proposals - known
+        viable = set()
+        for mode, key, char in novel:
+            if scores[mode, char][0] == 0 or (mode, char) in claimed or (mode, key) in ranked:
+                continue
+            if key[-1] in assist and len(ranked.get((mode, key[0]), ())) > 1 + assist.index(key[-1]):
+                continue
+            viable.add((mode, key, char))
+        first = previous["frequency_first"](viable, scores)
+        used = set()
+        selected = out[family + "_assigned"] = set()
+        for mode, key, char in sorted(first):
+            if (mode, char) not in used:
+                used.add((mode, char))
+                selected.add((mode, key, char))
+    return out
+
+
+def measure(tmp, output, here, decoder, build, reader, write, python):
+    sources, features, scope, classified, counts = freeze(
+        tmp, output, here, decoder, build, write, python, blind=reader is None)
+    first = tmp / "b4/first"
+    result = {"repeatable": 1, "reference_free": int(reader is None), "tail_classes": classified,
+              "integrated_rows": sum(counts.values()), "largest_mode": max(counts.values())}
     evaluation = runpy.run_path(str(here / "b3/evaluate.py"))
     old = evaluation["read"](first / "dictionary.tsv")
     new = evaluation["read"](tmp / "b5/first/dictionary.tsv")
@@ -142,19 +213,24 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     if not all(new.get(key, [])[:len(seq)] == seq for key, seq in old.items()):
         raise ValueError("lost a B4 candidate position")
     result["b4_preserved"] = 1
+    previous = runpy.run_path(str(here / "shortcuts.py"))
+    integrated = evaluation["pairs"](evaluation["read"](sources["integrated"]))
+    scores = {(m, c): (-int(freq), ord(c)) for m, c, _, _, freq in scope}
+    args = decoder, previous, evaluation, integrated, new, scores
+    two = shortcut_controls(tmp, "first", *args)
+    if two != shortcut_controls(tmp, "repeat", *args):
+        raise ValueError("unstable two-letter readings")
+    digest = hashlib.sha256()
+    for family, pairs in sorted(two.items()):
+        digest.update((family + "\n").encode())
+        digest.update("".join("\t".join(row) + "\n" for row in sorted(pairs)).encode())
+        result[family + "_proposed"] = len(pairs)
+    write(output / "two-letter-freeze.json", {"sha256": digest.hexdigest()})
     if reader is None:
         return result
-    if sha != ORDER_FREEZE or ordered_sha != RANK_FREEZE or single != (SINGLE_FREEZE, SUPPLEMENT_FREEZE):
-        raise ValueError("run reference-free rules first and verify the frozen hash")
-
-    # Reproduce the previous proposal set in isolation. No patch is loaded.
-    binary = tmp / ("tree" + (".exe" if os.name == "nt" else ""))
-    build(decoder / "hierarchy.cpp", binary)
-    tree = previous["hierarchy"](tmp, first, binary, python)
-    base = previous["structural_source"](first, expand=True, tree=tree, abbreviate=True)
-    if hashlib.sha256(base).hexdigest() != BASE:
-        raise ValueError("changed baseline rules")
-    current = {tuple(line.split("\t")[:3]) for line in base.decode().splitlines()[1:]}
+    if digest.hexdigest() != SHORT_FREEZE:
+        raise ValueError("run blind two-letter controls before comparison")
+    current = evaluation["pairs"](evaluation["read"](sources["derived"]))
     branches = {}
     for i, rule in enumerate(RULES):
         choices = (line.partition("\t")[0] for line in features[i::len(RULES)])
@@ -164,6 +240,11 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     reference = evaluation["read"](reader(tmp))
     truth = evaluation["pairs"](reference)
     first_choice = {key: seq[0] for key, seq in reference.items()}
+    result["integrated_matches"] = len(integrated & truth)
+    for family, pairs in two.items():
+        result[family + "_matched"] = len(pairs & truth)
+        result[family + "_extra"] = len(pairs - truth)
+        result[family + "_contains_first"] = sum(first_choice.get((m, k)) == c for m, k, c in pairs)
     # Change one factor at a time, reusing only predictions frozen above.
     if branches["roots"] != evaluation["pairs"](basic):
         raise ValueError("single reading baseline does not equal the basic branch")

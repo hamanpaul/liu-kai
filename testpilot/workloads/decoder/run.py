@@ -26,6 +26,7 @@ FREEZE = "6b773f9746c5bb14ba5d342a47999d9b08d3806d9e2a2b1d094f94b15fd52a91"
 B4_FREEZE = "93ba8e860db3f72afedaa063481b824250dbbef50f41a171c87867bb331d2f18"
 PRODUCT_SHA256 = "3f1de18e3e25524d14e71602272f21d95a039af905664f571647283415b07e6a"
 BASE_COMMIT = "9217964f96665fbbfb409d47bfd9591fb0f13f0d"
+A2_CONTROL = "4bcfde2d309c1749d2d0712ccc9880b23b53150f"
 EXE = ".exe" if os.name == "nt" else ""
 
 
@@ -339,10 +340,10 @@ def windows_package(tmp, output):
     return {"image_verified": 1, "tsf_verified": 1, "inventory_verified": 1}
 
 
-def baseline(tmp, *paths):
+def baseline(tmp, *paths, commit=BASE_COMMIT):
     archive = tmp / "base.zip"
-    run("git", "archive", "--format=zip", "-o", archive, BASE_COMMIT, *paths)
-    base = tmp / "base"
+    run("git", "archive", "--format=zip", "-o", archive, commit, *paths)
+    base = tmp / ("base-" + commit[:12])
     with zipfile.ZipFile(archive) as source:
         source.extractall(base)
     return base
@@ -566,14 +567,16 @@ def verify_image(tmp, output, table, image, *, replay_windows=False):
 
 def product_windows_profile(tmp, output, table, image, expected):
     old = baseline(tmp, "windows/native/*.hpp")
+    prior = baseline(tmp, "windows/native/*.hpp", "shared/decoder/index.hpp", commit=A2_CONTROL)
     source = HERE / "windows_engine.cpp"
     flags = subprocess.check_output(["pwsh", "-NoProfile", "-NonInteractive", "-File",
                                      ROOT / "windows/native/windows-release-flags.ps1"], text=True).splitlines()
-    for name, root, asset in (("tsv", old, table), ("index", ROOT, image)):
+    for name, root, asset in (("tsv", old, table), ("prior", prior, image), ("index", ROOT, image)):
         runtime = tmp / name
         runtime.mkdir()
         shutil.copyfile(asset, runtime / ("dictionary" + asset.suffix))
-        run(os.environ.get("CXX", "g++"), *flags, "-I", root / "windows/native",
+        profile_flags = [] if name == "tsv" else ["-DLIUKAI_PROFILE_INDEX", "-I", root / "shared/decoder"]
+        run(os.environ.get("CXX", "g++"), *flags, *profile_flags, "-I", root / "windows/native",
             source, "-lpsapi", "-o", tmp / (name + ".exe"))
     script = tmp / "script.txt"
     with table.open(encoding="utf-8-sig") as data:
@@ -583,10 +586,13 @@ def product_windows_profile(tmp, output, table, image, expected):
     check(len(keys) == expected["control_keys"], "incomplete Windows script")
     script.write_text("".join(f"{mode} {key}\n" for mode, key in keys), encoding="ascii")
     fields = "load_us,first_us,private_delta,working_set_delta,events,p50_ns,p95_ns,p99_ns"
-    samples = ["trial,format," + fields + "\n"]
+    samples = ["trial,format," + fields + ",prefixes,digest,mask_ns\n"]
     reference = None
-    for trial in range(5):
-        for name in (("index", "tsv") if trial % 2 else ("tsv", "index")):
+    # Balance order effects by testing every permutation once.
+    from itertools import permutations
+    formats = ("tsv", "prior", "index")
+    for trial, sequence in enumerate(permutations(formats)):
+        for name in sequence:
             trace = tmp / "trace.txt"
             row = subprocess.check_output([tmp / (name + ".exe"), tmp / name, script, trace], text=True)
             digest = hashlib.sha256(trace.read_bytes()).digest()
@@ -595,13 +601,20 @@ def product_windows_profile(tmp, output, table, image, expected):
             check(digest == reference, "Windows engine output changed")
             samples.append(f"{trial},{name}," + row)
     (output / "windows-engine.csv").write_text("".join(samples), encoding="ascii")
-    profile = {"baseline_commit": BASE_COMMIT, "keys": len(keys)}
-    for name in ("tsv", "index"):
+    profile = {"baseline_commit": BASE_COMMIT, "prior_commit": A2_CONTROL, "keys": len(keys)}
+    masks = set()
+    for name in formats:
         rows = [r for r in csv.DictReader(samples) if r["format"] == name]
-        check(len(rows) == 5 and all(int(r["events"]) == expected["windows_events"] for r in rows),
+        check(len(rows) == 6 and all(int(r["events"]) == expected["windows_events"] for r in rows),
               "incomplete Windows engine replay")
         for key in fields.split(","):
             profile[name + "_" + key] = statistics.median(float(r[key]) for r in rows)
+        if name != "tsv":
+            masks.update((int(r["prefixes"]), int(r["digest"])) for r in rows)
+            profile[name + "_mask_ns"] = statistics.median(float(r["mask_ns"]) for r in rows)
+    check(len(masks) == 1 and next(iter(masks))[0] == sum(min(len(k), 3) for _, k in keys),
+          "changed prefix trace")
+    profile["prefix_queries"] = next(iter(masks))[0]
     write(output / "windows-profile.json", profile)
 
     def old_host_matches(label):
@@ -669,27 +682,8 @@ def han_coverage(scope, primary, table):
 
 
 def compatibility(tmp, output, rebuild=False):
-    shortcuts = runpy.run_path(str(HERE / "shortcuts.py"))
-    binary = tmp / ("hierarchy" + EXE)
-    build(DECODER / "hierarchy.cpp", binary)
-    stages = ("derived",) if rebuild else ("primary", "structural", "ids", "derived")
-    sources = {name: tmp / (name + ".tsv") for name in stages}
-    frozen = {}
-    for attempt in ("first", "repeat"):
-        job = tmp / "b4" / attempt
-        tree = shortcuts["hierarchy"](tmp, job, binary, PYTHON)
-        for name, path in sources.items():
-            raw = shortcuts["structural_source"](job, expand=name != "primary",
-                                                 tree=tree if name in ("ids", "derived") else None,
-                                                 abbreviate=name == "derived")
-            if attempt == "first":
-                path.write_bytes(raw)
-                frozen[name] = hashlib.sha256(raw).hexdigest()
-            else:
-                check(raw == path.read_bytes(), "unstable structural readings")
-    write(output / "derived-freeze.json", frozen)
-    check(frozen["derived"] == "135cd3479ca9b8601d2c65fea6dcb640efffe3c34935a64ecc7e2cf0a7180246",
-          "changed shortcut proposal set")
+    freeze = runpy.run_path(str(HERE / "rules.py"))["freeze"]
+    sources, *_ = freeze(tmp, output, HERE, DECODER, build, write, PYTHON, stages=not rebuild)
     compiler = [*PYTHON, DECODER / "compile_index.py"]
     patch = tmp / "audit"
     if rebuild:
@@ -703,7 +697,7 @@ def compatibility(tmp, output, rebuild=False):
         measurements = {}
         previous = None
         for name, path in sources.items():
-            destination = patch if name == "derived" else tmp / (name + "-patch")
+            destination = patch if name == "integrated" else tmp / (name + "-patch")
             report = json.loads(subprocess.check_output([*compiler, "split", path, table, destination, "--audit"]))
             if previous:
                 check(all(row["exceptions"] <= previous[m]["exceptions"] for m, row in report.items()),
@@ -723,7 +717,7 @@ def compatibility(tmp, output, rebuild=False):
                 measurements[prefix + "tw_matched"] = coverage["TRADITIONAL"]["matched"]
     # Link with no path to the reference or user data.
     image = tmp / "lookup.a2"
-    run(*compiler, "link", sources["derived"], patch, image, "--audit")
+    run(*compiler, "link", sources["integrated"], patch, image, "--audit")
     check(hashlib.sha256(image.read_bytes()).hexdigest() == PRODUCT_SHA256, "wrong A2 version")
     if rebuild:
         metrics = {"reference_free": 1, "control_bytes": image.stat().st_size}
@@ -735,6 +729,7 @@ def compatibility(tmp, output, rebuild=False):
         metrics.update(measurements)
         metrics["ids_added"] = metrics["ids_formula"] - metrics["structural_formula"]
         metrics["b3_added"] = metrics["derived_formula"] - metrics["ids_formula"]
+        metrics["integrated_added"] = metrics["integrated_formula"] - metrics["derived_formula"]
     metrics["exceptions_bytes"] = (patch / "unresolved.a2").stat().st_size
     metrics["ranks_bytes"] = (patch / "ranks.bin").stat().st_size
     metrics["byte_identical"] = 1
