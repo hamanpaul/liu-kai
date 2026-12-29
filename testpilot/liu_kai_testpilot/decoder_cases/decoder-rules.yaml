@@ -103,6 +103,8 @@ pass_criteria:
   - {metric: engine_source_proposed, equals: 214450}
   - {metric: grid_readings, equals: 40066}
   - {metric: grid_source_proposed, equals: 214625}
+  - {metric: walls_readings, equals: 40066}
+  - {metric: walls_source_proposed, equals: 214978}
   - {metric: strokes_G_proven_merge, equals: 2}
   - {metric: strokes_J_proven_merge, equals: 155}
   - {metric: strokes_T_proven_merge, equals: 654}

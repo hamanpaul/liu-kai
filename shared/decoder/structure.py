@@ -482,6 +482,25 @@ def sibling_tree(expr):
     return group(parse(expr))
 
 
+def independent_sections(local, roots, projections):
+    """Keep complete section boundaries, including opaque IDS leaves.
+
+    Shape representatives are used for the mirrored three-sided frame (匚),
+    the folded upper part of 彑 (夕) and the level-topped 禾. These are
+    component identities, not terminal strokes or final key sequences.
+    """
+    cuts = dict(projections)
+    for leaf, parts in (("己", "匚乚"), ("疋", "乛龰"), ("彑", "夕一"), ("年", "𠂉㐄")):
+        if local.get(leaf) == (leaf,) and all(c in roots for c in parts):
+            cuts[leaf] = parts
+    # The horizontal following 人 belongs to the lower section. Only
+    # the complete vertical arrangement licenses moving that boundary.
+    # Match it after larger-root selection, including when it has a name.
+    if "人" in roots and "禾" in roots:
+        cuts[("⿱", "亼", "朩")] = "人禾"
+    return cuts
+
+
 def section_reader(single, roots, flatten, cuts, clusters):
     """Account for the entire original subtree before splitting its stems."""
     compact = {parse(expr): parts for expr, parts in clusters.items()}
@@ -490,15 +509,15 @@ def section_reader(single, roots, flatten, cuts, clusters):
     def tree(c):
         return parse(single.get(c, ""))
 
-    def visit(node, path, grids):
+    def visit(node, path, sections):
         # Return both the source and revised root stream. Never replace a
-        # matching substring in a neighboring component or open an intact root.
+        # matching substring across neighboring components.
         if isinstance(node, str):
             raw = flatten(node)
-            if grids and node in grids and raw:
-                return raw, grids[node]
+            if sections and node in sections and raw:
+                return raw, sections[node]
             if node not in roots and node not in path and len(path) < 12 and tree(node):
-                before, after = visit(tree(node), path + (node,), grids)
+                before, after = visit(tree(node), path + (node,), sections)
                 if before and (not raw or raw == before):
                     return before, after
             return (raw or "?",) * 2
@@ -513,7 +532,7 @@ def section_reader(single, roots, flatten, cuts, clusters):
                 return "?", "?"
             left, right = sides[1:]
             if left == right:
-                before, after = visit(left, path, grids)
+                before, after = visit(left, path, sections)
                 before, after = before * 2, after * 2
             elif pair == "北" and (left, right) == ("③", "匕") and flatten(pair) == "爿匕":
                 # The opposed hooks are a mirrored pair only in this named
@@ -523,13 +542,14 @@ def section_reader(single, roots, flatten, cuts, clusters):
                 return "?", "?"
             top, bottom = cuts[centre]
             return centre + before, top + after + bottom
-        children_parts = [visit(child, path, grids) for child in children(node)]
-        return tuple("".join(seq) for seq in zip(*children_parts))
+        children_parts = [visit(child, path, sections) for child in children(node)]
+        before, after = ("".join(seq) for seq in zip(*children_parts))
+        return before, sections.get(node, after) if sections else after
 
-    def split(form, parts, grids):
-        if "?" in parts or len(parts) < (2 if grids else 3):
+    def split(form, parts, sections):
+        if "?" in parts or len(parts) < (2 if sections else 3):
             return ""
-        before, after = visit(tree(form), (form,), grids)
+        before, after = visit(tree(form), (form,), sections)
         return after if before == parts and before != after else ""
 
     return split
@@ -544,11 +564,11 @@ def primary_reader(local, roots, fallback, widths, paths, signature, optics, clu
     def flatten(c):
         return c if c in roots else fallback.get(c, "")
 
-    sections = section_reader(single, roots, flatten, optics.STEM_CUTS, clusters or {})
+    split_sections = section_reader(single, roots, flatten, optics.STEM_CUTS, clusters or {})
 
-    def read(form, grids=None):
-        if grids and form in grids and all(c in roots for c in grids[form]):
-            return grids[form]
+    def read(form, sections=None):
+        if sections and form in sections and all(c in roots for c in sections[form]):
+            return sections[form]
         if form in roots:
             return form
         angled = special(form)
@@ -563,7 +583,7 @@ def primary_reader(local, roots, fallback, widths, paths, signature, optics, clu
         expr = single.get(form)
         if not expr:
             return parts
-        split = sections(form, parts, grids)
+        split = split_sections(form, parts, sections)
         if not split and "?" in parts:
             split = optics.enclosure(expr, flatten)
         if split and all(c in roots for c in split):

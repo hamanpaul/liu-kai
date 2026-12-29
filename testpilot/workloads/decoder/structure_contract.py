@@ -372,6 +372,54 @@ def check_visible_reader(decoder):
 # Public examples in 分節取碼 ⑥, https://boshiamy.com/tutorial_beginner.php?page=4
 SECTIONS = {"乘": "gffs", "爽": "jxxb", "喪": "jook"}
 FRAMES = {"申": "iqi", "油": "wiq"}  # 分節取碼 ①
+WALLS = {  # 分節取碼 ② and ⑤, lesson expectations only
+    "易": "dnm", "記": "ifl", "南": "jnbg", "兩": "enbb",
+    "主": "ake", "年": "vsj", "錄": "acew", "企": "bze", "正": "eze", "足": "ozn",
+    "疋": "yzn", "政": "ezp", "家": "neq", "知": "vdo", "除": "bbh",
+}
+
+
+def check_independent_sections(decoder, primary):
+    shapes = {"易": "⿱日勿", "記": "⿰言己", "南": "⿱十⿵冂𢆉", "𢆉": "⿱丷干",
+              "兩": "⿱一⿻巾𠓜", "𠓜": "⿰入入", "主": "⿱丶王", "年": "年",
+              "錄": "⿰金彔", "彔": "⿱彑氺", "企": "⿱人止", "正": "⿱一止", "足": "⿱口龰",
+              "政": "⿰正攵", "家": "⿱宀豕", "知": "⿰矢口", "矢": "⿱𠂉大",
+              "除": "⿰阝余", "余": "⿱亼朩", "己": "己", "疋": "疋", "彑": "彑",
+              "\ue200": "⿰己疋", "\ue201": "⿱木\ue200", "\ue202": "⿰巳已",
+              "\ue203": "⿰亼朩", "\ue204": "⿱亼口", "\ue205": "⿱亼朩",
+              "\ue206": "⿰木⿱亼朩", "\ue207": "⿱口年", "\ue208": "⿺辶己"}
+    inventory = runpy.run_path(str(decoder / "roots.py"))
+    family, ending = inventory["family"], inventory["ending"]
+    _, derive = inventory["reader"]({c: [(expr, "T")] for c, expr in shapes.items()}, "T")
+    base = {c: derive(c)[0][1] for c in shapes}
+    optics = SimpleNamespace(**runpy.run_path(str(decoder / "visual_order.py")))
+    structure = runpy.run_path(str(decoder / "structure.py"))
+    local = {c: (expr,) for c, expr in shapes.items()}
+    read = structure["primary_reader"](local, family, base, {}, {}, None, optics, inventory["clusters"])
+    assert read("記") == "言己" and read("疋") == "疋"
+    cuts = structure["independent_sections"](local, family, {})
+    assert read("\ue200", cuts) == "匚乚乛龰"
+    assert read("\ue201", cuts) == "木匚乚乛龰"
+    assert read("\ue207", cuts) == "口𠂉㐄" and read("\ue208", cuts) == "匚乚辶"
+    assert read("\ue205", cuts) == "人禾" and read("\ue206", cuts) == "木人禾"
+    for c in "\ue202\ue203\ue204":
+        assert read(c, cuts) == read(c)
+    assert "疋" not in structure["independent_sections"](local, set(family) - {"龰"}, {})
+    # The same layout may be a single larger root in a different inventory.
+    for forms, widths, expected in (
+            (local | {"\ue205": ("⿱亼朩", "⿰亼朩")}, {}, "亼朩"),
+            (local | {"甲": ("⿱亼朩",)}, {"甲": 7, "亼": 3, "朩": 4}, "甲")):
+        choose = structure["primary_reader"](forms, family, base, widths, {}, None, optics)
+        assert choose("\ue205") == expected
+        assert choose("\ue205", structure["independent_sections"](forms, family, {})) == expected
+    records = []
+    for c in WALLS:
+        parts = read(c, cuts)
+        tail = ending[parts[-1]] if c in cuts and c in family else ending.get(c, "?")
+        records.append(f"{ord(c)} {''.join(family[p] for p in parts)} {tail} {ending.get(parts[-1], '?')} ? 0\n")
+    output = subprocess.check_output([primary], input="".join(records).encode("ascii")).decode("ascii")
+    actual = dict(zip(WALLS, (row.split("\t")[-1] for row in output.splitlines()), strict=True))
+    assert actual == WALLS, {c: (v, actual[c]) for c, v in WALLS.items() if actual[c] != v}
 
 
 def check_frames(decoder, primary):
@@ -434,6 +482,7 @@ def check_frames(decoder, primary):
 def check_sections(decoder, primary):
     """Exercise published structures and invented forms with the same reader."""
     check_frames(decoder, primary)
+    check_independent_sections(decoder, primary)
     shapes = {"乘": "⿻禾北", "北": "⿰③匕", "爽": "⿻大㸚", "㸚": "⿰爻爻",
               "爻": "⿱㐅乂", "喪": "⿱⿻土吅⿰𠄌⿺乀丿", "吅": "⿰口口",
               "\ue000": "⿻禾北", "\ue001": "⿻大⿰口口", "\ue002": "⿰口爽",
@@ -867,6 +916,20 @@ def check(decoder, job):
     subprocess.check_output([sys.executable, "-I", "-S", "-X", "utf8", decoder / "root_rules.py"], cwd=job)
     assert [row.split()[1] for row in (job / "grid.txt").read_text().splitlines()[-3:]] == ["iqi", "b", "b"]
     assert [row.split()[1] for row in (job / "engine.txt").read_text().splitlines()[-3:]] == ["b"] * 3
+    assert [row.split()[1] for row in (job / "walls.txt").read_text().splitlines()[-3:]] == ["iqi", "b", "b"]
+
+    # A formerly atomic root's old terminal must not mask the last section.
+    with (job / "ids.txt").open("a", encoding="utf-8") as out:
+        out.write("U+758B\t疋\t疋\nU+E121\t\ue121\t⿰木疋\n")
+    with (job / "shapes.tsv").open("a", encoding="utf-8") as out:
+        out.write("R\tT\t疋\tz\tl\t-\nR\tT\t乛\ty\ty\t-\nR\tT\t龰\tz\tn\t-\n"
+                  "G\tT\t疋\t0\tl\t疋\nG\tT\t\ue121\t0\t?\t木疋\n")
+    with (job / "scope.tsv").open("a", encoding="utf-8") as out:
+        out.write("TRADITIONAL\t疋\tT\t疋\t1\nTRADITIONAL\t\ue121\tT\t\ue121\t1\n")
+    subprocess.check_output([sys.executable, "-I", "-S", "-X", "utf8", decoder / "root_rules.py"], cwd=job)
+    assert [row.split()[1:4] for row in (job / "walls.txt").read_text().splitlines()[-2:]] == [
+        ["yz", "n", "n"], ["tyz", "?", "n"]]
+    assert [row.split()[1] for row in (job / "grid.txt").read_text().splitlines()[-2:]] == ["z", "tz"]
 
 
 def check_sibling_order(decoder, parse):

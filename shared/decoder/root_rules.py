@@ -1,5 +1,6 @@
 """Offline features from public shapes and independently generated component keys."""
 from collections import Counter, defaultdict
+from contextlib import ExitStack
 from functools import lru_cache
 import json
 from pathlib import Path
@@ -213,7 +214,7 @@ def stroke_model(geo, strokes, optics, medians, roots):
     return analyze, endings, widths, recover
 
 
-def features(geo, strokes, optics, structure, crossing, embedded, data, extra, direct, origins, engine, grid, clusters):
+def features(geo, strokes, optics, structure, crossing, embedded, data, extra, direct, origins, outputs, clusters):
     visual, ends, shapes = defaultdict(dict), defaultdict(dict), {}
     splits = defaultdict(dict)
     fallback = defaultdict(dict)
@@ -305,13 +306,15 @@ def features(geo, strokes, optics, structure, crossing, embedded, data, extra, d
     sections = defaultdict(dict)
     region_sections = defaultdict(dict)
     largest, selected, radicals, root_widths = {}, {}, {}, {}
-    eligible, primary_roots, projections = {}, {}, {}
+    eligible, primary_roots, layers = {}, {}, {}
     matched = defaultdict(dict)
     for r, mapping in keys.items():
         traces = medians if r == "G" else native[r]
         # Use complete local traces, never the cross-region template overlay.
-        projections[r] = {c: segments for c, paths in originals[r].items()
-                          if len(segments := strokes.grid(geo, paths, projected=True)) > 1}
+        grids = {c: segments for c, paths in originals[r].items()
+                 if len(segments := strokes.grid(geo, paths, projected=True)) > 1}
+        layers[r] = {"engine": None, "grid": grids,
+                     "walls": structure.independent_sections(local[r], visual[r], grids)}
         sizes = root_widths[r] = regional_widths(totals, traces)
         largest[r] = structure.maximal_reader(local[r], mapping, fallback[r], sizes)
         eligible[r] = structure.maximal_reader(local[r], visual[r], fallback[r], sizes, unique_roots=True)
@@ -384,12 +387,12 @@ def features(geo, strokes, optics, structure, crossing, embedded, data, extra, d
             if qualified == before_boundaries and all(r in direct_roots for r in resolved):
                 qualified = resolved
         labels = [root_source(seq, direct_roots) for seq in (resolved, proven, qualified)]
-        ordered_roots = primary_roots[region](form)
-        projected = primary_roots[region](form, projections[region])
-        streams = ((parts, parts, False, direct), (angled or parts, parts, False, direct),
+        streams = [(parts, parts, False, direct), (angled or parts, parts, False, direct),
                    (resolved, resolved, True, direct), (proven, proven, True, direct),
-                   (qualified, qualified, False, origins), (ordered_roots, ordered_roots, False, engine),
-                   (projected, projected, False, grid))
+                   (qualified, qualified, False, origins)]
+        for name, boundaries in layers[region].items():
+            sequence = primary_roots[region](form, boundaries)
+            streams.append((sequence, sequence, False, outputs[name]))
         for column, (sequence, base, extended, output) in enumerate(streams):
             frames = [expr.startswith("⿴囗") for expr in expressions_here] if base.startswith("囗") else ()
             framed = 2 if frames and all(frames) else int(stroke == "o" or any(frames))
@@ -403,12 +406,16 @@ def features(geo, strokes, optics, structure, crossing, embedded, data, extra, d
                 if target in local_paths:
                     if last not in ENDINGS and root_tail not in ENDINGS:
                         evidence = "l" if turning_hook(local_paths[target][-1]) else traces.get(target)
-                    if ((column == 1 or output is engine or output is grid) and framed != 2
+                    if ((column == 1 or output in outputs.values()) and framed != 2
                             and "?" not in letters_b4 and form not in NUMBERS):
                         terminal = originals[region][target][-1]
                         if column == 1:
                             coverage[region]["terminal_glyph" if target == form else "terminal_root"] += 1
-            record = f"{ord(form)} {letters_b4} {last} {root_tail} {evidence or '?'} {framed}"
+            # A resegmented primitive no longer owns its old terminal class.
+            declared = last
+            if output is outputs["walls"] and form in direct_roots and sequence != form:
+                declared = root_tail
+            record = f"{ord(form)} {letters_b4} {declared} {root_tail} {evidence or '?'} {framed}"
             if terminal:
                 # The older hook heuristic can hide a crossing. Carry the
                 # whole-shape relationship separately from that baseline.
@@ -605,7 +612,8 @@ if __name__ == "__main__":
     with Path("contexts.tsv").open("w", encoding="utf-8") as extra, \
             Path("primary.txt").open("w", encoding="ascii") as direct, \
             Path("root-origin.tsv").open("w", encoding="ascii") as origins, \
-            Path("engine.txt").open("w", encoding="ascii") as engine, \
-            Path("grid.txt").open("w", encoding="ascii") as grid:
+            ExitStack() as stack:
+        outputs = {name: stack.enter_context(Path(name + ".txt").open("w", encoding="ascii"))
+                   for name in ("engine", "grid", "walls")}
         features(geo, strokes, visual, load("structure"), load("crossing"), load("embedded"),
-                 load("stroke_data"), extra, direct, origins, engine, grid, load("roots").clusters)
+                 load("stroke_data"), extra, direct, origins, outputs, load("roots").clusters)

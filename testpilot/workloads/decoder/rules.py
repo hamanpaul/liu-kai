@@ -35,7 +35,7 @@ GLYPHS = ("kana_forms", "compat_forms", "phonetic_forms", "drawn_forms")
 MAXIMUM = ("maximal", "maximal_tail", "maximal_inner", "regional_inner")
 RADICALS = ("radical_shape", "radical_sound", "radical_meaning")
 ROOT_TRIALS = ("unified", "proven", "qualified")
-READERS = ("engine", "grid")
+READERS = ("engine", "grid", "walls")
 PRIMARY_TRIALS = (*ROOT_TRIALS, "traced", "confirmed", *READERS)
 DIRECT = ("initial", "completed", "angled", "sealed", "canonical", *PRIMARY_TRIALS)
 SINGLE_KEY_STAGES = ("components", "propagation", "glyphs", "largest")
@@ -48,6 +48,8 @@ REGIONAL_ORDER = "58b50d8dde36a8397e79aec1068cba3ec4dd46a5866922f52d0d3fd040d4b5
 REGIONAL_FREEZE = "a2142bb312616c0939808ee67143287848385dd0df4d1aea7bb0725d45486181"
 FILLED_ORDER = "693ead70f44e455d11e3ee1eba97e7a591e9224a6e912812b48f0b1f53a936d5"
 TRANSFER_FREEZE = {
+    "walls_direct": "93860e5bca0e816add81070cc54fcfb07c7c6547c19bc59c8804764dbd78c8d2",
+    "walls_order": "b15499a1eb42dade60f8bf929a6a5d34fa6ddf6d86f949e75e2042f9b61b3593",
     "grid_direct": "27090e33146bdc63ef2a1afff436723f10bd0993942dab4ab6a2db60c58099cd",
     "grid_order": "73791a54a1df504d8a03e8ffadcf043c9ec76484c9d123f7edc11e3fae31147a",
     "engine_direct": "3a58ae64846d8d6dffafe46c562e91f0c8402e6ccbecb9a93bf2675926ef0a3c",
@@ -763,6 +765,8 @@ def audit(tmp, output, here, decoder, build, reader, write, python):
     verified = sum(("TRADITIONAL", key, c) in direct["engine"] for c, key in lesson["SECTIONS"].items())
     grid_examples = sum(("TRADITIONAL", key, c) in direct["grid"]
                         for c, key in (lesson["SECTIONS"] | lesson["FRAMES"]).items())
+    walls_examples = sum(("TRADITIONAL", key, c) in direct["walls"]
+                         for c, key in (lesson["SECTIONS"] | lesson["FRAMES"] | lesson["WALLS"]).items())
     novel = shape - proposed
     # Attribute each change from the generated features before reading the old table.
     baseline, current, confirmed = ({(m, c): k for m, k, c in pairs(tables[name])}
@@ -778,13 +782,14 @@ def audit(tmp, output, here, decoder, build, reader, write, python):
     write(output / "terminal-changes.json", gap["by_origin"](baseline, current, truth, origins))
     write(output / "confirmed-changes.json", gap["by_origin"](current, confirmed, truth, origins))
     result = dict(repeatable=1, **primary_stats(output), section_examples=verified,
-                  grid_examples=grid_examples,
+                  grid_examples=grid_examples, walls_examples=walls_examples,
                   shape_answers=len(shape), shape_hits=len(shape & truth),
                   shape_outside=len(novel), shape_beyond_source=len(novel & truth),
                   shape_baseline_hits=len(prior & truth), shape_new_hits=len((shape - prior) & truth),
                   shape_lost_hits=len((prior - shape) & truth))
+    previous_reader = dict(zip(READERS, ("canonical", *READERS[:-1]), strict=True))
     for name, table in tables.items():
-        prior_table = tables["engine"] if name == "grid" else canonical
+        prior_table = tables[previous_reader.get(name, "canonical")]
         stats = gap["fidelity"](evaluation["stat"], reference, prior_table, table)
         result.update({name + "_" + k: v for k, v in stats.items()})
         if name in PRIMARY_TRIALS:
@@ -794,6 +799,13 @@ def audit(tmp, output, here, decoder, build, reader, write, python):
     # Pair gains and losses can describe the same character twice. Keep
     # those cases visible and never add the trial candidates to the A2 input.
     combined = proposed.copy()
+    han = runpy.run_path(str(here / "han.py"))["HAN"]
+
+    def han_rows(rows):
+        return {(mode, char, key) for mode, key, char in rows if han.fullmatch(char)}
+
+    shipped_han = han_rows(truth)
+    coverage = {}
     for name in READERS:
         entries = pairs(tables[name])
         decisions = {(m, c): k for m, k, c in entries}
@@ -810,6 +822,9 @@ def audit(tmp, output, here, decoder, build, reader, write, python):
         result[name + "_union_hit"] = len(combined & truth)
         result[name + "_union_missing"] = len(truth - combined)
         result[name + "_union_extra"] = len(combined - truth)
+        # One matching spelling and a complete set of spellings are distinct.
+        coverage[name] = gap["han_fidelity"](han_rows(entries), han_rows(combined), shipped_han)
+    write(output / "reader-coverage.json", coverage)
     return result
 
 

@@ -10,6 +10,9 @@ pass_criteria:
   - {metric: grid_examples, equals: 5}
   - {metric: grid_generated, equals: 40066}
   - {metric: grid_outside, equals: 215}
+  - {metric: walls_examples, equals: 20}
+  - {metric: walls_generated, equals: 40066}
+  - {metric: walls_outside, equals: 568}
   - {metric: source_ref_pairs, equals: 71897}
   - {metric: source_hit, equals: 37713}
   - {metric: source_missing, equals: 34184}
