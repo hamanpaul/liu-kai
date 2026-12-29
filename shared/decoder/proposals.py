@@ -104,6 +104,22 @@ def written_forms_tests():
     assert written_forms(reversed(scope), reversed(native), simplified, traditional) == expected
 
 
+def corroborate(ranked, required, families):
+    """Test a stable subset. A family gets one vote regardless of its variants."""
+    keep = set(required)
+    seen = set()
+    for readings in families:
+        votes = set(readings)
+        keep.update(seen & votes)
+        seen.update(votes)
+    result = {}
+    for (mode, code), group in ranked.items():
+        selected = [c for c in group if (mode, code, c) in keep]
+        if selected:
+            result[mode, code] = selected
+    return result
+
+
 def on_existing_paths(reserved, expanded):
     """Allow a new complete code only at an existing interior prefix."""
     reachable = {(mode, code[:n]) for mode, code in reserved for n in range(1, len(code))}

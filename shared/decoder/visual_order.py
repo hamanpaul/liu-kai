@@ -13,8 +13,7 @@ def interleaved(expressions, shape, parts, decompose):
         return ""
     tokens = iter(shape)
 
-    def read():
-        op = next(tokens, "")
+    def read(op):
         if not op:
             return "?", "?"
         if not "⿰" <= op <= "⿻":
@@ -28,10 +27,16 @@ def interleaved(expressions, shape, parts, decompose):
             flank = decompose(sides[1]) or "?"
             top, base = _CUTS[centre]
             return centre + flank * 2, top + flank * 2 + base
-        children = [read() for _ in range(3 if op in "⿲⿳" else 2)]
+        first = next(tokens, "")
+        children = [read(first), read(next(tokens, ""))]
+        if op in "⿲⿳":
+            children.append(read(next(tokens, "")))
+        # As in structure.children, inspect the literal radical before flattening.
+        if op == "⿺" and first in ("辶", "廴", "辵"):
+            children.reverse()
         return tuple("".join(column) for column in zip(*children))
 
-    original, split = read()
+    original, split = read(next(tokens, ""))
     return split if original == parts and "?" not in original and not next(tokens, "") else ""
 
 

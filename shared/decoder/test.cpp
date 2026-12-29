@@ -1,5 +1,7 @@
 #include "index.hpp"
 #include "formula.hpp"
+#include <algorithm>
+#include <array>
 #include <cassert>
 #include <fstream>
 #include <iostream>
@@ -19,10 +21,42 @@ static void reject(const std::string& data) {
     catch (const std::invalid_argument&) {return;}
     throw std::logic_error("invalid image accepted");
 }
-static void reject_resealed(std::string data) {
+static void reseal(std::string& data) {
     auto crc=detail::checksum(data);
     for (unsigned i=0;i<4;++i) data[28+i]=static_cast<char>(crc>>(i*8));
+}
+static void reject_resealed(std::string data) {
+    reseal(data);
     reject(data);
+}
+static void check_lower(std::string data, Row buckets) {
+    // Regroup the fixture's 11 compact rows into its first and last buckets.
+    // These key lengths preserve the reverse order of 星, 河 and 海.
+    const std::array<std::string_view,11> codes{
+        "'[.]", "'[a", "'[a", "'[e", "'[y", "zza", "zza", "zzbg", "zzk", "zzzz", "zzzz"};
+    auto put16=[&](Row offset, Row value) {
+        data[offset]=static_cast<char>(value);
+        data[offset+1]=static_cast<char>(value>>8);
+    };
+    for (Row i=0;i<codes.size();++i) {
+        const auto offset=32+6*i+2;
+        put16(offset,(data[offset]&63) | ((detail::pack(codes[i])&1023)<<6));
+    }
+    for (Row b=(detail::pack(codes.front())>>10)+1;b<1024;++b)
+        put16(buckets+2*b,5);
+    reseal(data);
+    const Index index(data);
+    // Check insertion points even for empty ranges, including the gap between buckets.
+    for (std::string_view key:{"'['","'[.]","'[a","'[b","'[e","'[y","'[z","xab",
+                              "zz'","zza","zzb","zzbg","zzh","zzk","zzzy","zzzz"}) {
+        const auto bounds=std::equal_range(codes.begin(),codes.end(),key);
+        const auto actual=index[0].exact(key);
+        assert(actual.first==static_cast<Row>(bounds.first-codes.begin()));
+        assert(actual.end==static_cast<Row>(bounds.second-codes.begin()));
+    }
+    const auto prefix=index[0].prefix("zzb");
+    assert(prefix.first==7 && prefix.end==8);
+    assert(index[0].next("zzb")==symbol_bit('g'));
 }
 int main(int argc, char** argv) {
     assert(argc == 2);
@@ -109,6 +143,7 @@ int main(int argc, char** argv) {
     }
     // A correct checksum alone cannot authorize out-of-bounds indices or invalid text.
     const auto reverse=32+6*t.size(), buckets=reverse+2*t.size();
+    check_lower(bytes,buckets);
     for (auto n: {10u,reverse,buckets,buckets+2048u,buckets+2050u}) {
         auto bad=bytes; bad[n]=static_cast<char>(255); reject_resealed(bad);
     }

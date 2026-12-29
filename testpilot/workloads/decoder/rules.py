@@ -40,6 +40,7 @@ REGIONAL_ORDER = "58b50d8dde36a8397e79aec1068cba3ec4dd46a5866922f52d0d3fd040d4b5
 REGIONAL_FREEZE = "a2142bb312616c0939808ee67143287848385dd0df4d1aea7bb0725d45486181"
 FILLED_ORDER = "693ead70f44e455d11e3ee1eba97e7a591e9224a6e912812b48f0b1f53a936d5"
 TRANSFER_FREEZE = {
+    "evidence_order": "eb4deef674585e2a320b7a2f73e848492cca97feb0359c6b5200a747f5defd5b",
     "propagation": "c1df88bd69d40eb8ab0f6b51f51749cdd29c60a9a64f0f11612b7ceaf01fa135",
     "propagation_order": "00f9d8905b79beba70c2b94e694bca6cb25b914b68b915011aebb338bd22e517",
     "bounded_alias_order": "2e173e1ae897c14b5d8ea9b9b627b1e87ee94a671284fe841fc3431775d3f08e",
@@ -385,7 +386,24 @@ def freeze(tmp, output, here, decoder, build, write, python, *, stages=False, bl
 
         same, directed = proposals["written_forms"](inputs, native_sources(), variants, reverse)
         additions_by_form = novel_groups((*(context[k] for k in BOUNDED), same, directed), weights, seen)
-        _, propagation_counts = extend("propagation", PROPAGATION, additions_by_form, "components", safe)
+        ranked_forms, propagation_counts = extend("propagation", PROPAGATION, additions_by_form, "components", safe)
+
+        # A control only. Keep all source rows available to the A2 linker.
+        def readings(*names):
+            for name in names:
+                yield from generated_pairs((tmp / name / attempt / "dictionary.tsv").read_bytes())
+
+        # Retain the preferred direct spelling, assigned shortcuts and
+        # non-scope outputs (including punctuation and kana). Additional
+        # readings need agreement across distinct derivation paths.
+        required = previous["b3_shortcuts"](job)
+        required.update(readings("inside"))
+        required.update((m, k, c) for (m, k), chars in ranked_forms.items()
+                        for c in chars if (m, c) not in weights)
+        local_strokes = (p for name in LOCAL for p in context[name])
+        evidence = proposals["corroborate"](ranked_forms, required, (
+            readings("basic"), readings(*TREES), readings("sectioned"), local_strokes))
+        pin_order("evidence", tmp / "evidence" / attempt, evidence)
         # Separate control without any protection for prior readings. This
         # makes regressions visible even if the cumulative union gains hits.
         sectioned = read(tmp / "sectioned" / attempt / "dictionary.tsv")
@@ -490,6 +508,13 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     localized = evaluation["read"](tmp / "localized/first/dictionary.tsv")
     components = evaluation["read"](tmp / "components/first/dictionary.tsv")
     propagation = evaluation["read"](tmp / "propagation/first/dictionary.tsv")
+    evidence = evaluation["read"](tmp / "evidence/first/dictionary.tsv")
+    for key, chars in evidence.items():
+        if chars != [c for c in propagation.get(key, ()) if c in chars]:
+            raise ValueError("corroboration added or reordered candidates")
+    result["evidence_pairs"] = sum(map(len, evidence.values()))
+    result["evidence_keys"] = len(evidence)
+    result["evidence_removed"] = sum(map(len, propagation.values())) - result["evidence_pairs"]
     substitution = evaluation["read"](tmp / "substitution/first/dictionary.tsv")
     for label, base, candidate in (("filled", vacant, filled), ("transferred", filled, transferred),
                                     ("paths", filled, paths), ("converted", paths, converted),
@@ -679,6 +704,7 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
                                         ("contextual", contextual, spelling),
                                         ("localized", localized, contextual), ("components", components, localized),
                                         ("propagation", propagation, components),
+                                        ("evidence", evidence, propagation),
                                         ("substitution", substitution, sectioned),
                                         ("basic", basic, basic), ("sectioned", sectioned, basic),
                                         ("supplement", supplement, basic), *tree_steps):
@@ -710,6 +736,23 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     result["recovered_mode_chars"] = len(unmatched & {(m, c) for m, _, c in current & truth})
     han = runpy.run_path(str(here / "han.py"))["HAN"]
     reachability = runpy.run_path(str(here / "reachability.py"))
+    # The separate subset control can lose assignments. Count both directions
+    # against the reference, without weakening the protected path below.
+    kept = evaluation["pairs"](evidence)
+    rejected = evaluation["pairs"](propagation) - kept
+    if len(rejected) != result["evidence_removed"]:
+        raise ValueError("incomplete evidence partition")
+    result["evidence_rejected_correct"] = len(rejected & truth)
+    result["evidence_rejected_wrong"] = len(rejected - truth)
+    controls = {}
+    for label, table in (("propagation", propagation), ("evidence", evidence)):
+        comparison = reachability["compare"](reference, table, reference,
+                                             truth - evaluation["pairs"](table), han.fullmatch)
+        for platform in ("windows", "android"):
+            for kind in ("lost", "added"):
+                result[f"{label}_{platform}_vs_reference_{kind}"] = comparison[platform][kind]
+        controls[label] = comparison
+    write(output / "evidence-reachability.json", controls)
     audit = reachability["compare"](filled, transferred, reference, truth - transfer, han.fullmatch)
     audit["converted_unresolved"] = reachability["partition"](reference, truth - combined, han.fullmatch)
     gap = runpy.run_path(str(here / "gap_audit.py"))

@@ -1059,6 +1059,7 @@ def main(action, output):
                                                        ("localized", "contextual", "localized"),
                                                        ("components", "localized", "components"),
                                                        ("propagation", "components", "propagation"),
+                                                       ("evidence", "propagation", "evidence"),
                                                        ("substitution", "sectioned", "substitution")):
                             (output / folder).mkdir()
                             timings = benchmark(tmp, output / folder, (start, profile))

@@ -57,6 +57,9 @@ pass_criteria:
   - {metric: strokes_T_glyphs, equals: 2184}
   - {metric: strokes_T_new, equals: 33}
   - {metric: substitution_changed, equals: 403}
+  - {metric: evidence_keys, equals: 37838}
+  - {metric: evidence_pairs, equals: 44042}
+  - {metric: evidence_removed, equals: 63210}
   - {metric: alias_edges_applications, equals: 1755}
   - {metric: alias_edges_components, equals: 253}
   - {metric: bounded_alias_applications, equals: 2796}

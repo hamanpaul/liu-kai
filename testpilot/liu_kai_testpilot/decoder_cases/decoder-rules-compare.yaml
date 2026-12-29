@@ -218,6 +218,30 @@ pass_criteria:
   - {metric: strokes_T_glyphs, equals: 2184}
   - {metric: strokes_T_new, equals: 33}
   - {metric: substitution_changed, equals: 403}
+  - {metric: evidence_keys, equals: 37838}
+  - {metric: evidence_pairs, equals: 44042}
+  - {metric: evidence_removed, equals: 63210}
+  - {metric: evidence_android_vs_reference_added, equals: 4003}
+  - {metric: evidence_android_vs_reference_lost, equals: 11587}
+  - {metric: evidence_probes_per_index, equals: 3817216}
+  - {metric: evidence_ranked_extra_keys, equals: 10531}
+  - {metric: evidence_ranked_full, equals: 18600}
+  - {metric: evidence_ranked_full_gain, equals: 1593}
+  - {metric: evidence_ranked_full_loss, equals: 2365}
+  - {metric: evidence_ranked_hit, equals: 27191}
+  - {metric: evidence_ranked_lost_hits, equals: 3711}
+  - {metric: evidence_ranked_new_hits, equals: 0}
+  - {metric: evidence_ranked_top, equals: 21522}
+  - {metric: evidence_rejected_correct, equals: 3711}
+  - {metric: evidence_rejected_wrong, equals: 59499}
+  - {metric: evidence_rounds, equals: 9}
+  - {metric: evidence_stroke_queries, equals: 80032}
+  - {metric: evidence_windows_vs_reference_added, equals: 4126}
+  - {metric: evidence_windows_vs_reference_lost, equals: 12217}
+  - {metric: propagation_android_vs_reference_added, equals: 18863}
+  - {metric: propagation_android_vs_reference_lost, equals: 11364}
+  - {metric: propagation_windows_vs_reference_added, equals: 20085}
+  - {metric: propagation_windows_vs_reference_lost, equals: 11990}
   - {metric: alias_edges_applications, equals: 1755}
   - {metric: alias_edges_components, equals: 253}
   - {metric: bounded_alias_applications, equals: 2796}

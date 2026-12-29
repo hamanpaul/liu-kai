@@ -150,6 +150,11 @@ def tests(geo, visual):
     assert visual.interleaved({}, "⿻木⿰人人", "木人人", str) == "十人人八"
     assert visual.interleaved({}, "⿰⿻木⿰人人⿲木人人", "木人人木人人", str) == "十人人八木人人"
     assert visual.interleaved({}, "⿰⿲木人人⿻木⿰人人", "木人人木人人", str) == "木人人十人人八"
+    for radical in "辶廴辵":
+        shape = "⿺" + radical + "⿻木⿰人人"
+        assert visual.interleaved({}, shape, "木人人" + radical, str) == "十人人八" + radical
+        assert not visual.interleaved({}, shape, radical + "木人人", str)
+    assert visual.interleaved({}, "⿺口⿻木⿰人人", "口木人人", str) == "口十人人八"
     assert not visual.interleaved({}, "⿱⿻木⿰人人一", "木人人八", str)
     assert not visual.interleaved({}, "⿻木⿰人人一", "木人人", str)
     assert not visual.interleaved(pair, "⿻土吅", "土口八", str)

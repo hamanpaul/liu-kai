@@ -128,10 +128,11 @@ class Section {
         Row lo=bucket(b),hi=bucket(b+1);
         const auto wanted=key&1023;
         if (!wanted) return lo;
-        while (lo<hi) {
-            const auto mid=(lo+hi)/2;
-            if (suffix(mid)<wanted) lo=mid+1;
-            else hi=mid;
+        // Keep the same span on both branches. For an even span the left
+        // half can include the already tested midpoint, never a row past hi.
+        for (Row span=hi-lo;span;span>>=1) {
+            const Row step=(span+1)>>1;
+            lo+=suffix(lo+step-1)<wanted ? step : 0;
         }
         return lo;
     }

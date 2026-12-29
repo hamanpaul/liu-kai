@@ -45,6 +45,14 @@ structural = runpy.run_path(str(Path(__file__).with_name("shortcuts.py")))["stru
 proposals = runpy.run_path(str(compiler.with_name("proposals.py")))
 proposals["quick_tests"]()
 proposals["written_forms_tests"]()
+# A repeated variant in one family is still a single observation. Votes
+# cannot cross modes or assign new keys. The surviving order is stable.
+ranked = {(t, "k"): list("木水火土"), (j, "k"): ["水"], (s, "a"): ["金"]}
+direct = [(t, "k", c) for c in "土木水火火"]
+second = [(t, "k", c) for c in "土木"] + [(j, "k", "水")]
+assert proposals["corroborate"](ranked, [(t, "k", "水"), (s, "b", "金")], [direct, second]) == {
+    (t, "k"): list("木水土")}
+assert ranked[t, "k"] == list("木水火土")
 runpy.run_path(str(compiler.with_name("symbols.py")))["tests"]()
 runpy.run_path(str(workload / "gap_audit.py"))["tests"]()
 merge = proposals["union"]
