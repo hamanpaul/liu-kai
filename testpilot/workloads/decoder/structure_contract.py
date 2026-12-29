@@ -477,6 +477,7 @@ def check_frames(decoder, primary):
     stream = "".join(f"{ord(c)} {''.join(roots[p] for p in read(c, grids))} ? ? ? 0\n" for c in FRAMES)
     output = subprocess.check_output([primary], input=stream.encode("ascii")).decode("ascii")
     assert [row.split("\t")[-1] for row in output.splitlines()] == list(FRAMES.values())
+    check_nested_sections(decoder, primary, grids["申"])
 
 
 DOTS = {"獄": "qiad", "魷": "ufak", "玉": "kaa", "叉": "uaa"}
@@ -761,6 +762,54 @@ def check_layouts(decoder, primary):
                        f"{ending.get(final or c, '?')} {ending.get(parts[-1], '?')} ? 0\n")
     output = subprocess.check_output([primary], input="".join(records).encode("ascii")).decode("ascii")
     assert [line.split("\t")[-1] for line in output.splitlines()] == [FURTHER[c] for c in "較敵昔曹"]
+
+
+def check_nested_sections(decoder, primary, projected):
+    """Local certificates survive a compound, but not a conflicting boundary."""
+    structure = runpy.run_path(str(decoder / "structure.py"))
+    optics = SimpleNamespace(**runpy.run_path(str(decoder / "visual_order.py")))
+    roots = dict(zip("木日月林明丨田", "tdulmiq", strict=True))
+    widths = {"木": 4, "日": 4, "月": 4, "林": 8, "明": 8, "丨": 1, "田": 5}
+    opaque, parent, nested, partial = "\ue270\ue271\ue272\ue273"
+    forms = {opaque: (opaque,), parent: ("⿰木" + opaque,), nested: ("⿱月" + parent,),
+             partial: ("⿰" + opaque + opaque,), "林": ("⿰木木",), "明": ("⿰日月",)}
+    parts = {opaque: "?", parent: "木?", nested: "月木?", partial: "??"}
+
+    def reader(local=forms, fallback=parts, grid=projected, leaf=opaque):
+        def build(raw):
+            return structure["primary_reader"](local, roots, raw, widths, {}, None, optics)
+        return structure["regional_reader"](local, roots, fallback, build, {}, None, optics, {leaf: grid}, {})
+
+    read = reader()
+    assert read(opaque)[0] == "丨田丨"
+    assert read(parent)[0] == "木丨田丨" and read(nested)[0] == "月木丨田丨"
+    stream = "".join(f"{ord(c)} {''.join(roots[p] for p in read(c)[0])} ? ? ? 0\n" for c in (parent, nested))
+    output = subprocess.check_output([primary], input=stream.encode("ascii")).decode("ascii")
+    assert [row.split("\t")[-1] for row in output.splitlines()] == ["tiqi", "utii"]
+    assert read(partial)[0] == "??"
+    assert reader(fallback=parts | {parent: "?木"})(parent)[0] == "?木"
+    assert reader(local=forms | {opaque: (opaque, "⿱日木")})(parent)[0] == "木?"
+    assert reader(local=forms | {parent: ("⿰木" + opaque, "⿱木" + opaque)})(parent)[0] == "木?"
+    assert reader(grid="丨金丨")(parent)[0] == "木?"
+    assert reader(local=forms | {opaque: ("⿰日木",)})(parent)[0] == "木?"
+    counts = forms | {parent: ("⿰木①",), "①": ("①",)}
+    assert reader(counts, parts | {"①": "?"}, leaf="①")(parent)[0] == "木?"
+    assert reader(local=forms | {opaque: (parent,)})(parent)[0] == "木?"
+
+    # One child selects a larger root. The independently recognized grid
+    # beside it should still match, whichever side the grid is on.
+    merged, left, right = "\ue274\ue275\ue276"
+    local = forms | {merged: ("⿲木木月",), left: ("⿰" + merged + opaque,), right: ("⿰" + opaque + merged,)}
+    raw = {opaque: "田", merged: "木木月", left: "木木月田", right: "田木木月"}
+    mixed = reader(local, raw)
+    assert mixed(merged)[0] == "林月"
+    assert mixed(left)[0] == "林月丨田丨" and mixed(right)[0] == "丨田丨林月"
+    top = "\ue277"
+    wrapped = reader(local | {top: ("⿱日" + left,)}, raw | {top: "日木木月田"})
+    assert wrapped(top)[0] == "日" + mixed(left)[0]
+    assert reader(local, raw | {left: "林月田"})(left)[0] == mixed(left)[0]
+    assert reader(local, raw | {opaque: "?", left: "木木月?"})(left)[0] == "木木月丨田丨"
+    assert reader(local, raw | {left: "木木月木"})(left)[0] == "木木月木"
 
 
 def check_sections(decoder, primary):

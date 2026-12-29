@@ -371,12 +371,17 @@ def maximal_reader(local, roots, fallback, widths, *, unique_roots=False, parse_
     return read
 
 
-def fills_gap(form, parts, choice, local, widths):
-    """Prove a single missing span using the literal roots of one local IDS."""
-    if parts.count("?") != 1 or len(choice) < len(parts) or "?" in choice or form in choice:
+def fills_one_span(parts, choice):
+    """Keep all known roots on both sides of one missing span."""
+    if parts.count("?") != 1 or len(choice) < len(parts) or "?" in choice:
         return False
     before, after = parts.split("?")
-    if not choice.startswith(before) or not choice.endswith(after):
+    return choice.startswith(before) and choice.endswith(after)
+
+
+def fills_gap(form, parts, choice, local, widths):
+    """Prove a single missing span using the literal roots of one local IDS."""
+    if form in choice or not fills_one_span(parts, choice):
         return False
     forms = local.get(form, ())
     if len(forms) != 1 or any("①" <= c <= "⑳" for c in forms[0]):
@@ -658,15 +663,20 @@ def section_reader(single, roots, flatten, cuts, clusters, *, regroup=False):
     def tree(c):
         return parse(single.get(c, ""))
 
-    def visit(node, path, sections):
+    def visit(node, path, sections, align):
         # Return both the source and revised root stream. Never replace a
         # matching substring across neighboring components.
         if isinstance(node, str):
             raw = flatten(node)
             if sections and node in sections and raw:
+                # Only a named, opaque leaf can supply its own missing roots.
+                if "?" in raw and (raw != "?" or tree(node) != node or "①" <= node <= "⑳" or node in path):
+                    return raw, raw
                 return raw, sections[node]
             if node not in roots and node not in path and len(path) < 12 and tree(node):
-                before, after = visit(tree(node), path + (node,), sections)
+                if align and raw and "?" not in raw:
+                    raw = align(node, raw)
+                before, after = visit(tree(node), path + (node,), sections, align)
                 if before and (not raw or raw == before):
                     return before, after
             return (raw or "?",) * 2
@@ -683,7 +693,7 @@ def section_reader(single, roots, flatten, cuts, clusters, *, regroup=False):
                 return "?", "?"
             left, right = sides[1:]
             if left == right:
-                before, after = visit(left, path, sections)
+                before, after = visit(left, path, sections, align)
                 before, after = before * 2, after * 2
             elif pair == "北" and (left, right) == ("③", "匕") and flatten(pair) == "爿匕":
                 # The opposed hooks are a mirrored pair only in this named
@@ -693,7 +703,7 @@ def section_reader(single, roots, flatten, cuts, clusters, *, regroup=False):
                 return "?", "?"
             top, bottom = cuts[centre]
             return centre + before, top + after + bottom
-        children_parts = [visit(child, path, sections) for child in children(node)]
+        children_parts = [visit(child, path, sections, align) for child in children(node)]
         before, after = ("".join(seq) for seq in zip(*children_parts))
         # The top bar of a following lid completes the upright root.
         # A free 亠丷, a side-by-side pair or another lower shape cannot.
@@ -704,12 +714,19 @@ def section_reader(single, roots, flatten, cuts, clusters, *, regroup=False):
                 lower = tree(lower)
             if lower in ("冂", "冖") or isinstance(lower, tuple) and lower[:2] in (("⿵", "冂"), ("⿵", "冖")):
                 after = "立" + after[2:]
-        return before, sections.get(node, after) if sections else after
+        return before, sections.get(node, after) if sections and "?" not in before else after
 
-    def split(form, parts, sections):
-        if "?" in parts or len(parts) < (2 if sections else 3):
+    def split(form, parts, sections, align=None):
+        missing = parts.count("?")
+        if len(parts) < (2 if sections else 3) or missing and (missing > 1 or not align):
             return ""
-        before, after = visit(tree(form), (form,), sections)
+        # Prefer the literal boundaries. Only retry with the parent's large-root
+        # selector if the entire original stream failed to line up.
+        before, after = visit(tree(form), (form,), sections, None)
+        if align and before != parts:
+            before, after = visit(tree(form), (form,), sections, align)
+        if missing and not fills_one_span(parts, after):
+            return ""
         return after if before == parts and before != after else ""
 
     return split
@@ -728,7 +745,15 @@ def primary_reader(local, roots, fallback, widths, paths, signature, optics, clu
         largest = maximal_reader(local, roots, fallback, widths, unique_roots=True,
                                  parse_tree=sibling_tree, regroup=regroup)
         split = section_reader(single, roots, flatten, optics.STEM_CUTS, clusters or {}, regroup=regroup)
-        return largest, split
+
+        def select(form, parts):
+            choice = choose_largest(parts, largest(form), widths)
+            if choice != parts and (fills_gap(form, parts, choice, local, widths)
+                                    or covers_roots(parts, choice, local, widths=widths)):
+                return choice
+            return parts
+
+        return select, split
 
     def read(form, sections=None, *, enclosure=special, regroup=False):
         if sections and form in sections and all(c in roots for c in sections[form]):
@@ -738,17 +763,14 @@ def primary_reader(local, roots, fallback, widths, paths, signature, optics, clu
         angled = enclosure(form)
         if angled:
             return angled
-        parts = flatten(form) or "?"
-        largest, split_sections = selectors(regroup)
-        choice = choose_largest(parts, largest(form), widths)
-        if choice != parts and (fills_gap(form, parts, choice, local, widths)
-                                or covers_roots(parts, choice, local, widths=widths)):
-            parts = choice
+        raw = flatten(form) or "?"
+        select, split_sections = selectors(regroup)
+        parts = select(form, raw)
 
         expr = single.get(form)
         if not expr:
             return parts
-        split = split_sections(form, parts, sections)
+        split = split_sections(form, parts, sections, select if regroup else None)
         if not split and "?" in parts:
             split = optics.enclosure(expr, flatten)
         if split and all(c in roots for c in split):
