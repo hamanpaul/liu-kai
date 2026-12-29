@@ -213,7 +213,7 @@ def stroke_model(geo, strokes, optics, medians, roots):
     return analyze, endings, widths, recover
 
 
-def features(geo, strokes, optics, structure, crossing, embedded, data, extra, direct, origins, engine):
+def features(geo, strokes, optics, structure, crossing, embedded, data, extra, direct, origins, engine, clusters):
     visual, ends, shapes = defaultdict(dict), defaultdict(dict), {}
     splits = defaultdict(dict)
     fallback = defaultdict(dict)
@@ -313,7 +313,7 @@ def features(geo, strokes, optics, structure, crossing, embedded, data, extra, d
         largest[r] = structure.maximal_reader(local[r], mapping, fallback[r], sizes)
         eligible[r] = structure.maximal_reader(local[r], visual[r], fallback[r], sizes, unique_roots=True)
         primary_roots[r] = structure.primary_reader(local[r], visual[r], fallback[r], sizes,
-                                                    traces, geo.signature, optics)
+                                                    traces, geo.signature, optics, clusters)
         selected[r] = {token: expressions[r][token] if expressions[r][token] in forms else forms[0]
                        for token, forms in local[r].items()}
         radicals[r] = {name: embedded.radical_reader(structure, selected[r], mapping, fallback[r], choices)
@@ -602,4 +602,4 @@ if __name__ == "__main__":
             Path("root-origin.tsv").open("w", encoding="ascii") as origins, \
             Path("engine.txt").open("w", encoding="ascii") as engine:
         features(geo, strokes, visual, load("structure"), load("crossing"), load("embedded"),
-                 load("stroke_data"), extra, direct, origins, engine)
+                 load("stroke_data"), extra, direct, origins, engine, load("roots").clusters)

@@ -332,6 +332,31 @@ def maximal_reader(local, roots, fallback, widths, *, unique_roots=False, parse_
     return read
 
 
+def fills_gap(form, parts, choice, local, widths):
+    """Prove a single missing span using the literal roots of one local IDS."""
+    if parts.count("?") != 1 or len(choice) < len(parts) or "?" in choice or form in choice:
+        return False
+    before, after = parts.split("?")
+    if not choice.startswith(before) or not choice.endswith(after):
+        return False
+    forms = local.get(form, ())
+    if len(forms) != 1 or any("①" <= c <= "⑳" for c in forms[0]):
+        return False
+    tree = parse(forms[0])
+    if not isinstance(tree, tuple):
+        return False
+
+    # Open anonymous groups only. Expanding a named component could split
+    # an intact root or silently import a fallback from another region.
+    def leaves(node):
+        if isinstance(node, str):
+            return node
+        return "".join(leaves(child) for child in children(node))
+
+    sizes = [widths.get(root, 0) for root in choice]
+    return leaves(tree) == choice and all(n > 0 for n in sizes) and sum(sizes) == widths.get(form)
+
+
 def covers_roots(parts, proposed, expansions, *, widths=None):
     """Each merged root must expand to the very next whole input roots."""
     if not parts or not proposed or "?" in parts + proposed or len(proposed) >= len(parts):
@@ -457,7 +482,58 @@ def sibling_tree(expr):
     return group(parse(expr))
 
 
-def primary_reader(local, roots, fallback, widths, paths, signature, optics):
+def symmetry_reader(single, roots, flatten, cuts, clusters):
+    """Account for the entire original subtree before splitting a shared stem."""
+    compact = {parse(expr): parts for expr, parts in clusters.items()}
+
+    @lru_cache(8192)
+    def tree(c):
+        return parse(single.get(c, ""))
+
+    def visit(node, path):
+        # Return both the source and revised root stream. Never replace a
+        # matching substring in a neighboring component or open an intact root.
+        if isinstance(node, str):
+            raw = flatten(node)
+            if node not in roots and node not in path and len(path) < 12 and tree(node):
+                before, after = visit(tree(node), path + (node,))
+                if before and (not raw or raw == before):
+                    return before, after
+            return (raw or "?",) * 2
+        if not node:
+            return "?", "?"
+        if node in compact:
+            return (compact[node],) * 2
+        if node[0] == "⿻":
+            centre, pair = node[1:]
+            sides = tree(pair) if isinstance(pair, str) else pair
+            if centre not in cuts or not isinstance(sides, tuple) or sides[0] != "⿰":
+                return "?", "?"
+            left, right = sides[1:]
+            if left == right:
+                before, after = visit(left, path)
+                before, after = before * 2, after * 2
+            elif pair == "北" and (left, right) == ("③", "匕") and flatten(pair) == "爿匕":
+                # The opposed hooks are a mirrored pair only in this named
+                # component. A free-standing stroke count has no root identity.
+                before, after = "爿匕", "匕匕"
+            else:
+                return "?", "?"
+            top, bottom = cuts[centre]
+            return centre + before, top + after + bottom
+        children_parts = [visit(child, path) for child in children(node)]
+        return tuple("".join(seq) for seq in zip(*children_parts))
+
+    def split(form, parts):
+        if "?" in parts or len(parts) < 3:
+            return ""
+        before, after = visit(tree(form), (form,))
+        return after if before == parts and before != after else ""
+
+    return split
+
+
+def primary_reader(local, roots, fallback, widths, paths, signature, optics, clusters=None):
     """Decide one root stream per written form, before assigning any keys."""
     special = special_enclosure(local, roots, fallback)
     largest = maximal_reader(local, roots, fallback, widths, unique_roots=True, parse_tree=sibling_tree)
@@ -465,6 +541,8 @@ def primary_reader(local, roots, fallback, widths, paths, signature, optics):
 
     def flatten(c):
         return c if c in roots else fallback.get(c, "")
+
+    symmetry = symmetry_reader(single, roots, flatten, optics.STEM_CUTS, clusters or {})
 
     def read(form):
         if form in roots:
@@ -474,13 +552,14 @@ def primary_reader(local, roots, fallback, widths, paths, signature, optics):
             return angled
         parts = flatten(form) or "?"
         choice = choose_largest(parts, largest(form), widths)
-        if choice != parts and covers_roots(parts, choice, local, widths=widths):
+        if choice != parts and (fills_gap(form, parts, choice, local, widths)
+                                or covers_roots(parts, choice, local, widths=widths)):
             parts = choice
 
         expr = single.get(form)
         if not expr:
             return parts
-        split = optics.interleaved(single, expr, parts, flatten)
+        split = symmetry(form, parts)
         if not split and "?" in parts:
             split = optics.enclosure(expr, flatten)
         if split and all(c in roots for c in split):

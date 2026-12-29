@@ -58,6 +58,9 @@ def contract(tmp):
     compile_index(SYNTHETIC, image)
     build(DECODER / "test.cpp", binary)
     run(binary, image)
+    primary = tmp / ("primary" + EXE)
+    build(HERE / "primary.cpp", primary)
+    runpy.run_path(str(HERE / "structure_contract.py"))["check_sections"](DECODER, primary)
     # Exercise the benchmark writer with more candidates than its synthetic
     # frequency scale can distinguish. The A2 order field must retain ties.
     fixture = tmp / "crowded/first"

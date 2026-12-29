@@ -1,4 +1,4 @@
-"""Synthetic IDS checks. No words, codes, ranks or source tables are read."""
+"""Synthetic IDS and published examples. No dictionary or ranking files."""
 import json
 from pathlib import Path
 import runpy
@@ -175,8 +175,8 @@ def check_maximal_reader(structure):
 def check_primary_reader(decoder, structure):
     optics = SimpleNamespace(**runpy.run_path(str(decoder / "visual_order.py")))
     signature = runpy.run_path(str(decoder / "geometry.py"))["signature"]
-    roots = dict.fromkeys("十一口土木八丶𭠍凵", "a")
-    widths = dict(zip(roots, (2, 1, 3, 3, 4, 2, 1, 3, 2), strict=True))
+    roots = dict.fromkeys("十一口土木八丶𭠍凵小", "a")
+    widths = dict(zip(roots, (2, 1, 3, 3, 4, 2, 1, 3, 2, 3), strict=True))
     shapes = {"土": ("⿱十一",), "甲": ("⿳十一口",), "乙": ("⿱⿱十一口",),
               "丙": ("⿱十⿱一口",), "丁": ("⿱十⿰一口",), "戊": ("⿱十己",),
               "己": ("⿱一口",), "庚": ("⿱十⿴一口",), "辛": ("⿻木⿰口口",),
@@ -192,13 +192,16 @@ def check_primary_reader(decoder, structure):
     read = build()
     assert {read(c) for c in "甲乙丙"} == {"土口"}
     assert {read(c) for c in "丁戊庚寅"} == {"十一口"}
-    assert read("土") == "土" and read("辛") == "十口口八"
+    assert read("土") == "土" and read("辛") == "十口口小"
     assert read("壬") == "十丶𭠍" and read("癸") == "凵口"
     assert read("子") == "丶十" and build(traces={})("子") == "十丶"
     assert read("未") == "?"
     assert build(sizes=widths | {"土": 4})("丙") == "十一口"
     assert build(sizes=widths | {"一": 0})("丙") == "十一口"
     assert build(shapes | {"八": ("⿱十一",)})("丙") == "十一口"
+    assert build({"未": ("⿰木口",)}, widths | {"未": 7})("未") == "木口"
+    assert build({"未": ("⿰木口",)}, widths | {"未": 8})("未") == "?"
+    assert build({"未": ("⿰木口", "⿱木口")}, widths | {"未": 7})("未") == "?"
     # Horizontal grouping also feeds the height rule. A named neighbor or
     # a mixed axis must not be flattened just to produce a row of three.
     row = ("⿲甲乙丙", "⿰甲⿰乙丙", "⿰⿰甲乙丙")
@@ -218,6 +221,29 @@ def check_primary_reader(decoder, structure):
 
 
 def check_choose_largest(structure):
+    fills = structure["fills_gap"]
+    local = {"甲": ("⿰木口",), "乙": ("⿲木⿱口土水",), "丙": ("⿺辶木",),
+             "丁": ("⿰林口",), "林": ("⿰木木",)}
+    sizes = dict(木=4, 水=4, 口=3, 土=3, 辶=3, 林=8, 甲=7, 乙=14, 丙=7, 丁=11)
+    assert all(fills("甲", parts, "木口", local, sizes) for parts in ("?", "木?", "?口"))
+    assert fills("乙", "木?水", "木口土水", local, sizes)
+    assert fills("丙", "?辶", "木辶", local, sizes)
+    assert fills("丁", "?口", "林口", local, sizes)
+    assert not fills("丁", "?口", "木木口", local, sizes)
+    for parts in ("木口", "??", "木?口", "水?", "?土"):
+        assert not fills("甲", parts, "木口", local, sizes)
+    for choice in ("木?", "口木", "水口"):
+        assert not fills("甲", "?", choice, local, sizes)
+    for forms in ((), ("⿰木口", "⿱木口"), ("⿰木",), ("⿰木口[T]",), ("⿰木甲",), ("林",)):
+        assert not fills("甲", "?", "木口", local | {"甲": forms}, sizes)
+    assert not fills("甲", "?", "木①", {"甲": ("⿰木①",)}, sizes | {"①": 3})
+    assert not fills("甲", "?", "甲口", {"甲": ("⿰甲口",)}, sizes)
+    cycle = {"甲": ("⿰乙口",), "乙": ("甲",)}
+    assert not fills("甲", "?", "木口", cycle, sizes)
+    assert not fills("甲", "?", "木口", local, sizes | {"甲": 8})
+    assert not fills("甲", "?", "木口", local, sizes | {"口": 0, "甲": 4})
+    assert not fills("甲", "?", "木口", local, {"木": 4, "口": 3})
+
     choose = structure["choose_largest"]
     widths = {"木": 4, "水": 4, "口": 3, "土": 3, "林": 8, "果": 8, "森": 12, "一": 1, "二": 2}
     assert choose("木木口", ("林口",), widths) == "林口"
@@ -341,6 +367,49 @@ def check_visible_reader(decoder):
               "優": [("八",), tuple("木口土月"), tuple("木口土水"), tuple("木口土金")]}
     read = build(roots | {"八": "i", "九": "j"}, lambda token: ranked.get(token, []))
     assert visible(read("優")) == {"abce", "abcf", "abch"}
+
+
+# Public examples in 分節取碼 ⑥, https://boshiamy.com/tutorial_beginner.php?page=4
+SECTIONS = {"乘": "gffs", "爽": "jxxb", "喪": "jook"}
+
+
+def check_sections(decoder, primary):
+    """Exercise published structures and invented forms with the same reader."""
+    shapes = {"乘": "⿻禾北", "北": "⿰③匕", "爽": "⿻大㸚", "㸚": "⿰爻爻",
+              "爻": "⿱㐅乂", "喪": "⿱⿻土吅⿰𠄌⿺乀丿", "吅": "⿰口口",
+              "\ue000": "⿻禾北", "\ue001": "⿻大⿰口口", "\ue002": "⿰口爽",
+              "\ue003": "⿻大⿰口木", "\ue004": "⿰禾北", "\ue005": "⿻禾⿰③匕",
+              "\ue006": "⿰大㸚", "\ue007": "⿺辶爽", "\ue008": "⿻禾\ue009",
+              "\ue009": "⿰③匕", "\ue00a": "⿰⿻大吅⿲大口口"}
+    inventory = runpy.run_path(str(decoder / "roots.py"))
+    family = inventory["family"]
+    _, derive = inventory["reader"]({c: [(expr, "T")] for c, expr in shapes.items()}, "T")
+    base = {c: derive(c)[0][1] for c in shapes}
+    optics = SimpleNamespace(**runpy.run_path(str(decoder / "visual_order.py")))
+    build = runpy.run_path(str(decoder / "structure.py"))["primary_reader"]
+    local = {c: (expr,) for c, expr in shapes.items()}
+
+    def make(forms=local, decompositions=base):
+        return build(forms, family, decompositions, {}, {}, None, optics, inventory["clusters"])
+
+    read = make()
+    assert read("乘") == read("\ue000") == "千匕匕小"
+    assert read("爽") == "十㐅乂㐅乂人"
+    assert read("喪") == "十口口一𧘇"
+    assert read("\ue001") == "十口口人"
+    assert read("\ue002") == "口" + read("爽")
+    assert read("\ue007") == read("爽") + "辶"
+    assert read("\ue00a") == "十口口人大口口"
+    for c in "\ue003\ue004\ue005\ue006\ue008":
+        assert read(c) == base[c]
+    assert make(local | {"北": ("⿰③匕", "⿰口人")})("乘") == base["乘"]
+    assert make(decompositions=base | {"爽": "大口口"})("爽") == "大口口"
+    assert make(local | {"爽": ("⿰爽口",)})("爽") == base["爽"]
+
+    # Exercise the actual emitted key stream through the C++17 composer.
+    stream = "".join(f"{ord(c)} {''.join(family[p] for p in read(c))} ? ? ? 0\n" for c in SECTIONS)
+    output = subprocess.check_output([primary], input=stream.encode("ascii")).decode("ascii")
+    assert [row.split("\t")[-1] for row in output.splitlines()] == list(SECTIONS.values())
 
 
 def check_root_reader(decoder):
@@ -545,7 +614,7 @@ def check(decoder, job):
     # Verify the real IDS columns, including their fallback on an unresolved
     # final component. A known whole-glyph ending must still win.
     job.mkdir()
-    for path in (decoder / "structure.py", decoder / "visual_order.py", decoder / "crossing.py",
+    for path in (decoder / "structure.py", decoder / "visual_order.py", decoder / "crossing.py", decoder / "roots.py",
                  decoder / "embedded.py", decoder / "stroke_data.py",
                  decoder / "geometry.py", decoder / "segmentation.py"):
         shutil.copyfile(path, job / path.name)

@@ -47,8 +47,8 @@ REGIONAL_ORDER = "58b50d8dde36a8397e79aec1068cba3ec4dd46a5866922f52d0d3fd040d4b5
 REGIONAL_FREEZE = "a2142bb312616c0939808ee67143287848385dd0df4d1aea7bb0725d45486181"
 FILLED_ORDER = "693ead70f44e455d11e3ee1eba97e7a591e9224a6e912812b48f0b1f53a936d5"
 TRANSFER_FREEZE = {
-    "engine_direct": "8c2d29f541ce084bf809d32e7833e4672654cec9e87c09fde99079aa5a9304b0",
-    "engine_order": "b2b1f26828398191df77809f5701eaf568addfe24dc5428da75991f41a91c6e9",
+    "engine_direct": "3a58ae64846d8d6dffafe46c562e91f0c8402e6ccbecb9a93bf2675926ef0a3c",
+    "engine_order": "4894b1fd9740887eec1571c887a68e26cd8576d01c7adf1e969b8f38fa01193c",
     "confirmed_order": "c3cabfc2fe349f0b0fdc58ba2ee24e4d899280328be52f3fac45bf4de393bfbf",
     "terminal_proof": "7a606d6ad0a823d9c61368230ae27c23a83b525174142959e11a844edcdda9be",
     "traced_order": "3707229d990e7968c36cb7472d477e733b3c515b8081b066a83812b4fe1b4f81",
@@ -307,7 +307,7 @@ def generate(tmp, job, here, decoder, compiler, python, previous):
     rows = previous["rows"]
     work = tmp / ("rules-" + job.name)
     work.mkdir()
-    for path in (decoder / "structure.py", decoder / "root_rules.py", decoder / "visual_order.py",
+    for path in (decoder / "structure.py", decoder / "root_rules.py", decoder / "visual_order.py", decoder / "roots.py",
                  decoder / "crossing.py", decoder / "embedded.py", decoder / "stroke_data.py",
                  tmp / "inputs/graphicsZhHant.txt", tmp / "inputs/graphicsJa.txt",
                  decoder / "segmentation.py", job / "geometry.py",
@@ -730,6 +730,10 @@ def audit(tmp, output, here, decoder, build, reader, write, python):
     proposed = pairs(tables["source"])
     raw = (tmp / "rules-first/engine-direct.txt").read_text(encoding="ascii").split("\n")
     direct = {(m, key, c) for (m, c, *_), key in zip(scope, raw, strict=True) if key}
+    # These lesson examples are test expectations only. The derivation has
+    # already finished twice, and no fallback can supply an expected reading.
+    examples = runpy.run_path(str(here / "structure_contract.py"))["SECTIONS"]
+    verified = sum(("TRADITIONAL", key, c) in direct for c, key in examples.items())
     assisted = pairs(tables["engine"]) - direct
     if not direct <= pairs(tables["engine"]) or not assisted <= pairs(canonical):
         raise ValueError("engine fallback displaced a direct answer")
@@ -754,8 +758,10 @@ def audit(tmp, output, here, decoder, build, reader, write, python):
     truth = pairs(reference)
     write(output / "terminal-changes.json", gap["by_origin"](baseline, current, truth, origins))
     write(output / "confirmed-changes.json", gap["by_origin"](current, confirmed, truth, origins))
-    write(output / "engine-changes.json", gap["by_origin"](baseline, decisions, truth, changes))
-    result = dict(repeatable=1, **primary_stats(output),
+    changed = gap["by_origin"](baseline, decisions, truth, changes)
+    write(output / "engine-changes.json", changed)
+    both = sum(group["both"] for group in changed.values())
+    result = dict(repeatable=1, **primary_stats(output), section_examples=verified,
                   engine_direct_hits=len(direct & truth), engine_fallback_hits=len(assisted & truth),
                   shape_answers=len(shape), shape_hits=len(shape & truth),
                   shape_outside=len(novel), shape_beyond_source=len(novel & truth),
@@ -768,6 +774,14 @@ def audit(tmp, output, here, decoder, build, reader, write, python):
             added = pairs(table) - proposed
             result[name + "_outside"] = len(added)
             result[name + "_beyond_source"] = len(added & truth)
+    # Pair gains and losses can describe the same character twice. Keep
+    # those cases visible and never add the trial candidates to the A2 input.
+    result["engine_both_valid"] = both
+    result["engine_gain_only"] = result["engine_new_hits"] - both
+    result["engine_loss_only"] = result["engine_lost_hits"] - both
+    result["engine_union_hit"] = result["source_hit"] + result["engine_beyond_source"]
+    result["engine_union_missing"] = result["source_ref_pairs"] - result["engine_union_hit"]
+    result["engine_union_extra"] = result["source_extra"] + result["engine_outside"] - result["engine_beyond_source"]
     return result
 
 

@@ -6,6 +6,11 @@
 _CUTS = {"木": "十八", "禾": "千八", "大": "一人", "土": "十一",
          "工": "丅一", "王": "干一", "夫": "二人"}
 
+# The centre stroke continues through the flanks. Its lower section in
+# 木/禾 retains the vertical, and the upper bar in 大 is crossed.
+# https://boshiamy.com/tutorial_beginner.php?page=4 (分節取碼 ⑥)
+STEM_CUTS = _CUTS | {"木": "十小", "禾": "千小", "大": "十人"}
+
 
 def interleaved(expressions, shape, parts, decompose):
     """Respect a symmetry boundary only if it accounts for the existing roots."""

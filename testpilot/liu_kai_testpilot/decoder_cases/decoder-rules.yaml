@@ -100,7 +100,7 @@ pass_criteria:
   - {metric: engine_fallback, equals: 71}
   - {metric: engine_blank, equals: 16}
   - {metric: engine_readings, equals: 40066}
-  - {metric: engine_source_proposed, equals: 214410}
+  - {metric: engine_source_proposed, equals: 214450}
   - {metric: strokes_G_proven_merge, equals: 2}
   - {metric: strokes_J_proven_merge, equals: 155}
   - {metric: strokes_T_proven_merge, equals: 654}
