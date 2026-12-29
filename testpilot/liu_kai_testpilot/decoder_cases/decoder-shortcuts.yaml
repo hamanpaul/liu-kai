@@ -1,5 +1,5 @@
 id: decoder-shortcuts
-name: 分開驗證整字縮碼、單一部件取首尾與重碼分配
+name: 分開驗證整字縮碼、部件首尾、取音、英文釋義首字母與重碼分配
 steps:
   - id: run
     action: shortcuts
@@ -25,3 +25,22 @@ pass_criteria:
   - {metric: tree_novel_matched, equals: 2212}
   - {metric: tree_novel_contains_first, equals: 1650}
   - {metric: tree_novel_unsupported, equals: 41617}
+  - {metric: sound_first_proposed, equals: 69}
+  - {metric: sound_first_contains_first, equals: 3}
+  - {metric: sound_tail_first_proposed, equals: 1501}
+  - {metric: sound_tail_first_matched, equals: 61}
+  - {metric: sound_tail_first_contains_first, equals: 57}
+  - {metric: sound_new_matched, equals: 20}
+  - {metric: sound_new_unsupported, equals: 1471}
+  - {metric: gloss_first_proposed, equals: 75}
+  - {metric: gloss_first_contains_first, equals: 0}
+  - {metric: primitive_total, equals: 350}
+  - {metric: primitive_matches_sound, equals: 71}
+  - {metric: primitive_matches_gloss, equals: 30}
+  - {metric: primitive_matches_either, equals: 93}
+  - {metric: enabled_matched, equals: 28863}
+  - {metric: gap_different_codes, equals: 19707}
+  - {metric: gap_another_code_hit, equals: 15822}
+  - {metric: gap_non_han, equals: 6895}
+  - {metric: gap_outside_scope, equals: 544}
+  - {metric: gap_no_code, equals: 66}

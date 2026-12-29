@@ -207,6 +207,10 @@ val bundleTable by tasks.registering(BundleTableTask::class) {
 
 androidComponents {
     onVariants { variant ->
+        if (variant.buildType == "release" && a2Base.isPresent) {
+            // Compress DEX only. Keep JNI libraries directly loadable and 16 KiB aligned.
+            variant.packaging.dex.useLegacyPackaging.set(true)
+        }
         variant.sources.assets?.addGeneratedSourceDirectory(bundleTable, BundleTableTask::outputDir)
     }
 }

@@ -780,6 +780,29 @@ def check_abi(abi, library):
     return len(data)
 
 
+def apk_footprint(path):
+    # Count the bytes actually shipped. ZIP headers, signature, alignment and
+    # central directory are outside the compressed entry sizes.
+    sizes = dict(dictionary=0, native=0, dex=0, other=0)
+    with zipfile.ZipFile(path) as apk:
+        for info in apk.infolist():
+            name = info.filename
+            if name in ("assets/bundled.liutable", "assets/dictionary.a2"):
+                group = "dictionary"
+            elif name.startswith("lib/") and name.endswith(".so"):
+                group = "native"
+            elif re.fullmatch(r"classes\d*\.dex", name):
+                group = "dex"
+            else:
+                group = "other"
+            sizes[group] += info.compress_size
+        dex_method = apk.getinfo("classes.dex").compress_type
+    total = path.stat().st_size
+    sizes["overhead"] = total - sum(sizes.values())
+    check(sizes["overhead"] >= 0, "invalid APK footprint")
+    return {"bytes": sizes, "classes_dex_method": dex_method, "total": total}
+
+
 def android_package(tmp, output, release=False):
     metrics = {}
     if release:
@@ -812,6 +835,11 @@ def android_package(tmp, output, release=False):
             sizes[abi] = check_abi(abi, library)
     write(output / "payload.json", {"dictionary_sha256": PRODUCT_SHA256, "native_bytes": sizes,
                                    "apk_bytes": apk.stat().st_size, "apk_sha256": hashlib.sha256(apk.read_bytes()).hexdigest()})
+    if release:
+        before, after = apk_footprint(old), apk_footprint(apk)
+        delta = {k: n - before["bytes"][k] for k, n in after["bytes"].items()}
+        check(sum(delta.values()) == after["total"] - before["total"], "unbalanced APK size comparison")
+        write(output / "apk-size.json", {"baseline": before, "candidate": after, "delta_bytes": delta})
     return {**metrics, "apk_bytes": apk.stat().st_size, "image_verified": 1,
             "abis": len(sizes), "dictionary_bytes": len(image)}
 
@@ -989,7 +1017,8 @@ def main(action, output):
                     metrics.update(compatibility(tmp, output, rebuild=action == "a2-rebuild"))
                 elif action == "shortcuts":
                     measure = runpy.run_path(str(HERE / "shortcuts.py"))["measure"]
-                    metrics.update(measure(tmp, output, HERE, DECODER, build, control_table, write, PYTHON))
+                    han = runpy.run_path(str(HERE / "han.py"))["HAN"]
+                    metrics.update(measure(tmp, output, HERE, DECODER, build, control_table, write, PYTHON, han))
                 elif action == "b4":
                     metrics.update(benchmark(tmp, output, ("b3", "b4")))
                 else:

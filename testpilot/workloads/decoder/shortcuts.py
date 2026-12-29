@@ -2,7 +2,10 @@
 from collections import defaultdict
 import hashlib
 import os
+import re
 import subprocess
+import unicodedata
+import zipfile
 
 
 def rows(path):
@@ -21,6 +24,43 @@ def hierarchy(tmp, job, binary, python):
 
 def b3_shortcuts(job):
     return {(m, k, c) for m, k, c, rule, _ in rows(job / "changes.tsv") if rule == "short"}
+
+
+def lexical_inputs(archive):
+    # The public archive is already pinned by B2/B3. No IME-specific fields.
+    pinyin, gloss = {}, {}
+    with zipfile.ZipFile(archive) as z:
+        for line in z.read("Unihan_Readings.txt").decode("utf-8").splitlines():
+            if not line.startswith("U+"):
+                continue
+            cp, field, value = line.split("\t")
+            if field == "kMandarin":
+                pinyin[chr(int(cp[2:], 16))] = unicodedata.normalize("NFD", value).split()
+            elif field == "kDefinition":
+                # A deliberately narrow proxy, not a synonym or translation search.
+                word = re.match(r"(?:(?:a|an|the) +)?([a-z])[a-z]*\b", value.lower())
+                if word:
+                    gloss[chr(int(cp[2:], 16))] = word[1]
+    return pinyin, gloss
+
+
+def frequency_first(pairs, scores):
+    groups = defaultdict(list)
+    for m, k, c in pairs:
+        groups[m, k].append(c)
+    return {(m, k, min(chars, key=lambda c: scores[m, c])) for (m, k), chars in groups.items()}
+
+
+def root_checks(job, pinyin, gloss):
+    # Test the primitive bindings independently of full characters and ranks.
+    roots = {c: key for kind, region, c, key, _, _ in rows(job / "shapes.tsv")
+             if kind == "R" and region == "T"}
+    sound = {c for c in roots if c in pinyin and pinyin[c][-1][0] == roots[c]}
+    meaning = {c for c in roots if gloss.get(c) == roots[c]}
+    return dict(total=len(roots), with_sound=len(roots.keys() & pinyin.keys()),
+                with_gloss=len(roots.keys() & gloss.keys()), matches_sound=len(sound),
+                matches_gloss=len(meaning), matches_both=len(sound & meaning),
+                matches_either=len(sound | meaning))
 
 
 def structural_source(job, *, expand, tree=None, abbreviate=False):
@@ -81,11 +121,22 @@ def proposals(tmp, job, binary, tree_binary, python):
     output = subprocess.check_output([binary], input=(job / "features.txt").read_bytes(), env=clean)
     readings = hierarchy(tmp, job, tree_binary, python)
     tree_rules = {name: set() for name in ("subtree", "initials", "endpoints")}
+    pinyin, gloss = lexical_inputs(tmp / "inputs/Unihan.zip")
+    sound, sound_tail, meaning = set(), set(), set()
     components, primary, scores, expanded = set(), set(), {}, set()
     for source, codes, line, branch in zip(rows(job / "scope.tsv"), rows(job / "codes.tsv"),
                                            output.decode("ascii").splitlines(), readings, strict=True):
         m, c, _, _, freq = source
         scores[m, c] = -int(freq), ord(c)
+        if m != "JAPANESE" and int(freq) > 0:
+            if c in pinyin:
+                # UAX #38: first reading for zh-Hans, last for zh-Hant.
+                letter = pinyin[c][0 if m == "SIMPLIFIED" else -1][0]
+                sound.add((m, letter, c))
+                if codes[0]:
+                    sound_tail.add((m, letter + codes[0][-1], c))
+            if c in gloss:
+                meaning.add((m, gloss[c], c))
         if codes[0]:
             primary.add((m, codes[0], c))
         expanded.update((m, k, c) for k in codes[2:] if k)
@@ -93,25 +144,49 @@ def proposals(tmp, job, binary, tree_binary, python):
         for bucket, column in zip(tree_rules.values(), branch.split("\t"), strict=True):
             bucket.update((m, k, c) for k in column.split())
     # Independent frequency ranking is a control, not the historical ordering.
-    groups = defaultdict(list)
-    for m, k, c in whole:
-        groups[m, k].append(c)
-    ranked = {(m, k, min(chars, key=lambda c: scores[m, c])) for (m, k), chars in groups.items()}
+    ranked = frequency_first(whole, scores)
+    one = frequency_first(sound, scores)
+    two = frequency_first(sound_tail, scores)
+    enabled = primary | expanded | selected | set.union(*tree_rules.values())
     combined = all_whole | components
     novel = set.union(*tree_rules.values()) - combined - primary - expanded
-    return {"primary": primary, "b3_selected": selected, "whole": whole, "combined": combined,
+    sets = {"primary": primary, "enabled": enabled, "b3_selected": selected, "whole": whole, "combined": combined,
             "frequency_first": ranked, "component": components, "all_whole": all_whole,
-            **tree_rules, "tree_novel": novel}
+            **tree_rules, "tree_novel": novel, "sound": sound, "sound_tail": sound_tail,
+            "sound_first": one, "sound_tail_first": two, "sound_new": (one | two) - enabled,
+            "gloss": meaning, "gloss_first": frequency_first(meaning, scores)}
+    return sets, root_checks(job, pinyin, gloss)
 
 
-def measure(tmp, output, here, decoder, build, control_table, write, python):
+def gap_counts(scope, enabled, truth, han):
+    # Partition observed misses without assigning a cause or feeding them back.
+    targets = {(m, c) for m, c, *_ in rows(scope)}
+    generated = {(m, c) for m, _, c in enabled}
+    match = enabled & truth
+    hit = {(m, c) for m, _, c in match}
+    counts = dict(non_han=0, outside_scope=0, no_code=0, different_codes=0, another_code_hit=0)
+    for m, _, c in truth - enabled:
+        if not han.fullmatch(c):
+            counts["non_han"] += 1
+        elif (m, c) not in targets:
+            counts["outside_scope"] += 1
+        elif (m, c) not in generated:
+            counts["no_code"] += 1
+        elif (m, c) not in hit:
+            counts["different_codes"] += 1
+        else:
+            counts["another_code_hit"] += 1
+    return counts
+
+
+def measure(tmp, output, here, decoder, build, control_table, write, python, han):
     binaries = []
     for folder, name in ((here, "shortcuts"), (decoder, "hierarchy")):
         binary = tmp / (name + (".exe" if os.name == "nt" else ""))
         build(folder / (name + ".cpp"), binary)
         binaries.append(binary)
-    sets = proposals(tmp, tmp / "b4/first", *binaries, python)
-    if sets != proposals(tmp, tmp / "b4/repeat", *binaries, python):
+    sets, primitive = proposals(tmp, tmp / "b4/first", *binaries, python)
+    if (sets, primitive) != proposals(tmp, tmp / "b4/repeat", *binaries, python):
         raise ValueError("unstable shortcuts")
     frozen = {name: hashlib.sha256("".join("\t".join(row) + "\n" for row in sorted(pairs)).encode()).hexdigest()
               for name, pairs in sets.items()}
@@ -125,7 +200,11 @@ def measure(tmp, output, here, decoder, build, control_table, write, python):
         truth.add((m, k, c))
         first.setdefault((m, k), c)
     top = {(m, k, c) for (m, k), c in first.items()}
-    summary = {}
+    # This expectation is checked only after the independent sets have been frozen.
+    if ("TRADITIONAL", "d", "的") not in sets["sound_first"] & top:
+        raise ValueError("phonetic first-choice regression")
+    gaps = gap_counts(tmp / "b4/first/scope.tsv", sets["enabled"], truth, han)
+    summary = {"primitive": primitive, "gap": gaps}
     for name, pairs in sets.items():
         keys = {(m, k) for m, k, _ in pairs}
         summary[name] = dict(proposed=len(pairs), keys=len(keys), matched=len(pairs & truth),
