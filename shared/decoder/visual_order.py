@@ -108,7 +108,7 @@ def sections(parts, paths, widths, grids, dots, enclosed=False):
     return visual_order(grouped, original, widths) or grouped
 
 
-def visual_order(parts, paths, widths, enclosed=False):
+def visual_order(parts, paths, widths, enclosed=False, levels=False):
     """Return a changed order only when every stroke can be accounted for."""
     if not paths or len(parts) < 2 or "?" in parts:
         return ""
@@ -117,7 +117,7 @@ def visual_order(parts, paths, widths, enclosed=False):
         # single root, never three independent roots or an interior stroke.
         if parts[0] != "囗" or len(paths) < 4:
             return ""
-        inner = visual_order(parts[1:], paths[2:-1], widths)
+        inner = visual_order(parts[1:], paths[2:-1], widths, levels=levels)
         return "囗" + inner if inner else ""
     sizes = [widths.get(root, 0) for root in parts]
     if not all(sizes) or sum(sizes) != len(paths):
@@ -141,6 +141,11 @@ def visual_order(parts, paths, widths, enclosed=False):
         top = max(box[3] for _, box in group)
         slack = (top - min(box[1] for _, box in group)) / 10
         group.sort(key=lambda pair: top - pair[1][3] > slack)
+        if levels:
+            # Only the lower pair can still occupy distinct levels.
+            second, third = (box[3] for _, box in group[1:])
+            if third - second > slack:
+                group[1], group[2] = group[2], group[1]
         cells[i:i + 3] = group
         i += 3
 

@@ -220,6 +220,14 @@ def tests(geo, visual):
     above, below = ((34, 140), (37, 130)), ((8, -10), (9, -12))
     assert visual_order("cab", (c, a, b), widths) == "abc"
     assert visual_order("abc", (a, high, c), widths) == "bac"
+    middle = ((50, 0), (55, 125))
+    row = (a, high, middle)
+    assert visual_order("abc", row, widths) == "bac"
+    assert visual_order("abc", row, widths, levels=True) == "bca"
+    assert visual_order("囗abc", (left, bend, *row, base), widths, enclosed=True, levels=True) == "囗bca"
+    assert visual_order("abc", (a, high, ((50, 0), (55, 110))), widths, levels=True) == "bac"
+    assert visual_order("abc", (a, high, ((50, 0), (55, 155))), widths, levels=True) == "bca"
+    assert not visual_order("abc", (a, high, ((33, 0), (55, 125))), widths, levels=True)
     assert visual_order("a丶", (a, above), widths) == "丶a"
     assert visual_order("丶a", (below, a), widths) == "a丶"
     assert visual_order("丶a", (((12, 50), (13, 40)), a), widths) == "a丶"

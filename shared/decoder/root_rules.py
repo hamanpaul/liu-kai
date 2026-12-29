@@ -88,7 +88,28 @@ def emit(spelling, tail, number):
     print(spelling, tail, "?", number, *(["-"] * len(spelling)))
 
 
-def features(geo, strokes, optics, structure):
+def crossing_keys(geo, crossing, paths, parts, widths, mapping, final, framed):
+    """Classify only stroke pairs with an identifiable location in the glyph."""
+    if not paths:
+        return "", final
+    keys = [mapping.get(root, "?") for root in parts]
+    if "𠂇" in parts or "十" in parts:
+        sizes = [2 if r in ("𠂇", "十") else widths.get(r, 0) for r in parts]
+        if all(sizes) and sum(sizes) == len(paths):
+            start = 0
+            for pos, root in enumerate(parts):
+                if root in ("𠂇", "十"):
+                    keys[pos] = crossing.classify(geo, paths, start, start + 1) or keys[pos]
+                start += sizes[pos] - int(framed and pos == 0 and root == "囗")
+    if len(keys) <= 2 and final in ("j", "x"):
+        for i in reversed(range(len(paths) - 1)):
+            if geo.crossing(paths[i], paths[-1]):
+                final = crossing.classify(geo, paths, i, len(paths) - 1) or final
+                break
+    return "".join(keys), final
+
+
+def features(geo, strokes, optics, structure, crossing, embedded, extra):
     visual, ends, shapes = defaultdict(dict), defaultdict(dict), {}
     fallback = defaultdict(dict)
     for kind, region, ch, flag, last, parts in rows("shapes.tsv"):
@@ -110,6 +131,7 @@ def features(geo, strokes, optics, structure):
         for char, variants in sorted(traditional.items()):
             print(char, *variants, sep="\t", file=directed)
     boxes, expressions = set(), {r: {} for r in visual}
+    local = {r: {} for r in visual}
     for row in rows("ids.txt"):
         if not row[0].startswith("U+"):
             continue
@@ -120,7 +142,12 @@ def features(geo, strokes, optics, structure):
             preferred = next((f for f in forms if region in f.partition("[")[2]), None)
             if preferred or forms:
                 selected[ch] = (preferred or forms[0]).partition("[")[0]
+            choices = tuple(f.partition("[")[0] for f in forms if "[" not in f or region in f.partition("[")[2])
+            if choices:
+                local[region][ch] = choices
     readers = {r: structure.analyzer(expressions[r], keys[r], fallback[r]) for r in keys}
+    brief = {r: structure.short_reader(local[r], keys[r], fallback[r],
+             {c: t for c, t in ends[r].items() if t in ENDINGS}) for r in keys}
     abbreviations = defaultdict(dict)
     for mode, form, letter in rows("abbreviations.tsv"):
         if len(form) != 1 or len(letter) != 1 or not "a" <= letter <= "z":
@@ -155,14 +182,21 @@ def features(geo, strokes, optics, structure):
     widths.update({c: 1 for c in "丶一丨丿乀"})
     grids = {c: shape for c, paths in medians.items() if (shape := strokes.grid(geo, paths))}
     segmented = {}
-    for mode, char, region, form, _ in rows("scope.tsv"):
+    sections = defaultdict(dict)
+
+    def offer(index, family, code, tail):
+        if code and (len(code) >= 3 or tail in ENDINGS):
+            print(index, family, code, tail, sep="\t", file=extra)
+
+    for index, (mode, char, region, form, _) in enumerate(rows("scope.tsv")):
         number, last, parts = shapes.get((region, form), ("0", "?", "?"))
         mapping = keys[region]
         if form in mapping and form not in visual[region] and "?" in parts:
             parts = form
         # The visual chain supplies the main form. Only use geometry for the
         # entire final stroke, never a stroke imported from a shortened key.
-        last = known_tail(last, parts, ends[region])
+        declared = last
+        last = known_tail(declared, parts, ends[region])
         closing = independent_sections(parts, boxes, form)
         final = closing or endings.get(form) or last
         if form not in segmented:
@@ -177,10 +211,10 @@ def features(geo, strokes, optics, structure):
         # Single-reading control. Start with the shape, never an output code.
         # A confirmed enclosure or interleaving defines a boundary first.
         paths = medians.get(form)
+        enclosed = ids.get(form, "").startswith("⿴囗") and strokes.full_frame(geo, paths)
         boundary = optics.enclosure(ids.get(form, ""), flatten) if form not in mapping else ""
         primary = grids.get(form) or crossed or boundary
         if not primary:
-            enclosed = ids.get(form, "").startswith("⿴囗") and strokes.full_frame(geo, paths)
             primary = optics.larger_root(parts, other, widths, paths, segmenter.best, enclosed)
             if "?" in primary and segmented[form]:
                 primary = segmented[form]
@@ -192,16 +226,55 @@ def features(geo, strokes, optics, structure):
         alternate_tail = known_tail(alternate_tail, sequence, ends[region])
         fire, ordered_frame = structure.regional(form, parts, ids, flatten, region == "G")
         other = (other + ["?", "?"])[:2]
+        trees = readers[region](form)
+        # Preserve the frozen B5–B12 controls, including the original B7
+        # fallback. New readings use their own final root below.
         for roots, tail in ((parts, last), (parts, final), (segmented[form] or "?", final),
                             (ordered or "?", final), (crossed or "?", final),
                             (other[0], final), (other[1], final), (primary, final),
-                            *((r, known_tail(last, r, ends[region])) for r in readers[region](form)),
+                            *((r, known_tail(last, r, ends[region])) for r in trees),
                             (sequence, alternate_tail),
                             *((r, structure.completion(parts, r, last, ends[region]))
                               for r in (fire, ordered_frame))):
             spelling = "".join(mapping.get(r, "?") for r in roots)
             emit(spelling, tail, number)
         emit(shortcuts(mode, region)(form) or "?", final, number)
+        if number == "1":
+            continue
+
+        def letters(sequence):
+            return "".join(mapping.get(r, "?") for r in sequence)
+
+        for seq in (*trees, primary, *other, segmented[form]):
+            if seq and len(seq) <= 2 and seq != parts:
+                offer(index, "own_tail", letters(seq), known_tail(declared, seq, ends[region]))
+        for seq in brief[region](form):
+            offer(index, "same_key", letters(seq), known_tail(declared, seq, ends[region]))
+        levels = optics.visual_order(parts, paths, widths, form in boxes, levels=True)
+        if levels and levels != ordered:
+            offer(index, "tiers", letters(levels), final)
+        if paths:
+            code, tail = crossing_keys(geo, crossing, paths, parts, widths, mapping, final, enclosed)
+            if code != letters(parts) or tail != final:
+                offer(index, "crossings", code, tail)
+        # A last component can have its own stroke data even when the
+        # enclosing compound has none. Use only a complete, known root.
+        if not paths and not closing and len(parts) <= 2 and parts[-1] in endings:
+            offer(index, "local_tail", letters(parts), endings[parts[-1]])
+        if "?" not in primary and primary != parts and form not in mapping:
+            sections[region][form] = primary
+
+    # Resolve embedded components only after collecting the shape of every
+    # standalone section. A child's supplementary key is never part of a root.
+    nested = {r: embedded.reader(structure, expressions[r], keys[r], fallback[r], sections[r]) for r in keys}
+    for index, (_, _, region, form, _) in enumerate(rows("scope.tsv")):
+        number, declared, _ = shapes.get((region, form), ("0", "?", "?"))
+        if number == "1":
+            continue
+        seq = nested[region](form)
+        if seq:
+            tail = known_tail(declared, seq, ends[region])
+            offer(index, "embedded", "".join(keys[region].get(c, "?") for c in seq), tail)
 
 
 if __name__ == "__main__":
@@ -220,4 +293,5 @@ if __name__ == "__main__":
     assert sound_key("刀", "dāo") == "d" and sound_key("雨", "yǔ") == "u"
     assert sound_key("又", "yòu") == sound_key("又", "yo\u0300u") == "u"
     assert not sound_key("林", "lin") and MEANING["車"][0] == "c"
-    features(geo, strokes, visual, load("structure"))
+    with Path("contexts.tsv").open("w", encoding="utf-8") as extra:
+        features(geo, strokes, visual, load("structure"), load("crossing"), load("embedded"), extra)

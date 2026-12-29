@@ -10,6 +10,16 @@ workload = Path(__file__).parent
 runpy.run_path(str(workload / "structure_contract.py"))["check"](compiler.parent, root / "forms")
 geometry = SimpleNamespace(**runpy.run_path(str(workload / "b3/geometry.py")))
 visual = SimpleNamespace(**runpy.run_path(str(compiler.with_name("visual_order.py"))))
+structure = SimpleNamespace(**runpy.run_path(str(compiler.with_name("structure.py"))))
+structure.short_tests()
+runpy.run_path(str(compiler.with_name("embedded.py")))["tests"](structure)
+crossing = SimpleNamespace(**runpy.run_path(str(compiler.with_name("crossing.py"))))
+crossing.tests(geometry)
+context = runpy.run_path(str(compiler.with_name("root_rules.py")))["crossing_keys"]
+paths = [geometry.resample(p) for p in (((100, 400), (800, 400)),
+        ((580, 700), (220, 100)), ((470, 240), (740, 240)))]
+assert context(geometry, crossing, paths, "𠂇一", {"一": 1}, {"𠂇": "x", "一": "e"}, "e", False) == ("je", "e")
+assert context(geometry, crossing, paths[2:] + paths[:2], "木", {}, {"木": "t"}, "x", False) == ("t", "j")
 runpy.run_path(str(workload / "b5_geometry.py"))["tests"](geometry, visual)
 header = "section\tcode\ttext\tfreq\torder\n"
 
@@ -216,7 +226,7 @@ for i, (source, target) in enumerate(((formula, formula), (empty, extra), (formu
     linked.unlink()
 
 
-def check_wide_audit():
+def check_wide_sources():
     import struct
 
     # Only the second mode grows. Narrow matches on both sides and an empty
@@ -240,8 +250,31 @@ def check_wide_audit():
         linked.unlink()
         if n == 65536:
             execute("split", source, source, root / "oversized-target", "--audit", ok=False)
+            execute("split", source, source, root / "oversized-release", ok=False)
+            # The second simplified row is still absent. A wide source
+            # must not bypass explicit review of that one missing pair.
+            reviewed = root / "wide-reviewed.tsv"
+            reviewed.write_text("section\tcode\ttext\treason\n" + f"{s}\tz\t雲\tsynthetic\n", encoding="utf-8")
+            execute("split", source, target, root / "missing-approval", ok=False)
+            assert not (root / "missing-approval").exists()
+            approved = root / "wide-reviewed"
+            execute("split", source, target, approved, "--reviewed", reviewed)
+            assert (approved / "ranks.bin").read_bytes()[:8] == b"LKOR0004"
+            execute("link", source, approved, linked)
+            assert linked.read_bytes() == expected.read_bytes()
+            linked.unlink()
+            # Renaming a research delta is insufficient, in either direction.
+            (approved / "unresolved.a2").write_bytes((approved / "exceptions.a2").read_bytes())
+            (audit / "exceptions.a2").write_bytes((audit / "unresolved.a2").read_bytes())
+            execute("link", source, audit, linked, ok=False)
+            execute("link", source, approved, linked, "--audit", ok=False)
 
-    execute("split", source, target, root / "oversized-release", ok=False)
+    release = root / "full-coverage"
+    execute("split", source, target, release)
+    execute("split", source, target, root / "stale-approval", "--reviewed", reviewed, ok=False)
+    execute("link", source, release, linked)
+    assert linked.read_bytes() == expected.read_bytes()
+    linked.unlink()
     start = struct.calcsize("<8s32s32s32s4H")
     first = struct.pack("<HHB", 0, 0, 3)
     middle = struct.pack("<HHBHHB", 0, 65535, 5, 1, 0, 255)
@@ -257,6 +290,7 @@ def check_wide_audit():
     # Even a change to an unused proposal invalidates the source digest.
     source.write_bytes(source.read_bytes().replace(b"\t0\t0", b"\t1\t0", 1))
     execute("link", source, audit, linked, "--audit", ok=False)
+    execute("link", source, release, linked, ok=False)
 
     with source.open("a", encoding="utf-8") as out:
         for i in range(65537, 131071):
@@ -269,9 +303,14 @@ def check_wide_audit():
     execute(edge, expected)
     assert linked.read_bytes() == expected.read_bytes()
     linked.unlink()
+    execute("split", source, edge, root / "max-release")
+    execute("link", source, root / "max-release", linked)
+    assert linked.read_bytes() == expected.read_bytes()
+    linked.unlink()
     with source.open("a", encoding="utf-8") as out:
         out.write(f"{s}\tr\t雨\t0\t131072\n")
     execute("split", source, edge, root / "overflow", "--audit", ok=False)
+    execute("split", source, edge, root / "overflow-release", ok=False)
 
 
-check_wide_audit()
+check_wide_sources()

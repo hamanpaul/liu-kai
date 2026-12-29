@@ -41,6 +41,11 @@ pass_criteria:
   - {metric: spelling_changed_prefixes, equals: 0}
   - {metric: spelling_new_prefixes, equals: 0}
   - {metric: spelling_extendable_leaves, equals: 0}
+  - {metric: contextual_changed_prefixes, equals: 0}
+  - {metric: contextual_extendable_leaves, equals: 0}
+  - {metric: contextual_new_keys, equals: 7}
+  - {metric: contextual_new_prefixes, equals: 0}
+  - {metric: contextual_proposed, equals: 160899}
   - {metric: basic_preserved, equals: 1}
   - {metric: integrated_rows, equals: 147419}
   - {metric: largest_mode, equals: 63976}

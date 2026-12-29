@@ -24,6 +24,7 @@ TREES = ("literal", "folded", "recursive")
 REGIONAL = ("recovered", "fire", "inside")
 CONVERSIONS = ("traditional_input", "other_form")
 SPELLINGS = ("contracted", "quick", "symbols")
+CONTEXT = ("own_tail", "same_key", "tiers", "crossings", "local_tail", "embedded")
 COLUMNS = (*RULES, "sectioned", *TREES, "alternate", "fire", "inside", "contracted")
 STRIDE = len(COLUMNS)
 RECOVERY = ("roots", "ending", "alternate", "sectioned", "recursive")
@@ -33,6 +34,14 @@ REGIONAL_ORDER = "58b50d8dde36a8397e79aec1068cba3ec4dd46a5866922f52d0d3fd040d4b5
 REGIONAL_FREEZE = "a2142bb312616c0939808ee67143287848385dd0df4d1aea7bb0725d45486181"
 FILLED_ORDER = "693ead70f44e455d11e3ee1eba97e7a591e9224a6e912812b48f0b1f53a936d5"
 TRANSFER_FREEZE = {
+    "contextual": "ef342228daa399322408bfd1b512d0cee1b67309f53241480525c0101f4e04aa",
+    "contextual_order": "c2e475159889d530f0c4e2c183f38767caf546a9ef3802a4343bb83b92e0afe8",
+    "own_tail_order": "8e0b5e23b5853be6edf9a19a1961bd918241e4c98a45e4b0734ee8895d50446e",
+    "same_key_order": "dfcc33026c0a6ee285f78d74b05118083f2d58a402ff0b66f99f5675972d40c1",
+    "tiers_order": "70721e69f243c2e22df2f5ca58eafff9e15353f826a15be0ba13c216df5f4c5b",
+    "crossings_order": "eb3bffb38d3aee927036472575a846b21129cb3ef66695296e28cebbdb99e9a1",
+    "local_tail_order": "d7579105e0ca4007637fbd1728ed237969f755a2624495f29e42648dbe9c39df",
+    "embedded_order": "4112e8953c1a8d9637b15ec173ae07cab9fdf81550d3cac7acdfa3dfc28e6cab",
     "spelling": "c87a17a2e15890ebb25816ef9c9fd349aa208530bd6bf35fe04449ff14cb92e3",
     "spelling_order": "73ad8b26d2006b218b5e8ff7359de3114dad848a23bce4a6ab6c79c76db2803c",
     "contracted_order": "c1520d67fc04b3ffb5fbdc857ba4cdbcf39e81b43efe76c5a41487b4398b6799",
@@ -124,6 +133,7 @@ def generate(tmp, job, here, decoder, compiler, python, previous):
     work = tmp / ("rules-" + job.name)
     work.mkdir()
     for path in (decoder / "structure.py", decoder / "root_rules.py", decoder / "visual_order.py",
+                 decoder / "crossing.py", decoder / "embedded.py",
                  here / "b5_geometry.py", job / "geometry.py",
                  job / "scope.tsv", job / "shapes.tsv", job / "graphics.txt",
                  tmp / "inputs/Unihan.zip", tmp / "inputs/ids.txt", tmp / "b2/first/decompositions.tsv"):
@@ -147,6 +157,15 @@ def generate(tmp, job, here, decoder, compiler, python, previous):
     single, inputs = one_per_character(tmp, job, lines, alternates)
     contracted = [line.partition(b"\t")[0].decode("ascii")
                   for line in lines[COLUMNS.index("contracted")::STRIDE]]
+    # Additional context can yield zero or more shapes per glyph. Use the
+    # same C++ composer for truncation and completion as the fixed controls.
+    extra = list(rows(work / "contexts.tsv"))
+    payload = "".join(f"{code} {tail} ? 0{' -' * len(code)}\n" for _, _, code, tail in extra)
+    stream = subprocess.check_output([compiler], input=payload.encode("ascii"), env=clean, cwd=work)
+    contextual = {name: [] for name in CONTEXT}
+    for (index, name, _, _), line in zip(extra, stream.decode("ascii").splitlines(), strict=True):
+        m, c, *_ = inputs[int(index)]
+        contextual[name].append((m, line.partition("\t")[0], c))
     # Keep the seven-column experiment and its frozen order unchanged.
     raw = b"".join(line for i, line in enumerate(lines) if i % STRIDE < len(RULES))
     # Keep every B4 position. Reuse the same independent assignment limits,
@@ -163,7 +182,7 @@ def generate(tmp, job, here, decoder, compiler, python, previous):
     ranked = subprocess.check_output([*python, "features.py", "inclusive"], env=clean, cwd=ordered)
     ranked = ranked.replace(b"\r\n", b"\n")
     (ordered / "dictionary.tsv").write_bytes(ranked)
-    return raw, int((work / "tested.txt").read_text(encoding="ascii")), ranked, single, inputs, contracted
+    return raw, int((work / "tested.txt").read_text(encoding="ascii")), ranked, single, inputs, contracted, contextual
 
 
 def generated_pairs(content):
@@ -184,8 +203,18 @@ def native_spellings(scope, codes, tables):
             yield mode, key, char
 
 
-def spellings(decoder, proposals, primary, weights, contracted, known):
+def novel_groups(sources, weights, known):
     """Keep each novel spelling once, before comparing with any reference."""
+    for source in sources:
+        groups = defaultdict(list)
+        for mode, key, char in source:
+            if key and (mode, key, char) not in known:
+                known.add((mode, key, char))
+                groups[mode, key].append((-weights.get((mode, char), 0), char))
+        yield {k: [c for _, c in sorted(values)] for k, values in groups.items()}
+
+
+def spellings(decoder, proposals, primary, weights, contracted):
     symbols = runpy.run_path(str(decoder / "symbols.py"))
     digits = dict(enumerate(runpy.run_path(str(decoder / "root_rules.py"))["NUMBERS"].values()))
     codes = {(m, c): k for (m, k), chars in primary.items() for c in chars}
@@ -193,14 +222,8 @@ def spellings(decoder, proposals, primary, weights, contracted, known):
     by_mode = defaultdict(dict)
     for (m, c), key in codes.items():
         by_mode[m][c] = key
-    for source in (contracted, ((m, k, c) for (m, k), chars in quick.items() for c in chars),
-                   ((m, k, c) for m, roots in by_mode.items() for k, c in symbols["pairs"](roots, digits))):
-        groups = defaultdict(list)
-        for mode, key, char in source:
-            if key and (mode, key, char) not in known:
-                known.add((mode, key, char))
-                groups[mode, key].append((-weights.get((mode, char), 0), char))
-        yield {k: [c for _, c in sorted(values)] for k, values in groups.items()}
+    return (contracted, ((m, k, c) for (m, k), chars in quick.items() for c in chars),
+            ((m, k, c) for m, roots in by_mode.items() for k, c in symbols["pairs"](roots, digits)))
 
 
 def freeze(tmp, output, here, decoder, build, write, python, *, stages=False, blind=False):
@@ -218,7 +241,8 @@ def freeze(tmp, output, here, decoder, build, write, python, *, stages=False, bl
     build(here / "b4/compose.cpp", compiler)
     names = ("primary", "structural", "ids", "derived") if stages else ("derived",)
     sources = {name: tmp / (name + ".tsv") for name in
-               (*names, "integrated", "projected", "nested", "regional", "transfer", "converted", "spelling")}
+               (*names, "integrated", "projected", "nested", "regional", "transfer", "converted", "spelling",
+                "contextual")}
     frozen = {}
 
     def pin_order(name, folder, candidates):
@@ -230,8 +254,8 @@ def freeze(tmp, output, here, decoder, build, write, python, *, stages=False, bl
         job = tmp / "b4" / attempt
         generated = generate(tmp, job, here, decoder, compiler, python, previous)
         if attempt == "first":
-            raw, classified, ranked, single, inputs, contracted = generated
-        elif generated != (raw, classified, ranked, single, inputs, contracted):
+            raw, classified, ranked, single, inputs, contracted, context = generated
+        elif generated != (raw, classified, ranked, single, inputs, contracted, context):
             raise ValueError("unstable rule output")
         tree = previous["hierarchy"](tmp, job, binary, python)
         content = {name: previous["structural_source"](job, expand=name != "primary",
@@ -289,8 +313,11 @@ def freeze(tmp, output, here, decoder, build, write, python, *, stages=False, bl
 
         safe, converted_counts = extend("converted", CONVERSIONS, converted, "transfer", paths)
         reduced = ((m, key, c) for (m, c, *_), key in zip(inputs, contracted, strict=True))
-        offers = spellings(decoder, proposals, primary, weights, reduced, set(generated_pairs(content["converted"])))
-        _, spelling_counts = extend("spelling", SPELLINGS, offers, "converted", safe)
+        seen = set(generated_pairs(content["converted"]))
+        offers = spellings(decoder, proposals, primary, weights, reduced)
+        safe, spelling_counts = extend("spelling", SPELLINGS, novel_groups(offers, weights, seen), "converted", safe)
+        _, context_counts = extend("contextual", CONTEXT, novel_groups(context.values(), weights, seen),
+                                   "spelling", safe)
         for name, path in sources.items():
             if attempt == "first":
                 path.write_bytes(content[name])
@@ -305,6 +332,7 @@ def freeze(tmp, output, here, decoder, build, write, python, *, stages=False, bl
     write(output / "transfer.json", transfer_counts)
     write(output / "converted.json", converted_counts)
     write(output / "spelling.json", spelling_counts)
+    write(output / "contextual.json", context_counts)
     write(output / "proposals.json", base_counts)
     write(output / "projected.json", counts)
     if frozen["derived"] != BASE:
@@ -380,9 +408,10 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     paths = evaluation["read"](tmp / "paths/first/dictionary.tsv")
     converted = evaluation["read"](tmp / "converted/first/dictionary.tsv")
     spelling = evaluation["read"](tmp / "spelling/first/dictionary.tsv")
+    contextual = evaluation["read"](tmp / "contextual/first/dictionary.tsv")
     for label, base, candidate in (("filled", vacant, filled), ("transferred", filled, transferred),
                                     ("paths", filled, paths), ("converted", paths, converted),
-                                    ("spelling", converted, spelling)):
+                                    ("spelling", converted, spelling), ("contextual", spelling, contextual)):
         extra = candidate.keys() - base.keys()
         if any(candidate.get(k) != v for k, v in base.items()):
             raise ValueError("replaced an existing candidate")
@@ -390,7 +419,7 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
             raise ValueError("shadowed a selection key")
         result[label + "_new_keys"] = len(extra)
         before, after = continuations(base), continuations(candidate)
-        if label in ("paths", "converted", "spelling") and before != after:
+        if label in ("paths", "converted", "spelling", "contextual") and before != after:
             raise ValueError("continuation changed")
         result[label + "_changed_prefixes"] = sum(after[k] != v for k, v in before.items())
         result[label + "_new_prefixes"] = len(after.keys() - before.keys())
@@ -445,6 +474,7 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
 
     combined, conversions = check_family("converted", CONVERSIONS, transfer, paths, converted)
     final, spellings_added = check_family("spelling", SPELLINGS, combined, converted, spelling)
+    resolved, contexts = check_family("contextual", CONTEXT, final, spelling, contextual)
     if not all(supplement.get(key) == seq for key, seq in basic.items()):
         raise ValueError("reserved basic group changed")
     result["basic_preserved"] = 1
@@ -492,7 +522,7 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     seen = projected_pairs.copy()
     tree_pairs = {name: evaluation["pairs"](group) for name, group in trees.items()}
     for stage, family in (("regional", tree_pairs), ("transfer", transfers), ("converted", conversions),
-                          ("spelling", spellings_added)):
+                          ("spelling", spellings_added), ("contextual", contexts)):
         by_mode = {}
         for name, pairs in family.items():
             novel = pairs - seen
@@ -542,6 +572,7 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
                                         ("paths", paths, filled),
                                         ("converted", converted, paths),
                                         ("spelling", spelling, converted),
+                                        ("contextual", contextual, spelling),
                                         ("basic", basic, basic), ("sectioned", sectioned, basic),
                                         ("supplement", supplement, basic), *tree_steps):
         scores = evaluation["stat"](reference, baseline, predictions)
@@ -570,11 +601,13 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     audit = reachability["compare"](filled, transferred, reference, truth - transfer, han.fullmatch)
     audit["converted_unresolved"] = reachability["partition"](reference, truth - combined, han.fullmatch)
     gap = runpy.run_path(str(here / "gap_audit.py"))
-    missing = gap["summarize"](final, truth - final, han.fullmatch)
-    write(output / "spelling-audit.json", missing)
-    result["spelling_unresolved"] = missing["total"]
+    for stage, all_pairs in (("spelling", final), ("contextual", resolved)):
+        missing = gap["summarize"](all_pairs, truth - all_pairs, han.fullmatch)
+        write(output / (stage + "-audit.json"), missing)
+        result[stage + "_unresolved"] = missing["total"]
     prior = reachability["assists"](filled)
-    for stage, groups in (("paths", paths), ("converted", converted), ("spelling", spelling)):
+    for stage, groups in (("paths", paths), ("converted", converted), ("spelling", spelling),
+                          ("contextual", contextual)):
         following = reachability["assists"](groups)
         for key, old_keys, new_keys in zip(("windows", "android"), prior, following, strict=True):
             audit[key][stage + "_lost"] = len(old_keys - new_keys)
@@ -587,7 +620,7 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     result.update({key + "_assists_lost": audit[key]["lost"] for key in ("windows", "android")})
     for label, pairs in (("rules", current), ("integrated", integrated), ("projected", projected_pairs),
                          ("nested", nested), ("regional", regional), ("transfer", transfer),
-                         ("converted", combined), ("spelling", final)):
+                         ("converted", combined), ("spelling", final), ("contextual", resolved)):
         gaps = previous["gap_counts"](first / "scope.tsv", pairs, truth, han)
         if sum(gaps.values()) + len(pairs & truth) != len(truth):
             raise ValueError("unaccounted reference pairs")
@@ -601,7 +634,7 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     result["multi_code_targets"] = len(multi)
     for prefix, proposals in (("", integrated), ("projected_", projected_pairs), ("nested_", nested),
                               ("regional_", regional), ("transfer_", transfer), ("converted_", combined),
-                              ("spelling_", final)):
+                              ("spelling_", final), ("contextual_", resolved)):
         found = evaluation["chars"](proposals & truth)
         result[prefix + "only_code_misses"] = len(only - found)
         result[prefix + "multi_code_misses"] = len(multi - found)

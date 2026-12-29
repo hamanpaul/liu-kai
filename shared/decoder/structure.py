@@ -74,6 +74,75 @@ def _tree_lookup(expressions):
     return tree
 
 
+def short_reader(expressions, roots, fallback, endings):
+    """Keep short readings that share keys but need distinct final strokes."""
+    @lru_cache(None)
+    def trees(char):
+        return tuple(dict.fromkeys(tree for expr in expressions.get(char, ())
+                                   if (tree := parse(expr)) and tree != char))
+
+    def expand(char, room, path):
+        if not isinstance(char, str) or char in path or "①" <= char <= "⑳":
+            return ()
+        if char in roots:
+            return (char,)
+        if len(path) >= 16:
+            return ()
+        shapes = trees(char)
+        if not shapes:
+            parts = fallback.get(char, "")
+            return (parts,) if 0 < len(parts) <= room and all(r in roots for r in parts) else ()
+        path += (char,)
+        found = {}
+        for tree in shapes:
+            if isinstance(tree, str):
+                options = expand(tree, room, path)
+            elif room == 2 and len(tree) == 3:
+                # A binary split spends both slots. Never truncate a longer
+                # child to make it look eligible for a supplementary stroke.
+                left, right = children(tree)
+                first, last = expand(left, 1, path), expand(right, 1, path)
+                options = (a + b for a in first for b in last)
+            else:
+                continue
+            for parts in options:
+                keys = "".join(roots[r] for r in parts)
+                # Keep an unknown ending for a possible left child. It must
+                # not consume a slot needed by a known ending.
+                group = found.setdefault(keys, {})
+                tail = endings.get(parts[-1]) or "?"
+                if len(group) < 3 + ("?" in group):
+                    group.setdefault(tail, parts)
+        return tuple(parts for group in found.values() for parts in group.values())
+
+    def read(char):
+        groups = {}
+        for parts in expand(char, 2, ()):
+            tail = endings.get(parts[-1])
+            if tail and tail != "?":
+                keys = "".join(roots[r] for r in parts)
+                groups.setdefault(keys, []).append(parts)
+        return next((tuple(group) for group in groups.values() if len(group) > 1), ())
+
+    return read
+
+
+def short_tests():
+    roots = dict(木="t", 心="h", 手="h", 忄="h", 禾="h", 乎="h", 口="o", 辶="w")
+    ends = dict(心="a", 忄="a", 手="j", 禾="n", 乎="?", 口="o", 辶="n")
+    forms = {"甲": ("⿰木心", "⿰木忄", "⿰木口", "⿰木乎", "⿰木手"),
+             "乙": ("心", "手", "禾", "乎"), "丙": ("⿰木乙",),
+             "丁": ("⿰木心", "⿰木乎", "⿰木口"), "戊": ("⿰木心", "⿰木己"),
+             "庚": ("⿰木心", "⿲木手口", "⿰木⿱手口", "⿰木辛"),
+             "壬": ("癸", "心"), "癸": ("壬",), "手": ("心", "禾"),
+             "子": ("⿺辶心", "⿺辶手")}
+    read = short_reader(forms, roots, {"己": "手", "辛": "手口"}, ends)
+    assert read("甲") == ("木心", "木手")
+    assert read("乙") == ("心", "手", "禾") and read("丙") == ("木心", "木手", "木禾")
+    assert read("戊") == ("木心", "木手")
+    assert all(read(c) == () for c in "丁庚壬癸手子丑")
+
+
 def shortcut_reader(expressions, roots, fallback, abbreviations):
     """Emit untruncated keys only when a named IDS component was shortened."""
     tree = _tree_lookup(expressions)

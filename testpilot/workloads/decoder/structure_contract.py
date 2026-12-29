@@ -102,7 +102,7 @@ def check(decoder, job):
     # final component. A known whole-glyph ending must still win.
     here = Path(__file__).parent
     job.mkdir()
-    for path in (decoder / "structure.py", decoder / "visual_order.py",
+    for path in (decoder / "structure.py", decoder / "visual_order.py", decoder / "crossing.py", decoder / "embedded.py",
                  here / "b3/geometry.py", here / "b5_geometry.py"):
         shutil.copyfile(path, job / path.name)
     with ZipFile(job / "Unihan.zip", "w") as archive:
@@ -134,3 +134,15 @@ def check(decoder, job):
         assert stream[pos + controls["STRIDE"]].split()[:2] == [b"to", b"e"]
     assert (job / "conversion.tsv").read_text(encoding="utf-8") == "甲\t乙\n"
     assert not (job / "traditional.tsv").read_bytes()
+
+    # When the glyph has no declared ending, two different final roots
+    # need their own completions. Keep a declared ending across both shapes.
+    with (job / "shapes.tsv").open("a", encoding="utf-8") as out:
+        out.write("R\tT\t日\td\te\t-\nG\tT\t甲\t0\t?\t木口\nG\tT\t乙\t0\tj\t木口\n")
+    with (job / "ids.txt").open("a", encoding="utf-8") as out:
+        out.write("U+65E5\t日\t⿰木口\n")
+    stream = subprocess.check_output([sys.executable, "-I", "-S", "-X", "utf8", decoder / "root_rules.py"],
+                                     cwd=job).splitlines()
+    context = (job / "contexts.tsv").read_text(encoding="utf-8").splitlines()
+    assert "0\town_tail\td\te" in context and "0\town_tail\td\to" not in context
+    assert "1\town_tail\td\tj" in context and "1\town_tail\td\te" not in context

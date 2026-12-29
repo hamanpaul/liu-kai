@@ -172,6 +172,38 @@ pass_criteria:
   - {metric: spelling_ranked_full, equals: 19303}
   - {metric: spelling_ranked_extra_keys, equals: 49303}
   - {metric: spelling_stroke_queries, equals: 109777}
+  - {metric: contextual_changed_prefixes, equals: 0}
+  - {metric: contextual_extendable_leaves, equals: 0}
+  - {metric: contextual_new_keys, equals: 7}
+  - {metric: contextual_new_prefixes, equals: 0}
+  - {metric: contextual_proposed, equals: 160899}
+  - {metric: contextual_ranked_lost_hits, equals: 0}
+  - {metric: contextual_ranked_top_loss, equals: 0}
+  - {metric: contextual_ranked_full_loss, equals: 0}
+  - {metric: windows_contextual_lost, equals: 0}
+  - {metric: android_contextual_lost, equals: 0}
+  - {metric: contextual_rounds, equals: 9}
+  - {metric: contextual_probes_per_index, equals: 3817216}
+  - {metric: own_tail_novel, equals: 168}
+  - {metric: own_tail_hit, equals: 15}
+  - {metric: same_key_novel, equals: 0}
+  - {metric: same_key_hit, equals: 0}
+  - {metric: tiers_novel, equals: 11}
+  - {metric: tiers_hit, equals: 0}
+  - {metric: crossings_novel, equals: 2}
+  - {metric: crossings_hit, equals: 0}
+  - {metric: local_tail_novel, equals: 72}
+  - {metric: local_tail_hit, equals: 0}
+  - {metric: embedded_novel, equals: 114}
+  - {metric: embedded_hit, equals: 1}
+  - {metric: contextual_unresolved, equals: 36512}
+  - {metric: contextual_only_code_misses, equals: 3248}
+  - {metric: contextual_multi_code_misses, equals: 4409}
+  - {metric: contextual_ranked_hit, equals: 30812}
+  - {metric: contextual_ranked_top, equals: 24028}
+  - {metric: contextual_ranked_full, equals: 19303}
+  - {metric: contextual_ranked_extra_keys, equals: 49305}
+  - {metric: contextual_stroke_queries, equals: 109870}
   - {metric: b6_ranked_hit, equals: 30697}
   - {metric: b6_ranked_top, equals: 23867}
   - {metric: b6_ranked_full, equals: 19139}
