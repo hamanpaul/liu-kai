@@ -56,7 +56,30 @@ assert ranked[t, "k"] == list("木水火土")
 runpy.run_path(str(compiler.with_name("symbols.py")))["tests"]()
 for name in ("phonetic_symbols", "drawn_symbols"):
     runpy.run_path(str(compiler.with_name(name + ".py")))["tests"]()
-runpy.run_path(str(workload / "gap_audit.py"))["tests"]()
+gap_audit = runpy.run_path(str(workload / "gap_audit.py"))
+gap_audit["tests"]()
+fidelity = gap_audit["han_fidelity"]
+# Count characters once even when several alternate codes match. The same
+# glyph and code in another mode provide no evidence for this mode.
+shipped = {(t, "甲", "a"), (t, "甲", "b"), (t, "乙", "c"), (t, "乙", "d"),
+           (t, "丙", "e"), (t, "丁", "f"), (t, "戊", "g"), (j, "甲", "k")}
+primary = {(t, "甲", "a"), (t, "乙", "x"), (t, "丙", "y"),
+           (t, "丁", "f"), (t, "戊", "g"), (j, "甲", "a")}
+proposed = primary | {(t, "甲", "b"), (t, "乙", "c"), (t, "乙", "d"),
+                      (t, "丁", "q"), (t, "己", "z"), (t, "己", "w"), (j, "丁", "f")}
+fields = ("targets primary_match alternatives_only missed exact extra_codes "
+          "outside_codes single_targets single_primary").split()
+expected = {t: (5, 3, 1, 1, 2, 3, 2, 3, 2), j: (1, 0, 0, 1, 0, 1, 1, 1, 0),
+            "by_mode": (6, 3, 1, 2, 2, 4, 3, 4, 2)}
+assert fidelity(primary, proposed, shipped) == {
+    mode: dict(zip(fields, values, strict=True)) for mode, values in expected.items()}
+for first, offers in ((primary, proposed - {(t, "甲", "a")}),
+                      (primary | {(t, "甲", "b")}, proposed)):
+    try:
+        fidelity(first, offers, shipped)
+    except ValueError:
+        continue
+    raise AssertionError("invalid Han primary readings accepted")
 merge = proposals["union"]
 project = proposals["project"]
 runpy.run_path(str(compiler.with_name("kana.py")))["tests"]()

@@ -70,8 +70,11 @@ int main(int argc, char** argv) {
     assert(compose("e",'e',true) == "e");
     assert(compose("ab",'j') == "abj");
     assert(compose("abc",0) == "abc");
+    assert(compose("abcd",'x') == "abcd");
+    assert(compose("abcde",'x') == "abce");
     assert(compose("abc??z",0) == "abcz");
-    assert(compose("ab?dz",'x').empty());
+    for (const char *invalid : {"?bcdz", "a?cdz", "ab?dz", "abcd?"})
+        assert(compose(invalid,'x').empty());
     assert(compose("ab",0).empty() && compose("",'o').empty());
     auto bytes = read(argv[1]);
     // Include every trailing byte count and ensure the stored CRC is skipped.

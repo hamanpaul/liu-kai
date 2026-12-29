@@ -82,6 +82,36 @@ def recovery(baseline, branches, truth, han):
     return report
 
 
+def han_fidelity(primary, proposed, shipped):
+    """Compare complete key sets per (mode, Han character), before rank filtering."""
+    def group(rows):
+        keys = defaultdict(set)
+        for mode, char, code in rows:
+            keys[mode, char].add(code)
+        return keys
+
+    first, offered, expected = map(group, (primary, proposed, shipped))
+    if not primary <= proposed or any(len(keys) != 1 for keys in first.values()):
+        raise ValueError("primary must be a single retained reading per mode and character")
+
+    counts = defaultdict(Counter)
+    for item, codes in expected.items():
+        row = counts[item[0]]
+        direct = bool(first.get(item, set()) & codes)
+        choices = offered.get(item, set())
+        row.update(targets=1, primary_match=int(direct),
+                   alternatives_only=int(not direct and bool(choices & codes)),
+                   missed=int(choices.isdisjoint(codes)), exact=int(choices == codes),
+                   extra_codes=len(choices - codes), outside_codes=0,
+                   single_targets=int(len(codes) == 1), single_primary=int(direct and len(codes) == 1))
+    for item in offered.keys() - expected.keys():
+        counts[item[0]]["outside_codes"] += len(offered[item])
+    total = Counter()
+    for row in counts.values():
+        total.update(row)
+    return {**counts, "by_mode": total}
+
+
 def tests():
     proposals = {(0, key, "字") for key in ("abcd", "xbcz", "ab")}
     missing = {(0, key, "字") for key in ("qbcd", "axcd", "abcf", "abcz", "acd", "abv", "aaa")}

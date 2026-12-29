@@ -128,6 +128,22 @@ pass_criteria:
   - {metric: four_key_han_matched, equals: 15682}
   - {metric: four_key_tw_matched, equals: 13681}
   - {metric: four_key_excluded, equals: 176686}
+  - {metric: tw_han_primary_match, equals: 12033}
+  - {metric: tw_han_alternatives_only, equals: 1648}
+  - {metric: tw_han_missed, equals: 3198}
+  - {metric: tw_han_exact, equals: 361}
+  - {metric: tw_han_extra_codes, equals: 71574}
+  - {metric: tw_han_outside_codes, equals: 1858}
+  - {metric: tw_han_single_targets, equals: 9911}
+  - {metric: tw_han_single_primary, equals: 7721}
+  - {metric: mode_han_primary_match, equals: 25746}
+  - {metric: mode_han_alternatives_only, equals: 4151}
+  - {metric: mode_han_missed, equals: 7211}
+  - {metric: mode_han_exact, equals: 782}
+  - {metric: mode_han_extra_codes, equals: 157258}
+  - {metric: mode_han_outside_codes, equals: 17170}
+  - {metric: mode_han_single_targets, equals: 20091}
+  - {metric: mode_han_single_primary, equals: 15314}
   - {metric: exceptions_bytes, equals: 284280}
   - {metric: ranks_bytes, equals: 188412}
   - {metric: control_bytes, equals: 587912}

@@ -686,18 +686,13 @@ def product_index(tmp, output):
     return {**metrics, "product_identical": 1, "reference_rejected": 1}
 
 
-def han_coverage(scope, primary, table):
-    han = runpy.run_path(str(HERE / "han.py"))["HAN"]
+def han_pairs(path, han):
+    with path.open(encoding="utf-8") as f:
+        return {(r["section"], r["text"], r["code"])
+                for r in csv.DictReader(f, delimiter="\t", quoting=csv.QUOTE_NONE) if han.fullmatch(r["text"])}
 
-    def pairs(path):
-        with path.open(encoding="utf-8") as f:
-            return {(r["section"], r["text"], r["code"])
-                    for r in csv.DictReader(f, delimiter="\t", quoting=csv.QUOTE_NONE) if han.fullmatch(r["text"])}
 
-    with scope.open(encoding="utf-8") as f:
-        targets = {(s, ch) for s, ch, *_ in csv.reader(f, delimiter="\t", quoting=csv.QUOTE_NONE)
-                   if han.fullmatch(ch)}
-    derived, shipped = pairs(primary), pairs(table)
+def han_coverage(targets, derived, shipped):
     # Intersect on mode, character AND code before taking the union of characters.
     matches = derived & shipped
     result = {}
@@ -729,6 +724,11 @@ def compatibility(tmp, output, rebuild=False):
             shutil.copyfile(source / name, patch / name)
     else:
         table = control_table(tmp)
+        han = runpy.run_path(str(HERE / "han.py"))["HAN"]
+        with (tmp / "b4/first/scope.tsv").open(encoding="utf-8") as f:
+            targets = {(s, ch) for s, ch, *_ in csv.reader(f, delimiter="\t", quoting=csv.QUOTE_NONE)
+                       if han.fullmatch(ch)}
+        shipped = han_pairs(table, han)
         measurements = {}
         previous = None
         for name, path in sources.items():
@@ -742,7 +742,8 @@ def compatibility(tmp, output, rebuild=False):
                                                      for m, row in report.items())
             previous = report
             write(output / ("sources.json" if name == "structural" else name + "-sources.json"), report)
-            coverage = han_coverage(tmp / "b4/first/scope.tsv", path, table)
+            derived = han_pairs(path, han)
+            coverage = han_coverage(targets, derived, shipped)
             write(output / ("han-coverage.json" if name == "primary" else name + "-coverage.json"), coverage)
             prefix = "" if name == "primary" else name + "_"
             measurements[prefix + "unresolved_bytes"] = (destination / "unresolved.a2").stat().st_size
@@ -750,11 +751,16 @@ def compatibility(tmp, output, rebuild=False):
             for field in ("formula", "exceptions", "excluded"):
                 measurements[prefix + field] = sum(section[field] for section in report.values())
             if name == "primary":
+                primary = derived
                 measurements.update({"han_" + k: v for k, v in coverage["all"].items()})
                 measurements.update({"tw_han_" + k: v for k, v in coverage["TRADITIONAL"].items()})
             else:
                 measurements[prefix + "han_matched"] = coverage["all"]["matched"]
                 measurements[prefix + "tw_matched"] = coverage["TRADITIONAL"]["matched"]
+        fidelity = runpy.run_path(str(HERE / "gap_audit.py"))["han_fidelity"](primary, derived, shipped)
+        write(output / "han-fidelity.json", fidelity)
+        for label, mode in (("mode", "by_mode"), ("tw", "TRADITIONAL")):
+            measurements.update({label + "_han_" + k: v for k, v in fidelity[mode].items()})
     # Link with no path to the reference or user data.
     image = tmp / "lookup.a2"
     run(*compiler, "link", sources[final_stage], patch, image, "--audit")
