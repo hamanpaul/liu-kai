@@ -119,6 +119,7 @@ def component_rules(tmp, output):
             return subprocess.check_output(command, input=data, env=clean, cwd=job).replace(b"\r\n", b"\n")
 
         features = invoke(*PYTHON, "features.py", "features")
+        (job / "features.txt").write_bytes(features)
         codes = invoke(binary, data=features)
         (job / "codes.tsv").write_bytes(codes)
         files = {"features": features, "native": codes}
@@ -900,12 +901,15 @@ def main(action, output):
             gradle(":core:check", ":cli:check", ":app:testDebugUnitTest", "assembleDebug")
             metrics = {"verified": 1}
         elif action in ("reproduce", "compare", "benchmark", "windows", "control", "ranking",
-                        "bundle", "layouts", "demand", "b4", "b4-compare", "a2-compat", "a2-rebuild"):
+                        "bundle", "layouts", "demand", "b4", "b4-compare", "a2-compat", "a2-rebuild", "shortcuts"):
             metrics = reproduce(tmp, output)
-            if action in ("b4", "b4-compare", "a2-compat", "a2-rebuild"):
+            if action in ("b4", "b4-compare", "a2-compat", "a2-rebuild", "shortcuts"):
                 metrics.update(component_rules(tmp, output))
                 if action in ("a2-compat", "a2-rebuild"):
                     metrics.update(compatibility(tmp, output, rebuild=action == "a2-rebuild"))
+                elif action == "shortcuts":
+                    measure = runpy.run_path(str(HERE / "shortcuts.py"))["measure"]
+                    metrics.update(measure(tmp, output, HERE, build, control_table, write))
                 elif action == "b4":
                     metrics.update(benchmark(tmp, output, ("b3", "b4")))
                 else:
