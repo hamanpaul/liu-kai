@@ -30,6 +30,7 @@ New-Item -ItemType Directory -Force build/testpilot | Out-Null
 | `decoder-windows-package` | 驗證 WiX 建置輸出、封裝索引、TSF DLL 在隔離文件上屏及檔案卸載交易。未安裝或註冊輸入法 |
 | `decoder-windows-sandbox` | 在一個全新離線 Windows Sandbox 核對安裝後的 DLL、索引及八個真實輸入案例。含 WinForms、RichEdit、WPF、長英文、同音、注音、Shift 及切回視窗後的 Shift |
 | `decoder-android-package` | 透過 Gradle 建置 A2 debug APK、測試 APK 與 JVM 單元測試，核對字表、報告以及 arm64-v8a、armeabi-v7a、x86、x86_64 的原生庫 |
+| `decoder-android-release` | 在 Linux 建置環境指定 `LIUKAI_RELEASE_APK` 和 `LIUKAI_REFERENCE_APK`（0.1.5）。驗證成品版本和簽章，記錄 APK、字表壓縮前後及各 ABI 程式庫大小，不執行安裝 |
 | `decoder-android-storage` | 在指定模擬器的 debug APK 執行隔離儲存測試，驗證升級、自訂詞、使用者匯入損壞與恢復。完整 E2E 在設定 `LIUKAI_A2_BASE` 時一併執行並收集覆蓋率 |
 | `hw-a2-product`（`liu_kai` 外掛） | 透過實體鍵盤事件在模擬器輸入框確認「對嘸中」 |
 | `decoder-a2-rebuild` | 僅從公開資料和獨立的例外層重建，驗證原始碼表路徑沒有傳入，核對整個執行期檔案的 SHA-256 |
@@ -90,7 +91,7 @@ $env:LIUKAI_REFERENCE_APK = (Resolve-Path '<本機 liu-kai-android-0.1.5.apk>').
 & $tp --root build/testpilot liu_kai_decoder --case decoder-release-parity
 ```
 
-B1 到 B4 使用隔離的 Python 行程、檔案白名單及雜湊檢查。生成行程不接收原表或 APK 路徑。需要對照資料的測例都在各自的生成與核對完成後才讀取原表。只有 `decoder-bundle-identity` 需要 APK。B3 的兩次生成清單 SHA-256 都須等於 `6b773f9746c5bb14ba5d342a47999d9b08d3806d9e2a2b1d094f94b15fd52a91`。這些檢查界定生成器的資料流，不代表已取得各項資料的散布授權。
+B1 到 B4 使用隔離的 Python 行程、檔案白名單及雜湊檢查。生成行程不接收原表或 APK 路徑。需要對照資料的測例都在各自的生成與核對完成後才讀取原表。只有 `decoder-bundle-identity` 和 `decoder-android-release` 需要舊版 APK。B3 的兩次生成清單 SHA-256 都須等於 `6b773f9746c5bb14ba5d342a47999d9b08d3806d9e2a2b1d094f94b15fd52a91`。這些檢查界定生成器的資料流，不代表已取得各項資料的散布授權。
 
 Windows 的 `decoder-windows-profile`、`decoder-windows-layouts` 及 `decoder-a2-product` 需要本機有 [Windows 0.1.6 原始碼](https://github.com/hamanpaul/liu-kai/commit/9217964f96665fbbfb409d47bfd9591fb0f13f0d) 的 Git 物件。三者在比對階段只取該版本的 C++ 標頭，以當時的 TSV 查詢方式作為基準。`decoder-a2-product` 另將實際相容索引的量測存入 `windows-profile.json`，原始資料在 `windows-load.csv` 和 `windows-stroke.csv`。載入時間為五個新程序的中位數，未清系統快取。逐鍵時間為九輪查詢平均耗時的中位數，不涵蓋輸入視窗及螢幕繪製。
 

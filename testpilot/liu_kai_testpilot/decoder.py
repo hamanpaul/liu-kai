@@ -14,6 +14,7 @@ from testpilot.api import CaseValidationError, OutcomeUnknown, PluginBase, fail,
 DATA = "LIUKAI_BENCH_DATA"
 REFERENCE = "LIUKAI_REFERENCE_TSV"
 APK = "LIUKAI_REFERENCE_APK"
+RELEASE_APK = "LIUKAI_RELEASE_APK"
 PATCH = "LIUKAI_A2_PATCH"
 BASE = "LIUKAI_A2_BASE"
 INPUT_FILES = ("inputs/Unihan.zip", "inputs/ids.txt", "inputs/graphics-bddc96d.txt")
@@ -24,6 +25,7 @@ REQUIREMENTS = {
     "a2-rebuild": (DATA, PATCH),
     "a2-product": (BASE, REFERENCE, "JAVA_HOME"),
     "android-package": (BASE, "ANDROID_HOME", "JAVA_HOME"),
+    "android-release": (APK, RELEASE_APK, "ANDROID_HOME", "JAVA_HOME"),
     "android-storage": ("ANDROID_HOME",),
     "reproduce": (DATA,),
     "compare": (DATA, REFERENCE),
@@ -104,7 +106,7 @@ class Plugin(PluginBase):
         cmd = [sys.executable, "-B", "-I", "-X", "utf8", "testpilot/workloads/decoder/run.py",
                step["action"], str(output)]
         env = os.environ.copy()
-        for key in (DATA, REFERENCE, APK, PATCH, BASE):
+        for key in (DATA, REFERENCE, APK, RELEASE_APK, PATCH, BASE):
             if key in REQUIREMENTS[step["action"]]:
                 env[key] = str(Path(env[key]).resolve())
             else:

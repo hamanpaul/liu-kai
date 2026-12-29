@@ -1,0 +1,11 @@
+id: decoder-android-release
+name: 核對 Android 發行包簽章、版本、A2 和四種架構並與 0.1.5 比較大小
+steps:
+  - id: run
+    action: android-release
+    timeout: 90
+pass_criteria:
+  - {metric: image_verified, equals: 1}
+  - {metric: abis, equals: 4}
+  - {metric: dictionary_bytes, equals: 587912}
+  - {metric: baseline_apk_bytes, equals: 1306396}

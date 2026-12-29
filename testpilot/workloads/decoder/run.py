@@ -653,13 +653,26 @@ def check_abi(abi, data):
     check(b"Java_com_hamanpaul_liukai_decoder_NativeIndex_lookup\0" in data, "missing JNI")
 
 
-def android_package(output):
-    gradle(":app:testDebugUnitTest", ":app:assembleDebug", ":app:assembleDebugAndroidTest")
-    apk = ROOT / "app/build/outputs/apk/debug/app-debug.apk"
+def android_package(output, release=False):
+    metrics = {}
+    if release:
+        apk = Path(os.environ["LIUKAI_RELEASE_APK"])
+        run(*PYTHON, ROOT / "scripts/android-release.py", "verify", apk)
+        old = Path(os.environ["LIUKAI_REFERENCE_APK"])
+        check(hashlib.sha256(old.read_bytes()).hexdigest() ==
+              "34f18c1cdf626bd3478ccb53b27bef52c7122ddb02d4ccd66166147b6f9812c4", "expected Android 0.1.5")
+        with zipfile.ZipFile(old) as archive:
+            legacy = archive.getinfo("assets/bundled.liutable")
+            metrics.update(baseline_apk_bytes=old.stat().st_size, baseline_dictionary_bytes=legacy.file_size,
+                           baseline_dictionary_packed=legacy.compress_size)
+    else:
+        gradle(":app:testDebugUnitTest", ":app:assembleDebug", ":app:assembleDebugAndroidTest")
+        apk = ROOT / "app/build/outputs/apk/debug/app-debug.apk"
     sizes = {}
     with zipfile.ZipFile(apk) as archive:
         check("assets/bundled.liutable" not in archive.namelist(), "duplicate bundled data")
         image = archive.read("assets/dictionary.a2")
+        metrics["dictionary_packed"] = archive.getinfo("assets/dictionary.a2").compress_size
         check(hashlib.sha256(image).hexdigest() == PRODUCT_SHA256, "wrong APK dictionary")
         check(PRODUCT_SHA256[:16] in archive.read("assets/dictionary-report.txt").decode(), "wrong report")
         for abi in ANDROID_ABIS:
@@ -668,7 +681,8 @@ def android_package(output):
             sizes[abi] = len(data)
     write(output / "payload.json", {"dictionary_sha256": PRODUCT_SHA256, "native_bytes": sizes,
                                    "apk_bytes": apk.stat().st_size, "apk_sha256": hashlib.sha256(apk.read_bytes()).hexdigest()})
-    return {"image_verified": 1, "abis": len(sizes), "dictionary_bytes": len(image)}
+    return {**metrics, "apk_bytes": apk.stat().st_size, "image_verified": 1,
+            "abis": len(sizes), "dictionary_bytes": len(image)}
 
 
 def ndk(tmp, target=None):
@@ -761,8 +775,8 @@ def main(action, output):
             metrics = {"verified": 1}
         elif action == "a2-product":
             metrics = product_index(tmp, output)
-        elif action == "android-package":
-            metrics = android_package(output)
+        elif action in ("android-package", "android-release"):
+            metrics = android_package(output, release=action == "android-release")
         elif action == "android-storage":
             metrics = android_storage(output)
         elif action == "gradle":

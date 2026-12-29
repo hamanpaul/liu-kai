@@ -76,7 +76,7 @@ def test_environment(subject, monkeypatch, tmp_path):
 
 def test_reference_boundaries(subject, monkeypatch, tmp_path):
     p, cases = subject
-    for name in (decoder.DATA, decoder.REFERENCE, decoder.APK, decoder.PATCH, decoder.BASE):
+    for name in (decoder.DATA, decoder.REFERENCE, decoder.APK, decoder.RELEASE_APK, decoder.PATCH, decoder.BASE):
         monkeypatch.setenv(name, str(tmp_path / name))
     readers = {"b1-ranking", "b3-compare", "release-parity", "offline-control",
                "bundle-identity", "windows-layouts", "b4-compare", "b4-release-parity", "a2-compat", "a2-product"}
@@ -89,7 +89,8 @@ def test_reference_boundaries(subject, monkeypatch, tmp_path):
         response = p.execute_step(job, job["steps"][0], None)
         child = worker.call_args.kwargs["env"]
         assert (decoder.REFERENCE in child) == (key in readers)
-        assert (decoder.APK in child) == (key == "bundle-identity")
+        assert (decoder.APK in child) == (key in ("bundle-identity", "android-release"))
+        assert (decoder.RELEASE_APK in child) == (key == "android-release")
         assert (decoder.PATCH in child) == (key == "a2-rebuild")
         assert (decoder.BASE in child) == (key in ("a2-product", "android-package"))
         if key in readers or key == "a2-rebuild":
