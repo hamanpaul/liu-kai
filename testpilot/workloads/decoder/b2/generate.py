@@ -24,7 +24,8 @@ if extensions:
         "a84694c801290033b7e3f79303c71fcdcae595afc3a47481496dc051832369d0",
         "0910def2870d1e4cb38c4064f060de5efc48bb73fee6d5f7447657fa121fa260"),strict=True):
         FILES[IDS.parent/f'IDS-UCS-Ext-{block}.txt']=sha
-hierarchy_only=sys.argv[2:]==['--hierarchy']
+four_keys=sys.argv[2:]==['--hierarchy-visible']
+hierarchy_only=four_keys or sys.argv[2:]==['--hierarchy']
 require((len(sys.argv)==2 or shapes_only or hierarchy_only) and re.fullmatch('[a-z0-9_-]+',sys.argv[1]),"use a fresh subdirectory")
 OUT=D/sys.argv[1]
 OUT.mkdir()
@@ -37,7 +38,7 @@ def audit(event,a):
         if (a[2] & (os.O_WRONLY|os.O_RDWR|os.O_CREAT))!=0:
             require(p.parent==OUT and a[1] and '+' not in a[1],"unexpected output "+str(p))
         else:
-            require(p in FILES or p==D/'generate.py',"unexpected read "+str(p))
+            require(p in FILES or p==D/'generate.py' or (four_keys and p==D/'visible.py'),"unexpected read "+str(p))
             reads.append(p.relative_to(D.parent).as_posix())
     if event in ('subprocess.Popen','os.system','socket.connect','os.listdir','os.scandir'):
         raise RuntimeError(event)
@@ -391,6 +392,10 @@ def parse_shape(expr,i=0):
 
 UNKNOWN='?'
 structural=[]
+if four_keys:
+    visible={}
+    exec(compile((D/'visible.py').read_bytes(),'visible.py','exec'),visible)
+    streams=[]
 def refined(region):
     @functools.lru_cache(None)
     def splits(t,ids_only=False):
@@ -429,8 +434,19 @@ def refined(region):
         return tuple(unique.values())
 
     if hierarchy_only:
+        if four_keys:
+            read=visible['reader'](family,splits)
         def hierarchy(ch):
             choices=derive(ch,10)
+            if four_keys:
+                # Same population and same budget for both controls. Do not
+                # force a longer shape onto a numeral or an intact short form.
+                before=after=()
+                if choices and ch not in digits and len(choices[0][1])>=4:
+                    before=tuple(''.join(family.get(p,UNKNOWN) for p in parts)
+                                 for _,parts in choices if len(parts)>=4)
+                    after=read(ch)
+                streams.append(' '.join(before)+'\t'+' '.join(after)+'\n')
             if ch in digits or not choices:return '-'
             primary=choices[0][1]
             if len(primary)<3 or UNKNOWN in primary:return '-'
@@ -480,6 +496,8 @@ if hierarchy_only:
     predictors={region:refined(region) for region in dict.fromkeys(regions)}
     write('hierarchy.txt',''.join(predictors[r](scopes[s,c][0])+'\n'
                                   for s,scope,r in modes for c in sorted(scope)))
+    if four_keys:
+        write('visible.tsv',''.join(streams))
     sys.exit(0)
 if shapes_only:
     # A sorted stream of Unicode scalars only. Native compose owns all coding.

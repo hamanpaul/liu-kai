@@ -62,6 +62,15 @@ pass_criteria:
   - {metric: largest_new_keys, equals: 6}
   - {metric: largest_new_prefixes, equals: 0}
   - {metric: largest_proposed, equals: 211808}
+  - {metric: kept_four_pairs, equals: 50195}
+  - {metric: kept_four_targets, equals: 21900}
+  - {metric: raw_four_pairs, equals: 48166}
+  - {metric: raw_four_targets, equals: 21900}
+  - {metric: visible_added, equals: 3301}
+  - {metric: visible_pairs, equals: 51433}
+  - {metric: visible_removed, equals: 34}
+  - {metric: visible_targets, equals: 21900}
+  - {metric: four_key_proposed, equals: 214346}
   - {metric: radical_paths_changed_prefixes, equals: 0}
   - {metric: radical_paths_extendable_leaves, equals: 0}
   - {metric: radical_paths_new_keys, equals: 1195}

@@ -14,10 +14,11 @@ def rows(path):
             yield line.rstrip("\n").split("\t")
 
 
-def hierarchy(tmp, job, binary, python):
+def hierarchy(tmp, job, binary, python, *, four_keys=False):
     clean = {k: v for k, v in os.environ.items() if not k.startswith("LIUKAI_")}
     tree_dir = "tree-" + job.name
-    subprocess.run([*python, tmp / "b2/generate.py", tree_dir, "--hierarchy"], check=True, env=clean)
+    action = "--hierarchy-visible" if four_keys else "--hierarchy"
+    subprocess.run([*python, tmp / "b2/generate.py", tree_dir, action], check=True, env=clean)
     tree = (tmp / "b2" / tree_dir / "hierarchy.txt").read_bytes()
     return subprocess.check_output([binary], input=tree, env=clean).decode("ascii").splitlines()
 

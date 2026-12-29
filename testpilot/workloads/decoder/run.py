@@ -1080,6 +1080,8 @@ def main(action, output):
                                                        ("glyphs", "propagation", "glyphs"),
                                                        ("largest", "glyphs", "largest"),
                                                        ("radical_paths", "largest", "radical_paths"),
+                                                       ("visible", "raw_four", "visible"),
+                                                       ("kept_four", "raw_four", "kept_four"),
                                                        ("menus", "propagation", "menus"),
                                                        ("substitution", "sectioned", "substitution")):
                             (output / folder).mkdir()

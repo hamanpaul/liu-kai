@@ -223,6 +223,26 @@ pass_criteria:
   - {metric: largest_new_keys, equals: 6}
   - {metric: largest_new_prefixes, equals: 0}
   - {metric: largest_proposed, equals: 211808}
+  - {metric: kept_four_pairs, equals: 50195}
+  - {metric: kept_four_targets, equals: 21900}
+  - {metric: raw_four_pairs, equals: 48166}
+  - {metric: raw_four_targets, equals: 21900}
+  - {metric: visible_added, equals: 3301}
+  - {metric: visible_pairs, equals: 51433}
+  - {metric: visible_removed, equals: 34}
+  - {metric: visible_targets, equals: 21900}
+  - {metric: four_key_proposed, equals: 214346}
+  - {metric: four_key_multi_code_misses, equals: 4072}
+  - {metric: four_key_only_code_misses, equals: 3139}
+  - {metric: four_key_raw_matched, equals: 118}
+  - {metric: four_key_raw_new_han, equals: 50}
+  - {metric: four_key_raw_proposed, equals: 1960}
+  - {metric: four_key_raw_recovered, equals: 78}
+  - {metric: four_key_spare_matched, equals: 8}
+  - {metric: four_key_spare_new_han, equals: 3}
+  - {metric: four_key_spare_proposed, equals: 578}
+  - {metric: four_key_spare_recovered, equals: 4}
+  - {metric: four_key_unresolved, equals: 34237}
   - {metric: radical_paths_changed_prefixes, equals: 0}
   - {metric: radical_paths_extendable_leaves, equals: 0}
   - {metric: radical_paths_new_keys, equals: 1195}
@@ -251,6 +271,44 @@ pass_criteria:
   - {metric: largest_ranked_new_hits, equals: 0}
   - {metric: largest_ranked_top, equals: 24104}
   - {metric: largest_stroke_queries, equals: 112807}
+  - {metric: kept_four_probes_per_index, equals: 3817216}
+  - {metric: kept_four_ranked_extra_keys, equals: 28971}
+  - {metric: kept_four_ranked_full, equals: 10997}
+  - {metric: kept_four_ranked_full_gain, equals: 64}
+  - {metric: kept_four_ranked_full_loss, equals: 0}
+  - {metric: kept_four_ranked_hit, equals: 13920}
+  - {metric: kept_four_ranked_lost_hits, equals: 0}
+  - {metric: kept_four_ranked_new_hits, equals: 72}
+  - {metric: kept_four_ranked_top, equals: 11861}
+  - {metric: kept_four_rounds, equals: 9}
+  - {metric: kept_four_stroke_queries, equals: 17676}
+  - {metric: raw_four_ranked_full, equals: 10933}
+  - {metric: raw_four_ranked_hit, equals: 13848}
+  - {metric: raw_four_ranked_top, equals: 11796}
+  - {metric: visible_han_combined, equals: 16641}
+  - {metric: visible_han_existing, equals: 16511}
+  - {metric: visible_han_gained, equals: 95}
+  - {metric: visible_han_lost, equals: 0}
+  - {metric: visible_han_raw, equals: 13848}
+  - {metric: visible_han_reference, equals: 29993}
+  - {metric: visible_han_retained, equals: 13920}
+  - {metric: visible_han_retained_combined, equals: 16637}
+  - {metric: visible_han_visible, equals: 13943}
+  - {metric: visible_probes_per_index, equals: 3817216}
+  - {metric: visible_ranked_extra_keys, equals: 29059}
+  - {metric: visible_ranked_full, equals: 10933}
+  - {metric: visible_ranked_full_gain, equals: 69}
+  - {metric: visible_ranked_full_loss, equals: 69}
+  - {metric: visible_ranked_hit, equals: 13943}
+  - {metric: visible_ranked_lost_hits, equals: 0}
+  - {metric: visible_ranked_new_hits, equals: 95}
+  - {metric: visible_ranked_top, equals: 11838}
+  - {metric: visible_rounds, equals: 9}
+  - {metric: visible_stroke_queries, equals: 17168}
+  - {metric: visible_union_matched, equals: 130}
+  - {metric: visible_union_new_han, equals: 54}
+  - {metric: visible_union_proposed, equals: 2793}
+  - {metric: visible_union_recovered, equals: 83}
   - {metric: radical_meaning_matched, equals: 18}
   - {metric: radical_meaning_new_han, equals: 5}
   - {metric: radical_meaning_proposed, equals: 29958}

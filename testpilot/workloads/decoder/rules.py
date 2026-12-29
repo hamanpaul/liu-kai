@@ -44,6 +44,10 @@ REGIONAL_ORDER = "58b50d8dde36a8397e79aec1068cba3ec4dd46a5866922f52d0d3fd040d4b5
 REGIONAL_FREEZE = "a2142bb312616c0939808ee67143287848385dd0df4d1aea7bb0725d45486181"
 FILLED_ORDER = "693ead70f44e455d11e3ee1eba97e7a591e9224a6e912812b48f0b1f53a936d5"
 TRANSFER_FREEZE = {
+    "raw_four_order": "ae8306156884b6aeae9206fff12c728fbd5d2df3341d370c4510d97fd3d47be1",
+    "visible_order": "7332f14e115b098c911f99108dacbae8ae0c4fc7d3cb17cc941381912e301493",
+    "kept_four_order": "4d6b80d8b9e727c7f3fa0a606f391093b9920048f5bc902b5153256db2f63262",
+    "four_key": "fe48f6d3a6daab48456cdc7ffdd28bf60d156b35d072a6fb63377fa4d4f3a738",
     "radical_paths_order": "a5fcdf532bd7a95914f9d9d3cf209929bd16adb3e9dcca475d993e93fbfc9627",
     "radicals_order": "0152bbfea056211202bd375b779d627a07facfc6e904b220e41b7a09a9b3c818",
     "radical_shape_order": "6e20250c28a262211707c22235aa3752ddd03ba5a7c3e938718d265f065a4515",
@@ -180,6 +184,28 @@ def one_per_character(tmp, job, lines, alternates):
             trees.hexdigest(), regional.hexdigest()), inputs
 
 
+def compose_streams(compiler, streams, work):
+    clean = {k: v for k, v in os.environ.items() if not k.startswith("LIUKAI_")}
+    payload = "".join(f"{code} {tail} ? 0{' -' * len(code)}\n" for code, tail in streams)
+    result = subprocess.check_output([compiler], input=payload.encode("ascii"), env=clean, cwd=work)
+    return (line.partition("\t")[0] for line in result.decode("ascii").splitlines())
+
+
+def four_key_controls(tmp, job, compiler, inputs, weights, rows):
+    path = tmp / "b2" / ("tree-" + job.name)
+    columns = ([], [])
+    for (mode, char, *_), values in zip(inputs, rows(path / "visible.tsv"), strict=True):
+        for column, value in zip(columns, values, strict=True):
+            streams = value.split()
+            if len(streams) > 3 or any(len(s) < 4 for s in streams):
+                raise ValueError("invalid four-key budget")
+            column.extend((mode, char, s) for s in streams)
+    for items in columns:
+        codes = compose_streams(compiler, ((s, "?") for _, _, s in items), path)
+        candidates = ((m, k, c) for (m, c, _), k in zip(items, codes, strict=True))
+        yield next(novel_groups((candidates,), weights, set()))
+
+
 def generate(tmp, job, here, decoder, compiler, python, previous):
     rows = previous["rows"]
     work = tmp / ("rules-" + job.name)
@@ -213,12 +239,11 @@ def generate(tmp, job, here, decoder, compiler, python, previous):
     # Additional context can yield zero or more shapes per glyph. Use the
     # same C++ composer for truncation and completion as the fixed controls.
     extra = list(rows(work / "contexts.tsv"))
-    payload = "".join(f"{code} {tail} ? 0{' -' * len(code)}\n" for _, _, code, tail in extra)
-    stream = subprocess.check_output([compiler], input=payload.encode("ascii"), env=clean, cwd=work)
+    codes = compose_streams(compiler, ((code, tail) for _, _, code, tail in extra), work)
     contextual = {name: [] for name in (*CONTEXT, *LOCAL, *COMPONENTS, *BOUNDED, *MAXIMUM, *RADICALS, "bars")}
-    for (index, name, _, _), line in zip(extra, stream.decode("ascii").splitlines(), strict=True):
+    for (index, name, _, _), key in zip(extra, codes, strict=True):
         m, c, *_ = inputs[int(index)]
-        contextual[name].append((m, line.partition("\t")[0], c))
+        contextual[name].append((m, key, c))
     # Keep the seven-column experiment and its frozen order unchanged.
     raw = b"".join(line for i, line in enumerate(lines) if i % STRIDE < len(RULES))
     # Keep every B4 position. Reuse the same independent assignment limits,
@@ -319,7 +344,7 @@ def freeze(tmp, output, here, decoder, build, write, python, *, stages=False, bl
     names = ("primary", "structural", "ids", "derived") if stages else ("derived",)
     sources = {name: tmp / (name + ".tsv") for name in
                (*names, "integrated", "projected", "nested", "regional", "transfer", "converted", "spelling",
-                "contextual", "localized", *SINGLE_KEY_STAGES)}
+                "contextual", "localized", *SINGLE_KEY_STAGES, "four_key")}
     frozen = {}
 
     def pin_order(name, folder, candidates):
@@ -328,6 +353,7 @@ def freeze(tmp, output, here, decoder, build, write, python, *, stages=False, bl
             raise ValueError("unstable output conversion: " + name)
 
     jobs = [tmp / "b4" / attempt for attempt in ("first", "repeat")]
+    shutil.copyfile(decoder / "visible.py", tmp / "b2/visible.py")
     with ThreadPoolExecutor(max_workers=2) as pool:
         runs = [pool.submit(generate, tmp, job, here, decoder, compiler, python, previous) for job in jobs]
     for job, future in zip(jobs, runs, strict=True):
@@ -337,7 +363,7 @@ def freeze(tmp, output, here, decoder, build, write, python, *, stages=False, bl
             raw, classified, ranked, single, inputs, contracted, context, coverage, usage = generated
         elif generated != (raw, classified, ranked, single, inputs, contracted, context, coverage, usage):
             raise ValueError("unstable rule output")
-        tree = previous["hierarchy"](tmp, job, binary, python)
+        tree = previous["hierarchy"](tmp, job, binary, python, four_keys=True)
         content = {name: previous["structural_source"](job, expand=name != "primary",
                     tree=tree if name in ("ids", "derived") else None, abbreviate=name == "derived")
                    for name in names}
@@ -377,6 +403,10 @@ def freeze(tmp, output, here, decoder, build, write, python, *, stages=False, bl
         native = native_spellings(inputs, rows(layer / "codes.tsv"),
             (rows(tmp / n / attempt / "dictionary.tsv") for n in (*TREES, *REGIONAL)))
         weights = {(m, c): int(weight) for m, c, _, _, weight in inputs}
+        raw_four, visible = four_key_controls(tmp, job, compiler, inputs, weights, rows)
+        kept = runpy.run_path(str(decoder / "visible.py"))["preserve"](raw_four, visible)
+        for name, control in (("raw_four", raw_four), ("visible", visible), ("kept_four", kept)):
+            pin_order(name, tmp / name / attempt, control)
         converted = proposals["convert"](weights, generated_pairs(content["regional"]), native,
                                          variants, reverse, set(generated_pairs(content["transfer"])))
 
@@ -454,6 +484,10 @@ def freeze(tmp, output, here, decoder, build, write, python, *, stages=False, bl
 
         extra = novel_groups((context[name] for name in MAXIMUM), weights, seen)
         largest, largest_counts = extend("largest", MAXIMUM, extra, "glyphs", guarded)
+        # Only the frozen, position-preserving control supplies additional
+        # explanations. Unmatched rows cannot become approved exceptions.
+        content["four_key"], four_counts = merge(content["largest"], (), (),
+                                                   rows(tmp / "kept_four" / attempt / "dictionary.tsv"))
         # Probe ambiguous radical names separately. Do not add guesses to
         # the production source or to the compatibility exception budget.
         alternatives = list(novel_groups((context[name] for name in RADICALS), weights, seen))
@@ -489,6 +523,7 @@ def freeze(tmp, output, here, decoder, build, write, python, *, stages=False, bl
     write(output / "propagation.json", propagation_counts)
     write(output / "glyphs.json", glyph_counts)
     write(output / "largest.json", largest_counts)
+    write(output / "four_key.json", four_counts)
     write(output / "component-usage.json", usage)
     write(output / "stroke-coverage.json", coverage)
     write(output / "proposals.json", base_counts)
@@ -572,6 +607,23 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     propagation = evaluation["read"](tmp / "propagation/first/dictionary.tsv")
     glyphs = evaluation["read"](tmp / "glyphs/first/dictionary.tsv")
     largest = evaluation["read"](tmp / "largest/first/dictionary.tsv")
+    raw_four, visible = (evaluation["read"](tmp / name / "first/dictionary.tsv")
+                         for name in ("raw_four", "visible"))
+    before_four, after_four = map(evaluation["pairs"], (raw_four, visible))
+    kept = evaluation["read"](tmp / "kept_four/first/dictionary.tsv")
+    retained = evaluation["pairs"](kept)
+    if (any(kept.get(k) != v for k, v in raw_four.items())
+            or any(len(kept[k]) != 1 for k in kept.keys() - raw_four.keys())
+            or not (retained - before_four) <= after_four):
+        raise ValueError("changed four-key menu or added unsupported keys")
+    for name, keys in (("raw_four", before_four), ("visible", after_four), ("kept_four", retained)):
+        budgets = Counter((m, c) for m, key, c in keys if len(key) == 4)
+        if not budgets or max(budgets.values()) > 3 or sum(budgets.values()) != len(keys):
+            raise ValueError("invalid four-key result")
+        result[name + "_pairs"] = len(keys)
+        result[name + "_targets"] = len(budgets)
+    result["visible_added"] = len(after_four - before_four)
+    result["visible_removed"] = len(before_four - after_four)
     radicals = evaluation["read"](tmp / "radicals/first/dictionary.tsv")
     paths_control = evaluation["read"](tmp / "radical_paths/first/dictionary.tsv")
     section_sizes = Counter()
@@ -663,6 +715,10 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     propagated, forms = check_family("propagation", PROPAGATION, reused, components, propagation)
     with_glyphs, signs_added = check_family("glyphs", GLYPHS, propagated, propagation, glyphs)
     with_largest, selected = check_family("largest", MAXIMUM, with_glyphs, glyphs, largest)
+    with_four = evaluation["pairs"](evaluation["read"](sources["four_key"]))
+    if with_four != with_largest | retained:
+        raise ValueError("unverified four-key union")
+    result["four_key_proposed"] = len(with_four)
     variants = {name: evaluation["pairs"](evaluation["read"](tmp / name / "first/dictionary.tsv"))
                 for name in RADICALS}
     extra = set().union(*variants.values())
@@ -798,6 +854,8 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
                                         ("glyphs", glyphs, propagation), ("largest", largest, glyphs), ("menus", menus, propagation),
                                         ("radicals", radicals, largest),
                                         ("radical_paths", paths_control, largest),
+                                        ("raw_four", raw_four, raw_four), ("visible", visible, raw_four),
+                                        ("kept_four", kept, raw_four),
                                         ("evidence", evidence, propagation),
                                         ("substitution", substitution, sectioned),
                                         ("basic", basic, basic), ("sectioned", sectioned, basic),
@@ -859,6 +917,28 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     audit = reachability["compare"](filled, transferred, reference, truth - transfer, han.fullmatch)
     audit["converted_unresolved"] = reachability["partition"](reference, truth - combined, han.fullmatch)
     gap = runpy.run_path(str(here / "gap_audit.py"))
+    # Separate gains over the three-path control from gains beyond the entire
+    # independent B20 union. Never infer a rule from a reference spelling.
+    all_four = {p for p in truth if len(p[1]) == 4 and han.fullmatch(p[2])}
+    coverage = gap["recovery"](with_largest, {"visible": after_four - with_largest}, truth, han.fullmatch)
+    coverage["kept"] = gap["recovery"](with_largest,
+        {"raw": before_four - with_largest, "spare": retained - before_four - with_largest},
+        truth, han.fullmatch)
+    for step in ("raw", "spare"):
+        for metric in ("proposed", "matched", "recovered", "new_han"):
+            result["four_key_" + step + "_" + metric] = coverage["kept"][step][metric]
+    coverage["four_key_han"] = {name: len(pairs & all_four) for name, pairs in (
+        ("reference", truth), ("raw", before_four), ("visible", after_four),
+        ("gained", after_four - before_four), ("lost", before_four - after_four),
+        ("existing", with_largest), ("combined", with_largest | after_four),
+        ("retained", retained), ("retained_combined", with_largest | retained))}
+    result.update({"visible_han_" + k: v for k, v in coverage["four_key_han"].items()})
+    if (len((with_four - with_largest) & truth) !=
+            result["four_key_raw_matched"] + result["four_key_spare_matched"]):
+        raise ValueError("four-key contributions overlap")
+    result.update({"visible_union_" + k: coverage["visible"][k]
+                   for k in ("proposed", "matched", "recovered", "new_han")})
+    write(output / "visible-coverage.json", coverage)
     report = gap["recovery"](with_largest, variants, truth, han.fullmatch)
     for name in RADICALS:
         for field in ("proposed", "matched", "recovered", "new_han"):
@@ -871,7 +951,8 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
         raise ValueError("protected radical paths changed a selection")
     write(output / "radical-recovery.json", report)
     for stage, all_pairs in (("spelling", final), ("contextual", resolved), ("localized", local),
-                             ("components", reused), ("propagation", propagated), ("glyphs", with_glyphs), ("largest", with_largest)):
+                             ("components", reused), ("propagation", propagated), ("glyphs", with_glyphs),
+                             ("largest", with_largest), ("four_key", with_four)):
         missing = gap["summarize"](all_pairs, truth - all_pairs, han.fullmatch)
         write(output / (stage + "-audit.json"), missing)
         result[stage + "_unresolved"] = missing["total"]
@@ -894,7 +975,8 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     for label, pairs in (("rules", current), ("integrated", integrated), ("projected", projected_pairs),
                          ("nested", nested), ("regional", regional), ("transfer", transfer),
                          ("converted", combined), ("spelling", final), ("contextual", resolved), ("localized", local),
-                         ("components", reused), ("propagation", propagated), ("glyphs", with_glyphs), ("largest", with_largest)):
+                         ("components", reused), ("propagation", propagated), ("glyphs", with_glyphs),
+                         ("largest", with_largest), ("four_key", with_four)):
         gaps = previous["gap_counts"](first / "scope.tsv", pairs, truth, han)
         if sum(gaps.values()) + len(pairs & truth) != len(truth):
             raise ValueError("unaccounted reference pairs")
@@ -909,7 +991,8 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     for prefix, proposals in (("", integrated), ("projected_", projected_pairs), ("nested_", nested),
                               ("regional_", regional), ("transfer_", transfer), ("converted_", combined),
                               ("spelling_", final), ("contextual_", resolved), ("localized_", local),
-                              ("components_", reused), ("propagation_", propagated), ("glyphs_", with_glyphs), ("largest_", with_largest)):
+                              ("components_", reused), ("propagation_", propagated), ("glyphs_", with_glyphs),
+                              ("largest_", with_largest), ("four_key_", with_four)):
         found = evaluation["chars"](proposals & truth)
         result[prefix + "only_code_misses"] = len(only - found)
         result[prefix + "multi_code_misses"] = len(multi - found)

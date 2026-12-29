@@ -172,12 +172,58 @@ def check_radical_reader(decoder, structure):
     assert set(build(expressions, roots, raw, {"辶": "abcd"})("丁")) == {"moabcd"}
 
 
+def check_visible_reader(decoder):
+    module = runpy.run_path(str(decoder / "visible.py"))
+    build = module["reader"]
+    base = {("T", "aaab"): ["甲", "乙"], ("T", "aaac"): ["甲"]}
+    offered = {("T", key): ["甲"] for key in ("aabb", "aaaa", "aaab")}
+    kept = module["preserve"](base, offered | {("T", "abbb"): ["乙", "丙"], ("J", "aaab"): ["乙"]})
+    assert kept == base | {("T", "aaaa"): ["甲"], ("J", "aaab"): ["乙"]}
+    assert len(base) == 2 and base["T", "aaab"] == ["甲", "乙"]
+    roots = dict(zip("木口土日月水火金", "abcdefgh", strict=True))
+    shapes = {"首": [("前", "金")],
+              "前": [tuple(s) for s in ("木口土日", "木口土月", "木口土水", "火口土日")],
+              "末": [("木", "口", "土", "尾")],
+              "尾": [tuple(s) for s in ("木口土日", "月水火日", "水月火日", "月水火金")],
+              "中": [tuple("木口土?金")], "左": [tuple("?口土日金")],
+              "二": [tuple("木?土日金")], "三": [tuple("木口?日金")],
+              "右": [tuple("木口土日?")], "短": [tuple("木口土")],
+              "多": [tuple(s) for s in ("木口土日", "木口土月", "木口土水", "木口土金")],
+              "循": [("循", "木")], "環": [("圈",)], "圈": [("環",)],
+              "可": [("可",), tuple("木口土金")]}
+    read = build(roots, lambda token: shapes.get(token, []))
+
+    def visible(found):
+        return {keys[:3] + keys[-1] for keys in found}
+
+    # Prefix-only and suffix-only contexts must not spend their three slots
+    # on differences that the enclosing character will omit.
+    first, last = read("首"), read("末")
+    assert visible(first) == {"abch", "gbch"} and len(first) == 2
+    assert visible(last) == {"abcd", "abch"} and len(last) == 2
+    assert all(len(keys) == 5 for keys in first)
+    assert all(len(keys) == 7 for keys in last)
+    assert set(read("中")) == {"abc?h"}
+    assert all(read(form) == () for form in "左二三右短木未循環圈")
+    assert set(read("可")) == {"abch"}
+    # Keep only three distinct visible codes in split-priority order.
+    assert visible(read("多")) == {"abcd", "abce", "abcf"}
+    assert len(read("多")) == 3
+    # Expanding each already-known root costs two, so this nested route
+    # loses to the three direct alternatives despite split index zero.
+    ranked = {"八": [("九",)], "九": [tuple("木口土日")],
+              "優": [("八",), tuple("木口土月"), tuple("木口土水"), tuple("木口土金")]}
+    read = build(roots | {"八": "i", "九": "j"}, lambda token: ranked.get(token, []))
+    assert visible(read("優")) == {"abce", "abcf", "abch"}
+
+
 def check(decoder, job):
     check_bars(decoder)
     structure = runpy.run_path(str(decoder / "structure.py"))
     check_variants(decoder, SimpleNamespace(**structure))
     check_maximal_reader(structure)
     check_radical_reader(decoder, SimpleNamespace(**structure))
+    check_visible_reader(decoder)
     parse = structure["parse"]
     assert parse("⿲牛羊馬") == ("⿲", "牛", "羊", "馬")
     for incomplete in ("", "⿰日", "⿳日月", "⿱木木木", "⿰木&foo;", "⿾木", "㇯王一"):

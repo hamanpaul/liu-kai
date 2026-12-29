@@ -120,8 +120,16 @@ pass_criteria:
   - {metric: largest_tw_matched, equals: 13633}
   - {metric: largest_exceptions, equals: 34363}
   - {metric: largest_excluded, equals: 174274}
-  - {metric: exceptions_bytes, equals: 285296}
-  - {metric: ranks_bytes, equals: 187782}
+  - {metric: largest_unresolved_bytes, equals: 285296}
+  - {metric: largest_rank_bytes, equals: 187782}
+  - {metric: four_key_added, equals: 126}
+  - {metric: four_key_formula, equals: 37660}
+  - {metric: four_key_exceptions, equals: 34237}
+  - {metric: four_key_han_matched, equals: 15682}
+  - {metric: four_key_tw_matched, equals: 13681}
+  - {metric: four_key_excluded, equals: 176686}
+  - {metric: exceptions_bytes, equals: 284280}
+  - {metric: ranks_bytes, equals: 188412}
   - {metric: control_bytes, equals: 587912}
   - {metric: han_in_scope, equals: 20026}
   - {metric: han_generated, equals: 19828}
