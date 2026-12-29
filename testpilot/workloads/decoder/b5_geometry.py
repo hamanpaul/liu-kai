@@ -186,6 +186,12 @@ def tests(geo, visual):
                            widths, {}, dots, enclosed=True) == "囗丶丶丶丶"
     assert visual.sections("囗丶丶丶丶", framed, widths | {"囗": 3}, {}, dots) == "囗丶丶丶丶"
     assert visual.sections("囗丶丶丶", framed, widths, {}, dots, enclosed=True) == "囗丶丶丶"
+    # All four dots are a unit, even if the last one lies below the next root.
+    split_widths = widths | {"囗": 3, "灬": 4}
+    assert visual.sections("囗丶丶丶丶一", (left, bend, *fire, h, base),
+                           split_widths, {}, dots, enclosed=True) == "囗灬一"
+    assert visual.sections("丶丶丶丶一", (*fire, h), split_widths, {}, dots) == "灬一"
+    assert visual.sections("丶一", (fire[-1], h), split_widths, {}, dots) == "一丶"
     assert visual.sections("甲", box, widths, {"甲": "田丨"}, dots) == "田丨"
     assert visual.sections("甲", (h, v), widths, {"甲": "田丨"}, dots) == "甲"
     larger = visual.larger_root

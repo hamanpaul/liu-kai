@@ -73,11 +73,13 @@ def enclosure(expr, decompose):
 
 
 def sections(parts, paths, widths, grids, dots, enclosed=False):
-    """Keep a closed grid and each compact dot group together."""
-    if parts.startswith("囗") and len(parts) > 1:
+    """Group strokes in writing order before moving any independent root."""
+    if enclosed != parts.startswith("囗"):
+        return parts
+    if enclosed:
         # The outside is written in two runs. Never consume its strokes as
         # a contiguous prefix, even when the width of 囗 is known.
-        if not enclosed or not paths or len(paths) <= 3:
+        if not paths or len(paths) <= 3:
             return parts
         return "囗" + sections(parts[1:], paths[2:-1], widths, grids, dots)
     if not paths or any(not widths.get(root) for root in parts):
@@ -85,6 +87,7 @@ def sections(parts, paths, widths, grids, dots, enclosed=False):
     sizes = [widths[root] for root in parts]
     if sum(sizes) != len(paths):
         return parts
+    original = paths
     result = []
     start = 0
     for root, size in zip(parts, sizes, strict=True):
@@ -98,7 +101,8 @@ def sections(parts, paths, widths, grids, dots, enclosed=False):
         start = 0
     if start:
         result.append(dots(paths) or "丶" * start)
-    return "".join(result)
+    grouped = "".join(result)
+    return visual_order(grouped, original, widths) or grouped
 
 
 def visual_order(parts, paths, widths, enclosed=False):
