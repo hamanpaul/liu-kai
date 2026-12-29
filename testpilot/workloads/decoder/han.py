@@ -1,0 +1,87 @@
+"""Measure native primary-code availability, without reference or exception data."""
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+
+
+# Unicode 17.0 PropList.txt, Unified_Ideograph. Excludes punctuation and kana.
+HAN = re.compile(r"[\u3400-\u4DBF\u4E00-\u9FFF\uFA0E-\uFA0F\uFA11\uFA13-\uFA14\uFA1F\uFA21"
+                 r"\uFA23-\uFA24\uFA27-\uFA29\U00020000-\U0002A6DF\U0002A700-\U0002B81D"
+                 r"\U0002B820-\U0002CEAD\U0002CEB0-\U0002EBE0\U0002EBF0-\U0002EE5D"
+                 r"\U00030000-\U0003134A\U00031350-\U00033479]")
+GRAPHICS = "a28c478b5178e98f67f510b2d52fde08a69dc664654ef43498253b9b764d46ee"
+
+
+def counts(chars, features, codes):
+    metrics = dict(han_total=len(chars), han_generated=0, han_partial=0, han_unknown_shape=0,
+                   han_unknown_root=0, han_missing_tail=0)
+    for _, row, proposals in zip(chars, features.splitlines(), codes.splitlines(), strict=True):
+        roots, last, _, numeral, *_ = row.split()
+        # Match primary_source exactly. Never substitute an expansion or another tail.
+        primary = proposals.partition(b"\t")[0]
+        if primary:
+            if not re.fullmatch(rb"[a-z]{1,4}", primary):
+                raise ValueError("invalid primary code")
+            metrics["han_generated"] += 1
+            # A long code can omit unknown *interior* components.
+            metrics["han_partial"] += b"?" in roots
+        elif roots == b"?":
+            metrics["han_unknown_shape"] += 1
+        elif b"?" in roots[:3] + roots[-1:]:
+            metrics["han_unknown_root"] += 1
+        elif len(roots) < 3 and numeral == b"0" and last == b"?":
+            metrics["han_missing_tail"] += 1
+        else:
+            raise ValueError("unexplained native abstention")
+    metrics["han_unresolved"] = len(chars) - metrics["han_generated"]
+    return metrics
+
+
+def measure(tmp, output, here, decoder, inputs, python, build):
+    chars = "".join(ch for ch in map(chr, range(0x110000)) if HAN.fullmatch(ch))
+    if len(chars) != 101996:
+        raise ValueError("Unicode 17.0 Unified_Ideograph count")
+    scope = "".join(f"TRADITIONAL\t{ch}\tT\t{ch}\t0\n" for ch in chars).encode()
+    binary = tmp / ("compose.exe" if os.name == "nt" else "compose")
+    build(here / "b4/compose.cpp", binary)
+    clean = {k: v for k, v in os.environ.items() if not k.startswith("LIUKAI_")}
+    sources = {
+        "inputs/ids.txt": inputs / "ids.txt", "inputs/Unihan.zip": inputs / "Unihan.zip",
+        "graphics.txt": inputs / "graphics-bddc96d.txt", "b2/generate.py": here / "b2/generate.py",
+        "geometry.py": here / "b3/geometry.py", "features.py": here / "b4/features.py",
+    }
+    manifest = {}
+    for attempt in ("first", "repeat"):
+        job = tmp / attempt
+        for name, source in sources.items():
+            dest = job / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, dest)
+        (job / "scope.tsv").write_bytes(scope)
+        hashes = {name: hashlib.sha256((job / name).read_bytes()).hexdigest() for name in sources}
+        hashes["scope.tsv"] = hashlib.sha256(scope).hexdigest()
+        hashes["compose.cpp"] = hashlib.sha256((here / "b4/compose.cpp").read_bytes()).hexdigest()
+        hashes["formula.hpp"] = hashlib.sha256((decoder / "formula.hpp").read_bytes()).hexdigest()
+        # The isolated B2 generator verifies IDS and Unihan before deriving shapes.
+        if hashes["graphics.txt"] != GRAPHICS or manifest.setdefault("inputs", hashes) != hashes:
+            raise ValueError("unexpected Unicode workload inputs")
+
+        def invoke(*command, data=b""):
+            return subprocess.check_output(command, input=data, env=clean, cwd=job).replace(b"\r\n", b"\n")
+
+        invoke(*python, "b2/generate.py", "han", "--han", data=chars.encode())
+        shapes = (job / "b2/han/shapes.tsv").read_bytes()
+        (job / "shapes.tsv").write_bytes(shapes)
+        features = invoke(*python, "features.py", "features")
+        codes = invoke(binary, data=features)
+        results = {name: hashlib.sha256(blob).hexdigest()
+                   for name, blob in (("shapes.tsv", shapes), ("features", features), ("native", codes))}
+        if manifest.setdefault("results", results) != results:
+            raise ValueError("non-reproducible Unicode generation")
+    metrics = {**counts(chars, features, codes), "han_reproducible": 1}
+    manifest["metrics"] = metrics
+    (output / "han-unicode.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return metrics

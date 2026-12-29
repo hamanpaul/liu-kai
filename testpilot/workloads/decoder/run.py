@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import random
 import re
+import runpy
 import shutil
 import statistics
 import subprocess
@@ -625,14 +626,16 @@ def product_index(tmp, output):
     run(*compiler, base, image)
     table = control_table(tmp)
     clean_build = tmp / "bootstrap.a2"
-    run(*compiler, table, clean_build)
+    rejected = subprocess.run([*compiler, table, clean_build], capture_output=True)
+    check(rejected.returncode and not clean_build.exists(), "product silently accepted the reference TSV")
+    compile_index(table, clean_build)
     check(image.read_bytes() == clean_build.read_bytes(), "bootstrap differs from rebuilt A2")
     metrics = verify_image(tmp, output, table, image, replay_windows=True)
     check(hashlib.sha256(image.read_bytes()).hexdigest() == PRODUCT_SHA256, "unexpected product A2")
     if os.name == "nt":
         product_windows_profile(tmp, output, table, image, metrics)
     write(output / "a2-sha256.json", {"dictionary.a2": PRODUCT_SHA256})
-    return {**metrics, "product_identical": 1}
+    return {**metrics, "product_identical": 1, "reference_rejected": 1}
 
 
 def primary_source(job):
@@ -653,12 +656,7 @@ def primary_source(job):
 
 
 def han_coverage(scope, primary, table):
-    # Unicode 17.0 PropList.txt, Unified_Ideograph. Do not count punctuation,
-    # kana or multiple readings as separate Han characters.
-    han = re.compile(r"[\u3400-\u4DBF\u4E00-\u9FFF\uFA0E-\uFA0F\uFA11\uFA13-\uFA14\uFA1F\uFA21"
-                     r"\uFA23-\uFA24\uFA27-\uFA29\U00020000-\U0002A6DF\U0002A700-\U0002B81D"
-                     r"\U0002B820-\U0002CEAD\U0002CEB0-\U0002EBE0\U0002EBF0-\U0002EE5D"
-                     r"\U00030000-\U0003134A\U00031350-\U00033479]")
+    han = runpy.run_path(str(HERE / "han.py"))["HAN"]
 
     def pairs(path):
         with path.open(encoding="utf-8") as f:
@@ -729,9 +727,11 @@ def compatibility(tmp, output, rebuild=False):
     write(output / "a2-sha256.json", sums)
     if os.environ.get("LIUKAI_A2_EXPORT") == "1":
         # Never include real tables in the TestPilot report or in version control.
-        dest = ROOT / "build/decoder/compat" / sums["lookup.a2"][:16]
+        dest = ROOT / "build/decoder" / ("rebuild" if rebuild else "compat") / sums["lookup.a2"][:16]
         dest.mkdir(parents=True, exist_ok=True)
         for name, expected in sums.items():
+            if rebuild and name != "lookup.a2":
+                continue
             target = dest / name
             target.parent.mkdir(exist_ok=True)
             if not target.exists():
@@ -888,6 +888,10 @@ def main(action, output):
             metrics = {"verified": 1}
         elif action == "a2-product":
             metrics = product_index(tmp, output)
+        elif action == "han-scope":
+            inputs = Path(os.environ.pop("LIUKAI_BENCH_DATA")) / "inputs"
+            measure = runpy.run_path(str(HERE / "han.py"))["measure"]
+            metrics = measure(tmp, output, HERE, DECODER, inputs, PYTHON, build)
         elif action in ("android-package", "android-release"):
             metrics = android_package(tmp, output, release=action == "android-release")
         elif action == "android-storage":

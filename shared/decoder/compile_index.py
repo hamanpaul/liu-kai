@@ -176,9 +176,7 @@ def link(primary, directory):
 
 def product(path, report):
     """Package the verified compatibility base without changing its candidates."""
-    # The Windows release runner can bootstrap from the existing public
-    # Windows asset. Offline builds can instead use a formula + exception link.
-    image = encode(read_rows(path)) if path.suffix == ".tsv" else path.read_bytes()
+    image = path.read_bytes()
     if digest(image).hex() != BASE_SHA256:
         raise ValueError("unapproved compatibility base")
     if report:

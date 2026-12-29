@@ -130,6 +130,13 @@ jobs:
           name: windows-doctor-test-diagnostics-${{ github.sha }}
           path: windows/build/release-tests/doctor/**/*.log
           if-no-files-found: warn
+      - name: Prepare equivalent test index from the public Windows baseline
+        shell: pwsh
+        run: |
+          $base = Join-Path $env:RUNNER_TEMP 'ci-baseline.a2'
+          python -I -S -B -X utf8 ..\shared\decoder\compile_index.py .\assets\dictionary.tsv $base
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "LIUKAI_A2_BASE=$base" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Build installer from Windows version and source commit
         shell: pwsh
         run: |

@@ -8,6 +8,8 @@ param(
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\build-common.ps1"
 $repo = Resolve-Existing "$PSScriptRoot\.."
+Assert-Build (-not [string]::IsNullOrWhiteSpace($env:LIUKAI_A2_BASE)) 'Set LIUKAI_A2_BASE to the verified A2 index.'
+$base = Resolve-Existing $env:LIUKAI_A2_BASE
 $bin = Resolve-Existing $ToolchainBin
 $compiler = Resolve-Existing "$bin\g++.exe"
 $windres = Resolve-Existing "$bin\windres.exe"
@@ -53,7 +55,6 @@ try {
     $branding = "$work\branding.dll"
     & "$PSScriptRoot\build-branding.ps1" -Architecture x64 -Compiler $compiler -ResourceCompiler $windres `
         -OutputDll $branding
-    $base = if ($env:LIUKAI_A2_BASE) { Resolve-Existing $env:LIUKAI_A2_BASE } else { "$repo\assets\dictionary.tsv" }
     Invoke-Native 'A2 compilation failed.' {
         & python -I -S -B -X utf8 "$repo\..\shared\decoder\compile_index.py" product $base "$x64\dictionary.a2"
     }

@@ -14,7 +14,8 @@ SECTIONS=('TRADITIONAL','SIMPLIFIED','TW_SIMPLIFIED','JAPANESE')
 def require(condition,message):
     if not condition:raise ValueError(message)
 require(sys.flags.isolated and sys.flags.no_site,"python -I -S -X utf8 generate.py <new-folder>")
-require(len(sys.argv)==2 and re.fullmatch('[a-z0-9_-]+',sys.argv[1]),"use a fresh subdirectory")
+shapes_only=sys.argv[2:]==['--han']
+require((len(sys.argv)==2 or shapes_only) and re.fullmatch('[a-z0-9_-]+',sys.argv[1]),"use a fresh subdirectory")
 OUT=D/sys.argv[1]
 OUT.mkdir()
 # Enforce an input allowlist before any application data is read. This is an
@@ -237,7 +238,6 @@ def generate(builder):
         predict.cache_clear()
     return by_mode
 
-control=generate(formula)
 # Public features from the B1 layered experiment. Do not train on the reference.
 local={'T':{c for c,v in u['kCNS1986'].items() if v.startswith('1-')},
        'G':{c for c,v in u['kTGH'].items() if v.startswith('2013:') and int(v[5:])<=3500},
@@ -261,18 +261,20 @@ def ordered(proposals,bonus=32):
     return rows
 def serialize(rows):
     return ('section\tcode\ttext\tposition\tvariant\n'+''.join('\t'.join(row)+'\n' for row in rows)).encode()
-layered=serialize(ordered(control))
-control_digest=digest(layered)
-require(control_digest=='a15fef04b50ab08dc227ba284025d71f71e0591e0fccbd72122e147869262a7e',
-        'B1 layered regeneration '+control_digest)
-meta['control_sha256']=control_digest
-write('layered.tsv',layered)
-for name,bonus,expected in (
-    ('plain',None,'347e40de0f2562c3aecea58512ccd548c6685cfbd52392df83cdd19e3d87b2f3'),
-    ('blended',4,'89cc3c39114007017c4244ec6d8e5c9b4ec3ce5e8d2b51116d0c3357366e65e7')):
-    payload=serialize(ordered(control,bonus))
-    require(digest(payload)==expected,'B1 ranking '+name)
-    write(name+'.tsv',payload)
+if not shapes_only:
+    control=generate(formula)
+    layered=serialize(ordered(control))
+    control_digest=digest(layered)
+    require(control_digest=='a15fef04b50ab08dc227ba284025d71f71e0591e0fccbd72122e147869262a7e',
+            'B1 layered regeneration '+control_digest)
+    meta['control_sha256']=control_digest
+    write('layered.tsv',layered)
+    for name,bonus,expected in (
+        ('plain',None,'347e40de0f2562c3aecea58512ccd548c6685cfbd52392df83cdd19e3d87b2f3'),
+        ('blended',4,'89cc3c39114007017c4244ec6d8e5c9b4ec3ce5e8d2b51116d0c3357366e65e7')):
+        payload=serialize(ordered(control,bonus))
+        require(digest(payload)==expected,'B1 ranking '+name)
+        write(name+'.tsv',payload)
 
 # B2. Refinements to primitive families and visual allographs, not whole-character codes.
 extra={
@@ -416,6 +418,7 @@ def refined(region):
         choices=derive(ch,10)
         if choices:
             structural.append(('G',region,ch,str(int(ch in digits)),ending.get(ch,'?'),choices[0][1]))
+        if shapes_only:return
         for cost,parts in choices:
             if out and cost>choices[0][0]+1:continue  # no speculative splits of a known root
             if ch in digits and out:break
@@ -432,8 +435,14 @@ def refined(region):
         return out.items()
     return predict
 
-new=generate(refined)
+if shapes_only:
+    # A sorted stream of Unicode scalars only. Native compose owns all coding.
+    predict=refined('T')
+    for ch in sys.stdin.buffer.read().decode('utf8'):predict(ch)
+else:
+    new=generate(refined)
 write('shapes.tsv',''.join('\t'.join(row)+'\n' for row in structural))
+if shapes_only:sys.exit(0)
 write('scope.tsv',''.join('\t'.join((s,c,r,scopes[s,c][0],str(score(c))))+'\n'
                         for s,scope,r in modes for c in sorted(scope)))
 for ch,parts in [('天','干乀'),('機','木幺幺丶𭠍人'),('靈','雨口口口巫'),('學','𦥑㐅乂冖子')]:

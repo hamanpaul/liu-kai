@@ -24,6 +24,7 @@ REQUIREMENTS = {
     "a2-contract": (),
     "a2-compat": (DATA, REFERENCE, "JAVA_HOME"),
     "a2-rebuild": (DATA, PATCH),
+    "han-scope": (DATA,),
     "a2-product": (BASE, REFERENCE, "JAVA_HOME"),
     "android-package": (BASE, "ANDROID_HOME", "JAVA_HOME"),
     "android-release": (APK, RELEASE_APK, "ANDROID_HOME", "JAVA_HOME"),
@@ -94,7 +95,7 @@ class Plugin(PluginBase):
                       "windows-upgrade", "layouts") and sys.platform != "win32":
             return fail(case, "FailEnv", "Windows with MinGW-w64 required")
         if action in ("contract", "benchmark", "ranking", "demand", "b4", "b4-compare",
-                      "a2-compat", "a2-rebuild", "a2-product", "jni", "windows", "events",
+                      "a2-compat", "a2-rebuild", "a2-product", "han-scope", "jni", "windows", "events",
                       "windows-events", "windows-package", "windows-sandbox", "windows-upgrade",
                       "control", "layouts") and not shutil.which(os.environ.get("CXX", "g++")):
             return fail(case, "FailEnv", "C++17 compiler not found. Set CXX.")

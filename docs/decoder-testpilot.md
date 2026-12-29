@@ -35,6 +35,7 @@ New-Item -ItemType Directory -Force build/testpilot | Out-Null
 | `decoder-android-storage` | 在指定模擬器的 debug APK 執行隔離儲存測試，驗證升級、自訂詞、使用者匯入損壞與恢復。完整 E2E 在設定 `LIUKAI_A2_BASE` 時一併執行並收集覆蓋率 |
 | `hw-a2-product`（`liu_kai` 外掛） | 透過實體鍵盤事件在模擬器輸入框確認「對嘸中」 |
 | `decoder-a2-rebuild` | 僅從公開資料和獨立的例外層重建，驗證原始碼表路徑沒有傳入，核對整個執行期檔案的 SHA-256 |
+| `decoder-han-scope` | 不載入原表或例外表，依繁中字形逐一推導 Unicode 17.0 統一漢字主碼，核對兩次生成雜湊及無法取碼的原因 |
 | `decoder-jni-host` | JDK 17 載入同一個 C++17 核心，核對 Unicode、順序、反查、輸入邊界、重複關閉與 JNI 查詢時間 |
 | `decoder-ndk` | 以 CMake 3.22.1、NDK 27.0.12077973、API 30 建置四種 ABI，檢查 ELF 架構及 JNI 入口 |
 | `decoder-android` | 只在指定且已開機的模擬器用 ART 載入合成資料、DEX 及共享程式庫，執行與桌面相同的 Java 與 Kotlin 逐鍵測試。結束清除暫存檔 |
@@ -127,6 +128,7 @@ if ($LASTEXITCODE) { throw '移轉驗證未通過' }
 Remove-Item Env:LIUKAI_REFERENCE_TSV
 $env:LIUKAI_A2_PATCH = (Resolve-Path 'build/decoder/compat/3f1de18e3e25524d/exceptions').Path
 & $tp --root build/testpilot liu_kai_decoder --case decoder-a2-rebuild
+if ($LASTEXITCODE) { throw '獨立重建未通過' }
 ```
 
 `decoder-a2-compat` 逐一回放四種模式的 56,620 組完整字碼，每組追加空白鍵，共 252,132 次按鍵。Kotlin／JNI 在主機上和現行 LiuEngine 對照。Windows 主機還會用同一組輸入比對原生 InputEngine，核對兩端回放次數。這些測試涵蓋出字引擎，尚未涵蓋系統輸入框或安裝流程。
@@ -135,10 +137,10 @@ $env:LIUKAI_A2_PATCH = (Resolve-Path 'build/decoder/compat/3f1de18e3e25524d/exce
 
 ## 產品索引
 
-相容基準保持唯讀。產品索引與重建的基準逐位元組一致，SHA-256 為 `3f1de18e3e25524d14e71602272f21d95a039af905664f571647283415b07e6a`。繁中 `pyy` 保留為無候選的合法前綴，「佳」仍只反查到 `ve`。公式推導留在實驗，不新增選單、按鍵或空碼回退。只有 Windows 既有的公開資產或已驗證的重建索引能通過基準檢查。
+相容基準保持唯讀。兩端正式封裝使用獨立重建目錄的 `lookup.a2`。共用的 `product` 指令只接受符合上述 SHA-256 的二進位索引，拒絕直接編譯原始 TSV。`decoder-a2-product` 另以舊表獨立編譯比對每個位元組。繁中 `pyy` 保留為無候選的合法前綴，「佳」仍只反查到 `ve`。不新增選單、按鍵或空碼回退。
 
 ```powershell
-$env:LIUKAI_A2_BASE = (Resolve-Path 'build/decoder/compat/3f1de18e3e25524d/lookup.a2').Path
+$env:LIUKAI_A2_BASE = (Resolve-Path 'build/decoder/rebuild/3f1de18e3e25524d/lookup.a2').Path
 $env:LIUKAI_REFERENCE_TSV = (Resolve-Path 'windows/assets/dictionary.tsv').Path
 & $tp --root build/testpilot liu_kai_decoder --case decoder-a2-product
 & $tp --root build/testpilot liu_kai_decoder --case decoder-android-package
@@ -155,7 +157,7 @@ $env:LIUKAI_REFERENCE_SETUP = (Resolve-Path 'liu-kai-windows-0.1.6-x64-setup.exe
 
 兩個沙盒案例先在主機編譯既有輸入測試宿主並驗證測試契約，只在新建的沙盒內安裝。測試包唯讀，只有此次的 `guest/` 輸出資料夾可寫。結束時只停止此次建立的沙盒。升級案例核對舊版安裝檔 SHA-256、過渡檔雜湊、重開機清理排程及卸載後目錄，不重啟主機。
 
-Windows 會優先使用 `LIUKAI_A2_BASE`，未設定時使用 repo 原有的公開資產產生相同索引。安裝包的主字表只含 `dictionary.a2`。舊目錄可繼續讀取 TSV。若目錄內已有 A2 但內容毀損，禁止切到同目錄的舊檔。升級時由已核對雜湊的 A2 產生相容資料，測試包若沿用 0.1.6 或以前的版號，僅在解除安裝時移除，不為可能重用的舊版路徑排定開機刪除。
+Windows 建置需指定 `LIUKAI_A2_BASE`。GitHub Actions 的封裝驗證另由 repo 現有公開資產建立等值測試索引，無須上傳例外表。安裝包的主字表只含 `dictionary.a2`。舊目錄可繼續讀取 TSV。若目錄內已有 A2 但內容毀損，禁止切到同目錄的舊檔。升級時由已核對雜湊的 A2 產生相容資料，測試包若沿用 0.1.6 或以前的版號，僅在解除安裝時移除，不為可能重用的舊版路徑排定開機刪除。
 
 Android 發行建置需要 `LIUKAI_A2_BASE`、NDK 27.0.12077973 和 CMake 3.22.1。未設定時保留原有的本地字表及無字表開發建置。內建 A2 只載入一次，自訂詞在繁中查詢時合併，匯入的字表優先，清除後回到內建資料。以 TestPilot 的 Kotlin 逐鍵測例和原先 `CompiledTable` 的合併結果對照，涵蓋同碼優先、長碼、反查、同音排序、萬用字及翻頁。
 
@@ -168,7 +170,21 @@ Android 發行建置需要 `LIUKAI_A2_BASE`、NDK 27.0.12077973 和 CMake 3.22.1
 | 繁中 | 12,033 | 4,846 | 16,879 | 71.29% |
 | 四種模式聯集 | 13,851 | 5,340 | 19,191 | 72.17% |
 
-獨立公式取第一個完整拆碼。它在選定的 20,026 個漢字中對 19,828 個產生了碼，未逐一驗證這些拆法正確。Unicode 17.0 有 101,996 個統一表意文字，目前未對全體執行拆字。既有全部 71,897 筆模式、字碼、候選配對包含簡碼、容錯碼、符號和假名，公式直接吻合其中 25,750 筆（35.82%）。其餘 46,147 筆由相容索引保留，包含仍無法推導的一般碼。
+既有全部 71,897 筆模式、字碼、候選配對包含簡碼、容錯碼、符號和假名。獨立公式取第一個結構碼，直接吻合其中 25,750 筆（35.82%）。其餘 46,147 筆由相容索引保留，包含仍無法推導的一般碼。
+
+### 全部統一漢字能否產生主碼
+
+設定 `LIUKAI_BENCH_DATA` 後執行 `testpilot --root build/testpilot liu_kai_decoder --case decoder-han-scope`。測例將 Unicode 17.0 的每個統一漢字按同一套繁中字形規則處理，取 C++17 公式的第一欄，不以其他拆法補空缺。兩次生成的字形、特徵、主碼和延伸碼應逐項符合相同的雜湊。報告 `han-unicode.json` 僅含摘要和雜湊。
+
+| 結果 | 字數 |
+| --- | ---: |
+| 產生主碼 | 86,253 |
+| 整字沒有可辨識的拆法 | 14,223 |
+| 取碼位置有未知字根 | 962 |
+| 短碼所需的末筆未知 | 558 |
+| 總計 | 101,996 |
+
+主碼生成率為 84.57%。其中 164 字的中間部件未辨識，因取前三根及末根而略過。這項測試不讀原字表，沒有驗證拆碼正確或產品能選到該字。原先四模式研究樣本產生 19,828／20,026 字，範圍和地區字形都不同。
 
 ## B4 部件實驗
 
