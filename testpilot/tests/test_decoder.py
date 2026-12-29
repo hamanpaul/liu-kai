@@ -1,4 +1,5 @@
 import json
+import runpy
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -64,8 +65,11 @@ def test_environment(subject, monkeypatch, tmp_path):
         monkeypatch.setenv(name, str(tmp_path))
     monkeypatch.setenv("LIUKAI_EMULATOR", "physical-device")
     assert not p.verify_env(cases["android"], None)
+    monkeypatch.setenv(decoder.RELEASE_APK, __file__)
+    assert not p.verify_env(cases["android-upgrade"], None)
     monkeypatch.setenv("LIUKAI_EMULATOR", "emulator-5554")
     assert p.verify_env(cases["android"], None)
+    assert p.verify_env(cases["android-upgrade"], None)
     monkeypatch.setattr(decoder.sys, "platform", "linux")
     assert not p.verify_env(cases["windows-profile"], None)
     assert not p.verify_env(cases["windows-layouts"], None)
@@ -90,8 +94,8 @@ def test_reference_boundaries(subject, monkeypatch, tmp_path):
         response = p.execute_step(job, job["steps"][0], None)
         child = worker.call_args.kwargs["env"]
         assert (decoder.REFERENCE in child) == (key in readers)
-        assert (decoder.APK in child) == (key in ("bundle-identity", "android-release"))
-        assert (decoder.RELEASE_APK in child) == (key == "android-release")
+        assert (decoder.APK in child) == (key in ("bundle-identity", "android-release", "android-upgrade"))
+        assert (decoder.RELEASE_APK in child) == (key in ("android-release", "android-upgrade"))
         assert (decoder.SETUP in child) == (key == "windows-upgrade")
         assert (decoder.PATCH in child) == (key == "a2-rebuild")
         assert (decoder.BASE in child) == (key in ("a2-product", "android-package"))
@@ -99,7 +103,7 @@ def test_reference_boundaries(subject, monkeypatch, tmp_path):
             assert "private" not in response["output"]
 
 
-@pytest.mark.parametrize("case", ["windows-sandbox", "windows-upgrade"])
+@pytest.mark.parametrize("case", ["windows-sandbox", "windows-upgrade", "android-upgrade"])
 def test_sandbox_install_is_not_retried(subject, monkeypatch, case):
     p, cases = subject
     job = dict(cases[case], _attempt_index=2)
@@ -148,6 +152,24 @@ def test_failed_or_uncertain(subject, monkeypatch):
     case["_attempt_index"] += 1
     with pytest.raises(OutcomeUnknown):
         p.execute_step(case, case["steps"][0], None)
+
+
+def test_upgrade_requires_empty_offline_emulator(monkeypatch, tmp_path):
+    workload = Path(__file__).parents[1] / "workloads/decoder/android_upgrade.py"
+    upgrade = runpy.run_path(str(workload))["upgrade"]
+    for key in (decoder.APK, decoder.RELEASE_APK):
+        monkeypatch.setenv(key, str(tmp_path))
+    host = tmp_path / "testhost/build/outputs/apk/debug/testhost-debug.apk"
+    host.parent.mkdir(parents=True)
+    host.touch()
+    adb = Mock()
+    monkeypatch.setitem(upgrade.__globals__, "Adb", lambda *_: adb)
+    for replies, reason in ((["package:com.hamanpaul.liukai"], "empty"),
+                            (["", "0"], "offline"), (["", "1", "1"], "offline")):
+        adb.shell.side_effect = replies
+        with pytest.raises(ValueError, match=reason):
+            upgrade(["adb", "-s", "emulator-5554"], tmp_path, tmp_path)
+        adb.install.assert_not_called()
 
 
 @pytest.mark.parametrize("cls", [plugin.Plugin, decoder.Plugin])

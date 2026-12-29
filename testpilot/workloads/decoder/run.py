@@ -925,8 +925,11 @@ def main(action, output):
             inputs = Path(os.environ.pop("LIUKAI_BENCH_DATA")) / "inputs"
             measure = runpy.run_path(str(HERE / "han.py"))["measure"]
             metrics = measure(tmp, output, HERE, DECODER, inputs, PYTHON, build)
-        elif action in ("android-package", "android-release"):
-            metrics = android_package(tmp, output, release=action == "android-release")
+        elif action in ("android-package", "android-release", "android-upgrade"):
+            metrics = android_package(tmp, output, release=action != "android-package")
+            if action == "android-upgrade":
+                upgrade = runpy.run_path(str(HERE / "android_upgrade.py"))["upgrade"]
+                metrics.update(upgrade(emulator()[0], ROOT, output))
         elif action == "android-storage":
             metrics = android_storage(output)
         elif action == "gradle":

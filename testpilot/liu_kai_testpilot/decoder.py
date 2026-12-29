@@ -29,6 +29,7 @@ REQUIREMENTS = {
     "a2-product": (BASE, REFERENCE, "JAVA_HOME"),
     "android-package": (BASE, "ANDROID_HOME", "JAVA_HOME"),
     "android-release": (APK, RELEASE_APK, "ANDROID_HOME", "JAVA_HOME"),
+    "android-upgrade": (APK, RELEASE_APK, "ANDROID_HOME", "JAVA_HOME"),
     "android-storage": ("ANDROID_HOME",),
     "reproduce": (DATA,),
     "compare": (DATA, REFERENCE),
@@ -100,13 +101,13 @@ class Plugin(PluginBase):
                       "windows-events", "windows-package", "windows-sandbox", "windows-upgrade",
                       "control", "layouts", "shortcuts") and not shutil.which(os.environ.get("CXX", "g++")):
             return fail(case, "FailEnv", "C++17 compiler not found. Set CXX.")
-        if action in ("android", "android-storage") and not re.fullmatch(r"emulator-\d+", os.getenv("LIUKAI_EMULATOR", "")):
+        if action in ("android", "android-storage", "android-upgrade") and not re.fullmatch(r"emulator-\d+", os.getenv("LIUKAI_EMULATOR", "")):
             return fail(case, "FailEnv", "Set LIUKAI_EMULATOR to a running Android emulator serial")
         return True
 
     def execute_step(self, case, step, topology):
-        if step["action"] in ("windows-sandbox", "windows-upgrade") and case["_attempt_index"] > 1:
-            return {"success": False, "output": "Sandbox installs run once. Inspect attempt-1 before rerunning."}
+        if step["action"] in ("windows-sandbox", "windows-upgrade", "android-upgrade") and case["_attempt_index"] > 1:
+            return {"success": False, "output": "Installs run once. Inspect attempt-1 before rerunning."}
         output = Path(case["_artifact_dir"]).resolve() / f"attempt-{case['_attempt_index']}"
         output.mkdir(parents=True, exist_ok=False)
         cmd = [sys.executable, "-B", "-I", "-X", "utf8", "testpilot/workloads/decoder/run.py",

@@ -1,0 +1,11 @@
+id: decoder-android-upgrade
+name: 空白模擬器安裝簽署版 0.1.5 後離線升級，對照兩版內建字表、設定與 40／80 ms 快打
+steps:
+  - id: run
+    action: android-upgrade
+    timeout: 600
+pass_criteria:
+  - {metric: image_verified, equals: 1}
+  - {metric: input_checks, equals: 2}
+  - {metric: settings_preserved, equals: 1}
+  - {metric: offline, equals: 1}

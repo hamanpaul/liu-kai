@@ -32,6 +32,7 @@ New-Item -ItemType Directory -Force build/testpilot | Out-Null
 | `decoder-windows-upgrade` | 在一個空白的離線 Windows Sandbox 安裝 0.1.6，再升級至新版。核對暫時提供給舊程序的資料、八個輸入案例及卸載清理 |
 | `decoder-android-package` | 透過 Gradle 建置 A2 debug APK、測試 APK 與 JVM 單元測試，核對字表、報告以及 arm64-v8a、armeabi-v7a、x86、x86_64 的原生庫 |
 | `decoder-android-release` | 在 Linux 建置環境指定 `LIUKAI_RELEASE_APK` 和 `LIUKAI_REFERENCE_APK`（0.1.5）。驗證成品版本和簽章，記錄 APK、字表壓縮前後及各 ABI 程式庫大小，不執行安裝 |
+| `decoder-android-upgrade` | 沿用上述兩個 APK，另需空白、離線的可拋棄模擬器。安裝及原地更新後，兩版都用內建資料跑實際輸入，核對設定是否保留 |
 | `decoder-android-storage` | 在指定模擬器的 debug APK 執行隔離儲存測試，驗證升級、自訂詞、使用者匯入損壞與恢復。完整 E2E 在設定 `LIUKAI_A2_BASE` 時一併執行並收集覆蓋率 |
 | `hw-a2-product`（`liu_kai` 外掛） | 透過實體鍵盤事件在模擬器輸入框確認「對嘸中」 |
 | `decoder-a2-rebuild` | 僅從公開資料和獨立的例外層重建，驗證原始碼表路徑沒有傳入，核對整個執行期檔案的 SHA-256 |
@@ -94,7 +95,7 @@ $env:LIUKAI_REFERENCE_APK = (Resolve-Path '<本機 liu-kai-android-0.1.5.apk>').
 & $tp --root build/testpilot liu_kai_decoder --case decoder-release-parity
 ```
 
-B1 到 B4 使用隔離的 Python 行程、檔案白名單及雜湊檢查。生成行程不接收原表或 APK 路徑。需要對照資料的測例都在各自的生成與核對完成後才讀取原表。只有 `decoder-bundle-identity` 和 `decoder-android-release` 需要舊版 APK。B3 的兩次生成清單 SHA-256 都須等於 `6b773f9746c5bb14ba5d342a47999d9b08d3806d9e2a2b1d094f94b15fd52a91`。這些檢查界定生成器的資料流，不代表已取得各項資料的散布授權。
+B1 到 B4 使用隔離的 Python 行程、檔案白名單及雜湊檢查。生成行程不接收原表或 APK 路徑。需要對照資料的測例都在各自的生成與核對完成後才讀取原表。只有 `decoder-bundle-identity`、`decoder-android-release` 和 `decoder-android-upgrade` 需要舊版 APK。B3 的兩次生成清單 SHA-256 都須等於 `6b773f9746c5bb14ba5d342a47999d9b08d3806d9e2a2b1d094f94b15fd52a91`。這些檢查界定生成器的資料流，不代表已取得各項資料的散布授權。
 
 Windows 的 `decoder-windows-profile`、`decoder-windows-layouts` 及 `decoder-a2-product` 需要本機有 [Windows 0.1.6 原始碼](https://github.com/hamanpaul/liu-kai/commit/9217964f96665fbbfb409d47bfd9591fb0f13f0d) 的 Git 物件。前兩者是索引實驗，結果不能代表輸入法反應時間。
 
@@ -103,6 +104,12 @@ Windows 的 `decoder-a2-product` 以發版旗標分別編譯舊版及本版的�
 同一測例另以舊版載入器模擬已開啟的程式。先載入繁中，移走舊檔後首次切換其他模式。只有 A2 時必須重現輸出差異。再從 A2 還原供舊程序使用的 TSV，逐位元組核對舊檔並重播同一批按鍵，結果必須完全一致。這項檢查在 `windows-upgrade.json`。全新安裝不產生 TSV。從舊表升級時，MSI 排定重開機刪除過渡檔，較早卸載也會清除。
 
 Android 的封裝測例核對四種 ABI 的九個 JNI 匯出、原生庫未壓縮、APK 及 64 位元 ELF 的 16 KiB 對齊。簽署成品另驗證簽章及容量，不能取代裝置實測。
+
+### 簽署 APK 離線升級
+
+在 Linux 執行 `./gradlew :testhost:assembleDebug`。沿用 `decoder-android-release` 的兩個 APK 路徑。將 `LIUKAI_EMULATOR` 設成使用空白資料分割區、已開啟飛航模式並關閉 Wi-Fi 的測試模擬器序號。執行 `testpilot --root build/testpilot liu_kai_decoder --case decoder-android-upgrade`。測例會安裝 testhost、切換預設輸入法、顯示螢幕鍵盤並更動自動大寫。若已有 Liu-Kai 相關套件就停止，測完請捨棄該次測試用的資料分割區。
+
+先裝 0.1.5，再用簽署成品覆蓋，分別核對已安裝 APK 的 SHA-256、輸入框「對嘸中」及 40／80 ms 各 75 鍵後的完整文字。沿用 `real-chinese-fast-order-control`，略過僅供除錯版使用的觸控追蹤，沒有匯入測試表。升級還須保留 UID、預設輸入法和更改過的設定。報告只保留安裝包雜湊、主機送鍵間距和輸入後單次 PSS，不能由此推算輸入延遲或尖峰記憶體。
 
 ## A2 相容例外表
 
