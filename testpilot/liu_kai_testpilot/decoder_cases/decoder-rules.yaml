@@ -9,6 +9,12 @@ pass_criteria:
   - {metric: reference_free, equals: 1}
   - {metric: tail_classes, equals: 11}
   - {metric: b4_preserved, equals: 1}
+  - {metric: b5_preserved, equals: 1}
+  - {metric: existing_preserved, equals: 1}
+  - {metric: kana_proposed, equals: 648}
+  - {metric: conversion_proposed, equals: 1119}
+  - {metric: projected_changed_prefixes, equals: 749}
+  - {metric: projected_new_keys, equals: 1239}
   - {metric: single_reading, equals: 1}
   - {metric: basic_preserved, equals: 1}
   - {metric: integrated_rows, equals: 147419}

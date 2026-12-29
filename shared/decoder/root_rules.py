@@ -34,7 +34,7 @@ def sound_key(root, reading):
 
 
 def lexical_data(archive):
-    sounds, variants, simplified = {}, defaultdict(set), set()
+    sounds, variants, simplified = {}, defaultdict(set), {}
     with zipfile.ZipFile(archive) as z:
         for name in ("Readings", "Variants"):
             for line in z.read("Unihan_" + name + ".txt").decode().splitlines():
@@ -45,12 +45,13 @@ def lexical_data(archive):
                     sounds[chr(int(cp[2:], 16))] = value.split()
                 elif field in ("kTraditionalVariant", "kSimplifiedVariant"):
                     char = chr(int(cp[2:], 16))
-                    variants[char].update(chr(int(n, 16)) for n in re.findall(r"U\+([0-9A-F]+)", value))
+                    forms = tuple(chr(int(n, 16)) for n in re.findall(r"U\+([0-9A-F]+)", value))
+                    variants[char].update(forms)
                     if field == "kSimplifiedVariant":
-                        simplified.add(char)
+                        simplified[char] = forms
     unique = {c: other for c, choices in variants.items() if len(choices) == 1
               for other in choices if c != other and variants.get(other) == {c}}
-    return sounds, unique, {c: unique[c] for c in simplified if c in unique}
+    return sounds, unique, simplified
 
 
 def primitives(visual, sounds, aliases):
@@ -84,7 +85,12 @@ def features(geo, strokes, optics):
             shapes[region, ch] = (flag, last, parts)
     sounds, aliases, simplified = lexical_data("Unihan.zip")
     keys = dict(primitives(visual, sounds, aliases))
-    Path("simplified.tsv").write_text("".join(f"{c}\t{v}\n" for c, v in sorted(simplified.items())), encoding="utf-8")
+    with Path("simplified.tsv").open("w", encoding="utf-8") as single, \
+            Path("conversion.tsv").open("w", encoding="utf-8") as directed:
+        for char, variants in sorted(simplified.items()):
+            if char in aliases:
+                print(char, aliases[char], sep="\t", file=single)
+            print(char, *variants, sep="\t", file=directed)
     boxes, expressions = set(), {r: {} for r in visual}
     for row in rows("ids.txt"):
         if not row[0].startswith("U+"):

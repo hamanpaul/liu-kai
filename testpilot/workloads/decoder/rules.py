@@ -15,6 +15,9 @@ RANK_FREEZE = "565ec32d6239dcc0a7c0e5c19c6caff67ff3f6b278373de560484c58e0dd371b"
 SINGLE_FREEZE = "a6c8148c807bf8dff8427d99bd54567112dfca3dd9b62d189511f7060f305d66"
 SUPPLEMENT_FREEZE = "fd11af001dd235d09bf0d3349cfa67fab2930b27e245608419ab3d7d91b0021a"
 INTEGRATED_FREEZE = "ba6922ed85c282d582930e1da45af0bb29466c7780adbfa2f9515f25b28c66ee"
+PROJECTION_FREEZE = "0995b10b09754bf9a0798058d5a73327073e94167181964cef63acb2219e9471"
+PROJECTED_FREEZE = "1d31eaf8608c5d506435d7d7b7d1f48b6d018ec696337f01f885f017b099a948"
+VACANT_FREEZE = "5deeaeb48a72e916f80540598b2a31b26df4557a0ef29966123b92e48fa58c4e"
 SHORT_FREEZE = "6da022585dd4b40e79333b120713515ff60b3c87c9994523d2dcf3235028fc84"
 RULES = ("roots", "ending", "segments", "visual", "interleaved", "alternative1", "alternative2")
 
@@ -22,7 +25,7 @@ RULES = ("roots", "ending", "segments", "visual", "interleaved", "alternative1",
 def save_candidates(folder, groups):
     table = ["section\tcode\ttext\tposition\tvariant\n"]
     for (mode, code), chars in sorted(groups.items()):
-        for pos, (_, char) in enumerate(sorted(chars), 1):
+        for pos, char in enumerate(chars, 1):
             table.append(f"{mode}\t{code}\t{char}\t{pos}\t0\n")
     folder.mkdir(parents=True)
     data = "".join(table).encode()
@@ -52,17 +55,17 @@ def one_per_character(tmp, job, lines):
             key = row.partition(b"\t")[0].decode("ascii")
             if key:
                 groups[mode, key].append((-int(weight), char))
-        controls[name] = groups
-        digest.update(save_candidates(tmp / name / job.name, groups))
+        controls[name] = {k: [c for _, c in sorted(values)] for k, values in groups.items()}
+        digest.update(save_candidates(tmp / name / job.name, controls[name]))
     # Reserve basic candidate lists and their assisted selections. These
     # assignments come solely from the public control, never the reference.
     basic = controls["basic"]
-    assigned = {(mode, c) for (mode, _), chars in basic.items() for _, c in chars}
+    assigned = {(mode, c) for (mode, _), chars in basic.items() for c in chars}
     supplement = dict(basic)
     for (mode, key), chars in controls["sectioned"].items():
         if (mode, key) in basic or (key[-1] in "vrsfwlcb" and (mode, key[:-1]) in basic):
             continue
-        missing = [(w, c) for w, c in chars if (mode, c) not in assigned]
+        missing = [c for c in chars if (mode, c) not in assigned]
         if missing:
             supplement[mode, key] = missing
     return digest.hexdigest(), save_candidates(tmp / "supplement" / job.name, supplement).hex()
@@ -103,13 +106,17 @@ def freeze(tmp, output, here, decoder, build, write, python, *, stages=False, bl
     """Run both derivations without a reference reader, including the A2 source."""
     previous = runpy.run_path(str(here / "shortcuts.py"))
     rows = previous["rows"]
-    merge = runpy.run_path(str(decoder / "proposals.py"))["union"]
+    proposals = runpy.run_path(str(decoder / "proposals.py"))
+    merge = proposals["union"]
+    kana = runpy.run_path(str(decoder / "kana.py"))
+    kana["tests"]()
+    read = runpy.run_path(str(here / "b3/evaluate.py"))["read"]
     binary = tmp / ("tree" + (".exe" if os.name == "nt" else ""))
     build(decoder / "hierarchy.cpp", binary)
     compiler = tmp / ("rules" + (".exe" if os.name == "nt" else ""))
     build(here / "b4/compose.cpp", compiler)
     names = ("primary", "structural", "ids", "derived") if stages else ("derived",)
-    sources = {name: tmp / (name + ".tsv") for name in (*names, "integrated")}
+    sources = {name: tmp / (name + ".tsv") for name in (*names, "integrated", "projected")}
     frozen = {}
     for attempt in ("first", "repeat"):
         job = tmp / "b4" / attempt
@@ -123,9 +130,22 @@ def freeze(tmp, output, here, decoder, build, write, python, *, stages=False, bl
                     tree=tree if name in ("ids", "derived") else None, abbreviate=name == "derived")
                    for name in names}
         layer = tmp / "b5" / attempt
-        content["integrated"], counts = merge(
+        content["integrated"], base_counts = merge(
             content["derived"], rows(job / "scope.tsv"), rows(layer / "codes.tsv"),
             rows(layer / "dictionary.tsv"), rows(tmp / "sectioned" / attempt / "dictionary.tsv"))
+        targets = {c for mode, c, *_ in rows(job / "scope.tsv") if mode == "TW_SIMPLIFIED"}
+        variants = {c: outputs for c, *outputs in rows(tmp / ("rules-" + attempt) / "conversion.tsv")}
+        base_groups = read(layer / "dictionary.tsv")
+        groups = proposals["project"](base_groups, variants, targets, kana["pairs"]())
+        projected = tmp / "b6" / attempt
+        # Fill only unoccupied keys in the second control. Neither run has
+        # access to the reference, including which groups were correct.
+        for label, path, candidates in (("projection_order", projected, groups),
+                                        ("vacant_order", tmp / "vacant" / attempt, groups | base_groups)):
+            digest = save_candidates(path, candidates).hex()
+            if frozen.setdefault(label, digest) != digest:
+                raise ValueError("unstable output conversion")
+        content["projected"], counts = merge(content["integrated"], (), (), rows(projected / "dictionary.tsv"))
         for name, path in sources.items():
             if attempt == "first":
                 path.write_bytes(content[name])
@@ -133,7 +153,8 @@ def freeze(tmp, output, here, decoder, build, write, python, *, stages=False, bl
             elif content[name] != path.read_bytes():
                 raise ValueError("unstable " + name + " readings")
     write(output / "derived-freeze.json", frozen)
-    write(output / "proposals.json", counts)
+    write(output / "proposals.json", base_counts)
+    write(output / "projected.json", counts)
     if frozen["derived"] != BASE:
         raise ValueError("changed baseline rules")
     sha = hashlib.sha256(raw).hexdigest()
@@ -149,9 +170,11 @@ def freeze(tmp, output, here, decoder, build, write, python, *, stages=False, bl
     if len(features) != len(scope) * len(RULES):
         raise ValueError("incomplete root hypotheses")
     if not blind and (sha != ORDER_FREEZE or ordered_sha != RANK_FREEZE or
-                      single != (SINGLE_FREEZE, SUPPLEMENT_FREEZE) or frozen["integrated"] != INTEGRATED_FREEZE):
+                      single != (SINGLE_FREEZE, SUPPLEMENT_FREEZE) or frozen["integrated"] != INTEGRATED_FREEZE or
+                      frozen["projected"] != PROJECTED_FREEZE or frozen["projection_order"] != PROJECTION_FREEZE or
+                      frozen["vacant_order"] != VACANT_FREEZE):
         raise ValueError("run reference-free rules first and verify the frozen hash")
-    return sources, features, scope, classified, counts
+    return sources, features, scope, classified, base_counts
 
 
 def shortcut_controls(tmp, attempt, decoder, previous, evaluation, known, ranked, scores):
@@ -193,6 +216,20 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     evaluation = runpy.run_path(str(here / "b3/evaluate.py"))
     old = evaluation["read"](first / "dictionary.tsv")
     new = evaluation["read"](tmp / "b5/first/dictionary.tsv")
+    projected = evaluation["read"](tmp / "b6/first/dictionary.tsv")
+    vacant = evaluation["read"](tmp / "vacant/first/dictionary.tsv")
+    if vacant != projected | new:
+        raise ValueError("vacant-key control changed an existing list")
+    result["existing_preserved"] = 1
+    if not all(projected.get(key, [])[:len(seq)] == seq for key, seq in new.items()):
+        raise ValueError("output conversion changed earlier positions")
+    result["b5_preserved"] = 1
+    added = evaluation["pairs"](projected) - evaluation["pairs"](new)
+    result["kana_proposed"] = sum(k.endswith((",", ".")) for _, k, _ in added)
+    result["conversion_proposed"] = len(added) - result["kana_proposed"]
+    prev, later = continuations(new), continuations(projected)
+    result["projected_changed_prefixes"] = sum(later[k] != v for k, v in prev.items())
+    result["projected_new_keys"] = len(projected.keys() - new.keys())
     basic, sectioned, supplement = (evaluation["read"](tmp / name / "first/dictionary.tsv")
                                     for name in ("basic", "sectioned", "supplement"))
     for table in (basic, sectioned, supplement):
@@ -241,6 +278,17 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     truth = evaluation["pairs"](reference)
     first_choice = {key: seq[0] for key, seq in reference.items()}
     result["integrated_matches"] = len(integrated & truth)
+    additions = evaluation["pairs"](evaluation["read"](sources["projected"])) - integrated
+    if additions != added - integrated:
+        raise ValueError("inconsistent projected proposals")
+    for family, pairs in (("kana", {p for p in additions if p[1].endswith((",", "."))}),
+                          ("conversion", {p for p in additions if p[1].isalpha()})):
+        result[family + "_novel"] = len(pairs)
+        result[family + "_hit"] = len(pairs & truth)
+        result[family + "_contains_first"] = sum(first_choice.get((m, k)) == c for m, k, c in pairs)
+        keys = {(m, k) for m, k, _ in pairs}
+        result[family + "_correct_top"] = sum(projected[k][0] == first_choice.get(k) for k in keys)
+        result[family + "_correct_lists"] = sum(projected[k] == reference.get(k) for k in keys)
     for family, pairs in two.items():
         result[family + "_matched"] = len(pairs & truth)
         result[family + "_extra"] = len(pairs - truth)
@@ -258,7 +306,8 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
         prior = proposed
     write(output / "single-steps.json", steps)
     estimates = {}
-    for name, predictions, baseline in (("b4", old, old), ("b5", new, old),
+    for name, predictions, baseline in (("b4", old, old), ("b5", new, old), ("b6", projected, new),
+                                        ("vacant", vacant, new),
                                         ("basic", basic, basic), ("sectioned", sectioned, basic),
                                         ("supplement", supplement, basic)):
         scores = evaluation["stat"](reference, baseline, predictions)
@@ -283,7 +332,7 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     result["matched"] = len(current & truth)
     result["recovered_mode_chars"] = len(unmatched & {(m, c) for m, _, c in current & truth})
     han = runpy.run_path(str(here / "han.py"))["HAN"]
-    for label, pairs in (("rules", current), ("integrated", integrated)):
+    for label, pairs in (("rules", current), ("integrated", integrated), ("projected", integrated | additions)):
         gaps = previous["gap_counts"](first / "scope.tsv", pairs, truth, han)
         if sum(gaps.values()) + len(pairs & truth) != len(truth):
             raise ValueError("unaccounted reference pairs")
@@ -291,9 +340,12 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     # A single existing code is an unambiguous target, regardless of length.
     # Multiple codes do not identify which one is primary. Count by mode.
     expected = Counter((m, c) for m, _, c in truth if han.fullmatch(c))
-    found = Counter((m, c) for m, _, c in integrated & truth if han.fullmatch(c))
-    result["only_code_targets"] = sum(n == 1 for n in expected.values())
-    result["only_code_misses"] = sum(n == 1 and not found[key] for key, n in expected.items())
-    result["multi_code_targets"] = len(expected) - result["only_code_targets"]
-    result["multi_code_misses"] = len(expected) - len(found) - result["only_code_misses"]
+    only = {key for key, n in expected.items() if n == 1}
+    multi = expected.keys() - only
+    result["only_code_targets"] = len(only)
+    result["multi_code_targets"] = len(multi)
+    for prefix, proposals in (("", integrated), ("projected_", integrated | additions)):
+        found = evaluation["chars"](proposals & truth)
+        result[prefix + "only_code_misses"] = len(only - found)
+        result[prefix + "multi_code_misses"] = len(multi - found)
     return result

@@ -32,6 +32,28 @@ t, s, j = "TRADITIONAL", "SIMPLIFIED", "JAPANESE"
 structural = runpy.run_path(str(Path(__file__).with_name("shortcuts.py")))["structural_source"]
 proposals = runpy.run_path(str(compiler.with_name("proposals.py")))
 merge = proposals["union"]
+project = proposals["project"]
+runpy.run_path(str(compiler.with_name("kana.py")))["tests"]()
+tw = "TW_SIMPLIFIED"
+# Two forms merge, a third one has several outputs. The existing position
+# remains the first, and both the main and assist of a shorter code survive.
+groups = {(t, "ab"): ["髮", "發", "甲", "後", "書"], (tw, "ab"): ["乙"],
+          (tw, "c"): ["甲", "乙"], (t, "cv"): ["書"], (s, "x"): ["髮"]}
+conversion = {"髮": ("发",), "發": ("发",), "後": ("后", "後"), "書": ("书",)}
+new = project(groups, conversion, set("发甲后書书"), (("o,", "お"), ("o.", "オ")))
+assert new[tw, "ab"] == ["乙", "发", "甲", "后", "书"]
+assert new[tw, "c"] == ["甲", "乙"] and (tw, "cv") not in new and (tw, "x") not in new
+assert all(new[m, "o,"] == ["お"] and new[m, "o."] == ["オ"] for m in (t, s, tw, j))
+assert groups[tw, "ab"] == ["乙"] and (tw, "o,") not in groups
+assert new == project(new, conversion, set("发甲后書书"), (("o,", "お"), ("o.", "オ")))
+assert (tw, "ab") not in project({(t, "ab"): ["書"]}, conversion, {"書"}, ())
+assert (tw, "b") not in project({(s, "b"): ["書"]}, conversion, {"书"}, ())
+assert (tw, "o.") not in project({(t, "o."): ["オ"]}, {}, {"オ"}, ())
+limit = list(map(chr, range(0x4E00, 0x4E40)))
+assert project({(tw, "a,"): limit}, {}, set(), (("a,", "あ"),))[tw, "a,"] == limit
+pending = {(t, "av"): ["乙"], (t, "a"): ["丙", "丁"]}
+assert (tw, "av") not in project(pending, {}, set("乙丙丁"), ())
+assert project({**pending, (tw, "av"): ["甲"]}, {}, set("乙丙丁"), ())[tw, "av"] == ["甲", "乙"]
 short = proposals["two_keys"]({(t, "星"): "abcd", (t, "河"): "aaa", (s, "雪"): "zxy"}, {"星": "雪"})
 assert short["picked"] == {(t, k, "星") for k in ("ac", "bc", "bd", "cd")} | {(s, "xy", "雪")}
 assert short["borrowed"] == {(t, "zx", "星"), (t, "zy", "星")}

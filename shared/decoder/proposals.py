@@ -3,6 +3,33 @@ from collections import Counter
 from itertools import combinations
 
 
+def project(ranked, simplified, targets, kana):
+    """Carry the code of the input form through output conversion, in order."""
+    groups = {key: list(chars) for key, chars in ranked.items()}
+    tw = "TW_SIMPLIFIED"
+    assist = "vrsfwlcb"
+
+    def append(mode, code, char):
+        group = groups.setdefault((mode, code), [])
+        if len(group) < 64 and char not in group:
+            group.append(char)
+
+    # Resolve shorter keys first, so eligibility for their assists is known.
+    keys = (code for mode, code in ranked if mode == "TRADITIONAL" and code.isalpha())
+    for key in sorted(keys, key=len):
+        if (tw, key) not in groups and len(key) > 1 and key[-1] in assist:
+            if len(groups.get((tw, key[:-1]), ())) > 1 + assist.index(key[-1]):
+                continue
+        for char in ranked["TRADITIONAL", key]:
+            for output in simplified.get(char, (char,)):
+                if output in targets:
+                    append(tw, key, output)
+    for key, char in kana:
+        for mode in ("TRADITIONAL", "SIMPLIFIED", tw, "JAPANESE"):
+            append(mode, key, char)
+    return groups
+
+
 def two_keys(primary, simplified):
     """New two-position and simplified-form hypotheses, before key allocation."""
     picked, borrowed = set(), set()

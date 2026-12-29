@@ -24,6 +24,40 @@ pass_criteria:
   - {metric: alternative_unsupported, equals: 4572}
   - {metric: matched, equals: 30777}
   - {metric: integrated_matches, equals: 32063}
+  - {metric: b5_preserved, equals: 1}
+  - {metric: existing_preserved, equals: 1}
+  - {metric: kana_novel, equals: 648}
+  - {metric: kana_hit, equals: 648}
+  - {metric: kana_contains_first, equals: 608}
+  - {metric: kana_correct_top, equals: 608}
+  - {metric: kana_correct_lists, equals: 504}
+  - {metric: conversion_novel, equals: 1110}
+  - {metric: conversion_hit, equals: 137}
+  - {metric: conversion_contains_first, equals: 117}
+  - {metric: conversion_correct_top, equals: 141}
+  - {metric: conversion_correct_lists, equals: 73}
+  - {metric: projected_only_code_misses, equals: 3490}
+  - {metric: projected_multi_code_misses, equals: 4933}
+  - {metric: b6_ranked_hit, equals: 30697}
+  - {metric: b6_ranked_top, equals: 23867}
+  - {metric: b6_ranked_full, equals: 19139}
+  - {metric: b6_ranked_full_gain, equals: 581}
+  - {metric: b6_ranked_full_loss, equals: 33}
+  - {metric: b6_ranked_top_loss, equals: 0}
+  - {metric: conversion_rounds, equals: 9}
+  - {metric: conversion_probes_per_index, equals: 3817216}
+  - {metric: conversion_stroke_queries, equals: 108677}
+  - {metric: vacant_ranked_top_loss, equals: 0}
+  - {metric: vacant_ranked_top, equals: 23867}
+  - {metric: vacant_ranked_hit, equals: 30632}
+  - {metric: vacant_ranked_full, equals: 19162}
+  - {metric: vacant_ranked_full_gain, equals: 571}
+  - {metric: vacant_ranked_full_loss, equals: 0}
+  - {metric: vacant_ranked_lost_hits, equals: 0}
+  - {metric: vacant_rounds, equals: 9}
+  - {metric: vacant_probes_per_index, equals: 3817216}
+  - {metric: vacant_stroke_queries, equals: 108677}
+  - {metric: vacant_exact_queries, equals: 79994}
   - {metric: only_code_targets, equals: 20091}
   - {metric: only_code_misses, equals: 3494}
   - {metric: multi_code_targets, equals: 17017}
