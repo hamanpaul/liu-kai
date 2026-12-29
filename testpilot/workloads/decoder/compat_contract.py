@@ -9,6 +9,7 @@ root, compiler = map(Path, sys.argv[1:])
 workload = Path(__file__).parent
 runpy.run_path(str(workload / "structure_contract.py"))["check"](compiler.parent, root / "forms")
 geometry = SimpleNamespace(**runpy.run_path(str(workload / "b3/geometry.py")))
+runpy.run_path(str(compiler.with_name("stroke_data.py")))["tests"](geometry, root)
 visual = SimpleNamespace(**runpy.run_path(str(compiler.with_name("visual_order.py"))))
 structure = SimpleNamespace(**runpy.run_path(str(compiler.with_name("structure.py"))))
 structure.short_tests()

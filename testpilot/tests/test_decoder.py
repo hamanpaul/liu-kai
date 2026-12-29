@@ -86,6 +86,29 @@ def test_environment(subject, monkeypatch, tmp_path):
     assert not p.verify_env(cases["contract"], None)
 
 
+@pytest.mark.parametrize("missing", ["inputs/animcjk-5bcfade/graphicsZhHant.txt",
+                                     "inputs/animcjk-5bcfade/graphicsJa.txt"])
+def test_regional_stroke_requirements(subject, monkeypatch, tmp_path, missing):
+    p, cases = subject
+    monkeypatch.setattr(decoder.sys, "platform", "win32")
+    monkeypatch.setattr(decoder.shutil, "which", lambda _: "g++")
+    fake_inputs(tmp_path)
+    for name in decoder.EXTENSION_FILES + decoder.STROKE_FILES:
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if name != missing:
+            path.touch()
+    workloads = {c["steps"][0]["action"]: c for c in cases.values()
+                 if decoder.DATA in decoder.REQUIREMENTS[c["steps"][0]["action"]]}
+    for action in workloads:
+        for name in decoder.REQUIREMENTS[action]:
+            monkeypatch.setenv(name, str(tmp_path))
+    blocked = {action for action, case in workloads.items() if not p.verify_env(case, None)}
+    assert blocked == {"rules", "rules-compare", "a2-compat", "a2-rebuild"}
+    (tmp_path / missing).touch()
+    assert all(p.verify_env(case, None) for case in workloads.values())
+
+
 def test_reference_boundaries(subject, monkeypatch, tmp_path):
     p, cases = subject
     for name in (decoder.DATA, decoder.REFERENCE, decoder.APK, decoder.RELEASE_APK, decoder.PATCH, decoder.BASE,

@@ -4,6 +4,7 @@ import runpy
 import shutil
 import subprocess
 import sys
+from unittest.mock import Mock
 from zipfile import ZipFile
 
 
@@ -76,7 +77,15 @@ def check(decoder, job):
     assert structure["completion"]("凵土", "土凵", "e", {"凵": "l"}) == "l"
     assert structure["completion"]("凵土", "土凵", "e", {}) == "?"
     assert structure["completion"]("土土", "土土", "x", {"土": "e"}) == "x"
-    known = runpy.run_path(str(decoder / "root_rules.py"))["known_tail"]
+    rules = runpy.run_path(str(decoder / "root_rules.py"))
+    # A complete regional root must not inhibit splitting the same glyph
+    # elsewhere (or inherit another region's split on a later lookup).
+    strokes = Mock()
+    strokes.split.return_value = "一土"
+    analyze, _, _ = rules["stroke_model"](Mock(), strokes, Mock(), {"王": (1,)}, set())
+    for mapping, expected in (({"王": "k"}, None), ({}, "一土"), ({"王": "k"}, None)):
+        assert analyze("王", "王", mapping, False, "", [], "")[0] == expected
+    known = rules["known_tail"]
     assert known("p", "土", {"土": "e"}) == "p"
     assert known("?", "土", {"土": "e"}) == "e"
     assert known("?", "乙", {"乙": "z"}) == "?"
@@ -85,6 +94,18 @@ def check(decoder, job):
     # The primary spellings are the first C++ field. An optional adjacent
     # expansion after a tab must never stand in for a missing primary.
     controls = runpy.run_path(str(Path(__file__).with_name("rules.py")))
+    replace = controls["substitute"]
+    weights = {("TRADITIONAL", c): i for i, c in enumerate("甲乙丙丁")}
+    original = {("TRADITIONAL", "aa"): ["乙", "甲"], ("TRADITIONAL", "bb"): ["丙"]}
+    offers = [("TRADITIONAL", "bb", "甲"), ("TRADITIONAL", "", "乙"), ("TRADITIONAL", "bb", "丁")]
+    assert replace(original, offers, weights) == {("TRADITIONAL", "bb"): ["丁", "丙", "甲"]}
+    assert replace(original, (), weights) == original
+    for invalid in (offers * 2, [("SIMPLIFIED", "cc", "甲")]):
+        try:
+            replace(original, invalid, weights | {("SIMPLIFIED", "甲"): 0})
+        except ValueError:
+            continue
+        raise AssertionError("invalid regional replacement accepted")
     choose = controls["preferred"]
     def emitted(**codes):
         return [(codes.get(name, "") + "\tother\n").encode() for name in controls["COLUMNS"]]
@@ -102,7 +123,8 @@ def check(decoder, job):
     # final component. A known whole-glyph ending must still win.
     here = Path(__file__).parent
     job.mkdir()
-    for path in (decoder / "structure.py", decoder / "visual_order.py", decoder / "crossing.py", decoder / "embedded.py",
+    for path in (decoder / "structure.py", decoder / "visual_order.py", decoder / "crossing.py",
+                 decoder / "embedded.py", decoder / "stroke_data.py",
                  here / "b3/geometry.py", here / "b5_geometry.py"):
         shutil.copyfile(path, job / path.name)
     with ZipFile(job / "Unihan.zip", "w") as archive:
@@ -118,7 +140,7 @@ def check(decoder, job):
                                 "U+4E19\t丙\t⿴囗森[T]\t⿰口森[J]\n", encoding="utf-8")
     (job / "abbreviations.tsv").write_text("TRADITIONAL\t森\ts\nTW_SIMPLIFIED\t森\tf\n"
                                           "JAPANESE\t森\tj\n", encoding="utf-8")
-    for name in ("graphics.txt", "decompositions.tsv"):
+    for name in ("graphics.txt", "graphicsZhHant.txt", "graphicsJa.txt", "decompositions.tsv"):
         (job / name).touch()
     stream = subprocess.check_output([sys.executable, "-I", "-S", "-X", "utf8", decoder / "root_rules.py"],
                                      cwd=job).splitlines()
@@ -139,6 +161,12 @@ def check(decoder, job):
     # need their own completions. Keep a declared ending across both shapes.
     with (job / "shapes.tsv").open("a", encoding="utf-8") as out:
         out.write("R\tT\t日\td\te\t-\nG\tT\t甲\t0\t?\t木口\nG\tT\t乙\t0\tj\t木口\n")
+        out.write("R\tJ\t木\tt\tn\t-\nG\tJ\t甲\t0\t?\t木口\nR\tG\t木\tt\tn\t-\n"
+                  "R\tG\t口\to\to\t-\nG\tG\t甲\t0\t?\t木口\n")
+    with (job / "scope.tsv").open("a", encoding="utf-8") as out:
+        out.write("JAPANESE\t甲\tJ\t甲\t1\nTW_SIMPLIFIED\t乙\tT\t甲\t1\nSIMPLIFIED\t甲\tG\t甲\t1\n")
+    (job / "graphicsZhHant.txt").write_text('{"character":"甲","medians":[[[0,0],[500,0]]]}\n', encoding="utf-8")
+    (job / "graphicsJa.txt").write_text('{"character":"甲","medians":[[[0,500],[0,0]]]}\n', encoding="utf-8")
     with (job / "ids.txt").open("a", encoding="utf-8") as out:
         out.write("U+65E5\t日\t⿰木口\n")
     stream = subprocess.check_output([sys.executable, "-I", "-S", "-X", "utf8", decoder / "root_rules.py"],
@@ -146,3 +174,8 @@ def check(decoder, job):
     context = (job / "contexts.tsv").read_text(encoding="utf-8").splitlines()
     assert "0\town_tail\td\te" in context and "0\town_tail\td\to" not in context
     assert "1\town_tail\td\tj" in context and "1\town_tail\td\te" not in context
+    # Scope indexes 0, 5 and 6 refer to the same written form. Index 6
+    # converts to another output. Index 7 is mainland and must be untouched.
+    assert [row for row in context if "\tnative_tail\t" in row] == [
+        "0\tnative_tail\tto\te", "5\tnative_tail\ttc\ti", "6\tnative_tail\tto\te"]
+    assert stream[controls["COLUMNS"].index("ending")].split()[:2] == [b"to", b"o"]

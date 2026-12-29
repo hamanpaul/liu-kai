@@ -19,6 +19,7 @@ SETUP = "LIUKAI_REFERENCE_SETUP"
 PATCH = "LIUKAI_A2_PATCH"
 BASE = "LIUKAI_A2_BASE"
 INPUT_FILES = ("inputs/Unihan.zip", "inputs/ids.txt", "inputs/graphics-bddc96d.txt")
+STROKE_FILES = ("inputs/animcjk-5bcfade/graphicsZhHant.txt", "inputs/animcjk-5bcfade/graphicsJa.txt")
 EXTENSION_FILES = tuple(f"inputs/chise-705448f/IDS-UCS-Ext-{block}.txt" for block in "GHIJ")
 REQUIREMENTS = {
     "contract": (),
@@ -96,6 +97,8 @@ class Plugin(PluginBase):
                 return fail(case, "FailEnv", f"Missing {name}")
         if DATA in REQUIREMENTS[action]:
             files = INPUT_FILES + EXTENSION_FILES if action == "han-extensions" else INPUT_FILES
+            if action in ("rules", "rules-compare", "a2-compat", "a2-rebuild"):
+                files += STROKE_FILES
             for filename in files:
                 if not (Path(os.environ[DATA]) / filename).is_file():
                     return fail(case, "FailEnv", f"Missing {DATA}/{filename}")

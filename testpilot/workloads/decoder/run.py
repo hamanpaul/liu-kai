@@ -15,7 +15,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
 
-from liu_kai_testpilot.decoder import INPUT_FILES
+from liu_kai_testpilot.decoder import INPUT_FILES, STROKE_FILES
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -93,6 +93,16 @@ def reproduce(tmp, output):
     (output / "freeze.json").write_bytes(freeze)
     return {"identical": 1, **{k: sum(s[k] for s in manifest["sections"].values())
                               for k in ("pairs", "keys")}}
+
+
+def stage_strokes(tmp):
+    data = Path(os.environ["LIUKAI_BENCH_DATA"])
+    hashes = ("0ef2ff93d3b9724b6bb12d2d8c805bf075e911bd0c11e69b774339808e02c7c8",
+              "60d53220b3b09935c912a8cf1b7d3ba256af0803b7b0abb3b1bb1ba5f1c3e795")
+    for name, expected in zip(STROKE_FILES, hashes, strict=True):
+        payload = (data / name).read_bytes()
+        check(hashlib.sha256(payload).hexdigest() == expected, "unexpected stroke data: " + Path(name).name)
+        (tmp / "inputs" / Path(name).name).write_bytes(payload)
 
 
 def component_rules(tmp, output):
@@ -704,7 +714,7 @@ def compatibility(tmp, output, rebuild=False):
         measurements = {}
         previous = None
         for name, path in sources.items():
-            destination = patch if name == "contextual" else tmp / (name + "-patch")
+            destination = patch if name == "localized" else tmp / (name + "-patch")
             report = json.loads(subprocess.check_output([*compiler, "split", path, table, destination, "--audit"]))
             if previous:
                 check(all(row["exceptions"] <= previous[m]["exceptions"] for m, row in report.items()),
@@ -729,7 +739,7 @@ def compatibility(tmp, output, rebuild=False):
                 measurements[prefix + "tw_matched"] = coverage["TRADITIONAL"]["matched"]
     # Link with no path to the reference or user data.
     image = tmp / "lookup.a2"
-    run(*compiler, "link", sources["contextual"], patch, image, "--audit")
+    run(*compiler, "link", sources["localized"], patch, image, "--audit")
     check(hashlib.sha256(image.read_bytes()).hexdigest() == PRODUCT_SHA256, "wrong A2 version")
     if rebuild:
         metrics = {"reference_free": 1, "control_bytes": image.stat().st_size}
@@ -1026,6 +1036,8 @@ def main(action, output):
             metrics = reproduce(tmp, output)
             if action in ("b4", "b4-compare", "a2-compat", "a2-rebuild", "shortcuts", "rules", "rules-compare"):
                 metrics.update(component_rules(tmp, output))
+                if action in ("rules", "rules-compare", "a2-compat", "a2-rebuild"):
+                    stage_strokes(tmp)
                 if action in ("rules", "rules-compare"):
                     measure = runpy.run_path(str(HERE / "rules.py"))["measure"]
                     reader = control_table if action == "rules-compare" else None
@@ -1042,7 +1054,9 @@ def main(action, output):
                                                        ("paths", "filled", "paths"),
                                                        ("converted", "paths", "converted"),
                                                        ("spelling", "converted", "spelling"),
-                                                       ("contextual", "spelling", "contextual")):
+                                                       ("contextual", "spelling", "contextual"),
+                                                       ("localized", "contextual", "localized"),
+                                                       ("substitution", "sectioned", "substitution")):
                             (output / folder).mkdir()
                             timings = benchmark(tmp, output / folder, (start, profile))
                             metrics.update({folder + "_" + key: value for key, value in timings.items()})

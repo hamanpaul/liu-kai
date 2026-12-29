@@ -80,8 +80,16 @@ pass_criteria:
   - {metric: contextual_formula, equals: 35385}
   - {metric: contextual_han_matched, equals: 15497}
   - {metric: contextual_tw_matched, equals: 13492}
-  - {metric: exceptions_bytes, equals: 302620}
-  - {metric: ranks_bytes, equals: 177037}
+  - {metric: contextual_unresolved_bytes, equals: 302620}
+  - {metric: contextual_rank_bytes, equals: 177037}
+  - {metric: localized_formula, equals: 35440}
+  - {metric: localized_added, equals: 55}
+  - {metric: localized_han_matched, equals: 15521}
+  - {metric: localized_tw_matched, equals: 13495}
+  - {metric: localized_exceptions, equals: 36457}
+  - {metric: localized_excluded, equals: 126326}
+  - {metric: exceptions_bytes, equals: 302178}
+  - {metric: ranks_bytes, equals: 177312}
   - {metric: control_bytes, equals: 587912}
   - {metric: han_in_scope, equals: 20026}
   - {metric: han_generated, equals: 19828}

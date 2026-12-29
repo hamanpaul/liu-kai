@@ -109,7 +109,34 @@ def crossing_keys(geo, crossing, paths, parts, widths, mapping, final, framed):
     return "".join(keys), final
 
 
-def features(geo, strokes, optics, structure, crossing, embedded, extra):
+def stroke_model(geo, strokes, optics, medians, roots):
+    """Run the same geometry over a single, consistent set of glyphs."""
+    segmenter = geo.Segmenter(medians, roots)
+    endings = {c: strokes.tail(geo, paths) for c, paths in medians.items()}
+    widths = {c: len(paths) for c, paths in medians.items()}
+    widths.update({c: 1 for c in "丶一丨丿乀"})
+    grids = {c: shape for c, paths in medians.items() if (shape := strokes.grid(geo, paths))}
+    @lru_cache(None)
+    def segment(form, boxed):
+        return strokes.split(geo, segmenter, medians[form], boxed)
+
+    def analyze(form, parts, mapping, boxed, expression, other, boundary):
+        paths = medians.get(form)
+        split = segment(form, boxed) if paths and form not in mapping else None
+        ordered = optics.visual_order(parts, paths, widths, boxed)
+        enclosed = expression.startswith("⿴囗") and strokes.full_frame(geo, paths)
+        primary = grids.get(form) or boundary
+        if not primary:
+            primary = optics.larger_root(parts, other, widths, paths, segmenter.best, enclosed)
+            if "?" in primary and split:
+                primary = split
+            primary = optics.sections(primary, paths, widths, grids, strokes.dots, enclosed)
+        return split, ordered, primary, enclosed
+
+    return analyze, endings, widths
+
+
+def features(geo, strokes, optics, structure, crossing, embedded, data, extra):
     visual, ends, shapes = defaultdict(dict), defaultdict(dict), {}
     fallback = defaultdict(dict)
     for kind, region, ch, flag, last, parts in rows("shapes.tsv"):
@@ -172,16 +199,14 @@ def features(geo, strokes, optics, structure, crossing, embedded, extra):
         for m, c, _, form, _ in rows("scope.tsv"):
             if (m, c) in successful and successful[m, c][0] != form:
                 print(m, c, successful[m, c][0], sep="\t", file=out)
-    medians = {}
-    for line in Path("graphics.txt").read_bytes().splitlines():
-        glyph = json.loads(line)
-        medians[glyph["character"]] = tuple(geo.resample(p) for p in glyph["medians"])
-    segmenter = geo.Segmenter(medians, set().union(*keys.values()))
-    endings = {c: strokes.tail(geo, paths) for c, paths in medians.items()}
-    widths = {c: len(paths) for c, paths in medians.items()}
-    widths.update({c: 1 for c in "丶一丨丿乀"})
-    grids = {c: shape for c, paths in medians.items() if (shape := strokes.grid(geo, paths))}
-    segmented = {}
+    medians = data.read("graphics.txt", geo)
+    roots = set().union(*keys.values())
+    analyze, endings, widths = stroke_model(geo, strokes, optics, medians, roots)
+    native, models, coverage = {}, {}, {}
+    for region, filename in (("T", "graphicsZhHant.txt"), ("J", "graphicsJa.txt")):
+        traces = native[region] = data.read(filename, geo)
+        models[region] = stroke_model(geo, strokes, optics, data.overlay(medians, traces), roots)
+        coverage[region] = {"glyphs": len(traces), "available": 0, "new": 0, "different": 0}
     sections = defaultdict(dict)
 
     def offer(index, family, code, tail):
@@ -199,10 +224,6 @@ def features(geo, strokes, optics, structure, crossing, embedded, extra):
         last = known_tail(declared, parts, ends[region])
         closing = independent_sections(parts, boxes, form)
         final = closing or endings.get(form) or last
-        if form not in segmented:
-            segmented[form] = (strokes.split(geo, segmenter, medians[form], form in boxes)
-                               if form in medians and form not in mapping else None)
-        ordered = optics.visual_order(parts, medians.get(form), widths, form in boxes)
         ids = expressions[region]
         def flatten(token):
             return token if token in mapping else shapes.get((region, token), ("", "", ""))[2]
@@ -211,14 +232,9 @@ def features(geo, strokes, optics, structure, crossing, embedded, extra):
         # Single-reading control. Start with the shape, never an output code.
         # A confirmed enclosure or interleaving defines a boundary first.
         paths = medians.get(form)
-        enclosed = ids.get(form, "").startswith("⿴囗") and strokes.full_frame(geo, paths)
         boundary = optics.enclosure(ids.get(form, ""), flatten) if form not in mapping else ""
-        primary = grids.get(form) or crossed or boundary
-        if not primary:
-            primary = optics.larger_root(parts, other, widths, paths, segmenter.best, enclosed)
-            if "?" in primary and segmented[form]:
-                primary = segmented[form]
-            primary = optics.sections(primary, paths, widths, grids, strokes.dots, enclosed)
+        shape = form, parts, mapping, form in boxes, ids.get(form, ""), other, crossed or boundary
+        split, ordered, primary, enclosed = analyze(*shape)
         # Recompose the first viable shape with its own ending. A converted
         # output can have more than one possible traditional source form.
         alternate, sequence = successful.get((mode, char), (form, "?"))
@@ -229,7 +245,7 @@ def features(geo, strokes, optics, structure, crossing, embedded, extra):
         trees = readers[region](form)
         # Preserve the frozen B5–B12 controls, including the original B7
         # fallback. New readings use their own final root below.
-        for roots, tail in ((parts, last), (parts, final), (segmented[form] or "?", final),
+        for roots, tail in ((parts, last), (parts, final), (split or "?", final),
                             (ordered or "?", final), (crossed or "?", final),
                             (other[0], final), (other[1], final), (primary, final),
                             *((r, known_tail(last, r, ends[region])) for r in trees),
@@ -245,7 +261,7 @@ def features(geo, strokes, optics, structure, crossing, embedded, extra):
         def letters(sequence):
             return "".join(mapping.get(r, "?") for r in sequence)
 
-        for seq in (*trees, primary, *other, segmented[form]):
+        for seq in (*trees, primary, *other, split):
             if seq and len(seq) <= 2 and seq != parts:
                 offer(index, "own_tail", letters(seq), known_tail(declared, seq, ends[region]))
         for seq in brief[region](form):
@@ -263,6 +279,33 @@ def features(geo, strokes, optics, structure, crossing, embedded, extra):
             offer(index, "local_tail", letters(parts), endings[parts[-1]])
         if "?" not in primary and primary != parts and form not in mapping:
             sections[region][form] = primary
+
+        # Use the input glyph before output conversion. Missing glyphs keep
+        # the complete control reading, even if a root template changed.
+        if form not in native.get(region, {}):
+            continue
+        local_paths = native[region][form]
+        coverage[region]["available"] += 1
+        coverage[region]["new"] += int(not paths)
+        coverage[region]["different"] += int(bool(paths) and paths != local_paths)
+        read, tails, sizes = models[region]
+        local_split, order, section, frame = read(*shape)
+        tail = closing or tails.get(form) or last
+        # Retain even an abstention for the one-reading replacement control.
+        print(index, "native_sections", letters(section) or "?", tail, sep="\t", file=extra)
+        offer(index, "native_tail", letters(parts), tail)
+        if local_split:
+            offer(index, "native_split", letters(local_split), tail)
+        if order:
+            offer(index, "native_visual", letters(order), tail)
+        for seq in (crossed, *other):
+            if seq and seq != "?":
+                offer(index, "native_variant", letters(seq), tail)
+        code, end = crossing_keys(geo, crossing, local_paths, parts, sizes, mapping, tail, frame)
+        if code != letters(parts) or end != tail:
+            offer(index, "native_variant", code, end)
+
+    Path("stroke-coverage.json").write_text(json.dumps(coverage, sort_keys=True), encoding="ascii")
 
     # Resolve embedded components only after collecting the shape of every
     # standalone section. A child's supplementary key is never part of a root.
@@ -294,4 +337,5 @@ if __name__ == "__main__":
     assert sound_key("又", "yòu") == sound_key("又", "yo\u0300u") == "u"
     assert not sound_key("林", "lin") and MEANING["車"][0] == "c"
     with Path("contexts.tsv").open("w", encoding="utf-8") as extra:
-        features(geo, strokes, visual, load("structure"), load("crossing"), load("embedded"), extra)
+        features(geo, strokes, visual, load("structure"), load("crossing"), load("embedded"),
+                 load("stroke_data"), extra)
