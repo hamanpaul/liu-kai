@@ -114,6 +114,9 @@ pass_criteria:
   - {metric: layout_readings, equals: 40066}
   - {metric: layout_source_proposed, equals: 216113}
   - {metric: layout_examples, equals: 105}
+  - {metric: families_readings, equals: 40066}
+  - {metric: families_source_proposed, equals: 216510}
+  - {metric: families_examples, equals: 124}
   - {metric: strokes_G_proven_merge, equals: 2}
   - {metric: strokes_J_proven_merge, equals: 155}
   - {metric: strokes_T_proven_merge, equals: 654}

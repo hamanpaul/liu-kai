@@ -812,8 +812,73 @@ def check_nested_sections(decoder, primary, projected):
     assert reader(local, raw | {left: "木木月木"})(left)[0] == "木木月木"
 
 
+def check_families(decoder, primary):
+    """Reuse the same section in different positions, before truncating."""
+    structure = runpy.run_path(str(decoder / "structure.py"))
+    inventory = runpy.run_path(str(decoder / "roots.py"))
+    optics = SimpleNamespace(**runpy.run_path(str(decoder / "visual_order.py")))
+    roots, ending = inventory["family"], inventory["ending"]
+    shapes = {
+        "州": "州", "洲": "⿰氵州", "酬": "⿰酉州", "卅": "⿻川一", "未": "未", "去": "⿱土厶",
+        "其": "⿱⿱⑤一八", "棋": "⿰木其", "基": "⿱其土", "期": "⿰其月",
+        "卒": "⿱𠅃十", "𠅃": "⿱亠从", "从": "⿰人人", "醉": "⿰酉卒", "萃": "⿱艹卒",
+        "弋": "⿺𫠠丶", "𫠠": "⿻一乚", "式": "⿹弋工", "代": "⿰亻弋", "試": "⿰言式",
+        "為": "為", "偽": "⿰亻為", "學": "⿱𦥯子", "𦥯": "⿶⿱𦥑冖爻", "爻": "⿱㐅乂",
+        "興": "⿶⿳𦥑一八同", "同": "⿵𠔼口", "𠔼": "⿵冂一", "覺": "⿱𦥯見", "見": "⿱目儿",
+        "\ue280": "⿰甘八", "\ue281": "⿱⿱⑤一八", "\ue282": "⿰川丶", "\ue283": "⿰木𠄌",
+        "\ue284": "⿰其州", "\ue285": "⿰卅其",
+    }
+    local = {c: (expr,) for c, expr in shapes.items()}
+    _, derive = inventory["reader"]({c: [(v, "T")] for c, v in shapes.items()}, "T")
+    base = {c: derive(c)[0][1] for c in shapes}
+
+    def resolve(forms=local, parts=base, family=roots):
+        def build(raw):
+            return structure["primary_reader"](forms, family, raw, {}, {}, None, optics, inventory["clusters"])
+        return structure["regional_reader"](forms, family, parts, build, {}, None, optics, {}, inventory["rewrites"])
+
+    read = resolve()
+
+    def keys(c, lookup=read):
+        parts, mapping, _ = lookup(c)
+        return "".join(mapping.get(p, "?") for p in parts)
+
+    assert keys("州") == "yyy" and keys("\ue284") == "kbyyy"
+    assert keys("\ue285") == "skb" and keys("卅") == "s"
+    assert keys("代") == "pax" and keys("式") == "axi" and keys("試") == "iaxi"
+    assert keys("偽") == "pwf" and keys("興") == "seb"
+    assert keys("學") == "snz" and keys("覺") == "snmr"
+    assert keys("學", resolve(parts={c: s for c, s in base.items() if c != "𦥯"})) == "snz"
+    for c in "\ue280\ue281\ue282\ue283":
+        assert read(c)[0] == read(c, "layout")[0]
+    assert resolve(forms=local | {"其": (shapes["其"], "⿱甘八")})("棋")[0] == base["棋"]
+    assert resolve(parts=base | {"州": "川丶丶"})("洲")[0] == base["洲"]
+    assert resolve(forms=local | {"𠅃": ("⿰亠从",)})("醉")[0] == base["醉"]
+    assert resolve(forms=local | {"弋": ("⿰𫠠丶",)})("代")[0] == base["代"]
+    assert resolve(family=roots | {"其": "a"})("其")[0] == "其"
+    assert keys("未") == "et" and keys("去") == "yu"
+    for opaque in ("州", "為", "其"):
+        groups, _, evidence = structure["family_sections"]({opaque: local[opaque]}, roots, {}, {})
+        assert opaque not in groups and not evidence
+    assert read("弋")[2] == "丶"
+    assert keys("卒") == "jj" and keys("其") == "kb" and keys("為") == "wf"
+    pair, inside = "\ue286\ue287"
+    wrapped = resolve(local | {pair: ("⿰州" + inside,), inside: ("⿹戈木",)},
+                      base | {pair: base["州"] + "丶𭠍木"})
+    assert wrapped(pair)[0] == read("州")[0] + "丶𭠍木"
+    for c in "州其卒弋興":
+        assert read(c, "layout")[0] == base[c]
+    records = []
+    for c in FAMILIES:
+        parts, _, final = read(c)
+        records.append(f"{ord(c)} {keys(c)} {ending.get(final or c, '?')} {ending.get(parts[-1], '?')} ? 0\n")
+    output = subprocess.check_output([primary], input="".join(records).encode("ascii")).decode("ascii")
+    assert [line.split("\t")[-1] for line in output.splitlines()] == list(FAMILIES.values())
+
+
 def check_sections(decoder, primary):
     """Exercise published structures and invented forms with the same reader."""
+    check_families(decoder, primary)
     check_layouts(decoder, primary)
     check_frames(decoder, primary)
     check_independent_sections(decoder, primary)
@@ -855,6 +920,14 @@ def check_sections(decoder, primary):
     stream = "".join(f"{ord(c)} {''.join(family[p] for p in read(c))} ? ? ? 0\n" for c in SECTIONS)
     output = subprocess.check_output([primary], input=stream.encode("ascii")).decode("ascii")
     assert [row.split("\t")[-1] for row in output.splitlines()] == list(SECTIONS.values())
+
+
+# Section families from https://boshiamy.com/tutorial_beginner.php?page=2.
+# 州 is shown explicitly. The remaining compounds are independent predictions.
+FAMILIES = {"州": "yyy", "洲": "wyyy", "酬": "eyyy", "棋": "tkb", "期": "kbu", "基": "kby",
+            "醉": "ejj", "萃": "rjj", "代": "pax", "式": "axi", "試": "iaxi",
+            "偽": "pwf", "興": "seb", "學": "snz", "覺": "snmr",
+            "其": "kbn", "卒": "jjj", "為": "wfa", "弋": "axa"}
 
 
 def check_root_reader(decoder):

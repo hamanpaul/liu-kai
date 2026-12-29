@@ -36,7 +36,7 @@ MAXIMUM = ("maximal", "maximal_tail", "maximal_inner", "regional_inner")
 RADICALS = ("radical_shape", "radical_sound", "radical_meaning")
 ROOT_TRIALS = ("unified", "proven", "qualified")
 LESSONS = {"engine": "SECTIONS", "grid": "FRAMES", "walls": "WALLS", "marks": "DOTS",
-           "boundary": "BOUNDARY", "layout": "FURTHER"}
+           "boundary": "BOUNDARY", "layout": "FURTHER", "families": "FAMILIES"}
 READERS = tuple(LESSONS)
 PRIMARY_TRIALS = (*ROOT_TRIALS, "traced", "confirmed", *READERS)
 DIRECT = ("initial", "completed", "angled", "sealed", "canonical", *PRIMARY_TRIALS)
@@ -50,6 +50,8 @@ REGIONAL_ORDER = "58b50d8dde36a8397e79aec1068cba3ec4dd46a5866922f52d0d3fd040d4b5
 REGIONAL_FREEZE = "a2142bb312616c0939808ee67143287848385dd0df4d1aea7bb0725d45486181"
 FILLED_ORDER = "693ead70f44e455d11e3ee1eba97e7a591e9224a6e912812b48f0b1f53a936d5"
 TRANSFER_FREEZE = {
+    "families_direct": "fb9b4642832cc0a88b78e2e2b92e01115a0608d6cc0a8623dc2f01eb8aaaead1",
+    "families_order": "75dc16d444030587fbacb7cbbf8e5930dbbc025c40e9bbd32d206d738a771a33",
     "layout_direct": "c973779377c83ddc93219ba061558a1341cf5b799d4f7c57f809b14031a62294",
     "layout_order": "2deabaa4d8457764d155304034d7109bac1971d0a3180bd873e7e5b9d9f9443b",
     "boundary_direct": "420515075d709f05042f39c2def80706cf54de7b3073004ec274fe1985b5decd",

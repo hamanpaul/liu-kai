@@ -732,6 +732,45 @@ def section_reader(single, roots, flatten, cuts, clusters, *, regroup=False):
     return split
 
 
+def family_sections(local, roots, fallback, earlier):
+    """Name complete sections before assigning letters. No substring substitutions."""
+    # These pieces have no standalone IDS leaf. ASCII is rejected by parse(),
+    # so these internal labels cannot be confused with a written character.
+    dotted_leg, basket, crossed_hands, clasped_frame, bent_stem = "D", "B", "X", "M", "L"
+    labels = {dotted_leg: "y", basket: "k", crossed_hands: "s", clasped_frame: "s",
+              bent_stem: "w", "𠅃": "j", "𫠠": "x"}
+    keys = labels | roots
+    sections, extra = earlier.copy(), {}
+
+    def cut(name, expr, raw, parts, *, nested=False):
+        if (name in roots or name in earlier or local.get(name) != (expr,)
+                or fallback.get(name, raw if nested else None) != raw or not all(c in roots for c in raw)
+                or not all(c in keys for c in parts)):
+            return
+        if name not in fallback:
+            extra[name] = raw
+        sections[name] = parts
+
+    # 州 has three dot-leg pairs. The other opaque silhouettes are identified
+    # by the entire named form, never by the stroke count or a loose suffix.
+    cut("州", "州", "川丶丶丶", dotted_leg * 3)
+    cut("其", "⿱⿱⑤一八", "甘八", basket + "八")
+    cut("為", "為", "爫勹灬", bent_stem + "灬")
+    if local.get("𠅃") == ("⿱亠从",) and local.get("从") == ("⿰人人",):
+        cut("卒", "⿱𠅃十", "亠人人十", "𠅃十")
+    if local.get("𫠠") == ("⿻一乚",):
+        cut("弋", "⿺𫠠丶", "丶𠄌", "丶𫠠")
+    if local.get("爻") == ("⿱㐅乂",):
+        # The compound may be in scope without its named upper component.
+        # Here both the enclosing structure and the crossed strokes are known.
+        cut("𦥯", "⿶⿱𦥑冖爻", "𦥑㐅乂冖", crossed_hands + "冖", nested=True)
+    if local.get("同") == ("⿵𠔼口",) and local.get("𠔼") == ("⿵冂一",):
+        cut("興", "⿶⿳𦥑一八同", "𦥑冂一口一八", clasped_frame + "一八")
+    if local.get("卅") == ("⿻川一",) and "卅" in roots and "川" in roots:
+        keys["卅"] = keys["川"]
+    return sections, keys, fallback | extra if extra else fallback
+
+
 def primary_reader(local, roots, fallback, widths, paths, signature, optics, clusters=None):
     """Decide one root stream per written form, before assigning any keys."""
     special = special_enclosure(local, roots, fallback)
@@ -755,8 +794,8 @@ def primary_reader(local, roots, fallback, widths, paths, signature, optics, clu
 
         return select, split
 
-    def read(form, sections=None, *, enclosure=special, regroup=False):
-        if sections and form in sections and all(c in roots for c in sections[form]):
+    def read(form, sections=None, *, enclosure=special, regroup=False, alphabet=roots):
+        if sections and form in sections and all(c in alphabet for c in sections[form]):
             return sections[form]
         if form in roots:
             return form
@@ -773,7 +812,7 @@ def primary_reader(local, roots, fallback, widths, paths, signature, optics, clu
         split = split_sections(form, parts, sections, select if regroup else None)
         if not split and "?" in parts:
             split = optics.enclosure(expr, flatten)
-        if split and all(c in roots for c in split):
+        if split and all(c in alphabet for c in split):
             return split
         if form in paths:
             ordered = optics.sibling_order(sibling_tree(expr), parts, paths[form], paths, signature)
@@ -784,7 +823,7 @@ def primary_reader(local, roots, fallback, widths, paths, signature, optics, clu
     return read
 
 
-PRIMARY_STAGES = ("engine", "grid", "walls", "marks", "boundary", "layout")
+PRIMARY_STAGES = ("engine", "grid", "walls", "marks", "boundary", "layout", "families")
 
 
 def regional_reader(local, roots, fallback, build, paths, signature, optics, grids, rewrites):
@@ -801,30 +840,38 @@ def regional_reader(local, roots, fallback, build, paths, signature, optics, gri
     for shape, parts in (("⿻一曲", "廿罒"), ("⿻コ一", "彐")):
         if all(p in roots for p in shape[1:] + parts):
             layout[parse(shape)] = parts
-    stages = dict(zip(PRIMARY_STAGES, (None, grids, walls, marks, boundary, layout), strict=True))
     # The undotted curved leg uses the 九 family (K/k3_3). Preserve its
     # shape identity for subsequent stroke and terminal comparisons.
     corrected = roots.copy()
     if "尢" in roots and "九" in roots:
         corrected["尢"] = roots["九"]
+    families, family_keys, extended = family_sections(local, corrected, shapes, layout)
+    grouped = current if extended is shapes else build(extended)
+    grouped_enclosure = special_enclosure(local, family_keys, extended, sections=families)
+    stages = dict(zip(PRIMARY_STAGES, (None, grids, walls, marks, boundary, layout, families), strict=True))
 
     def resolve(form, stage=PRIMARY_STAGES[-1]):
         sections = stages[stage]
-        if sections is boundary or sections is layout:
+        revised = stage not in ("engine", "grid", "walls")
+        keys = corrected if revised else roots
+        if sections is families:
+            keys = family_keys
+            sequence = grouped(form, sections, enclosure=grouped_enclosure, regroup=True, alphabet=keys)
+        elif sections is boundary or sections is layout:
             sequence = current(form, sections, enclosure=enclosure, regroup=sections is layout)
         else:
             sequence = read(form, sections)
-        keys = corrected if stage not in ("engine", "grid", "walls") else roots
         # Recut primitives no longer own their old terminal. A dot read
         # first can still be the last written stroke.
         terminal = None
         if sections is not None and sections is not grids and form in roots and sequence != form:
             terminal = sequence[-1]
-        # A final 日 closes a rectangle even though the isolated last
-        # stroke is horizontal. An initial 日 does not determine the tail.
-        if keys is corrected and form in dotted:
+        dotted_hook = sections is families and form == "弋" and sequence == "丶𫠠"
+        if revised and (form in dotted or dotted_hook):
             terminal = "丶"
-        elif sections is layout and len(sequence) <= 2 and sequence.endswith("日") and "口" in roots:
+        # A final 日 closes a rectangle even though its last stroke is horizontal.
+        elif ((sections is layout or sections is families) and len(sequence) <= 2
+              and sequence.endswith("日") and "口" in roots):
             terminal = "口"
         return sequence, keys, terminal
 
