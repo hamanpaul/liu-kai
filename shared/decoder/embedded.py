@@ -2,7 +2,10 @@
 from functools import lru_cache
 
 
-def _streams(structure, expressions, roots, fallback, changes, separate, bounded=False):
+def _streams(structure, expressions, roots, fallback, changes, separate, bounded=False, letters=False):
+    def render(parts):
+        return "".join(roots.get(c, "?") for c in parts) if letters else parts
+
     @lru_cache(None)
     def tree(form):
         return structure.parse(expressions.get(form, ""))
@@ -30,19 +33,21 @@ def _streams(structure, expressions, roots, fallback, changes, separate, bounded
             original = "".join(raw for raw, _ in streams)
             # Repeated occurrences share one choice. Other branches stay intact.
             names = dict.fromkeys(name for _, edits in streams for name in edits)
-            return original, {name: "".join(edits.get(name, raw) for raw, edits in streams)
+            return original, {name: "".join(edits[name] if name in edits else render(raw) for raw, edits in streams)
                               for name in names}
 
         if item in path or "①" <= item <= "⑳":
             return None
+        local = changes.get(item) if path else None
         if item in roots:
-            return item, {}
+            return item, {item: local} if letters and local else {}
         original = fallback.get(item)
         if len(path) >= 16 or not known(original):
             return None
         edits = {}
-        local = changes.get(item) if path else None
-        if local != original and known(local):
+        if letters and local:
+            edits[item] = local
+        elif not letters and local != original and known(local):
             if not separate:
                 # The original reader applies all outermost sections together.
                 return original, {None: local}
@@ -68,7 +73,7 @@ def _streams(structure, expressions, roots, fallback, changes, separate, bounded
         if not result:
             return {}
         original, edits = result
-        return {name: seq for name, seq in edits.items() if seq != original}
+        return {name: seq for name, seq in edits.items() if seq != render(original)}
 
     return read
 
@@ -88,6 +93,13 @@ def bounded(structure, expressions, roots, fallback, changes):
     """Offer each component separately within its verified parent boundary."""
     collect = _streams(structure, expressions, roots, fallback, changes, separate=True, bounded=True)
     return lambda form: tuple(collect(form).items())
+
+
+def radical_reader(structure, expressions, roots, fallback, alternatives):
+    """One change per component type, including terminal roots, in untruncated keys."""
+    collect = _streams(structure, expressions, roots, fallback, alternatives,
+                       separate=True, bounded=True, letters=True)
+    return lambda form: tuple(dict.fromkeys(collect(form).values()))
 
 
 def tests(structure):

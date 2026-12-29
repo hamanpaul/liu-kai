@@ -58,6 +58,30 @@ def summarize(proposals, missing, han):
             "non_han": dict(sorted(others.items()))}
 
 
+def recovery(baseline, branches, truth, han):
+    """Credit the first recovery per mode and character, never expose rows."""
+    lengths = defaultdict(set)
+    for mode, key, char in truth:
+        if han(char):
+            lengths[mode, char].add(len(key))
+    found = {(m, c) for m, _, c in baseline & truth if (m, c) in lengths}
+    missing = lengths.keys() - found
+    unseen = {c for _, c in missing} - {c for _, c in found}
+    report = {"before": len(missing), "unseen_before": len(unseen)}
+    for name, pairs in branches.items():
+        hits = pairs & truth
+        gained = {(m, c) for m, _, c in hits} & missing
+        chars = {c for _, c in gained} & unseen
+        report[name] = dict(proposed=len(pairs), matched=len(hits), recovered=len(gained),
+                            by_mode=dict(Counter(m for m, _ in gained)), new_han=len(chars))
+        missing -= gained
+        unseen -= chars
+    report.update(remaining=len(missing), unseen_after=len(unseen),
+                  shortest=dict(Counter(min(lengths[k]) for k in missing)),
+                  longest=dict(Counter(max(lengths[k]) for k in missing)))
+    return report
+
+
 def tests():
     proposals = {(0, key, "字") for key in ("abcd", "xbcz", "ab")}
     missing = {(0, key, "字") for key in ("qbcd", "axcd", "abcf", "abcz", "acd", "abv", "aaa")}
@@ -70,3 +94,13 @@ def tests():
     assert result["non_han"] == dict(half_full_width=2, kana=1, bopomofo=1, P=1, S=1)
     assert _han_gap("a", {"b", "aa"}) == "first_only"
     assert _han_gap("av", {"a", "axv"}) == "shorter_subsequence"
+    base = {(0, "x", "甲")}
+    groups = {"first": {(1, "x", "甲"), (0, "ab", "乙"), (0, "abc", "乙")},
+              "next": {(0, "abv", "乙"), (1, "x", "丙")}}
+    truth = base | groups["first"] | {(0, "abv", "乙"), (1, "z", "丙"), (1, "zz", "丙"), (1, ".", "。")}
+    rows = recovery(base, groups, truth, lambda c: c != "。")
+    assert rows["before"] == 3 and rows["unseen_before"] == 2
+    assert rows["first"]["recovered"] == 2 and rows["first"]["new_han"] == 1
+    assert rows["next"]["matched"] == 1 and rows["next"]["recovered"] == 0
+    assert rows["remaining"] == rows["unseen_after"] == 1
+    assert rows["shortest"] == {1: 1} and rows["longest"] == {2: 1}

@@ -1079,6 +1079,7 @@ def main(action, output):
                                                        ("evidence", "propagation", "evidence"),
                                                        ("glyphs", "propagation", "glyphs"),
                                                        ("largest", "glyphs", "largest"),
+                                                       ("radical_paths", "largest", "radical_paths"),
                                                        ("menus", "propagation", "menus"),
                                                        ("substitution", "sectioned", "substitution")):
                             (output / folder).mkdir()

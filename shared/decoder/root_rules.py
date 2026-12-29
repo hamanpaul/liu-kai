@@ -27,11 +27,41 @@ ENDINGS = frozenset("aeijklnopxy")
 def sound_key(root, reading):
     if root not in SOUND or not reading:
         return ""
+    return initial_key(reading)
+
+
+def initial_key(reading):
     reading = "".join(c for c in unicodedata.normalize("NFD", reading) if not unicodedata.combining(c))
     # ㄩ and ㄧㄡ in these families use the vowel, not orthographic y.
     if reading.startswith(("yu", "you")):
         return "u"
-    return reading[0]
+    return reading[:1] if reading[:1].isascii() and reading[:1].islower() else ""
+
+
+def radical_keys(mapping, splits, sounds):
+    """Independent alternatives for named radicals inside a compound only."""
+    shape, sound, meaning = {}, {}, {}
+    for point in range(0x2F00, 0x2FD6):
+        symbol = chr(point)
+        root = unicodedata.normalize("NFKC", symbol)
+        if root in NUMBERS:
+            continue
+        parts = splits.get(root, "")
+        if len(parts) >= 2 and root not in parts and all(p in mapping for p in parts):
+            shape[root] = "".join(mapping[p] for p in parts)
+        if root in SOUND or root in MEANING:
+            continue
+        initials = {initial_key(reading) for reading in sounds.get(root, ())}
+        if len(initials) == 1:
+            key = initials.pop()
+            if key and key != mapping.get(root):
+                sound[root] = key
+        # A single Unicode radical name gives one reproducible gloss. Never
+        # choose amongst multiple translations using the candidate table.
+        word = unicodedata.name(symbol).removeprefix("KANGXI RADICAL ")
+        if word.isalpha() and word[0].lower() != mapping.get(root):
+            meaning[root] = word[0].lower()
+    return {"radical_shape": shape, "radical_sound": sound, "radical_meaning": meaning}
 
 
 def lexical_data(archive):
@@ -163,11 +193,13 @@ def stroke_model(geo, strokes, optics, medians, roots):
 
 def features(geo, strokes, optics, structure, crossing, embedded, data, extra):
     visual, ends, shapes = defaultdict(dict), defaultdict(dict), {}
+    splits = defaultdict(dict)
     fallback = defaultdict(dict)
     for kind, region, ch, flag, last, parts in rows("shapes.tsv"):
         if kind == "R":
             visual[region][ch] = flag
             ends[region][ch] = last
+            splits[region][ch] = parts
         else:
             shapes[region, ch] = (flag, last, parts)
             fallback[region][ch] = parts
@@ -246,12 +278,16 @@ def features(geo, strokes, optics, structure, crossing, embedded, data, extra):
         component[r] = structure.shortcut_reader(expressions[r], mapping, fallback[r], bars[r])
     sections = defaultdict(dict)
     region_sections = defaultdict(dict)
-    largest = {}
+    largest, selected, radicals = {}, {}, {}
     matched = defaultdict(dict)
     for r, mapping in keys.items():
         traces = medians if r == "G" else native[r]
         sizes = regional_widths(totals, traces)
         largest[r] = structure.maximal_reader(local[r], mapping, fallback[r], sizes)
+        selected[r] = {token: expressions[r][token] if expressions[r][token] in forms else forms[0]
+                       for token, forms in local[r].items()}
+        radicals[r] = {name: embedded.radical_reader(structure, selected[r], mapping, fallback[r], choices)
+                       for name, choices in radical_keys(mapping, splits[r], sounds).items()}
     alternatives_by_form = defaultdict(dict)
 
     def offer(index, family, code, tail):
@@ -319,6 +355,10 @@ def features(geo, strokes, optics, structure, crossing, embedded, data, extra):
             return "".join(mapping.get(r, "?") for r in sequence)
 
         if form not in mapping:
+            local_tail = (endings if region == "G" else models[region][1]).get(form)
+            for name, read in radicals[region].items():
+                for code in read(form):
+                    offer(index, name, code, closing or local_tail or last)
             candidates = largest[region](form)
             if len(candidates) == 1 and candidates[0] != parts:
                 matched[region][form] = candidates[0]
@@ -327,9 +367,8 @@ def features(geo, strokes, optics, structure, crossing, embedded, data, extra):
                 offer(index, "maximal", letters(seq), end)
                 # If the root-based ending and the local pen stroke disagree,
                 # compare both, keeping the evidence sources separate.
-                stroke = (endings if region == "G" else models[region][1]).get(form)
-                if len(seq) <= 2 and not closing and stroke and stroke != end:
-                    offer(index, "maximal_tail", letters(seq), stroke)
+                if len(seq) <= 2 and not closing and local_tail and local_tail != end:
+                    offer(index, "maximal_tail", letters(seq), local_tail)
 
         # Keep a single alternative *before* truncation and completion.
         # TW_SIMPLIFIED shares the written T forms and never supplies a donor.
@@ -411,10 +450,8 @@ def features(geo, strokes, optics, structure, crossing, embedded, data, extra):
                                                  ("bounded_initial", initial), ("alias_edges", alias_edges))})
         # These two controls use only local or untagged structures. Other
         # regional IDS are not evidence for the boundaries of this glyph.
-        selected = {token: expressions[r][token] if expressions[r][token] in forms else forms[0]
-                    for token, forms in local[r].items()}
         for name, choices in (("maximal_inner", matched[r]), ("regional_inner", region_sections[r])):
-            changes[r][name] = embedded.bounded(structure, selected, mapping, raw, choices)
+            changes[r][name] = embedded.bounded(structure, selected[r], mapping, raw, choices)
     usage = defaultdict(Counter)
     for index, (_, _, region, form, _) in enumerate(rows("scope.tsv")):
         number, declared, _ = shapes.get((region, form), ("0", "?", "?"))

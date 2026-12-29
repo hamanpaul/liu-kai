@@ -137,11 +137,47 @@ def check_maximal_reader(structure):
     assert all(read(char) == () for char in "丙丁戊己庚癸子丑寅")
 
 
+def check_radical_reader(decoder, structure):
+    read_radicals = runpy.run_path(str(decoder / "embedded.py"))["radical_reader"]
+
+    def build(*args):
+        return read_radicals(structure, *args)
+
+    roots = dict(zip("木口土辶", "moez", strict=True))
+    expressions = {"木": "⿰口土", "甲": "⿰木口", "乙": "⿱甲土",
+                   "丙": "⿲木口木", "丁": "⿺辶甲", "戊": "⿰甲口",
+                   "己": "⿰甲木", "庚": "⿰甲未", "辛": "⿰口木",
+                   "壬": "⿱辛土", "子": "⿰木⿱口土", "丑": "⿰木口",
+                   "辰": "⿰木", "巳": "⿰木未"}
+    raw = {"木": "口土", "甲": "木口", "乙": "木口土", "丙": "木口木",
+           "丁": "木口辶", "戊": "木口口", "己": "口木木", "庚": "木口?",
+           "辛": "木口", "壬": "木口土", "子": "木口土", "寅": "木口",
+           "辰": "木口", "巳": "木未"}
+    alternatives = {"木": "xy", "口": "q", "甲": "uv", "辛": "zz", "丙": "rr"}
+    read = build(expressions, roots, raw, alternatives)
+    # The whole form cannot use its alternative, but its verified roots can.
+    assert set(read("甲")) == {"xyo", "mq"}
+    assert set(read("乙")) == {"xyoe", "mqe", "uve"}
+    # Replace one original component type at a time, in all its occurrences.
+    assert set(read("丙")) == {"xyoxy", "mqm"}
+    assert set(read("戊")) == {"xyoo", "mqq", "uvo"}
+    assert set(read("丁")) == {"xyoz", "mqz", "uvz"}
+    # A verified name survives an invalid interior; its inner roots do not.
+    assert set(read("壬")) == {"zze"}
+    assert all(read(char) == () for char in "木己庚辛丑寅辰巳未")
+    # No anonymous or cross-axis leaf span may masquerade as a named child.
+    assert build(expressions, roots, raw, {"甲": "uv"})("子") == ()
+    # Leave complete key streams intact, including the final written radical.
+    assert set(build(expressions, roots, raw, {"土": "abcd"})("乙")) == {"moabcd"}
+    assert set(build(expressions, roots, raw, {"辶": "abcd"})("丁")) == {"moabcd"}
+
+
 def check(decoder, job):
     check_bars(decoder)
     structure = runpy.run_path(str(decoder / "structure.py"))
     check_variants(decoder, SimpleNamespace(**structure))
     check_maximal_reader(structure)
+    check_radical_reader(decoder, SimpleNamespace(**structure))
     parse = structure["parse"]
     assert parse("⿲牛羊馬") == ("⿲", "牛", "羊", "馬")
     for incomplete in ("", "⿰日", "⿳日月", "⿱木木木", "⿰木&foo;", "⿾木", "㇯王一"):
@@ -210,6 +246,15 @@ def check(decoder, job):
     assert structure["completion"]("凵土", "土凵", "e", {}) == "?"
     assert structure["completion"]("土土", "土土", "x", {"土": "e"}) == "x"
     rules = runpy.run_path(str(decoder / "root_rules.py"))
+    radicals = rules["radical_keys"](
+        {"木": "x", "水": "i", "口": "p", "人": "n", "一": "a"},
+        {"水": "木口", "口": "木?", "一": "木口", "人": "人一"},
+        {"水": ["shuǐ"], "口": ["kǒu", "kóu"], "人": ["rén", "jìn"],
+         "木": ["mù"], "一": ["yī"], "林": ["lín"]})
+    assert radicals["radical_shape"] == {"水": "xp"}
+    assert radicals["radical_sound"] == {"水": "s", "口": "k"}
+    assert radicals["radical_meaning"]["水"] == "w"
+    assert not set("木一林") & radicals["radical_meaning"].keys()
     alternate = rules["unique_alternative"]
     forms = {"T": {"甲": "木日"}, "G": {"甲": "木日"}, "J": {"甲": "木口"}}
     assert alternate(forms, "甲", "木日") == "木口"

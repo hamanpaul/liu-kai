@@ -33,6 +33,7 @@ BOUNDED = ("bounded_alias", "bounded_edges", "bounded_initial", "alias_edges")
 PROPAGATION = (*BOUNDED, "shared_form", "directed_form")
 GLYPHS = ("kana_forms", "compat_forms", "phonetic_forms", "drawn_forms")
 MAXIMUM = ("maximal", "maximal_tail", "maximal_inner", "regional_inner")
+RADICALS = ("radical_shape", "radical_sound", "radical_meaning")
 SINGLE_KEY_STAGES = ("components", "propagation", "glyphs", "largest")
 COLUMNS = (*RULES, "sectioned", *TREES, "alternate", "fire", "inside", "contracted")
 STRIDE = len(COLUMNS)
@@ -43,6 +44,11 @@ REGIONAL_ORDER = "58b50d8dde36a8397e79aec1068cba3ec4dd46a5866922f52d0d3fd040d4b5
 REGIONAL_FREEZE = "a2142bb312616c0939808ee67143287848385dd0df4d1aea7bb0725d45486181"
 FILLED_ORDER = "693ead70f44e455d11e3ee1eba97e7a591e9224a6e912812b48f0b1f53a936d5"
 TRANSFER_FREEZE = {
+    "radical_paths_order": "a5fcdf532bd7a95914f9d9d3cf209929bd16adb3e9dcca475d993e93fbfc9627",
+    "radicals_order": "0152bbfea056211202bd375b779d627a07facfc6e904b220e41b7a09a9b3c818",
+    "radical_shape_order": "6e20250c28a262211707c22235aa3752ddd03ba5a7c3e938718d265f065a4515",
+    "radical_sound_order": "6f3099d01f280608b8f90f987716f565c0f716d8a162dbbb2323a320d8e8a563",
+    "radical_meaning_order": "66cca60e7684107fe80a3358372ea18ca6a6dece94f8e3ca4b7c9d4c621c8b07",
     "largest": "a1b530443c15d2ee1eef29c943aa03fea4ef54332c0710d8f5d410722ca172fd",
     "largest_order": "ff782ba77f5df7d8d60046ea7fc08389cd3bf63d3c85f4328f5167aa81495c4a",
     "maximal_order": "334b0ea72e4f3b806c488b06e30cb1948760dead996e6c7e765cdbdd9fff3d6b",
@@ -209,7 +215,7 @@ def generate(tmp, job, here, decoder, compiler, python, previous):
     extra = list(rows(work / "contexts.tsv"))
     payload = "".join(f"{code} {tail} ? 0{' -' * len(code)}\n" for _, _, code, tail in extra)
     stream = subprocess.check_output([compiler], input=payload.encode("ascii"), env=clean, cwd=work)
-    contextual = {name: [] for name in (*CONTEXT, *LOCAL, *COMPONENTS, *BOUNDED, *MAXIMUM, "bars")}
+    contextual = {name: [] for name in (*CONTEXT, *LOCAL, *COMPONENTS, *BOUNDED, *MAXIMUM, *RADICALS, "bars")}
     for (index, name, _, _), line in zip(extra, stream.decode("ascii").splitlines(), strict=True):
         m, c, *_ = inputs[int(index)]
         contextual[name].append((m, line.partition("\t")[0], c))
@@ -374,15 +380,17 @@ def freeze(tmp, output, here, decoder, build, write, python, *, stages=False, bl
         converted = proposals["convert"](weights, generated_pairs(content["regional"]), native,
                                          variants, reverse, set(generated_pairs(content["transfer"])))
 
+        def guarded_paths(reserved, expanded, single):
+            safe = proposals["on_existing_paths"](reserved, expanded)
+            # New multi-candidate keys may introduce selection gestures.
+            return {k: v for k, v in safe.items() if k in reserved or len(v) == 1} if single else safe
+
         def extend(stage, families, offers, base, reserved):
             expanded = reserved
             for name, candidates in zip(families, offers, strict=True):
                 pin_order(name, tmp / name / attempt, candidates)
                 expanded = proposals["fill"](expanded, candidates)
-            safe = proposals["on_existing_paths"](reserved, expanded)
-            if stage in SINGLE_KEY_STAGES:
-                # New multi-candidate keys may introduce selection gestures.
-                safe = {k: v for k, v in safe.items() if k in reserved or len(v) == 1}
+            safe = guarded_paths(reserved, expanded, stage in SINGLE_KEY_STAGES)
             pin_order(stage, tmp / stage / attempt, safe)
             content[stage], totals = merge(content[base], (), (),
                 *(rows(tmp / name / attempt / "dictionary.tsv") for name in families))
@@ -434,14 +442,28 @@ def freeze(tmp, output, here, decoder, build, write, python, *, stages=False, bl
         sign_groups = signs(decoder, symbols, digits, kana, sorted(base_counts))
         additions = list(novel_groups(sign_groups, weights, seen))
         guarded, glyph_counts = extend("glyphs", GLYPHS, additions, "propagation", ranked_forms)
-        menus = dict(ranked_forms)
-        for group in additions:
-            for key, chars in group.items():
-                menus[key] = menus.get(key, []) + chars
-        pin_order("menus", tmp / "menus" / attempt, menus)
+        def append_menu(name, base, groups):
+            menus = dict(base)
+            for group in groups:
+                for key, chars in group.items():
+                    menus[key] = menus.get(key, []) + chars
+            pin_order(name, tmp / name / attempt, menus)
+            return menus
+
+        append_menu("menus", ranked_forms, additions)
 
         extra = novel_groups((context[name] for name in MAXIMUM), weights, seen)
-        _, largest_counts = extend("largest", MAXIMUM, extra, "glyphs", guarded)
+        largest, largest_counts = extend("largest", MAXIMUM, extra, "glyphs", guarded)
+        # Probe ambiguous radical names separately. Do not add guesses to
+        # the production source or to the compatibility exception budget.
+        alternatives = list(novel_groups((context[name] for name in RADICALS), weights, seen))
+        for name, group in zip(RADICALS, alternatives, strict=True):
+            pin_order(name, tmp / name / attempt, group)
+        all_radicals = append_menu("radicals", largest, alternatives)
+        # The unrestricted experiment may exceed an A2 section. Preserve all
+        # of it for the order audit. Time only the interaction-safe variant.
+        pin_order("radical_paths", tmp / "radical_paths" / attempt,
+                  guarded_paths(largest, all_radicals, single=True))
         # Separate control without any protection for prior readings. This
         # makes regressions visible even if the cumulative union gains hits.
         sectioned = read(tmp / "sectioned" / attempt / "dictionary.tsv")
@@ -550,6 +572,13 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     propagation = evaluation["read"](tmp / "propagation/first/dictionary.tsv")
     glyphs = evaluation["read"](tmp / "glyphs/first/dictionary.tsv")
     largest = evaluation["read"](tmp / "largest/first/dictionary.tsv")
+    radicals = evaluation["read"](tmp / "radicals/first/dictionary.tsv")
+    paths_control = evaluation["read"](tmp / "radical_paths/first/dictionary.tsv")
+    section_sizes = Counter()
+    for (mode, _), chars in radicals.items():
+        section_sizes[mode] += len(chars)
+    write(output / "radical-sections.json", section_sizes)
+    result["radicals_largest_section"] = max(section_sizes.values())
     menus = evaluation["read"](tmp / "menus/first/dictionary.tsv")
     evidence = evaluation["read"](tmp / "evidence/first/dictionary.tsv")
     for key, chars in evidence.items():
@@ -564,7 +593,7 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
                                     ("spelling", converted, spelling), ("contextual", spelling, contextual),
                                     ("localized", contextual, localized), ("components", localized, components),
                                     ("propagation", components, propagation), ("glyphs", propagation, glyphs),
-                                    ("largest", glyphs, largest)):
+                                    ("largest", glyphs, largest), ("radical_paths", largest, paths_control)):
         extra = candidate.keys() - base.keys()
         if any(candidate.get(k) != v for k, v in base.items()):
             raise ValueError("replaced an existing candidate")
@@ -572,7 +601,8 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
             raise ValueError("shadowed a selection key")
         result[label + "_new_keys"] = len(extra)
         before, after = continuations(base), continuations(candidate)
-        if label in ("paths", "converted", "spelling", "contextual", "localized", *SINGLE_KEY_STAGES) and before != after:
+        if label in ("paths", "converted", "spelling", "contextual", "localized", "radical_paths",
+                     *SINGLE_KEY_STAGES) and before != after:
             raise ValueError("continuation changed")
         result[label + "_changed_prefixes"] = sum(after[k] != v for k, v in before.items())
         result[label + "_new_prefixes"] = len(after.keys() - before.keys())
@@ -633,6 +663,17 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     propagated, forms = check_family("propagation", PROPAGATION, reused, components, propagation)
     with_glyphs, signs_added = check_family("glyphs", GLYPHS, propagated, propagation, glyphs)
     with_largest, selected = check_family("largest", MAXIMUM, with_glyphs, glyphs, largest)
+    variants = {name: evaluation["pairs"](evaluation["read"](tmp / name / "first/dictionary.tsv"))
+                for name in RADICALS}
+    extra = set().union(*variants.values())
+    if (extra & with_largest or len(extra) != sum(map(len, variants.values()))
+            or evaluation["pairs"](radicals) != evaluation["pairs"](largest) | extra
+            or any(radicals.get(k, [])[:len(v)] != v for k, v in largest.items())):
+        raise ValueError("radical control changed existing proposals or order")
+    result["radicals_novel"] = len(extra)
+    for key in paths_control.keys() - largest.keys():
+        if len(paths_control[key]) != 1 or paths_control[key] != radicals[key]:
+            raise ValueError("unexpected candidate on existing path")
     if (evaluation["pairs"](menus) != evaluation["pairs"](propagation) | (with_glyphs - propagated)
             or any(menus.get(k, [])[:len(v)] != v for k, v in propagation.items())):
         raise ValueError("symbol menu removed a prior candidate or changed order")
@@ -755,6 +796,8 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
                                         ("localized", localized, contextual), ("components", components, localized),
                                         ("propagation", propagation, components),
                                         ("glyphs", glyphs, propagation), ("largest", largest, glyphs), ("menus", menus, propagation),
+                                        ("radicals", radicals, largest),
+                                        ("radical_paths", paths_control, largest),
                                         ("evidence", evidence, propagation),
                                         ("substitution", substitution, sectioned),
                                         ("basic", basic, basic), ("sectioned", sectioned, basic),
@@ -816,6 +859,17 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     audit = reachability["compare"](filled, transferred, reference, truth - transfer, han.fullmatch)
     audit["converted_unresolved"] = reachability["partition"](reference, truth - combined, han.fullmatch)
     gap = runpy.run_path(str(here / "gap_audit.py"))
+    report = gap["recovery"](with_largest, variants, truth, han.fullmatch)
+    for name in RADICALS:
+        for field in ("proposed", "matched", "recovered", "new_han"):
+            result[name + "_" + field] = report[name][field]
+    result["radicals_remaining"] = report["remaining"]
+    result["radicals_unseen"] = report["unseen_after"]
+    report["controls"] = reachability["compare"](largest, radicals, reference,
+                                                  truth - (with_largest | extra), han.fullmatch)
+    if reachability["assists"](largest) != reachability["assists"](paths_control):
+        raise ValueError("protected radical paths changed a selection")
+    write(output / "radical-recovery.json", report)
     for stage, all_pairs in (("spelling", final), ("contextual", resolved), ("localized", local),
                              ("components", reused), ("propagation", propagated), ("glyphs", with_glyphs), ("largest", with_largest)):
         missing = gap["summarize"](all_pairs, truth - all_pairs, han.fullmatch)

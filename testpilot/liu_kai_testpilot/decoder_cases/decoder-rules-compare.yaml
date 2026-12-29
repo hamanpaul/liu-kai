@@ -223,6 +223,12 @@ pass_criteria:
   - {metric: largest_new_keys, equals: 6}
   - {metric: largest_new_prefixes, equals: 0}
   - {metric: largest_proposed, equals: 211808}
+  - {metric: radical_paths_changed_prefixes, equals: 0}
+  - {metric: radical_paths_extendable_leaves, equals: 0}
+  - {metric: radical_paths_new_keys, equals: 1195}
+  - {metric: radical_paths_new_prefixes, equals: 0}
+  - {metric: radicals_largest_section, equals: 74152}
+  - {metric: radicals_novel, equals: 63675}
   - {metric: maximal_inner_applications, equals: 4135}
   - {metric: maximal_inner_components, equals: 246}
   - {metric: regional_inner_applications, equals: 254}
@@ -245,6 +251,37 @@ pass_criteria:
   - {metric: largest_ranked_new_hits, equals: 0}
   - {metric: largest_ranked_top, equals: 24104}
   - {metric: largest_stroke_queries, equals: 112807}
+  - {metric: radical_meaning_matched, equals: 18}
+  - {metric: radical_meaning_new_han, equals: 5}
+  - {metric: radical_meaning_proposed, equals: 29958}
+  - {metric: radical_meaning_recovered, equals: 9}
+  - {metric: radical_paths_probes_per_index, equals: 3817216}
+  - {metric: radical_paths_ranked_extra_keys, equals: 51438}
+  - {metric: radical_paths_ranked_full, equals: 19384}
+  - {metric: radical_paths_ranked_full_gain, equals: 12}
+  - {metric: radical_paths_ranked_full_loss, equals: 0}
+  - {metric: radical_paths_ranked_lost_hits, equals: 0}
+  - {metric: radical_paths_ranked_new_hits, equals: 12}
+  - {metric: radical_paths_ranked_top, equals: 24116}
+  - {metric: radical_paths_rounds, equals: 9}
+  - {metric: radical_paths_stroke_queries, equals: 112816}
+  - {metric: radical_shape_matched, equals: 1}
+  - {metric: radical_shape_new_han, equals: 1}
+  - {metric: radical_shape_proposed, equals: 336}
+  - {metric: radical_shape_recovered, equals: 1}
+  - {metric: radical_sound_matched, equals: 152}
+  - {metric: radical_sound_new_han, equals: 50}
+  - {metric: radical_sound_proposed, equals: 33381}
+  - {metric: radical_sound_recovered, equals: 66}
+  - {metric: radicals_ranked_extra_keys, equals: 83052}
+  - {metric: radicals_ranked_full, equals: 14442}
+  - {metric: radicals_ranked_full_gain, equals: 56}
+  - {metric: radicals_ranked_full_loss, equals: 4986}
+  - {metric: radicals_ranked_hit, equals: 31073}
+  - {metric: radicals_ranked_new_hits, equals: 171}
+  - {metric: radicals_ranked_top, equals: 24175}
+  - {metric: radicals_remaining, equals: 7217}
+  - {metric: radicals_unseen, equals: 3506}
   - {metric: largest_unresolved, equals: 34363}
   - {metric: maximal_hit, equals: 0}
   - {metric: maximal_inner_hit, equals: 2}
