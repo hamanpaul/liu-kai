@@ -501,6 +501,46 @@ def independent_sections(local, roots, projections):
     return cuts
 
 
+def dot_sections(local, roots, fallback, paths, signature, optics, read, sections):
+    """Verify the whole local two-root component before reusing its dot order."""
+    orders = {}
+    for c, strokes in paths.items():
+        raw = fallback.get(c, "")
+        if c in roots or len(raw) != 2 or raw.count("丶") != 1 or not all(p in roots for p in raw):
+            continue
+        forms = local.get(c, ())
+        if len(forms) != 1:
+            continue
+        tree = parse(forms[0])
+        if tree != c and (not isinstance(tree, tuple) or tree[1:] not in (tuple(raw), tuple(reversed(raw)))):
+            continue
+        model = paths.get(raw.replace("丶", ""))
+        order = optics.dot_position(raw, strokes, model, signature)
+        if order and read(c, sections) == raw:
+            orders[c] = order
+    return orders
+
+
+def fish_sections(local, roots, fallback, read, sections):
+    """The hooked field is a single U shape. Keep any following dots separate."""
+    if "月" not in roots:
+        return {}
+    body = ("⿱", "𠂊", "田")
+    groups = {body: "月"}
+    if "灬" in roots:
+        groups[("⿳", "𠂊", "田", "灬")] = "月灬"
+    # An older expansion uses the alternate hook 勹. Require the complete
+    # local arrangement and the original stream, never a substring match.
+    for c, forms in local.items():
+        if c in roots or forms not in (("⿱𠂊田",), ("⿳𠂊田灬",)):
+            continue
+        shape = parse(forms[0])
+        raw = fallback.get(c, "")
+        if shape in groups and raw in ("𠂊" + forms[0][2:], "勹" + forms[0][2:]) and read(c, sections) == raw:
+            groups[c] = groups[shape]
+    return groups
+
+
 def section_reader(single, roots, flatten, cuts, clusters):
     """Account for the entire original subtree before splitting its stems."""
     compact = {parse(expr): parts for expr, parts in clusters.items()}

@@ -105,6 +105,9 @@ pass_criteria:
   - {metric: grid_source_proposed, equals: 214625}
   - {metric: walls_readings, equals: 40066}
   - {metric: walls_source_proposed, equals: 214978}
+  - {metric: marks_readings, equals: 40066}
+  - {metric: marks_source_proposed, equals: 215329}
+  - {metric: marks_examples, equals: 24}
   - {metric: strokes_G_proven_merge, equals: 2}
   - {metric: strokes_J_proven_merge, equals: 155}
   - {metric: strokes_T_proven_merge, equals: 654}

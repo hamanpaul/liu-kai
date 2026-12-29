@@ -479,10 +479,72 @@ def check_frames(decoder, primary):
     assert [row.split("\t")[-1] for row in output.splitlines()] == list(FRAMES.values())
 
 
+DOTS = {"獄": "qiad", "魷": "ufak", "玉": "kaa", "叉": "uaa"}
+
+
+def check_dot_position(decoder):
+    optics = SimpleNamespace(**runpy.run_path(str(decoder / "visual_order.py")))
+    structure = runpy.run_path(str(decoder / "structure.py"))
+    signature = runpy.run_path(str(decoder / "geometry.py"))["signature"]
+    # A tall left stroke extends above a short, high dot on the right.
+    root = [[(10, 58), (95, 45)], [(35, 90), (32, 35), (10, 0)], [(44, 47), (99, 0)]]
+    high, low = [(69, 75), (78, 61)], [(36, 20), (44, 10)]
+    cut = optics.dot_position
+    for scale in (0.5, 1, 10):
+        def move(paths):
+            return [[(scale * x - 17, scale * y + 4) for x, y in path] for path in paths]
+        for parts in ("大丶", "丶大"):
+            assert cut(parts, move(root + [high]), move(root), signature) == "丶大"
+            assert cut(parts, move(root + [low]), move(root), signature) == "大丶"
+    # Check the slope right under the dot, not the height of a distant end.
+    assert cut("大丶", root + [[(78, 57), (90, 53)]], root, signature) == "丶大"
+    for dot in ([(104, 80), (110, 70)], [(60, 80), (81, 33)], [(80, 65), (70, 58)],
+                [(72, 73), (72, 73)], [(78, 55), (83, 46)]):
+        assert not cut("大丶", root + [dot], root, signature)
+    assert not cut("大丶", root + [high], root[::-1], signature)
+    assert not cut("大丶", root, root, signature)
+    assert not cut("大丶", root + [high], [], signature)
+    assert not cut("大丶", root + [high, high], root, signature)
+    # Even when the top of a sloping segment clears the entire dot, its
+    # lower end may pass straight through it. Do not reverse either order.
+    diagonal = [[(0, 120), (120, 0)]]
+    for parts in ("丿丶", "丶丿"):
+        assert not cut(parts, diagonal + [[(10, 105), (30, 95)]], diagonal, signature)
+        assert not cut(parts, diagonal + [[(10, 110), (30, 100)]], diagonal, signature)
+    shapes = {"犬": ("犬",), "太": ("⿵大丶",), "獄": ("⿲犭言犬",),
+              "\ue220": ("⿰犬太",), "\ue221": ("⿱大丶", "⿱丶大"), "\ue222": ("⿰大木",)}
+    base = {"犬": "大丶", "太": "大丶", "獄": "犭言大丶", "\ue220": "大丶大丶",
+            "\ue221": "大丶", "\ue222": "大丶"}
+    roots = dict.fromkeys("大丶犭言", "a")
+    paths = {"大": root, "犬": root + [high], "太": root + [low],
+             "\ue221": root + [high], "\ue222": root + [high]}
+    read = structure["primary_reader"](shapes, roots, base, {}, paths, signature, optics)
+    def detect(models):
+        return structure["dot_sections"](shapes, roots, base, models, signature, optics, read, {})
+    cuts = detect(paths)
+    assert cuts == {"犬": "丶大", "太": "大丶"}
+    assert read("獄", cuts) == "犭言丶大" and read("\ue220", cuts) == "丶大大丶"
+    assert not detect({}) and not detect({"犬": paths["犬"]})
+    assert read("獄") == "犭言大丶"
+    forms = {"魚": ("⿳𠂊田灬",), "\ue224": ("⿰⿱𠂊田刂",), "\ue225": ("⿱𠂊田",),
+             "\ue226": ("⿰𠂊田",), "\ue227": ("⿳𠂊田灬",), "\ue228": ("⿱𠂊田", "⿰𠂊田")}
+    base = {"魚": "勹田灬", "\ue224": "𠂊田刂", "\ue225": "𠂊田", "\ue226": "𠂊田",
+            "\ue227": "木田灬", "\ue228": "𠂊田"}
+    roots = dict.fromkeys("月𠂊勹田刂灬木", "a")
+    read = structure["primary_reader"](forms, roots, base, {}, {}, None, optics)
+    groups = structure["fish_sections"](forms, roots, base, read, {})
+    assert read("魚", groups) == "月灬"
+    assert read("\ue224", groups) == "月刂" and read("\ue225", groups) == "月"
+    for c in "\ue226\ue227\ue228":
+        assert read(c, groups) == base[c]
+    assert not structure["fish_sections"](forms, set(roots) - {"月"}, base, read, {})
+
+
 def check_sections(decoder, primary):
     """Exercise published structures and invented forms with the same reader."""
     check_frames(decoder, primary)
     check_independent_sections(decoder, primary)
+    check_dot_position(decoder)
     shapes = {"乘": "⿻禾北", "北": "⿰③匕", "爽": "⿻大㸚", "㸚": "⿰爻爻",
               "爻": "⿱㐅乂", "喪": "⿱⿻土吅⿰𠄌⿺乀丿", "吅": "⿰口口",
               "\ue000": "⿻禾北", "\ue001": "⿻大⿰口口", "\ue002": "⿰口爽",
@@ -930,6 +992,29 @@ def check(decoder, job):
     assert [row.split()[1:4] for row in (job / "walls.txt").read_text().splitlines()[-2:]] == [
         ["yz", "n", "n"], ["tyz", "?", "n"]]
     assert [row.split()[1] for row in (job / "grid.txt").read_text().splitlines()[-2:]] == ["z", "tz"]
+
+    # A verified upper dot is read first, but still supplies the terminal.
+    # Without local medians only the primitive family changes.
+    with (job / "ids.txt").open("a", encoding="utf-8") as out:
+        out.write("U+E230\t\ue230\t⿺尢丶\nU+E231\t\ue231\t⿰木\ue230\n")
+    with (job / "shapes.tsv").open("a", encoding="utf-8") as out:
+        for region in ("T", "J"):
+            for c, key, tail in (("尢", "r", "l"), ("九", "k", "z"), ("丶", "a", "a")):
+                out.write(f"R\t{region}\t{c}\t{key}\t{tail}\t-\n")
+            out.write(f"G\t{region}\t\ue230\t0\tx\t尢丶\n")
+        out.write("G\tT\t\ue231\t0\t?\t木尢丶\n")
+    with (job / "scope.tsv").open("a", encoding="utf-8") as out:
+        out.write("TRADITIONAL\t\ue230\tT\t\ue230\t1\nTRADITIONAL\t\ue231\tT\t\ue231\t1\n"
+                  "JAPANESE\t\ue230\tJ\t\ue230\t1\n")
+    with (job / "graphicsZhHant.txt").open("a", encoding="utf-8") as out:
+        root = [[[40, 430], [680, 470]], [[370, 830], [320, 280], [55, 70]],
+                [[465, 380], [470, 80], [850, 80], [855, 180]]]
+        for c, paths in (("尢", root), ("\ue230", root + [[[530, 720], [620, 635]]])):
+            print(json.dumps({"character": c, "medians": paths}), file=out)
+    subprocess.check_output([sys.executable, "-I", "-S", "-X", "utf8", decoder / "root_rules.py"], cwd=job)
+    assert [row.split()[1:4] for row in (job / "marks.txt").read_text().splitlines()[-3:]] == [
+        ["ak", "a", "l"], ["tak", "?", "l"], ["ka", "x", "a"]]
+    assert [row.split()[1] for row in (job / "walls.txt").read_text().splitlines()[-3:]] == ["ra", "tra", "ra"]
 
 
 def check_sibling_order(decoder, parse):

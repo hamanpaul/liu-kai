@@ -118,6 +118,40 @@ def sections(parts, paths, widths, grids, dots, enclosed=False):
     return visual_order(grouped, original, widths) or grouped
 
 
+def dot_position(parts, paths, model, signature):
+    """Order a separately written final dot against the root directly under it."""
+    if (len(parts) != 2 or parts.count("丶") != 1 or not model or len(paths) != len(model) + 1
+            or signature(paths[:-1]) != signature(model)):
+        return ""
+    dot = paths[-1]
+    x0, y0, x1, y1 = bounds([dot])
+    left, base, right, top = bounds(paths[:-1])
+    if (dot[-1][0] <= dot[0][0] or dot[-1][1] >= dot[0][1]
+            or 3 * (x1 - x0) > right - left or 3 * (y1 - y0) > top - base):
+        return ""
+    # A left-hand stem can be higher than the dot. Clip each segment to
+    # the dot's horizontal span before computing the upper contour.
+    overlaps = covered = False
+    for path in paths[:-1]:
+        for a, b in zip(path, path[1:]):
+            (x, y), (u, v) = (a, b) if a[0] <= b[0] else (b, a)
+            if x > x1 or u < x0:
+                continue
+            overlaps = True
+            if u != x:
+                slope = (v - y) / (u - x)
+                y, v = y + slope * (max(x, x0) - x), y + slope * (min(u, x1) - x)
+            # Abstain if any clipped segment touches the dot's box. Its
+            # highest point alone would miss a crossing on the lower side.
+            if min(y, v) <= y1 and max(y, v) >= y0:
+                return ""
+            covered |= min(y, v) > y1
+    if not overlaps:
+        return ""
+    root = parts.replace("丶", "")
+    return root + "丶" if covered else "丶" + root
+
+
 def sibling_order(tree, parts, paths, models, signature):
     """Return the checked order, or empty when no sibling span can be verified."""
     if not paths or "?" in parts or len(parts) < 2:

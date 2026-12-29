@@ -13,6 +13,9 @@ pass_criteria:
   - {metric: walls_examples, equals: 20}
   - {metric: walls_generated, equals: 40066}
   - {metric: walls_outside, equals: 568}
+  - {metric: marks_examples, equals: 24}
+  - {metric: marks_generated, equals: 40066}
+  - {metric: marks_outside, equals: 919}
   - {metric: source_ref_pairs, equals: 71897}
   - {metric: source_hit, equals: 37713}
   - {metric: source_missing, equals: 34184}

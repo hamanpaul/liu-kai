@@ -306,20 +306,28 @@ def features(geo, strokes, optics, structure, crossing, embedded, data, extra, d
     sections = defaultdict(dict)
     region_sections = defaultdict(dict)
     largest, selected, radicals, root_widths = {}, {}, {}, {}
-    eligible, primary_roots, layers = {}, {}, {}
+    eligible, primary_roots, layers, dotted, dot_keys = {}, {}, {}, {}, {}
     matched = defaultdict(dict)
     for r, mapping in keys.items():
         traces = medians if r == "G" else native[r]
         # Use complete local traces, never the cross-region template overlay.
         grids = {c: segments for c, paths in originals[r].items()
                  if len(segments := strokes.grid(geo, paths, projected=True)) > 1}
-        layers[r] = {"engine": None, "grid": grids,
-                     "walls": structure.independent_sections(local[r], visual[r], grids)}
         sizes = root_widths[r] = regional_widths(totals, traces)
         largest[r] = structure.maximal_reader(local[r], mapping, fallback[r], sizes)
         eligible[r] = structure.maximal_reader(local[r], visual[r], fallback[r], sizes, unique_roots=True)
         primary_roots[r] = structure.primary_reader(local[r], visual[r], fallback[r], sizes,
                                                     traces, geo.signature, optics, clusters)
+        walls = structure.independent_sections(local[r], visual[r], grids)
+        dotted[r] = structure.dot_sections(local[r], visual[r], fallback[r], originals[r],
+                                            geo.signature, optics, primary_roots[r], walls)
+        grouped = structure.fish_sections(local[r], visual[r], fallback[r], primary_roots[r], walls)
+        layers[r] = {"engine": None, "grid": grids, "walls": walls, "marks": walls | grouped | dotted[r]}
+        # The undotted curved leg belongs to the 九 family (K/k3_3).
+        # Preserve the component itself for stroke and terminal comparisons.
+        dot_keys[r] = visual[r].copy()
+        if "尢" in visual[r] and "九" in visual[r]:
+            dot_keys[r]["尢"] = visual[r]["九"]
         selected[r] = {token: expressions[r][token] if expressions[r][token] in forms else forms[0]
                        for token, forms in local[r].items()}
         radicals[r] = {name: embedded.radical_reader(structure, selected[r], mapping, fallback[r], choices)
@@ -396,7 +404,8 @@ def features(geo, strokes, optics, structure, crossing, embedded, data, extra, d
         for column, (sequence, base, extended, output) in enumerate(streams):
             frames = [expr.startswith("⿴囗") for expr in expressions_here] if base.startswith("囗") else ()
             framed = 2 if frames and all(frames) else int(stroke == "o" or any(frames))
-            letters_b4 = "".join(direct_roots.get(p, mapping.get(p, "?") if extended else "?") for p in sequence)
+            keys_here = dot_keys[region] if output is outputs["marks"] else direct_roots
+            letters_b4 = "".join(keys_here.get(p, mapping.get(p, "?") if extended else "?") for p in sequence)
             root_tail = ends[region].get(sequence[-1], "?")
             evidence = stroke
             terminal = ()
@@ -413,8 +422,11 @@ def features(geo, strokes, optics, structure, crossing, embedded, data, extra, d
                             coverage[region]["terminal_glyph" if target == form else "terminal_root"] += 1
             # A resegmented primitive no longer owns its old terminal class.
             declared = last
-            if output is outputs["walls"] and form in direct_roots and sequence != form:
+            if output in (outputs["walls"], outputs["marks"]) and form in direct_roots and sequence != form:
                 declared = root_tail
+            # Read an upper dot first, but it is still the final written stroke.
+            if output is outputs["marks"] and form in dotted[region]:
+                declared = ends[region]["丶"]
             record = f"{ord(form)} {letters_b4} {declared} {root_tail} {evidence or '?'} {framed}"
             if terminal:
                 # The older hook heuristic can hide a crossing. Carry the
@@ -614,6 +626,6 @@ if __name__ == "__main__":
             Path("root-origin.tsv").open("w", encoding="ascii") as origins, \
             ExitStack() as stack:
         outputs = {name: stack.enter_context(Path(name + ".txt").open("w", encoding="ascii"))
-                   for name in ("engine", "grid", "walls")}
+                   for name in ("engine", "grid", "walls", "marks")}
         features(geo, strokes, visual, load("structure"), load("crossing"), load("embedded"),
                  load("stroke_data"), extra, direct, origins, outputs, load("roots").clusters)
