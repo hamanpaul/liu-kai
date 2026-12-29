@@ -20,6 +20,10 @@ PROJECTED_FREEZE = "1d31eaf8608c5d506435d7d7b7d1f48b6d018ec696337f01f885f017b099
 VACANT_FREEZE = "5deeaeb48a72e916f80540598b2a31b26df4557a0ef29966123b92e48fa58c4e"
 SHORT_FREEZE = "6da022585dd4b40e79333b120713515ff60b3c87c9994523d2dcf3235028fc84"
 RULES = ("roots", "ending", "segments", "visual", "interleaved", "alternative1", "alternative2")
+TREES = ("literal", "folded", "recursive")
+STRIDE = len(RULES) + 1 + len(TREES)
+TREE_ORDER = "530784929f9494c7ca27e22072607903542d8a5008f21e00e6ef5186c71a8334"
+NESTED_FREEZE = "49947fb4513f5d7f481b9c7c46208c4e86dde70faf62fbd4c645a6601d55677d"
 
 
 def save_candidates(folder, groups):
@@ -42,21 +46,22 @@ def continuations(groups):
 
 
 def one_per_character(tmp, job, lines):
-    # No alternative readings or short codes. Both controls get the same
+    # No alternative readings or short codes. All controls get the same
     # public frequency weight, then scalar order for a deterministic tie.
     scope = (job / "scope.tsv").read_text(encoding="utf-8").splitlines()
-    columns = len(RULES) + 1
     digest = hashlib.sha256()
+    trees = hashlib.sha256()
     controls = {}
-    for name, column in (("basic", 0), ("sectioned", len(RULES))):
+    for column, name in enumerate(("basic", "sectioned", *TREES)):
+        offset = 0 if column == 0 else len(RULES) + column - 1
         groups = defaultdict(list)
-        for record, row in zip(scope, lines[column::columns], strict=True):
+        for record, row in zip(scope, lines[offset::STRIDE], strict=True):
             mode, char, _, _, weight = record.split("\t")
             key = row.partition(b"\t")[0].decode("ascii")
             if key:
                 groups[mode, key].append((-int(weight), char))
         controls[name] = {k: [c for _, c in sorted(values)] for k, values in groups.items()}
-        digest.update(save_candidates(tmp / name / job.name, controls[name]))
+        (trees if name in TREES else digest).update(save_candidates(tmp / name / job.name, controls[name]))
     # Reserve basic candidate lists and their assisted selections. These
     # assignments come solely from the public control, never the reference.
     basic = controls["basic"]
@@ -68,13 +73,14 @@ def one_per_character(tmp, job, lines):
         missing = [c for c in chars if (mode, c) not in assigned]
         if missing:
             supplement[mode, key] = missing
-    return digest.hexdigest(), save_candidates(tmp / "supplement" / job.name, supplement).hex()
+    return digest.hexdigest(), save_candidates(tmp / "supplement" / job.name, supplement).hex(), trees.hexdigest()
 
 
 def generate(tmp, job, here, decoder, compiler, python):
     work = tmp / ("rules-" + job.name)
     work.mkdir()
-    for path in (decoder / "root_rules.py", decoder / "visual_order.py", here / "b5_geometry.py", job / "geometry.py",
+    for path in (decoder / "structure.py", decoder / "root_rules.py", decoder / "visual_order.py",
+                 here / "b5_geometry.py", job / "geometry.py",
                  job / "scope.tsv", job / "shapes.tsv", job / "graphics.txt",
                  tmp / "inputs/Unihan.zip", tmp / "inputs/ids.txt", tmp / "b2/first/decompositions.tsv"):
         shutil.copyfile(path, work / path.name)
@@ -84,7 +90,7 @@ def generate(tmp, job, here, decoder, compiler, python):
     lines = emitted.replace(b"\r\n", b"\n").splitlines(keepends=True)
     single = one_per_character(tmp, job, lines)
     # Keep the seven-column experiment and its frozen order unchanged.
-    raw = b"".join(line for i, line in enumerate(lines) if i % (len(RULES) + 1) < len(RULES))
+    raw = b"".join(line for i, line in enumerate(lines) if i % STRIDE < len(RULES))
     # Keep every B4 position. Reuse the same independent assignment limits,
     # assist-key exclusions, layer weights and frequency tie breaks as B4.
     ordered = tmp / "b5" / job.name
@@ -116,7 +122,7 @@ def freeze(tmp, output, here, decoder, build, write, python, *, stages=False, bl
     compiler = tmp / ("rules" + (".exe" if os.name == "nt" else ""))
     build(here / "b4/compose.cpp", compiler)
     names = ("primary", "structural", "ids", "derived") if stages else ("derived",)
-    sources = {name: tmp / (name + ".tsv") for name in (*names, "integrated", "projected")}
+    sources = {name: tmp / (name + ".tsv") for name in (*names, "integrated", "projected", "nested")}
     frozen = {}
     for attempt in ("first", "repeat"):
         job = tmp / "b4" / attempt
@@ -146,13 +152,17 @@ def freeze(tmp, output, here, decoder, build, write, python, *, stages=False, bl
             if frozen.setdefault(label, digest) != digest:
                 raise ValueError("unstable output conversion")
         content["projected"], counts = merge(content["integrated"], (), (), rows(projected / "dictionary.tsv"))
+        content["nested"], nested_counts = merge(content["projected"], (), (),
+            *(rows(tmp / name / attempt / "dictionary.tsv") for name in TREES))
         for name, path in sources.items():
             if attempt == "first":
                 path.write_bytes(content[name])
                 frozen[name] = hashlib.sha256(content[name]).hexdigest()
             elif content[name] != path.read_bytes():
                 raise ValueError("unstable " + name + " readings")
+    frozen["tree_order"] = single[2]
     write(output / "derived-freeze.json", frozen)
+    write(output / "nested.json", nested_counts)
     write(output / "proposals.json", base_counts)
     write(output / "projected.json", counts)
     if frozen["derived"] != BASE:
@@ -170,7 +180,8 @@ def freeze(tmp, output, here, decoder, build, write, python, *, stages=False, bl
     if len(features) != len(scope) * len(RULES):
         raise ValueError("incomplete root hypotheses")
     if not blind and (sha != ORDER_FREEZE or ordered_sha != RANK_FREEZE or
-                      single != (SINGLE_FREEZE, SUPPLEMENT_FREEZE) or frozen["integrated"] != INTEGRATED_FREEZE or
+                      single != (SINGLE_FREEZE, SUPPLEMENT_FREEZE, TREE_ORDER) or
+                      frozen["nested"] != NESTED_FREEZE or frozen["integrated"] != INTEGRATED_FREEZE or
                       frozen["projected"] != PROJECTED_FREEZE or frozen["projection_order"] != PROJECTION_FREEZE or
                       frozen["vacant_order"] != VACANT_FREEZE):
         raise ValueError("run reference-free rules first and verify the frozen hash")
@@ -232,11 +243,17 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     result["projected_new_keys"] = len(projected.keys() - new.keys())
     basic, sectioned, supplement = (evaluation["read"](tmp / name / "first/dictionary.tsv")
                                     for name in ("basic", "sectioned", "supplement"))
-    for table in (basic, sectioned, supplement):
+    trees = {name: evaluation["read"](tmp / name / "first/dictionary.tsv") for name in TREES}
+    for table in (basic, sectioned, supplement, *trees.values()):
         pairs = evaluation["pairs"](table)
         if len(pairs) != len(evaluation["chars"](pairs)):
             raise ValueError("multiple codes in single-reading control")
     result["single_reading"] = 1
+    projected_pairs = evaluation["pairs"](evaluation["read"](sources["projected"]))
+    nested = evaluation["pairs"](evaluation["read"](sources["nested"]))
+    result["nested_proposed"] = len(nested)
+    if nested != projected_pairs.union(*(evaluation["pairs"](t) for t in trees.values())):
+        raise ValueError("inconsistent structural proposals")
     if not all(supplement.get(key) == seq for key, seq in basic.items()):
         raise ValueError("reserved basic group changed")
     result["basic_preserved"] = 1
@@ -278,9 +295,15 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     truth = evaluation["pairs"](reference)
     first_choice = {key: seq[0] for key, seq in reference.items()}
     result["integrated_matches"] = len(integrated & truth)
-    additions = evaluation["pairs"](evaluation["read"](sources["projected"])) - integrated
+    additions = projected_pairs - integrated
     if additions != added - integrated:
         raise ValueError("inconsistent projected proposals")
+    seen = projected_pairs.copy()
+    for name, predictions in trees.items():
+        novel = evaluation["pairs"](predictions) - seen
+        result[name + "_novel"] = len(novel)
+        result[name + "_hit"] = len(novel & truth)
+        seen.update(novel)
     for family, pairs in (("kana", {p for p in additions if p[1].endswith((",", "."))}),
                           ("conversion", {p for p in additions if p[1].isalpha()})):
         result[family + "_novel"] = len(pairs)
@@ -306,10 +329,15 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
         prior = proposed
     write(output / "single-steps.json", steps)
     estimates = {}
+    tree_steps = []
+    prior = basic
+    for name, predictions in trees.items():
+        tree_steps.append((name, predictions, prior))
+        prior = predictions
     for name, predictions, baseline in (("b4", old, old), ("b5", new, old), ("b6", projected, new),
                                         ("vacant", vacant, new),
                                         ("basic", basic, basic), ("sectioned", sectioned, basic),
-                                        ("supplement", supplement, basic)):
+                                        ("supplement", supplement, basic), *tree_steps):
         scores = evaluation["stat"](reference, baseline, predictions)
         scores["extra_keys"] = len(predictions.keys() - reference.keys())
         estimates[name] = scores
@@ -332,7 +360,8 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     result["matched"] = len(current & truth)
     result["recovered_mode_chars"] = len(unmatched & {(m, c) for m, _, c in current & truth})
     han = runpy.run_path(str(here / "han.py"))["HAN"]
-    for label, pairs in (("rules", current), ("integrated", integrated), ("projected", integrated | additions)):
+    for label, pairs in (("rules", current), ("integrated", integrated), ("projected", projected_pairs),
+                         ("nested", nested)):
         gaps = previous["gap_counts"](first / "scope.tsv", pairs, truth, han)
         if sum(gaps.values()) + len(pairs & truth) != len(truth):
             raise ValueError("unaccounted reference pairs")
@@ -344,7 +373,7 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     multi = expected.keys() - only
     result["only_code_targets"] = len(only)
     result["multi_code_targets"] = len(multi)
-    for prefix, proposals in (("", integrated), ("projected_", integrated | additions)):
+    for prefix, proposals in (("", integrated), ("projected_", projected_pairs), ("nested_", nested)):
         found = evaluation["chars"](proposals & truth)
         result[prefix + "only_code_misses"] = len(only - found)
         result[prefix + "multi_code_misses"] = len(multi - found)

@@ -38,8 +38,14 @@ pass_criteria:
   - {metric: projected_excluded, equals: 116329}
   - {metric: projected_han_matched, equals: 15297}
   - {metric: projected_tw_matched, equals: 13303}
-  - {metric: exceptions_bytes, equals: 323078}
-  - {metric: ranks_bytes, equals: 164352}
+  - {metric: nested_formula, equals: 32883}
+  - {metric: nested_added, equals: 35}
+  - {metric: nested_exceptions, equals: 39014}
+  - {metric: nested_excluded, equals: 118841}
+  - {metric: nested_han_matched, equals: 15303}
+  - {metric: nested_tw_matched, equals: 13309}
+  - {metric: exceptions_bytes, equals: 322794}
+  - {metric: ranks_bytes, equals: 164527}
   - {metric: han_in_scope, equals: 20026}
   - {metric: han_generated, equals: 19828}
   - {metric: han_shipped, equals: 19191}

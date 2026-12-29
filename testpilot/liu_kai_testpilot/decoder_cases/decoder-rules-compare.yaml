@@ -38,6 +38,32 @@ pass_criteria:
   - {metric: conversion_correct_lists, equals: 73}
   - {metric: projected_only_code_misses, equals: 3490}
   - {metric: projected_multi_code_misses, equals: 4933}
+  - {metric: nested_proposed, equals: 151724}
+  - {metric: literal_novel, equals: 1035}
+  - {metric: literal_hit, equals: 12}
+  - {metric: folded_novel, equals: 5}
+  - {metric: folded_hit, equals: 0}
+  - {metric: recursive_novel, equals: 1507}
+  - {metric: recursive_hit, equals: 23}
+  - {metric: nested_only_code_misses, equals: 3489}
+  - {metric: nested_multi_code_misses, equals: 4924}
+  - {metric: literal_ranked_hit, equals: 22005}
+  - {metric: literal_ranked_top, equals: 17075}
+  - {metric: literal_ranked_full, equals: 14721}
+  - {metric: folded_ranked_new_hits, equals: 1}
+  - {metric: folded_ranked_lost_hits, equals: 0}
+  - {metric: folded_ranked_top, equals: 17076}
+  - {metric: folded_ranked_full, equals: 14722}
+  - {metric: recursive_ranked_new_hits, equals: 2531}
+  - {metric: recursive_ranked_lost_hits, equals: 1736}
+  - {metric: recursive_ranked_top, equals: 17601}
+  - {metric: recursive_ranked_full, equals: 15117}
+  - {metric: subtree_rounds, equals: 9}
+  - {metric: subtree_probes_per_index, equals: 3817216}
+  - {metric: subtree_stroke_queries, equals: 25874}
+  - {metric: nested_rounds, equals: 9}
+  - {metric: nested_probes_per_index, equals: 3817216}
+  - {metric: nested_stroke_queries, equals: 23312}
   - {metric: b6_ranked_hit, equals: 30697}
   - {metric: b6_ranked_top, equals: 23867}
   - {metric: b6_ranked_full, equals: 19139}

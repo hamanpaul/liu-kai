@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 root, compiler = map(Path, sys.argv[1:])
 workload = Path(__file__).parent
+runpy.run_path(str(workload / "structure_contract.py"))["check"](compiler.parent)
 geometry = SimpleNamespace(**runpy.run_path(str(workload / "b3/geometry.py")))
 visual = SimpleNamespace(**runpy.run_path(str(compiler.with_name("visual_order.py"))))
 runpy.run_path(str(workload / "b5_geometry.py"))["tests"](geometry, visual)

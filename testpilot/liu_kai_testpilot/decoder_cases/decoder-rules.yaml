@@ -16,6 +16,7 @@ pass_criteria:
   - {metric: projected_changed_prefixes, equals: 749}
   - {metric: projected_new_keys, equals: 1239}
   - {metric: single_reading, equals: 1}
+  - {metric: nested_proposed, equals: 151724}
   - {metric: basic_preserved, equals: 1}
   - {metric: integrated_rows, equals: 147419}
   - {metric: largest_mode, equals: 63976}

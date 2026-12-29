@@ -75,7 +75,7 @@ def independent_sections(parts, boxes, root):
     return ""
 
 
-def features(geo, strokes, optics):
+def features(geo, strokes, optics, structure):
     visual, ends, shapes = defaultdict(dict), {}, {}
     for kind, region, ch, flag, last, parts in rows("shapes.tsv"):
         if kind == "R":
@@ -102,6 +102,8 @@ def features(geo, strokes, optics):
             preferred = next((f for f in forms if region in f.partition("[")[2]), None)
             if preferred or forms:
                 selected[ch] = (preferred or forms[0]).partition("[")[0]
+    readers = {r: structure.analyzer(expressions[r], keys[r],
+               {c: p for (region, c), (_, _, p) in shapes.items() if region == r}) for r in keys}
     # Existing B2 alternatives carry their original primitive sequence. Read
     # only the shape fields, never reuse an earlier code as an answer.
     alternatives = defaultdict(list)
@@ -154,7 +156,8 @@ def features(geo, strokes, optics):
         other = (other + ["?", "?"])[:2]
         for roots, tail in ((parts, last), (parts, final), (segmented[form] or "?", final),
                             (ordered or "?", final), (crossed or "?", final),
-                            (other[0], final), (other[1], final), (primary, final)):
+                            (other[0], final), (other[1], final), (primary, final),
+                            *((r, last) for r in readers[region](form))):
             if tail != "?" and tail not in ENDINGS:
                 raise ValueError("unrecognized final stroke")
             spelling = "".join(mapping.get(r, "?") for r in roots)
@@ -177,4 +180,4 @@ if __name__ == "__main__":
     assert sound_key("刀", "dāo") == "d" and sound_key("雨", "yǔ") == "u"
     assert sound_key("又", "yòu") == sound_key("又", "yo\u0300u") == "u"
     assert not sound_key("林", "lin") and MEANING["車"][0] == "c"
-    features(geo, strokes, visual)
+    features(geo, strokes, visual, load("structure"))
