@@ -879,13 +879,58 @@ def android_storage(output):
     return {"migration": 1, "coverage_exported": 1}
 
 
-def android(tmp, output):
+def probe_dex(tmp, *classes):
     sdk, java = Path(os.environ["ANDROID_HOME"]), Path(os.environ["JAVA_HOME"])
-    adb, abi, api = emulator()
-    image, times = java_probe(tmp), output / "jni-batches-ns.json"
     run(java / "bin" / ("java" + EXE), "-cp", sdk / "build-tools/35.0.0/lib/d8.jar",
         "com.android.tools.r8.D8", "--min-api", "30", "--lib", sdk / "platforms/android-35/android.jar",
-        "--output", tmp, tmp / "DecoderSmoke.class", event_jar())
+        "--output", tmp, *classes, event_jar())
+
+
+def android_profile(tmp, output):
+    adb, abi, api = emulator()
+    probe_dex(tmp)
+    # android_package verified these APKs and extracted this ABI's signed library.
+    library = tmp / "libliukai_decoder.so"
+    (tmp / (abi + ".so")).rename(library)
+    shutil.copyfile(os.environ["LIUKAI_REFERENCE_APK"], tmp / "baseline.apk")
+    shutil.copyfile(os.environ["LIUKAI_RELEASE_APK"], tmp / "candidate.apk")
+    payload = ("classes.dex", library.name, "baseline.apk", "candidate.apk")
+    remote = "/data/local/tmp/" + tmp.name
+    fields = "mode load_ns first_ns rss_delta_kib cache_bytes keys events p50_ns p95_ns p99_ns sha256".split()
+    samples = []
+    rounds = 3
+    run(*adb, "shell", "mkdir", "-m", "700", remote)
+    try:
+        run(*adb, "push", *(tmp / name for name in payload), remote + "/")
+        run(*adb, "shell", "chmod", "444", remote + "/classes.dex")
+        for trial in range(rounds):
+            run(*adb, "shell", "rm", "-f", remote + "/table.image", remote + "/table.liutb")
+            order = ("cached", "a2") if trial % 2 == 0 else ("a2", "cached")
+            for mode in ("initial", *order):
+                run(*adb, "shell", "dalvikvm", "-Xmx256m", "-Djava.library.path=" + remote,
+                    "-cp", remote + "/classes.dex", "AndroidProfile", remote, mode)
+                raw = subprocess.check_output([*adb, "exec-out", "cat", remote + "/sample.csv"])
+                row = dict(zip(fields, raw.decode("ascii").strip().split(","), strict=True))
+                check(row["mode"] == mode and re.fullmatch("[a-f0-9]{64}", row["sha256"]), "invalid ART sample")
+                samples.append({"trial": trial, **{k: v if k in ("mode", "sha256") else int(v) for k, v in row.items()}})
+                write(output / "android-samples.json", samples)
+    finally:
+        names = (*payload, "table.image", "table.image.tmp", "table.liutb", "sample.csv")
+        run(*adb, "shell", "rm", "-f", *(remote + "/" + f for f in names))
+        run(*adb, "shell", "rmdir", remote)
+    check(len({(s["keys"], s["events"], s["sha256"]) for s in samples}) == 1, "ART replay differs")
+    result = {"rounds": rounds, "abi": abi, "android_api": api, "outputs_equal": 1,
+              "keys": samples[0]["keys"], "events": samples[0]["events"]}
+    for mode in ("initial", "cached", "a2"):
+        for field in ("load_ns", "first_ns", "rss_delta_kib", "cache_bytes", "p50_ns", "p95_ns", "p99_ns"):
+            result[mode + "_" + field] = statistics.median(s[field] for s in samples if s["mode"] == mode)
+    return result
+
+
+def android(tmp, output):
+    adb, abi, api = emulator()
+    image, times = java_probe(tmp), output / "jni-batches-ns.json"
+    probe_dex(tmp, tmp / "DecoderSmoke.class")
     ndk(tmp, abi)
     # Only stage synthetic input on the explicitly selected emulator. No APK or IME changes.
     remote = "/data/local/tmp/" + tmp.name
@@ -923,8 +968,10 @@ def main(action, output):
             inputs = Path(os.environ.pop("LIUKAI_BENCH_DATA")) / "inputs"
             measure = runpy.run_path(str(HERE / "han.py"))["measure"]
             metrics = measure(tmp, output, HERE, DECODER, inputs, PYTHON, build)
-        elif action in ("android-package", "android-release", "android-upgrade"):
+        elif action in ("android-package", "android-release", "android-upgrade", "android-profile"):
             metrics = android_package(tmp, output, release=action != "android-package")
+            if action == "android-profile":
+                metrics.update(android_profile(tmp, output))
             if action == "android-upgrade":
                 upgrade = runpy.run_path(str(HERE / "android_upgrade.py"))["upgrade"]
                 metrics.update(upgrade(emulator()[0], ROOT, output))

@@ -32,6 +32,7 @@ New-Item -ItemType Directory -Force build/testpilot | Out-Null
 | `decoder-windows-upgrade` | 在一個空白的離線 Windows Sandbox 安裝 0.1.6，再升級至新版。核對暫時提供給舊程序的資料、八個輸入案例及卸載清理 |
 | `decoder-android-package` | 透過 Gradle 建置 A2 debug APK、測試 APK 與 JVM 單元測試，核對字表、報告以及 arm64-v8a、armeabi-v7a、x86、x86_64 的原生庫 |
 | `decoder-android-release` | 在 Linux 建置環境指定 `LIUKAI_RELEASE_APK` 和 `LIUKAI_REFERENCE_APK`（0.1.5）。驗證成品版本和簽章，記錄 APK、字表壓縮前後及各 ABI 程式庫大小，不執行安裝 |
+| `decoder-android-profile` | 使用上述兩個 APK 和 `LIUKAI_EMULATOR`，在 Android ART 比較舊格式首次建表、快取重開及 A2 載入。核對首選與逐鍵摘要，不安裝或改動輸入法 |
 | `decoder-android-upgrade` | 沿用上述兩個 APK，另需空白、離線的可拋棄模擬器。安裝及原地更新後，兩版都用內建資料跑實際輸入，核對設定是否保留 |
 | `decoder-android-storage` | 在指定模擬器的 debug APK 執行隔離儲存測試，驗證升級、自訂詞、使用者匯入損壞與恢復。完整 E2E 在設定 `LIUKAI_A2_BASE` 時一併執行並收集覆蓋率 |
 | `hw-a2-product`（`liu_kai` 外掛） | 透過實體鍵盤事件在模擬器輸入框確認「對嘸中」 |
@@ -95,7 +96,7 @@ $env:LIUKAI_REFERENCE_APK = (Resolve-Path '<本機 liu-kai-android-0.1.5.apk>').
 & $tp --root build/testpilot liu_kai_decoder --case decoder-release-parity
 ```
 
-B1 到 B4 使用隔離的 Python 行程、檔案白名單及雜湊檢查。生成行程不接收原表或 APK 路徑。需要對照資料的測例都在各自的生成與核對完成後才讀取原表。只有 `decoder-bundle-identity`、`decoder-android-release` 和 `decoder-android-upgrade` 需要舊版 APK。B3 的兩次生成清單 SHA-256 都須等於 `6b773f9746c5bb14ba5d342a47999d9b08d3806d9e2a2b1d094f94b15fd52a91`。這些檢查界定生成器的資料流，不代表已取得各項資料的散布授權。
+B1 到 B4 使用隔離的 Python 行程、檔案白名單及雜湊檢查。生成行程不接收原表或 APK 路徑。需要對照資料的測例都在各自的生成與核對完成後才讀取原表。只有 `decoder-bundle-identity`、`decoder-android-release`、`decoder-android-profile` 和 `decoder-android-upgrade` 需要舊版 APK。B3 的兩次生成清單 SHA-256 都須等於 `6b773f9746c5bb14ba5d342a47999d9b08d3806d9e2a2b1d094f94b15fd52a91`。這些檢查界定生成器的資料流，不代表已取得各項資料的散布授權。
 
 Windows 的 `decoder-windows-profile`、`decoder-windows-layouts` 及 `decoder-a2-product` 需要本機有 [Windows 0.1.6 原始碼](https://github.com/hamanpaul/liu-kai/commit/9217964f96665fbbfb409d47bfd9591fb0f13f0d) 的 Git 物件。前兩者是索引實驗，結果不能代表輸入法反應時間。
 
@@ -104,6 +105,24 @@ Windows 的 `decoder-a2-product` 以發版旗標分別編譯舊版及本版的�
 同一測例另以舊版載入器模擬已開啟的程式。先載入繁中，移走舊檔後首次切換其他模式。只有 A2 時必須重現輸出差異。再從 A2 還原供舊程序使用的 TSV，逐位元組核對舊檔並重播同一批按鍵，結果必須完全一致。這項檢查在 `windows-upgrade.json`。全新安裝不產生 TSV。從舊表升級時，MSI 排定重開機刪除過渡檔，較早卸載也會清除。
 
 Android 的封裝測例核對四種 ABI 的九個 JNI 匯出、原生庫未壓縮、APK 及 64 位元 ELF 的 16 KiB 對齊。簽署成品另驗證簽章及容量，不能取代裝置實測。
+
+### Android 引擎逐鍵對照
+
+在 Linux 設定 `LIUKAI_REFERENCE_APK`、`LIUKAI_RELEASE_APK`、`ANDROID_HOME`、`JAVA_HOME` 和 `LIUKAI_EMULATOR`，執行 `testpilot --root build/testpilot liu_kai_decoder --case decoder-android-profile`。測例核對兩個 APK，從候選 APK 取出該架構的原生庫。兩個 APK、原生庫及測例 DEX 只送到指定模擬器的獨立暫存目錄，結束時清除。
+
+每輪先在全新 ART 程序建立舊版字表和 `table.image`，接著在各自的新程序交替測量舊版快取及 A2，總計三輪九個程序。各次使用同一份由目前原始碼編出的 `LiuEngine` 和兩種查詢介面，載入時間包括舊版首次讀音建表及 A2 的 JNI 載入。首鍵另計繁中 `a`。輸入腳本於首鍵之後才從基準 APK 讀取。四種模式共 56,620 組字碼，每組補空白鍵。計時只含 `handle` 與 `nextKeys`，驗證與寫摘要放在計時區間外。報告 `android-samples.json` 保留各輪數字與輸出摘要，`metrics.json` 取各輪統計量的中位數。
+
+RSS 增量從建構引擎前量到首鍵後，受程序配置及垃圾回收影響。快取大小只計測例建立的字表和衍生索引。三輪都以一般字碼輸入，不涵蓋 A2 延後的首次讀音查詢、Doctor、介面繪製或完整服務啟動。這些數據只用於隔離查詢路徑，無法推論實機觸控延遲。
+
+Android 35 x86_64 模擬器比較 0.1.5 正式 APK 與 `68fbf9e` 同版號簽署試建。九個程序各處理 252,132 個事件，核對每鍵已受理且無錯誤，逐組檢查空白鍵提交的字與基準 APK 首選相同，逐鍵摘要全部一致。
+
+| 內建資料 | 載入 ms | 首鍵 ms | 逐鍵 p50／p95／p99 ns | RSS 增量 KiB | 快取 B |
+|---|---:|---:|---:|---:|---:|
+| 舊版首次建表 | 212.81 | 0.193 | 861／5,942／8,877 | 23,648 | 4,496,094 |
+| 舊版重開快取 | 3.33 | 0.147 | 882／5,961／9,629 | 3,072 | 4,496,094 |
+| A2 | 6.74 | 1.107 | 911／2,395／6,802 | 2,428 | 0 |
+
+A2 省下首次建表，逐鍵 p95 和 p99 降低。對照已有快取的舊版，載入與首鍵合計增加約 4.37 ms，逐鍵中位數增加 29 ns。快取欄列出該路徑需要的檔案總量，重開時沿用同一份檔案。測例沒有檢查升級後是否仍留著舊快取。
 
 ### 簽署 APK 離線升級
 

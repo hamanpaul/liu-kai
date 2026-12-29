@@ -1,0 +1,12 @@
+id: decoder-android-profile
+name: 在 Android ART 以簽署 APK 內建資料比較舊快取與 A2 的載入、首鍵和完整逐鍵延遲
+steps:
+  - id: run
+    action: android-profile
+    timeout: 720
+pass_criteria:
+  - {metric: image_verified, equals: 1}
+  - {metric: rounds, equals: 3}
+  - {metric: keys, equals: 56620}
+  - {metric: events, equals: 252132}
+  - {metric: outputs_equal, equals: 1}

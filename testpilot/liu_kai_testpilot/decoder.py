@@ -30,6 +30,7 @@ REQUIREMENTS = {
     "android-package": (BASE, "ANDROID_HOME", "JAVA_HOME"),
     "android-release": (APK, RELEASE_APK, "ANDROID_HOME", "JAVA_HOME"),
     "android-upgrade": (APK, RELEASE_APK, "ANDROID_HOME", "JAVA_HOME"),
+    "android-profile": (APK, RELEASE_APK, "ANDROID_HOME", "JAVA_HOME"),
     "android-storage": ("ANDROID_HOME",),
     "reproduce": (DATA,),
     "compare": (DATA, REFERENCE),
@@ -101,7 +102,8 @@ class Plugin(PluginBase):
                       "windows-events", "windows-package", "windows-sandbox", "windows-upgrade",
                       "control", "layouts", "shortcuts") and not shutil.which(os.environ.get("CXX", "g++")):
             return fail(case, "FailEnv", "C++17 compiler not found. Set CXX.")
-        if action in ("android", "android-storage", "android-upgrade") and not re.fullmatch(r"emulator-\d+", os.getenv("LIUKAI_EMULATOR", "")):
+        if action in ("android", "android-storage", "android-upgrade", "android-profile") and not re.fullmatch(
+                r"emulator-\d+", os.getenv("LIUKAI_EMULATOR", "")):
             return fail(case, "FailEnv", "Set LIUKAI_EMULATOR to a running Android emulator serial")
         return True
 
