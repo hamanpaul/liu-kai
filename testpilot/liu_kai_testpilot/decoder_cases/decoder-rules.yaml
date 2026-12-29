@@ -111,6 +111,9 @@ pass_criteria:
   - {metric: boundary_readings, equals: 40066}
   - {metric: boundary_source_proposed, equals: 215850}
   - {metric: boundary_examples, equals: 38}
+  - {metric: layout_readings, equals: 40066}
+  - {metric: layout_source_proposed, equals: 216113}
+  - {metric: layout_examples, equals: 105}
   - {metric: strokes_G_proven_merge, equals: 2}
   - {metric: strokes_J_proven_merge, equals: 155}
   - {metric: strokes_T_proven_merge, equals: 654}

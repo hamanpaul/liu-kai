@@ -593,6 +593,17 @@ def check_dot_position(decoder):
     assert read("獄", cuts) == "犭言丶大" and read("\ue220", cuts) == "丶大大丶"
     assert not detect({}) and not detect({"犬": paths["犬"]})
     assert read("獄") == "犭言大丶"
+    # A confirmed final written dot takes precedence over the last read shape.
+    glyph = "\ue223"
+    local = {glyph: (glyph,)}
+    family = dict.fromkeys("日丶口", "a")
+    models = {"日": root, glyph: root + [high]}
+
+    def build(raw):
+        return structure["primary_reader"](local, family, raw, {}, models, signature, optics)
+
+    resolve = structure["regional_reader"](local, family, {glyph: "日丶"}, build, models, signature, optics, {}, {})
+    assert resolve(glyph)[0] == "丶日" and resolve(glyph)[2] == "丶"
     forms = {"魚": ("⿳𠂊田灬",), "\ue224": ("⿰⿱𠂊田刂",), "\ue225": ("⿱𠂊田",),
              "\ue226": ("⿰𠂊田",), "\ue227": ("⿳𠂊田灬",), "\ue228": ("⿱𠂊田", "⿰𠂊田")}
     base = {"魚": "勹田灬", "\ue224": "𠂊田刂", "\ue225": "𠂊田", "\ue226": "𠂊田",
@@ -610,6 +621,21 @@ def check_dot_position(decoder):
 # Public examples in 分節取碼 ③, https://boshiamy.com/tutorial_beginner.php?page=4
 ENCLOSED = {"城": "yaqn", "栽": "jaqt", "戒": "aqr", "威": "aqpg", "職": "rlad"}
 BOUNDARY = GROUPED | ENCLOSED | {"彎": "sisq", "變": "sisp", "樂": "wpdt", "非": "rss"}
+
+# Primary expectations only. 天 has a documented tolerant alternative,
+# which cannot satisfy a primary test. The Han scope spells zero with 〇.
+LARGE = {"李": "tzj", "買": "fmb", "較": "clx", "輪": "cam", "蒞": "rwpl",
+         "部": "lob", "新": "ltk", "薪": "rltk", "能": "uuff", "給": "sao",
+         "哈": "oao", "咖": "odo", "啡": "orss", "宗": "nrs", "綜": "snrs",
+         "吃": "ovz", "菲": "rrss", "奇": "dto", "寄": "ndto", "邵": "dob",
+         "員": "omb", "天": "gnn", "例": "pdr", "份": "pbd"}
+LONG = {"機": "twwb", "靈": "uoow", "歸": "pbzn", "腳": "ubbp", "敵": "lnjp"}
+SHORT = {"右": "xoo", "左": "xie", "直": "jml", "石": "loo", "苦": "rjo", "若": "rxo",
+         "方": "fy", "仿": "pfy", "火": "fn", "伙": "pfn", "立": "le", "車": "cj",
+         "上": "fe", "下": "fa", "合": "aoo", "口": "oo", "名": "coo", "酒": "weo",
+         "雷": "uqo", "昔": "rdo", "出": "eei", "放": "fpx", "仁": "pre", "伍": "pwe"}
+NUMERALS = dict(zip("〇一二三四五六七八九十", "oersfwlcbkj", strict=True))
+FURTHER = LARGE | LONG | SHORT | NUMERALS | {"曹": "rfd", "呂": "opo", "頁": "tmb"}
 
 
 def check_enclosed_sections(decoder, primary):
@@ -675,8 +701,71 @@ def check_enclosed_sections(decoder, primary):
     assert resolve("疋", "engine")[2] is None and resolve("尢", "engine")[1]["尢"] == roots["尢"]
 
 
+def check_layouts(decoder, primary):
+    """The same primitive may span two adjacent, aligned components."""
+    structure = runpy.run_path(str(decoder / "structure.py"))
+    optics = SimpleNamespace(**runpy.run_path(str(decoder / "visual_order.py")))
+    inventory = runpy.run_path(str(decoder / "roots.py"))
+    roots = inventory["family"]
+    shapes = {
+        "交": "⿱亠父", "父": "⿱八乂", "較": "⿰車交", "六": "⿱亠八", "校": "⿰木交",
+        "敵": "⿰啇攵", "啇": "⿱⿱亠丷⿵冂古", "古": "⿱十口", "滴": "⿰氵啇",
+        "帝": "⿱⿱⿱亠丷冖巾", "旁": "⿱⿱⿱亠丷冖方", "商": "⿱⿱亠丷冏", "冏": "⿵冂⿱儿口",
+        "昔": "⿱龷日", "日": "日", "白": "白", "明": "⿰日月", "曹": "⿱⿻一曲日",
+        "槽": "⿰木曹", "遭": "⿺辶曹", "曲": "曲", "帚": "⿳⿻コ一冖巾", "婦": "⿰女帚",
+        "\ue260": "⿱一曲", "\ue261": "⿱⿻曲一日", "\ue262": "⿱⿻一曲豆",
+        "\ue263": "⿰亠父", "\ue264": "⿱⿱亠丷木", "\ue265": "⿰⿱亠丷冂",
+        "\ue266": "⿱⿱亠丷⿵冂口", "\ue267": "⿱コ一", "\ue268": "⿰木日",
+        "\ue269": "⿰⿱亠丷⿵冂口", "\ue26a": "⿱⿻一曲日",
+    }
+    local = {c: (expr,) for c, expr in shapes.items()}
+    _, derive = inventory["reader"]({c: [(expr, "T")] for c, expr in shapes.items()}, "T")
+    base = {c: derive(c)[0][1] for c in shapes}
+    widths = dict(zip("車亠父八乂六木", (7, 2, 4, 2, 2, 4, 4), strict=True))
+
+    def resolve(forms=local, parts=base, sizes=widths, family=roots):
+        def build(raw):
+            return structure["primary_reader"](forms, family, raw, sizes, {}, None, optics, inventory["clusters"])
+        return structure["regional_reader"](forms, family, parts, build, {}, None, optics, {}, inventory["rewrites"])
+
+    read = resolve()
+    assert read("較", "boundary")[0] == "車亠八乂" and read("較")[0] == "車六乂"
+    assert read("交")[0] == "六乂" and read("校")[0] == "木六乂"
+    assert resolve(sizes=widths | {"六": 5})("較")[0] == base["較"]
+    assert resolve(forms=local | {"父": ("⿱八乂", "⿰八乂")})("較")[0] == base["較"]
+    assert resolve(family=roots | {"父": "a"}, parts=base | {"交": "亠父"})("交")[0] == "亠父"
+    assert read("啇")[0] == "立冂十口" and read("滴")[0] == "氵立冂十口"
+    assert read("帝")[0] == "立冖巾" and read("旁")[0] == "立冖方"
+    assert read("商")[0] == "立冂儿口" and read("\ue266")[0] == "立冂口"
+    assert read("槽")[0] == "木廿罒日" and read("遭")[0] == "廿罒日辶"
+    assert read("\ue262")[0] == "廿罒豆" and read("婦")[0] == "女彐冖巾"
+    assert resolve(parts=base | {"\ue26a": "一田日"})("\ue26a")[0] == "一田日"
+    for c in "曲\ue260\ue261\ue263\ue264\ue265\ue267\ue269":
+        assert read(c)[0] == base[c], (c, read(c)[0], base[c])
+    assert read("明")[2] is None and read("\ue268")[2] == "口"
+    assert read("白")[2] == "口" and read("昔", "boundary")[2] is None
+
+    # A second, disjoint maximal root may remain on either side of the seam.
+    forms = {"甲": ("⿰木乙",), "乙": ("⿲木日月",), "丙": ("⿰丁月",), "丁": ("⿲木木日",),
+             "林": ("⿰木木",), "明": ("⿰日月",)}
+    sizes = {"木": 4, "日": 4, "月": 4, "林": 8, "明": 8}
+    both = resolve(forms, {"甲": "木木日月", "丙": "木木日月"}, sizes, dict.fromkeys(sizes, "a"))
+    assert both("甲", "boundary")[0] == "木木明" and both("丙", "boundary")[0] == "林日月"
+    assert both("甲")[0] == both("丙")[0] == "林明"
+
+    records = []
+    for c in "較敵昔曹":
+        parts, keymap, final = read(c)
+        ending = inventory["ending"]
+        records.append(f"{ord(c)} {''.join(keymap[p] for p in parts)} "
+                       f"{ending.get(final or c, '?')} {ending.get(parts[-1], '?')} ? 0\n")
+    output = subprocess.check_output([primary], input="".join(records).encode("ascii")).decode("ascii")
+    assert [line.split("\t")[-1] for line in output.splitlines()] == [FURTHER[c] for c in "較敵昔曹"]
+
+
 def check_sections(decoder, primary):
     """Exercise published structures and invented forms with the same reader."""
+    check_layouts(decoder, primary)
     check_frames(decoder, primary)
     check_independent_sections(decoder, primary)
     check_dot_position(decoder)

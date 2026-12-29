@@ -207,7 +207,7 @@ def analyzer(expressions, roots, fallback):
     return read
 
 
-def maximal_reader(local, roots, fallback, widths, *, unique_roots=False, parse_tree=parse):
+def maximal_reader(local, roots, fallback, widths, *, unique_roots=False, parse_tree=parse, regroup=False):
     """Prefer intact roots, then larger roots at the first differing position."""
     axes = {"⿰": "⿰", "⿲": "⿰", "⿱": "⿱", "⿳": "⿱"}
 
@@ -287,6 +287,48 @@ def maximal_reader(local, roots, fallback, widths, *, unique_roots=False, parse_
                 return None
         return options
 
+    def pairs(axis, items, path):
+        # Anonymous triples already have two visible boundaries.
+        if len(items) == 3:
+            yield items, 0
+            yield items, 1
+        if not regroup:
+            return
+        # A name can hide the edge of an aligned row or stack. Only try
+        # pairs across that edge. Never open an intact or ambiguous root.
+        for i, name in enumerate(items):
+            if (not isinstance(name, str) or name in roots or name in path
+                    or len(local.get(name, ())) != 1):
+                continue
+            forms = trees(name)
+            if len(forms) != 1 or not isinstance(forms[0], tuple) or axes.get(forms[0][0]) != axis:
+                continue
+            inside = children(forms[0])
+            if name in inside:
+                continue
+            expanded = items[:i] + inside + items[i + 1:]
+            if i:
+                yield expanded, i - 1
+            if i + 1 < len(items):
+                yield expanded, i + len(inside) - 1
+
+    def merged_rows(axis, items, path):
+        for span, i in pairs(axis, items, path):
+            root = index.get(signature((axis, *span[i:i + 2])))
+            if not root:
+                continue
+            row = [*span[:i], root, *span[i + 2:]]
+            yield row
+            # At most five siblings after opening one binary/ternary name.
+            # Preserve a disjoint pair on the original row, never across root.
+            for j in range(len(span) - 1):
+                if abs(i - j) < 2:
+                    continue
+                other = index.get(signature((axis, *span[j:j + 2])))
+                if other:
+                    offset = j if j < i else j - 1
+                    yield [*row[:offset], other, *row[offset + 2:]]
+
     @lru_cache(8192)
     def visit(item, path):
         if isinstance(item, str):
@@ -312,16 +354,13 @@ def maximal_reader(local, roots, fallback, widths, *, unique_roots=False, parse_
         options = join(items, path)
         if options is None:
             return None
-        if item[0] in "⿲⿳":
-            # Only the two adjacent pairs are legal in a three-part row or stack.
-            for i in (0, 1):
-                pair = (axes[item[0]], *items[i:i + 2])
-                root = index.get(signature(pair))
-                if root:
-                    joined = join([*items[:i], root, *items[i + 2:]], path)
-                    if joined is None:
-                        return None
-                    options += joined
+        if item[0] in "⿲⿳" or regroup and item[0] in axes:
+            axis = axes[item[0]]
+            for row in merged_rows(axis, items, path):
+                joined = join(row, path)
+                if joined is None:
+                    return None
+                options += joined
             return prefer(options)
         return options
 
@@ -611,7 +650,7 @@ def fish_sections(local, roots, fallback, read, sections):
     return groups
 
 
-def section_reader(single, roots, flatten, cuts, clusters):
+def section_reader(single, roots, flatten, cuts, clusters, *, regroup=False):
     """Account for the entire original subtree before splitting its stems."""
     compact = {parse(expr): parts for expr, parts in clusters.items()}
 
@@ -636,6 +675,8 @@ def section_reader(single, roots, flatten, cuts, clusters):
         if node in compact:
             return (compact[node],) * 2
         if node[0] == "⿻":
+            if regroup and sections and node in sections and all(p in roots for p in node[1:]):
+                return "".join(node[1:]), sections[node]
             centre, pair = node[1:]
             sides = tree(pair) if isinstance(pair, str) else pair
             if centre not in cuts or not isinstance(sides, tuple) or sides[0] != "⿰":
@@ -654,6 +695,15 @@ def section_reader(single, roots, flatten, cuts, clusters):
             return centre + before, top + after + bottom
         children_parts = [visit(child, path, sections) for child in children(node)]
         before, after = ("".join(seq) for seq in zip(*children_parts))
+        # The top bar of a following lid completes the upright root.
+        # A free 亠丷, a side-by-side pair or another lower shape cannot.
+        if (regroup and node[0] == "⿱" and node[1] == ("⿱", "亠", "丷")
+                and "立" in roots and after.startswith(("亠丷冂", "亠丷冖"))):
+            lower = node[2]
+            if isinstance(lower, str) and lower not in roots:
+                lower = tree(lower)
+            if lower in ("冂", "冖") or isinstance(lower, tuple) and lower[:2] in (("⿵", "冂"), ("⿵", "冖")):
+                after = "立" + after[2:]
         return before, sections.get(node, after) if sections else after
 
     def split(form, parts, sections):
@@ -668,15 +718,19 @@ def section_reader(single, roots, flatten, cuts, clusters):
 def primary_reader(local, roots, fallback, widths, paths, signature, optics, clusters=None):
     """Decide one root stream per written form, before assigning any keys."""
     special = special_enclosure(local, roots, fallback)
-    largest = maximal_reader(local, roots, fallback, widths, unique_roots=True, parse_tree=sibling_tree)
     single = {c: forms[0] for c, forms in local.items() if len(forms) == 1}
 
     def flatten(c):
         return c if c in roots else fallback.get(c, "")
 
-    split_sections = section_reader(single, roots, flatten, optics.STEM_CUTS, clusters or {})
+    @lru_cache(2)
+    def selectors(regroup):
+        largest = maximal_reader(local, roots, fallback, widths, unique_roots=True,
+                                 parse_tree=sibling_tree, regroup=regroup)
+        split = section_reader(single, roots, flatten, optics.STEM_CUTS, clusters or {}, regroup=regroup)
+        return largest, split
 
-    def read(form, sections=None, *, enclosure=special):
+    def read(form, sections=None, *, enclosure=special, regroup=False):
         if sections and form in sections and all(c in roots for c in sections[form]):
             return sections[form]
         if form in roots:
@@ -685,6 +739,7 @@ def primary_reader(local, roots, fallback, widths, paths, signature, optics, clu
         if angled:
             return angled
         parts = flatten(form) or "?"
+        largest, split_sections = selectors(regroup)
         choice = choose_largest(parts, largest(form), widths)
         if choice != parts and (fills_gap(form, parts, choice, local, widths)
                                 or covers_roots(parts, choice, local, widths=widths)):
@@ -707,7 +762,7 @@ def primary_reader(local, roots, fallback, widths, paths, signature, optics, clu
     return read
 
 
-PRIMARY_STAGES = ("engine", "grid", "walls", "marks", "boundary")
+PRIMARY_STAGES = ("engine", "grid", "walls", "marks", "boundary", "layout")
 
 
 def regional_reader(local, roots, fallback, build, paths, signature, optics, grids, rewrites):
@@ -720,7 +775,11 @@ def regional_reader(local, roots, fallback, build, paths, signature, optics, gri
     current = read if shapes is fallback else build(shapes)
     boundary = marks | grouped_sections(local, roots, shapes, current, marks)
     enclosure = special_enclosure(local, roots, shapes, sections=boundary)
-    stages = dict(zip(PRIMARY_STAGES, (None, grids, walls, marks, boundary), strict=True))
+    layout = boundary.copy()
+    for shape, parts in (("⿻一曲", "廿罒"), ("⿻コ一", "彐")):
+        if all(p in roots for p in shape[1:] + parts):
+            layout[parse(shape)] = parts
+    stages = dict(zip(PRIMARY_STAGES, (None, grids, walls, marks, boundary, layout), strict=True))
     # The undotted curved leg uses the 九 family (K/k3_3). Preserve its
     # shape identity for subsequent stroke and terminal comparisons.
     corrected = roots.copy()
@@ -729,18 +788,22 @@ def regional_reader(local, roots, fallback, build, paths, signature, optics, gri
 
     def resolve(form, stage=PRIMARY_STAGES[-1]):
         sections = stages[stage]
-        if sections is boundary:
-            sequence = current(form, sections, enclosure=enclosure)
+        if sections is boundary or sections is layout:
+            sequence = current(form, sections, enclosure=enclosure, regroup=sections is layout)
         else:
             sequence = read(form, sections)
-        keys = corrected if sections is marks or sections is boundary else roots
+        keys = corrected if stage not in ("engine", "grid", "walls") else roots
         # Recut primitives no longer own their old terminal. A dot read
         # first can still be the last written stroke.
         terminal = None
         if sections is not None and sections is not grids and form in roots and sequence != form:
             terminal = sequence[-1]
+        # A final 日 closes a rectangle even though the isolated last
+        # stroke is horizontal. An initial 日 does not determine the tail.
         if keys is corrected and form in dotted:
             terminal = "丶"
+        elif sections is layout and len(sequence) <= 2 and sequence.endswith("日") and "口" in roots:
+            terminal = "口"
         return sequence, keys, terminal
 
     return resolve
