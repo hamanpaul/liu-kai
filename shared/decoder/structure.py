@@ -207,7 +207,7 @@ def analyzer(expressions, roots, fallback):
     return read
 
 
-def maximal_reader(local, roots, fallback, widths, *, unique_roots=False):
+def maximal_reader(local, roots, fallback, widths, *, unique_roots=False, parse_tree=parse):
     """Prefer intact roots, then larger roots at the first differing position."""
     axes = {"⿰": "⿰", "⿲": "⿰", "⿱": "⿱", "⿳": "⿱"}
 
@@ -215,7 +215,7 @@ def maximal_reader(local, roots, fallback, widths, *, unique_roots=False):
     def trees(char):
         return tuple(dict.fromkeys(tree for expr in local.get(char, ())
                                    if not any("①" <= c <= "⑳" for c in expr)
-                                   and (tree := parse(expr)) and tree != char))
+                                   and (tree := parse_tree(expr)) and tree != char))
 
     @lru_cache(None)
     def signature(item, depth=12):
@@ -436,6 +436,60 @@ def special_enclosure(local, roots, fallback):
         if result and result[1] and all(r in roots for r in result[0]):
             return result[0]
         return ""
+
+    return read
+
+
+def sibling_tree(expr):
+    """Give three anonymous siblings the same boundaries under either bracketing."""
+    def group(node):
+        if not isinstance(node, tuple):
+            return node
+        op = node[0]
+        children = tuple(group(c) for c in node[1:])
+        if op in "⿰⿱":
+            items = tuple(part for c in children for part in
+                          (c[1:] if isinstance(c, tuple) and c[0] == op else (c,)))
+            if len(items) == 3:
+                return ("⿲" if op == "⿰" else "⿳", *items)
+        return (op, *children)
+
+    return group(parse(expr))
+
+
+def primary_reader(local, roots, fallback, widths, paths, signature, optics):
+    """Decide one root stream per written form, before assigning any keys."""
+    special = special_enclosure(local, roots, fallback)
+    largest = maximal_reader(local, roots, fallback, widths, unique_roots=True, parse_tree=sibling_tree)
+    single = {c: forms[0] for c, forms in local.items() if len(forms) == 1}
+
+    def flatten(c):
+        return c if c in roots else fallback.get(c, "")
+
+    def read(form):
+        if form in roots:
+            return form
+        angled = special(form)
+        if angled:
+            return angled
+        parts = flatten(form) or "?"
+        choice = choose_largest(parts, largest(form), widths)
+        if choice != parts and covers_roots(parts, choice, local, widths=widths):
+            parts = choice
+
+        expr = single.get(form)
+        if not expr:
+            return parts
+        split = optics.interleaved(single, expr, parts, flatten)
+        if not split and "?" in parts:
+            split = optics.enclosure(expr, flatten)
+        if split and all(c in roots for c in split):
+            return split
+        if form in paths:
+            ordered = optics.sibling_order(sibling_tree(expr), parts, paths[form], paths, signature)
+            if ordered:
+                return ordered
+        return parts
 
     return read
 

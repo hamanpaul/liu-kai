@@ -37,6 +37,17 @@ pass_criteria:
   - {metric: confirmed_new_hits, equals: 0}
   - {metric: confirmed_lost_hits, equals: 0}
   - {metric: confirmed_outside, equals: 0}
+  - {metric: engine_direct, equals: 39995}
+  - {metric: engine_fallback, equals: 71}
+  - {metric: engine_blank, equals: 16}
+  - {metric: engine_outside, equals: 0}
+  - {metric: engine_direct_hits, equals: 25968}
+  - {metric: engine_fallback_hits, equals: 25}
+  - {metric: engine_hit, equals: 25993}
+  - {metric: engine_new_hits, equals: 4}
+  - {metric: engine_lost_hits, equals: 7}
+  - {metric: engine_top, equals: 20192}
+  - {metric: engine_full, equals: 17674}
   - {metric: terminal_agree, equals: 3493}
   - {metric: terminal_conflict, equals: 2374}
   - {metric: terminal_recovered, equals: 0}

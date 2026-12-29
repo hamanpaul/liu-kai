@@ -172,6 +172,51 @@ def check_maximal_reader(structure):
     assert all(read(char) == () for char in "丙丁戊己庚癸子丑寅")
 
 
+def check_primary_reader(decoder, structure):
+    optics = SimpleNamespace(**runpy.run_path(str(decoder / "visual_order.py")))
+    signature = runpy.run_path(str(decoder / "geometry.py"))["signature"]
+    roots = dict.fromkeys("十一口土木八丶𭠍凵", "a")
+    widths = dict(zip(roots, (2, 1, 3, 3, 4, 2, 1, 3, 2), strict=True))
+    shapes = {"土": ("⿱十一",), "甲": ("⿳十一口",), "乙": ("⿱⿱十一口",),
+              "丙": ("⿱十⿱一口",), "丁": ("⿱十⿰一口",), "戊": ("⿱十己",),
+              "己": ("⿱一口",), "庚": ("⿱十⿴一口",), "辛": ("⿻木⿰口口",),
+              "壬": ("⿶戈十",), "癸": ("⿶凵口",), "子": ("⿱十丶",),
+              "寅": ("⿱十⿱一口", "⿰口土")}
+    base = dict.fromkeys("甲乙丙丁戊庚寅", "十一口") | {
+        "己": "一口", "辛": "木口口", "子": "十丶", "土": "十一", "癸": "凵?"}
+    paths = {"子": [[(30, 60), (70, 60)], [(50, 80), (50, 0)], [(50, 90), (55, 85)]],
+             "十": [[(30, 60), (70, 60)], [(50, 80), (50, 0)]]}
+    def build(forms=shapes, sizes=widths, traces=paths):
+        return structure["primary_reader"](forms, roots, base, sizes, traces, signature, optics)
+
+    read = build()
+    assert {read(c) for c in "甲乙丙"} == {"土口"}
+    assert {read(c) for c in "丁戊庚寅"} == {"十一口"}
+    assert read("土") == "土" and read("辛") == "十口口八"
+    assert read("壬") == "十丶𭠍" and read("癸") == "凵口"
+    assert read("子") == "丶十" and build(traces={})("子") == "十丶"
+    assert read("未") == "?"
+    assert build(sizes=widths | {"土": 4})("丙") == "十一口"
+    assert build(sizes=widths | {"一": 0})("丙") == "十一口"
+    assert build(shapes | {"八": ("⿱十一",)})("丙") == "十一口"
+    # Horizontal grouping also feeds the height rule. A named neighbor or
+    # a mixed axis must not be flattened just to produce a row of three.
+    row = ("⿲甲乙丙", "⿰甲⿰乙丙", "⿰⿰甲乙丙")
+    group = structure["sibling_tree"]
+    assert {group(expr) for expr in row} == {("⿲", "甲", "乙", "丙")}
+    assert group("⿰甲乙") == ("⿰", "甲", "乙")
+    assert group("⿰甲⿱乙丙") == ("⿰", "甲", ("⿱", "乙", "丙"))
+    assert group("⿰甲⿰乙") is None
+    upright = [(0, 80), (0, 0)]
+    strokes = {c: [upright] for c in "甲乙丙"}
+    strokes["丁"] = [[(i, h), (i, 0)] for i, h in enumerate((35, 60, 90))]
+    for expr in row:
+        ordered = structure["primary_reader"]({"丁": (expr,)}, dict.fromkeys("甲乙丙", "a"),
+                                              {"丁": "甲乙丙"}, dict.fromkeys("甲乙丙", 1),
+                                              strokes, signature, optics)
+        assert ordered("丁") == "丙乙甲"
+
+
 def check_choose_largest(structure):
     choose = structure["choose_largest"]
     widths = {"木": 4, "水": 4, "口": 3, "土": 3, "林": 8, "果": 8, "森": 12, "一": 1, "二": 2}
@@ -324,6 +369,7 @@ def check(decoder, job):
     structure = runpy.run_path(str(decoder / "structure.py"))
     check_variants(decoder, SimpleNamespace(**structure))
     check_maximal_reader(structure)
+    check_primary_reader(decoder, structure)
     check_choose_largest(structure)
     structure["special_tests"]()
     check_sibling_order(decoder, structure["parse"])
@@ -481,6 +527,13 @@ def check(decoder, job):
     record = f"{ord('甲')} a o o o 0"
     source = "\t".join(["explicit"] * len(controls["ROOT_TRIALS"]) + [record])
     payload = controls["origin_payload"]
+    classify = controls["stream_change"]
+    assert classify("ab", "ab") == "unchanged_keys"
+    assert classify("?b", "b") == "incomplete"
+    assert classify("abc", "db") == "shorter"
+    assert classify("ab", "cdb") == "longer"
+    assert classify("abb", "bab") == "reordered_keys"
+    assert classify("aab", "abb") == "different_keys"
     assert payload(source, original, borrowed) == (record + "\n").encode("ascii")
     for bad in (borrowed, [["S", "丙", "T", "甲", "0"]]):
         try:
@@ -606,6 +659,7 @@ def check(decoder, job):
     direct = (job / "primary.txt").read_text(encoding="ascii").splitlines()
     assert [row.split()[1] for row in direct[-8:]] == ["tt", "oaqo", "oaqo", "oaqo"] + ["tt"] * 4
     assert all(row.startswith(str(ord("庚")) + " ") for row in direct[-8:])
+    assert (job / "engine.txt").read_text(encoding="ascii").splitlines()[-2:] == [direct[-7], direct[-3]]
 
     # The component 土 covers the first two roots. Verify that the winning
     # sequence reaches the actual C++ input, before truncation or completion.
@@ -625,12 +679,15 @@ def check(decoder, job):
         row = (job / "root-origin.tsv").read_text(encoding="ascii").splitlines()[-1]
         return row.split("\t")
     assert decision() == ["explicit", "explicit", "explicit", direct[-1]]
+    assert (job / "engine.txt").read_text(encoding="ascii").splitlines()[-1].split()[:4] == [
+        str(ord("壬")), "yo", "?", "o"]
     with (job / "shapes.tsv").open("a", encoding="utf-8") as out:
         out.write("G\tT\t壬\t0\t?\t一十口\n")
     subprocess.check_output([sys.executable, "-I", "-S", "-X", "utf8", decoder / "root_rules.py"], cwd=job)
     direct = (job / "primary.txt").read_text(encoding="ascii").splitlines()
     assert direct[-2].split()[1] == "yo" and direct[-1].split()[1] == "ejo"
     assert decision()[-1] == direct[-1]
+    assert (job / "engine.txt").read_text(encoding="ascii").splitlines()[-1].split()[1] == "ejo"
     # A reversible spelling variant may supply a key for comparison but
     # cannot by itself licence a component as an independent primary root.
     with ZipFile(job / "Unihan.zip", "w") as archive:
@@ -661,6 +718,7 @@ def check(decoder, job):
     assert direct[-7].split()[4:8] == ["l", "0", "j", "?"]
     assert direct[-7].split()[8:] == [str(n) for pt in final for n in pt]
     assert len(direct[-3].split()) == len(direct[-8].split()) == 6
+    assert (job / "engine.txt").read_text(encoding="ascii").splitlines()[-2:] == [direct[-7], direct[-3]]
 
 
 def check_sibling_order(decoder, parse):

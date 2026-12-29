@@ -35,7 +35,7 @@ GLYPHS = ("kana_forms", "compat_forms", "phonetic_forms", "drawn_forms")
 MAXIMUM = ("maximal", "maximal_tail", "maximal_inner", "regional_inner")
 RADICALS = ("radical_shape", "radical_sound", "radical_meaning")
 ROOT_TRIALS = ("unified", "proven", "qualified")
-PRIMARY_TRIALS = (*ROOT_TRIALS, "traced", "confirmed")
+PRIMARY_TRIALS = (*ROOT_TRIALS, "traced", "confirmed", "engine")
 DIRECT = ("initial", "completed", "angled", "sealed", "canonical", *PRIMARY_TRIALS)
 SINGLE_KEY_STAGES = ("components", "propagation", "glyphs", "largest")
 COLUMNS = (*RULES, "sectioned", *TREES, "alternate", "fire", "inside", "contracted")
@@ -47,6 +47,8 @@ REGIONAL_ORDER = "58b50d8dde36a8397e79aec1068cba3ec4dd46a5866922f52d0d3fd040d4b5
 REGIONAL_FREEZE = "a2142bb312616c0939808ee67143287848385dd0df4d1aea7bb0725d45486181"
 FILLED_ORDER = "693ead70f44e455d11e3ee1eba97e7a591e9224a6e912812b48f0b1f53a936d5"
 TRANSFER_FREEZE = {
+    "engine_direct": "8c2d29f541ce084bf809d32e7833e4672654cec9e87c09fde99079aa5a9304b0",
+    "engine_order": "b2b1f26828398191df77809f5701eaf568addfe24dc5428da75991f41a91c6e9",
     "confirmed_order": "c3cabfc2fe349f0b0fdc58ba2ee24e4d899280328be52f3fac45bf4de393bfbf",
     "terminal_proof": "7a606d6ad0a823d9c61368230ae27c23a83b525174142959e11a844edcdda9be",
     "traced_order": "3707229d990e7968c36cb7472d477e733b3c515b8081b066a83812b4fe1b4f81",
@@ -246,11 +248,18 @@ def primary_controls(tmp, job, compiler, inputs, weights, rows, regional, frozen
     if frozen.setdefault("root_origins", digest) != digest:
         raise ValueError("unstable root origins")
     batch = (folder / "primary.txt").read_bytes() + origin_payload(evidence, rows(job / "scope.tsv"), inputs)
+    batch += (folder / "engine.txt").read_bytes()
     output = subprocess.check_output([compiler], input=batch,
                                      env=clean, cwd=folder).decode("ascii").splitlines()
     old, revised, traced, proof, confirmed = zip(*(line.split("\t") for line in output), strict=True)
     end = 4 * len(inputs)
-    old, revised, qualified = old[:end], revised[:end], revised[end:]
+    old, revised, qualified = old[:end], revised[:end], revised[end:end + len(inputs)]
+    engine = confirmed[end + len(inputs):]
+    payload = "\n".join(engine).encode("ascii")
+    (folder / "engine-direct.txt").write_bytes(payload)
+    digest = hashlib.sha256(payload).hexdigest()
+    if frozen.setdefault("engine_direct", digest) != digest:
+        raise ValueError("unstable engine readings")
     original = (codes[0] for codes in rows(job / "codes.tsv"))
     sealed = revised[1::4]
     proof = proof[1:end:4]
@@ -266,11 +275,15 @@ def primary_controls(tmp, job, compiler, inputs, weights, rows, regional, frozen
     # roots. It may fill an abstention but never displace a direct answer.
     backup = {(m, c): k for (m, k), group in regional.items() for c in group}
     canonical = [key or backup.get((m, c), "") for (m, c, *_), key in zip(inputs, sealed, strict=True)]
+    # Keep missing direct answers visible even when the comparison falls back.
+    stats = Counter("direct" if key else "fallback" if prior else "blank"
+                    for key, prior in zip(engine, canonical, strict=True))
+    (folder / "engine.json").write_text(json.dumps(stats), encoding="ascii")
     def selected(column):
         return (key or prior for key, prior in zip(column, canonical, strict=True))
     for column in (original, old[::4], old[1::4], sealed, canonical,
                    selected(revised[2::4]), selected(revised[3::4]), selected(qualified),
-                   selected(traced[1:end:4]), selected(confirmed[1:end:4])):
+                   selected(traced[1:end:4]), selected(confirmed[1:end:4]), selected(engine)):
         pairs = ((m, k, c) for (m, c, *_), k in zip(inputs, column, strict=True))
         yield next(novel_groups((pairs,), weights, set()))
 
@@ -621,6 +634,7 @@ def freeze(tmp, output, here, decoder, build, write, python, *, stages=False, bl
     if sum(proof.values()) != sum(group["terminal_glyph"] + group["terminal_root"] for group in coverage.values()):
         raise ValueError("missing terminal evidence")
     write(output / "terminal-evidence.json", proof)
+    write(output / "engine.json", json.loads((tmp / "rules-first/engine.json").read_bytes()))
     write(output / "stroke-coverage.json", coverage)
     write(output / "proposals.json", base_counts)
     write(output / "projected.json", counts)
@@ -679,9 +693,22 @@ def shortcut_controls(tmp, attempt, decoder, previous, evaluation, known, ranked
     return out
 
 
-def terminal_stats(output):
+def primary_stats(output):
     counts = json.loads((output / "terminal-evidence.json").read_bytes())
-    return {"terminal_" + k: v for k, v in counts.items()}
+    engine = json.loads((output / "engine.json").read_bytes())
+    return ({"terminal_" + k: v for k, v in counts.items()} |
+            {"engine_" + k: engine.get(k, 0) for k in ("direct", "fallback", "blank")})
+
+
+def stream_change(original, revised):
+    """Classify observable changes to the complete root keys, before truncation."""
+    if original == revised:
+        return "unchanged_keys"
+    if "?" in original or "?" in revised:
+        return "incomplete"
+    if len(original) != len(revised):
+        return "shorter" if len(original) > len(revised) else "longer"
+    return "reordered_keys" if sorted(original) == sorted(revised) else "different_keys"
 
 
 def audit(tmp, output, here, decoder, build, reader, write, python):
@@ -701,14 +728,25 @@ def audit(tmp, output, here, decoder, build, reader, write, python):
     prior = {(m, key, c) for m, key, c in evaluation["pairs"](canonical) if (m, c) in covered}
     pairs = evaluation["pairs"]
     proposed = pairs(tables["source"])
+    raw = (tmp / "rules-first/engine-direct.txt").read_text(encoding="ascii").split("\n")
+    direct = {(m, key, c) for (m, c, *_), key in zip(scope, raw, strict=True) if key}
+    assisted = pairs(tables["engine"]) - direct
+    if not direct <= pairs(tables["engine"]) or not assisted <= pairs(canonical):
+        raise ValueError("engine fallback displaced a direct answer")
     novel = shape - proposed
     # Attribute each change from the generated features before reading the old table.
     baseline, current, confirmed = ({(m, c): k for m, k, c in pairs(tables[name])}
                                     for name in ("canonical", "traced", "confirmed"))
     records = (tmp / "rules-first/primary.txt").read_text(encoding="ascii").splitlines()[1::4]
-    origins = {}
-    for (m, c, *_), record in zip(scope, records, strict=True):
+    decisions = {(m, c): k for m, k, c in pairs(tables["engine"])}
+    streams = (tmp / "rules-first/engine.txt").read_text(encoding="ascii").splitlines()
+    origins, changes = {}, {}
+    for (m, c, _, form, _), record, stream in zip(scope, records, streams, strict=True):
         fields = record.split()
+        written, new_keys, *_ = stream.split()
+        if fields[0] != written or written != str(ord(form)):
+            raise ValueError("unaligned engine input")
+        changes[m, c] = stream_change(fields[1], new_keys)
         if len(fields) > 6:
             override = fields[4] == "l" and fields[6] in ("o", "j", "x")
             origins[m, c] = ("hook_to_" + fields[6]) if override else "raw_stroke"
@@ -716,7 +754,10 @@ def audit(tmp, output, here, decoder, build, reader, write, python):
     truth = pairs(reference)
     write(output / "terminal-changes.json", gap["by_origin"](baseline, current, truth, origins))
     write(output / "confirmed-changes.json", gap["by_origin"](current, confirmed, truth, origins))
-    result = dict(repeatable=1, **terminal_stats(output), shape_answers=len(shape), shape_hits=len(shape & truth),
+    write(output / "engine-changes.json", gap["by_origin"](baseline, decisions, truth, changes))
+    result = dict(repeatable=1, **primary_stats(output),
+                  engine_direct_hits=len(direct & truth), engine_fallback_hits=len(assisted & truth),
+                  shape_answers=len(shape), shape_hits=len(shape & truth),
                   shape_outside=len(novel), shape_beyond_source=len(novel & truth),
                   shape_baseline_hits=len(prior & truth), shape_new_hits=len((shape - prior) & truth),
                   shape_lost_hits=len((prior - shape) & truth))
@@ -736,7 +777,7 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     first = tmp / "b4/first"
     result = {"repeatable": 1, "reference_free": int(reader is None), "tail_classes": classified,
               "integrated_rows": sum(counts.values()), "largest_mode": max(counts.values())}
-    result.update(terminal_stats(output))
+    result.update(primary_stats(output))
     evaluation = runpy.run_path(str(here / "b3/evaluate.py"))
     old = evaluation["read"](first / "dictionary.tsv")
     new = evaluation["read"](tmp / "b5/first/dictionary.tsv")

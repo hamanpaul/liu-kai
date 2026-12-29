@@ -96,6 +96,11 @@ pass_criteria:
   - {metric: traced_source_proposed, equals: 214410}
   - {metric: confirmed_readings, equals: 40066}
   - {metric: confirmed_source_proposed, equals: 214410}
+  - {metric: engine_direct, equals: 39995}
+  - {metric: engine_fallback, equals: 71}
+  - {metric: engine_blank, equals: 16}
+  - {metric: engine_readings, equals: 40066}
+  - {metric: engine_source_proposed, equals: 214410}
   - {metric: strokes_G_proven_merge, equals: 2}
   - {metric: strokes_J_proven_merge, equals: 155}
   - {metric: strokes_T_proven_merge, equals: 654}
