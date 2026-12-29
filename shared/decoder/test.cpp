@@ -14,6 +14,7 @@ static std::string read(const char* path) {
     return {std::istreambuf_iterator<char>(f), {}};
 }
 static void reject(const std::string& data) {
+    assert(!Index::parse(data));
     try { Index index(data); (void)index; }
     catch (const std::invalid_argument&) {return;}
     throw std::logic_error("invalid image accepted");
@@ -78,9 +79,17 @@ int main(int argc, char** argv) {
     assert(t.text(t.typed("xr").first)==U'雲' && t.typed("xv").first==t.exact("xv").first);
     assert(t.typed("xs").empty() && t.typed("xx").empty() && t.typed("v").empty());
     assert(t.typed("xr",[&](auto i){return t.text(i)!=U'河';}).empty());
-    assert(t.wildcard_shortest("*",0).empty());
-    assert(t.wildcard_shortest("xxxxx",1).empty());
-    const auto hits=t.wildcard_shortest("*z",3);
+    auto matches=[&](std::string_view pattern,Row limit) {
+        std::vector<Row> result;
+        t.wildcard_shortest(pattern,limit,[&](Row row,Row packed) {
+            assert(packed==detail::pack(t.code(row)));
+            result.push_back(row);
+        });
+        return result;
+    };
+    assert(matches("*",0).empty());
+    assert(matches("xxxxx",1).empty());
+    const auto hits=matches("*z",3);
     assert(hits.size()==3 && t.code(hits[0])=="z" && t.code(hits[1])=="xaz" && t.code(hits[2])=="zzzz");
     assert(index[1].text(index[1].exact("x").first)==U'云');
     assert(index[2].text(index[2].exact(".").first)==U'齿');

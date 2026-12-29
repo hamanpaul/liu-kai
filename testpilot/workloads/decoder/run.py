@@ -437,7 +437,7 @@ def host_library(tmp):
     platform, library = {"win32": ("win32", "liukai_decoder.dll"),
                          "linux": ("linux", "libliukai_decoder.so")}[sys.platform]
     flags = ["-static"] if os.name == "nt" else ["-fPIC"]
-    build(src / "decoder.cpp", tmp / library, "-shared", "-I", include, "-I", include / platform, *flags)
+    build(src / "decoder.cpp", tmp / library, "-shared", "-fno-exceptions", "-I", include, "-I", include / platform, *flags)
     return java / "bin" / ("java" + EXE)
 
 
@@ -769,8 +769,7 @@ def check_abi(abi, library):
     kind = 2 if abi.endswith("64") or abi == "arm64-v8a" else 1
     check(data[:6] == b"\x7fELF" + bytes([kind, 1]) and
           int.from_bytes(data[18:20], "little") == ANDROID_ABIS[abi], "ABI mismatch")
-    prebuilt = Path(os.environ["ANDROID_HOME"]) / "ndk/27.0.12077973/toolchains/llvm/prebuilt"
-    reader, = prebuilt.glob("*/bin/llvm-readelf" + EXE)
+    reader = ndk_tool("llvm-readelf")
     lines = subprocess.check_output([reader, "-W", "-l", "--dyn-syms", library], text=True).splitlines()
     exports = {row[-1] for line in lines if len(row := line.split()) == 8
                and row[4] in ("GLOBAL", "WEAK") and row[6] != "UND"}
@@ -819,15 +818,20 @@ def android_package(tmp, output, release=False):
             "abis": len(sizes), "dictionary_bytes": len(image)}
 
 
-def ndk(tmp, target=None):
+def ndk_tool(name):
+    prebuilt = Path(os.environ["ANDROID_HOME"]) / "ndk/27.0.12077973/toolchains/llvm/prebuilt"
+    tool, = prebuilt.glob("*/bin/" + name + EXE)
+    return tool
+
+
+def ndk(tmp, target=None, output=None):
     sdk = Path(os.environ["ANDROID_HOME"])
     toolchain = sdk / "ndk/27.0.12077973/build/cmake/android.toolchain.cmake"
     tools = sdk / "cmake/3.22.1/bin"
     cmake = tools / ("cmake" + EXE)
     metrics = {}
-    for abi in ANDROID_ABIS:
-        if target and target != abi:
-            continue
+    abis = [target] if target else ANDROID_ABIS
+    for abi in abis:
         dest = tmp / abi
         run(cmake, "-S", DECODER / "jni", "-B", dest, "-G", "Ninja",
             "-DCMAKE_MAKE_PROGRAM=" + (tools / ("ninja" + EXE)).as_posix(),
@@ -835,8 +839,17 @@ def ndk(tmp, target=None):
             "-DANDROID_PLATFORM=android-30", "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON",
             "-DCMAKE_BUILD_TYPE=Release")
         run(cmake, "--build", dest, "--parallel", "2")
-        metrics[abi + "_bytes"] = check_abi(abi, dest / "libliukai_decoder.so")
-    return {"abis": len(metrics), **metrics}
+        library = dest / "libliukai_decoder.so"
+        if output:
+            obj = dest / "CMakeFiles/liukai_decoder.dir/decoder.cpp.o"
+            symbols = subprocess.check_output([ndk_tool("llvm-nm"), "-uC", obj], text=True)
+            (output / (abi + "-imports.txt")).write_text(symbols, encoding="utf-8")
+        stripped = dest / "stripped.so"
+        run(ndk_tool("llvm-strip"), "--strip-unneeded", "-o", stripped, library)
+        metrics[abi + "_bytes"] = check_abi(abi, library)
+        metrics[abi + "_stripped_bytes"] = check_abi(abi, stripped)
+    return {"abis": len(abis), **metrics,
+            "stripped_bytes": sum(metrics[abi + "_stripped_bytes"] for abi in abis)}
 
 
 def emulator():
@@ -963,7 +976,7 @@ def main(action, output):
         elif action == "windows-delta":
             metrics = windows_gradle_delta(tmp, output)
         elif action == "ndk":
-            metrics = ndk(tmp)
+            metrics = ndk(tmp, output=output)
         elif action == "android":
             metrics = android(tmp, output)
         else:

@@ -2,6 +2,7 @@
 #include "../../shared/decoder/index.hpp"
 #include "utf8.hpp"
 #include <memory>
+#include <vector>
 
 namespace boshiamy {
 // The four immutable sections share their image across engine copies.

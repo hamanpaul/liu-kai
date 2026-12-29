@@ -1,11 +1,17 @@
 #include "../index.hpp"
 #include <jni.h>
+#include <cstdlib>
 #include <memory>
+#include <new>
 
 namespace {
-using liukai::Image;
+using liukai::Index;
+using Buffer = std::unique_ptr<void,decltype(&std::free)>;
 const liukai::Section& mode(jlong handle, jint id) {
-    return reinterpret_cast<const Image*>(handle)->index[id];
+    // NativeIndex.checked validates id before every call.
+    static const liukai::Section empty{};
+    auto section=reinterpret_cast<const Index*>(handle)->find(id);
+    return section ? *section : empty;
 }
 void error(JNIEnv* env, const char* type, const char* message) {
     if (!env->ExceptionCheck()) {
@@ -48,38 +54,49 @@ JNIEXPORT jint JNICALL JNI_METHOD(frequency)(JNIEnv*,jclass,jlong handle,jint id
 }
 JNIEXPORT jlongArray JNICALL JNI_METHOD(matches)(JNIEnv* env,jclass,jlong handle,jint id,jstring input,jint limit) {
     const auto& s=mode(handle,id);
-    try {
-        auto size=env->GetStringUTFLength(input);
-        std::string pattern(size,'\0');
-        env->GetStringUTFRegion(input,0,env->GetStringLength(input),pattern.data());
-        if (env->ExceptionCheck()) return nullptr;
-        auto rows=s.wildcard_shortest(pattern,std::max(0,limit));
-        std::vector<jlong> values;
-        values.reserve(rows.size());
-        for (auto row:rows) values.push_back((jlong(s.text(row))<<32)|liukai::detail::pack(s.code(row)));
-        auto result=env->NewLongArray(static_cast<jsize>(values.size()));
-        if (result && !values.empty()) env->SetLongArrayRegion(result,0,static_cast<jsize>(values.size()),values.data());
-        return result;
-    } catch (...) {
+    if (limit<=0 || !s.size()) return env->NewLongArray(0);
+    const auto capacity=std::min<liukai::Row>(s.size(),limit);
+    Buffer buffer(std::malloc(capacity*sizeof(jlong)),std::free);
+    if (!buffer) {
         error(env,"java/lang/OutOfMemoryError","Cannot allocate wildcard results");
         return nullptr;
     }
+    const auto length=env->GetStringUTFLength(input);
+    auto pattern=env->GetStringUTFChars(input,nullptr);
+    if (!pattern) return nullptr;
+    auto values=static_cast<jlong*>(buffer.get());
+    jsize count=0;
+    s.wildcard_shortest({pattern,static_cast<std::size_t>(length)},capacity,[&](auto row,auto key){
+        values[count++]=(jlong(s.text(row))<<32)|key;
+    });
+    env->ReleaseStringUTFChars(input,pattern);
+    auto result=env->NewLongArray(count);
+    if (result && count) env->SetLongArrayRegion(result,0,count,values);
+    return result;
 }
 JNIEXPORT jlong JNICALL JNI_METHOD(open)(JNIEnv* env,jclass,jbyteArray data) {
-    try {
-        std::string bytes(env->GetArrayLength(data),'\0');
-        env->GetByteArrayRegion(data,0,static_cast<jsize>(bytes.size()),reinterpret_cast<jbyte*>(bytes.data()));
-        if (env->ExceptionCheck()) return 0;
-        return reinterpret_cast<jlong>(new Image(std::move(bytes)));
-    } catch (const std::invalid_argument&) {
-        error(env,"java/lang/IllegalArgumentException","Invalid lookup image");
-    } catch (...) {
+    const auto n=env->GetArrayLength(data);
+    // The view and backing bytes share one allocation. jsize is signed 32-bit.
+    Buffer storage(std::malloc(sizeof(Index)+n),std::free);
+    if (!storage) {
         error(env,"java/lang/OutOfMemoryError","Cannot allocate lookup image");
+        return 0;
     }
-    return 0;
+    auto bytes=static_cast<jbyte*>(storage.get())+sizeof(Index);
+    env->GetByteArrayRegion(data,0,n,bytes);
+    if (env->ExceptionCheck()) return 0;
+    auto index=Index::parse(std::string_view(reinterpret_cast<const char*>(bytes),n));
+    if (!index) {
+        error(env,"java/lang/IllegalArgumentException","Invalid lookup image");
+        return 0;
+    }
+    auto image=new(storage.release()) Index(*index);
+    return reinterpret_cast<jlong>(image);
 }
 JNIEXPORT void JNICALL JNI_METHOD(release)(JNIEnv*,jclass,jlong handle) {
-    delete reinterpret_cast<Image*>(handle);
+    auto index=reinterpret_cast<Index*>(handle);
+    index->~Index();
+    std::free(index);
 }
 JNIEXPORT jintArray JNICALL JNI_METHOD(lookup)(JNIEnv* env,jclass,jlong handle,jint id,jstring input) {
     char ascii[4];
@@ -111,18 +128,13 @@ JNIEXPORT jobjectArray JNICALL JNI_METHOD(reverse)(JNIEnv* env,jclass,jlong hand
     if (!cls) return nullptr;
     auto out=env->NewObjectArray(range.size(),cls,nullptr);
     if (!out) return nullptr;
-    try {
-        for (auto i=range.first;i<range.end;++i) {
-            // Keys are restricted to ASCII, including in supplementary-plane queries.
-            auto str=env->NewStringUTF(s.code(s.reverse_row(i)).c_str());
-            if (!str) return nullptr;
-            env->SetObjectArrayElement(out,i-range.first,str);
-            env->DeleteLocalRef(str);
-            if (env->ExceptionCheck()) return nullptr;
-        }
-    } catch (...) {
-        error(env,"java/lang/OutOfMemoryError","Cannot allocate reverse results");
-        return nullptr;
+    for (auto i=range.first;i<range.end;++i) {
+        // Keys are restricted to ASCII, including in supplementary-plane queries.
+        auto str=env->NewStringUTF(s.ascii_code(s.reverse_row(i)).data());
+        if (!str) return nullptr;
+        env->SetObjectArrayElement(out,i-range.first,str);
+        env->DeleteLocalRef(str);
+        if (env->ExceptionCheck()) return nullptr;
     }
     return out;
 }

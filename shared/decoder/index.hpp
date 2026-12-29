@@ -2,14 +2,14 @@
 
 #include <algorithm>
 #include <array>
+#include <bitset>
 #include <cstdint>
 #include <cstring>
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <unordered_set>
+#include <optional>
 #include <utility>
-#include <vector>
 
 namespace liukai {
 using Row = std::uint32_t;
@@ -46,9 +46,6 @@ namespace detail {
 using Bytes = const unsigned char*;
 inline Row u16(Bytes p) { return Row(p[0]) | Row(p[1])<<8; }
 inline Row u32(Bytes p) { return u16(p) | u16(p+2)<<16; }
-inline void require(bool ok) {
-    if (!ok) throw std::invalid_argument("invalid Liu-Kai lookup image");
-}
 inline Row pack(std::string_view code) {
     if (code.size()>4) return 0;
     Row key=0;
@@ -62,12 +59,13 @@ inline Row pack(std::string_view code) {
 inline unsigned length(Row key) {
     return (key&31) ? 4 : (key&1023) ? 3 : (key&32767) ? 2 : 1;
 }
-inline std::string unpack(Row key) {
-    std::string s;
+inline std::array<char,5> unpack(Row key) {
+    std::array<char,5> s{};
+    unsigned length=0;
     for (int shift=15;shift>=0;shift-=5) {
         auto id=(key>>shift)&31;
         if (!id) break;
-        s.push_back(alphabet[id-1]);
+        s[length++]=alphabet[id-1];
     }
     return s;
 }
@@ -136,68 +134,70 @@ class Section {
         }
         return lo;
     }
-    void validate() {
-        using detail::require;
-        require(bucket(0)==0 && bucket(1024)==n_);
-        std::vector<bool> seen(n_);
+    bool validate() noexcept {
+        if (bucket(0)!=0 || bucket(1024)!=n_) return false;
+        // Row ids are 16-bit on disk. A bitmap is at most 8 KiB.
+        std::bitset<65536> seen;
         Row lastKey=0, lastOrder=0;
         // Check every boundary and hint before using them in a binary search.
         for (Row b=0;b<1024;++b) {
             const auto end=bucket(b+1);
-            require(bucket(b)<=end && end<=n_);
+            if (bucket(b)>end || end>n_) return false;
             if (bucket(b)!=end) {
                 const auto first=b>>5, second=b&31;
-                require(first!=0);
+                if (!first) return false;
                 starts_[0]|=1u<<(first-1);
                 if (second) starts_[first]|=1u<<(second-1);
             }
             for (Row i=bucket(b);i<end;++i) {
-                if (!(i%32)) require(hint(i/32)==b);
-                if (i+1==n_) require(hint((n_+31)/32)==b);
+                if (!(i%32) && hint(i/32)!=b) return false;
+                if (i+1==n_ && hint((n_+31)/32)!=b) return false;
                 Row k=(b<<10)|suffix(i), ord=order(i), cp=text(i);
-                require(k!=0 && (lastKey<k || (k==lastKey && lastOrder<ord)));
-                require(ord<n_ && !seen[ord]);
-                require(cp && cp<=0x10ffff && (cp<0xd800 || cp>0xdfff));
+                if (!k || k<lastKey || (k==lastKey && ord<=lastOrder)) return false;
+                if (ord>=n_ || seen[ord]) return false;
+                if (!cp || cp>0x10ffff || (cp>=0xd800 && cp<=0xdfff)) return false;
                 const auto length=detail::length(k);
                 max_length_=std::max(max_length_,length);
                 for (unsigned j=0;j<length;++j) {
                     auto id=(k>>(15-5*j))&31;
-                    require(id!=0);
+                    if (!id) return false;
                     alphabet_|=1u<<(id-1);
                 }
                 seen[ord]=true;
                 lastKey=k;lastOrder=ord;
             }
         }
-        std::fill(seen.begin(),seen.end(),false);
+        seen.reset();
         Row prev=0;
         for (Row i=0;i<n_;++i) {
             const auto a=reverse_row(i);
-            require(a<n_ && !seen[a]);
+            if (a>=n_ || seen[a]) return false;
             seen[a]=true;
             if (i) {
-                require(text(prev)<=text(a));
+                if (text(prev)>text(a)) return false;
                 if (text(prev)==text(a)) {
                     const auto x=detail::length(full_key(prev)),y=detail::length(full_key(a));
-                    require(x<y || (x==y && prev<a));
+                    if (x>y || (x==y && prev>=a)) return false;
                 }
             }
             prev=a;
         }
+        return true;
     }
-    void bind(Row descriptor,std::string_view& bytes) {
-        detail::require(!(descriptor&0x7fff0000u));
+    bool bind(Row descriptor,std::string_view& bytes) noexcept {
+        if (descriptor&0x7fff0000u) return false;
         n_=descriptor&65535;
         stride_=(descriptor>>31)?8:6;
-        if (!n_) {detail::require(descriptor==0);return;}
+        if (!n_) return descriptor==0;
         const auto size=n_*(stride_+2)+2*(1025+(n_+31)/32+1);
-        detail::require(size<=bytes.size());
+        if (size>bytes.size()) return false;
         records_=reinterpret_cast<detail::Bytes>(bytes.data());
         reverse_=records_+n_*stride_;
         buckets_=reverse_+n_*2;
         hints_=buckets_+1025*2;
-        validate();
+        if (!validate()) return false;
         bytes.remove_prefix(size);
+        return true;
     }
 public:
     Row size() const { return n_; }
@@ -206,7 +206,8 @@ public:
     char32_t text(Row row) const { return value(row)&0x7fffffffu; }
     Row order(Row row) const { return ((word(row)>>7)&32767) | ((value(row)>>31)<<15); }
     Row frequency(Row row) const { return word(row)&127; }
-    std::string code(Row row) const { return detail::unpack(full_key(row)); }
+    std::array<char,5> ascii_code(Row row) const { return detail::unpack(full_key(row)); }
+    std::string code(Row row) const { return ascii_code(row).data(); }
     Row reverse_row(Row i) const { return detail::u16(reverse_+i*2); }
     Range exact(std::string_view code) const {
         const auto k=detail::pack(code);
@@ -260,31 +261,40 @@ public:
         return mask;
     }
     // Android keeps the first code for each scalar, preferring shorter codes.
-    std::vector<Row> wildcard_shortest(std::string_view pattern, Row limit) const {
-        std::vector<Row> hits;
-        if (!limit) return hits;
+    template<class Emit>
+    void wildcard_shortest(std::string_view pattern, Row limit, Emit emit) const {
+        if (!limit) return;
         const auto range=prefix(pattern.substr(0,pattern.find('*')));
         const std::size_t minimum=std::count_if(pattern.begin(),pattern.end(),[](char c){return c!='*';});
-        if (minimum>max_length_) return hits;
-        std::unordered_set<char32_t> seen;
+        if (minimum>max_length_) return;
+        // All codes of one scalar share its first reverse row, even for non-BMP text.
+        std::bitset<65536> seen;
         for (Row length=static_cast<Row>(minimum);length<=max_length_;++length) {
             for (auto i=range.first;i<range.end;++i) {
                 auto key=full_key(i);
-                if (detail::length(key)!=length || !wildcard(pattern,detail::unpack(key),'*',false)) continue;
-                if (seen.insert(text(i)).second) hits.push_back(i);
-                if (hits.size()==limit) return hits;
+                if (detail::length(key)!=length || !wildcard(pattern,detail::unpack(key).data(),'*',false)) continue;
+                const auto id=reverse_lower(text(i));
+                if (seen[id]) continue;
+                seen[id]=true;
+                emit(i,key);
+                if (!--limit) return;
             }
         }
-        return hits;
     }
-    Range reverse(char32_t ch) const {
+private:
+    Row reverse_lower(char32_t ch) const {
         Row lo=0,hi=n_;
         while (lo<hi) {
             auto mid=(lo+hi)/2;
             if (text(reverse_row(mid))<ch) lo=mid+1;
             else hi=mid;
         }
-        hi=lo;
+        return lo;
+    }
+public:
+    Range reverse(char32_t ch) const {
+        const auto lo=reverse_lower(ch);
+        auto hi=lo;
         while (hi<n_ && text(reverse_row(hi))==ch) ++hi;
         return {lo,hi};
     }
@@ -292,20 +302,37 @@ public:
 
 class Index {
     std::array<Section,4> sections_;
-public:
-    explicit Index(std::string_view bytes) {
+    Index() = default;
+    bool bind(std::string_view bytes) noexcept {
         using namespace detail;
-        require(bytes.size()>=32 && bytes.substr(0,8)=="LKAI0001");
+        if (bytes.size()<32 || bytes.substr(0,8)!="LKAI0001") return false;
         auto start=reinterpret_cast<Bytes>(bytes.data());
-        require(u32(start+24)==bytes.size()-32 && u32(start+28)==checksum(bytes));
+        if (u32(start+24)!=bytes.size()-32 || u32(start+28)!=checksum(bytes)) return false;
         bytes.remove_prefix(32);
-        for (unsigned i=0;i<4;++i) sections_[i].bind(u32(start+8+4*i),bytes);
-        require(bytes.empty());
+        for (unsigned i=0;i<4;++i)
+            if (!sections_[i].bind(u32(start+8+4*i),bytes)) return false;
+        return bytes.empty();
+    }
+public:
+    static std::optional<Index> parse(std::string_view bytes) noexcept {
+        Index index;
+        if (!index.bind(bytes)) return std::nullopt;
+        return index;
+    }
+    static std::optional<Index> parse(std::string&&)=delete;
+#ifdef __cpp_exceptions
+    explicit Index(std::string_view bytes) {
+        if (!bind(bytes)) throw std::invalid_argument("invalid Liu-Kai lookup image");
     }
     Index(std::string&&)=delete;
     const Section& operator[](std::size_t i) const { return sections_.at(i); }
+#endif
+    const Section* find(std::size_t i) const noexcept {
+        return i<sections_.size() ? &sections_[i] : nullptr;
+    }
 };
 
+#ifdef __cpp_exceptions
 // Stable storage for adapters that own a loaded image rather than a mapping.
 class Image {
     const std::string bytes_;
@@ -315,4 +342,5 @@ public:
     Image(const Image&)=delete;
     Image& operator=(const Image&)=delete;
 };
+#endif
 } // namespace liukai
