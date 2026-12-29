@@ -35,7 +35,7 @@ GLYPHS = ("kana_forms", "compat_forms", "phonetic_forms", "drawn_forms")
 MAXIMUM = ("maximal", "maximal_tail", "maximal_inner", "regional_inner")
 RADICALS = ("radical_shape", "radical_sound", "radical_meaning")
 ROOT_TRIALS = ("unified", "proven", "qualified")
-PRIMARY_TRIALS = (*ROOT_TRIALS, "traced")
+PRIMARY_TRIALS = (*ROOT_TRIALS, "traced", "confirmed")
 DIRECT = ("initial", "completed", "angled", "sealed", "canonical", *PRIMARY_TRIALS)
 SINGLE_KEY_STAGES = ("components", "propagation", "glyphs", "largest")
 COLUMNS = (*RULES, "sectioned", *TREES, "alternate", "fire", "inside", "contracted")
@@ -47,6 +47,7 @@ REGIONAL_ORDER = "58b50d8dde36a8397e79aec1068cba3ec4dd46a5866922f52d0d3fd040d4b5
 REGIONAL_FREEZE = "a2142bb312616c0939808ee67143287848385dd0df4d1aea7bb0725d45486181"
 FILLED_ORDER = "693ead70f44e455d11e3ee1eba97e7a591e9224a6e912812b48f0b1f53a936d5"
 TRANSFER_FREEZE = {
+    "confirmed_order": "c3cabfc2fe349f0b0fdc58ba2ee24e4d899280328be52f3fac45bf4de393bfbf",
     "terminal_proof": "7a606d6ad0a823d9c61368230ae27c23a83b525174142959e11a844edcdda9be",
     "traced_order": "3707229d990e7968c36cb7472d477e733b3c515b8081b066a83812b4fe1b4f81",
     "qualified_order": "7aed3913f367bef75830ee226ece2bd37c7b0eb4410749222b965c3523163099",
@@ -247,7 +248,7 @@ def primary_controls(tmp, job, compiler, inputs, weights, rows, regional, frozen
     batch = (folder / "primary.txt").read_bytes() + origin_payload(evidence, rows(job / "scope.tsv"), inputs)
     output = subprocess.check_output([compiler], input=batch,
                                      env=clean, cwd=folder).decode("ascii").splitlines()
-    old, revised, traced, proof = zip(*(line.split("\t") for line in output), strict=True)
+    old, revised, traced, proof, confirmed = zip(*(line.split("\t") for line in output), strict=True)
     end = 4 * len(inputs)
     old, revised, qualified = old[:end], revised[:end], revised[end:]
     original = (codes[0] for codes in rows(job / "codes.tsv"))
@@ -268,7 +269,8 @@ def primary_controls(tmp, job, compiler, inputs, weights, rows, regional, frozen
     def selected(column):
         return (key or prior for key, prior in zip(column, canonical, strict=True))
     for column in (original, old[::4], old[1::4], sealed, canonical,
-                   selected(revised[2::4]), selected(revised[3::4]), selected(qualified), selected(traced[1:end:4])):
+                   selected(revised[2::4]), selected(revised[3::4]), selected(qualified),
+                   selected(traced[1:end:4]), selected(confirmed[1:end:4])):
         pairs = ((m, k, c) for (m, c, *_), k in zip(inputs, column, strict=True))
         yield next(novel_groups((pairs,), weights, set()))
 
@@ -701,7 +703,8 @@ def audit(tmp, output, here, decoder, build, reader, write, python):
     proposed = pairs(tables["source"])
     novel = shape - proposed
     # Attribute each change from the generated features before reading the old table.
-    baseline, current = ({(m, c): k for m, k, c in pairs(tables[name])} for name in ("canonical", "traced"))
+    baseline, current, confirmed = ({(m, c): k for m, k, c in pairs(tables[name])}
+                                    for name in ("canonical", "traced", "confirmed"))
     records = (tmp / "rules-first/primary.txt").read_text(encoding="ascii").splitlines()[1::4]
     origins = {}
     for (m, c, *_), record in zip(scope, records, strict=True):
@@ -712,6 +715,7 @@ def audit(tmp, output, here, decoder, build, reader, write, python):
     reference = read(reader(tmp))
     truth = pairs(reference)
     write(output / "terminal-changes.json", gap["by_origin"](baseline, current, truth, origins))
+    write(output / "confirmed-changes.json", gap["by_origin"](current, confirmed, truth, origins))
     result = dict(repeatable=1, **terminal_stats(output), shape_answers=len(shape), shape_hits=len(shape & truth),
                   shape_outside=len(novel), shape_beyond_source=len(novel & truth),
                   shape_baseline_hits=len(prior & truth), shape_new_hits=len((shape - prior) & truth),

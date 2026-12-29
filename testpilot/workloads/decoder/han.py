@@ -101,7 +101,8 @@ def measure(tmp, output, here, decoder, inputs, python, build, *, extensions=Fal
     sources = {
         "inputs/ids.txt": inputs / "ids.txt", "inputs/Unihan.zip": inputs / "Unihan.zip",
         "graphics.txt": inputs / "graphics-bddc96d.txt", "b2/generate.py": here / "b2/generate.py",
-        "geometry.py": decoder / "geometry.py", "features.py": here / "b4/features.py",
+        "b2/roots.py": decoder / "roots.py", "geometry.py": decoder / "geometry.py",
+        "features.py": here / "b4/features.py",
     }
     if extensions:
         for block in BLOCKS:

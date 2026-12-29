@@ -19,6 +19,32 @@ def _straight(geo, path):
     return True
 
 
+def whole_relation(geo, paths, observed):
+    """A segment hit may override a competing ending only for two intact strokes."""
+    if observed not in ("j", "x"):
+        return observed
+
+    def straight(path):
+        # Repeated samples at a stationary pen are not reversals.
+        points = [p for i, p in enumerate(path) if not i or p != path[i-1]]
+        return points if len(points) >= 2 and _straight(geo, points) else ()
+
+    last = straight(paths[-1]) if paths else ()
+    if not last:
+        return ""
+    matches = set()
+    for other in paths[:-1]:
+        previous = straight(other)
+        hit = previous and geo.crossing(last, previous)
+        if hit:
+            # The whole chords must support the same class as the intersecting segments.
+            orthogonal = {geo.direction(last), geo.direction(previous)} == {"h", "v"}
+            if (hit == "j") != orthogonal:
+                return ""
+            matches.add(hit)
+    return observed if matches == {observed} else ""
+
+
 def _heights(path, left, right, origin, slope):
     # Clip each segment to the interior of the bar's horizontal span. A
     # neighboring component can be lower without actually lying below it.

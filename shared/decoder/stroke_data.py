@@ -9,7 +9,7 @@ def _point(point):
             and all(type(x) in (int, float) and isfinite(x) for x in point))
 
 
-def read(path, geo, *, terminals=None):
+def read(path, geo, *, originals=None):
     raw = {}
     with Path(path).open(encoding="utf-8-sig") as source:
         for line_no, line in enumerate(source, 1):
@@ -28,8 +28,8 @@ def read(path, geo, *, terminals=None):
             # Distinct paths can coincide after resampling. Compare the originals.
             if raw.setdefault(char, strokes) != strokes:
                 raise ValueError(f"{path}:{line_no}: conflicting stroke medians")
-    if terminals is not None:
-        terminals.update((c, strokes[-1]) for c, strokes in raw.items())
+    if originals is not None:
+        originals.update(raw)
     return {c: tuple(geo.resample(s) for s in strokes) for c, strokes in raw.items()}
 
 
@@ -50,9 +50,9 @@ def tests(geo, tmp):
     b = {"character": "乙", "medians": [v]}
     base = load(a, b, a)
     originals = {}
-    assert read(path, geo, terminals=originals) == base
-    assert originals == {"甲": v, "乙": v}
-    assert len(originals["甲"]) == 2 and len(base["甲"][-1]) == 5
+    assert read(path, geo, originals=originals) == base
+    assert originals == {"甲": [h, v], "乙": [v]}
+    assert len(originals["甲"][-1]) == 2 and len(base["甲"][-1]) == 5
     blank = {"character": "\u3000", "medians": [], "strokes": []}
     assert load(blank, a, b) == base
     assert base == {"甲": (geo.resample(h), geo.resample(v)), "乙": (geo.resample(v),)}

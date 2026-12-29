@@ -279,14 +279,14 @@ def features(geo, strokes, optics, structure, crossing, embedded, data, extra, d
         for m, c, _, form, _ in rows("scope.tsv"):
             if (m, c) in successful and successful[m, c][0] != form:
                 print(m, c, successful[m, c][0], sep="\t", file=out)
-    terminals = {"G": {}, "T": {}, "J": {}}
-    medians = data.read("graphics.txt", geo, terminals=terminals["G"])
+    originals = {"G": {}, "T": {}, "J": {}}
+    medians = data.read("graphics.txt", geo, originals=originals["G"])
     roots = set().union(*keys.values())
     analyze, endings, widths, recover = stroke_model(geo, strokes, optics, medians, roots)
     native, models, coverage = {}, {}, {}
     by_region = {"G": medians}
     for region, filename in (("T", "graphicsZhHant.txt"), ("J", "graphicsJa.txt")):
-        traces = native[region] = data.read(filename, geo, terminals=terminals[region])
+        traces = native[region] = data.read(filename, geo, originals=originals[region])
         by_region[region] = data.overlay(medians, traces)
         models[region] = stroke_model(geo, strokes, optics, by_region[region], roots)
         coverage[region] = {"glyphs": len(traces), "available": 0, "new": 0, "different": 0}
@@ -396,13 +396,15 @@ def features(geo, strokes, optics, structure, crossing, embedded, data, extra, d
                     if last not in ENDINGS and root_tail not in ENDINGS:
                         evidence = "l" if turning_hook(local_paths[target][-1]) else traces.get(target)
                     if column == 1 and framed != 2 and "?" not in letters_b4 and form not in NUMBERS:
-                        terminal = terminals[region][target]
+                        terminal = originals[region][target][-1]
                         coverage[region]["terminal_glyph" if target == form else "terminal_root"] += 1
             record = f"{ord(form)} {letters_b4} {last} {root_tail} {evidence or '?'} {framed}"
             if terminal:
                 # The older hook heuristic can hide a crossing. Carry the
                 # whole-shape relationship separately from that baseline.
-                record += f" {traces.get(target) or '?'} " + " ".join(str(n) for point in terminal for n in point)
+                observed = traces.get(target) or "?"
+                confirmed = crossing.whole_relation(geo, originals[region][target], observed)
+                record += f" {observed} {confirmed or '?'} " + " ".join(str(n) for point in terminal for n in point)
             print("\t".join([*labels, record]) if output is origins else record, file=output)
         if form in mapping and form not in visual[region] and "?" in parts:
             parts = form

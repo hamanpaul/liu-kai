@@ -13,6 +13,27 @@ from zipfile import ZipFile
 def check_bars(decoder):
     geo = SimpleNamespace(**runpy.run_path(str(decoder / "geometry.py")))
     crossing = SimpleNamespace(**runpy.run_path(str(decoder / "crossing.py")))
+    # A local intersection within a fold must not override a different tail.
+    verify = crossing.whole_relation
+    bar = [(0, 175), (400, 175)]
+    stem = [(200, 300), (200, 0)]
+    folded = stem + [(600, 0), (600, 140)]
+    slash = [(350, 350), (50, 0)]
+    assert geo.crossing(folded, bar) == "j"
+    assert verify(geo, [bar, folded], "j") == ""
+    assert verify(geo, [folded, bar], "j") == ""
+    assert verify(geo, [bar, stem], "j") == "j"
+    assert verify(geo, [stem, bar], "j") == "j"
+    assert verify(geo, [bar, slash], "x") == "x"
+    assert verify(geo, [bar, slash], "j") == ""
+    assert verify(geo, [bar, slash + [(0, 0), (0, 80)]], "x") == ""
+    assert verify(geo, [bar, [(200, 175), (200, 0)]], "j") == ""
+    assert verify(geo, [bar, [(200, 300), (200, 180), (200, 180), (200, 0)]], "j") == "j"
+    assert verify(geo, [bar, [(200, 300), (200, 160), (200, 230), (200, 0)]], "j") == ""
+    assert verify(geo, [bar, [(200, 175)]], "j") == ""
+    assert verify(geo, [bar, [(300, 300), (100, 0)], stem], "j") == ""
+    assert verify(geo, [bar, folded], "o") == "o"
+    assert verify(geo, [bar, folded], "n") == "n"
     classify = crossing.classify_bars
 
     def detect(*strokes, scale=1, dx=0, dy=0):
@@ -277,7 +298,28 @@ def check_visible_reader(decoder):
     assert visible(read("優")) == {"abce", "abcf", "abch"}
 
 
+def check_root_reader(decoder):
+    roots = runpy.run_path(str(decoder / "roots.py"))
+    ids = {"\ue000": (("⿰木口", "G"), ("⿱口木", "T")),
+           "\ue001": (("⿺辶\ue000", ""),),
+           "\ue002": (("⿲木木口", ""), ("⿰土", "")),
+           "\ue003": (("⿱木\ue003", ""),), "木": (("⿱十八", ""),)}
+    split, tw = roots["reader"](ids, "T")
+    _, cn = roots["reader"](ids, "G")
+    # Keep both intact readings before the more expensive split of 木.
+    assert tw("\ue000", 10) == ((0, "口木"), (1, "木口"), (2, "口十八"))
+    assert cn("\ue000", 10) == ((0, "木口"), (1, "口木"), (2, "十八口"))
+    assert tw("\ue001", 10)[0] == (0, "口木辶")
+    assert split("\ue002") == [tuple("木木口")]
+    assert tw("\ue003", 3)[0][1].endswith("?")
+    assert tw("木", 10)[:2] == ((0, "木"), (2, "十八"))
+    assert tw("\ue004", 10) == ((8, "?"),)
+    assert tw("\ue000", 0) == ()
+    assert roots["family"]["木"] == "t" and roots["ending"]["木"] == "n"
+
+
 def check(decoder, job):
+    check_root_reader(decoder)
     check_bars(decoder)
     structure = runpy.run_path(str(decoder / "structure.py"))
     check_variants(decoder, SimpleNamespace(**structure))
@@ -514,8 +556,8 @@ def check(decoder, job):
     assert direct[5] == f"{ord('甲')} tc ? o i 0"
     assert direct[7] == f"{ord('甲')} to ? o ? 0"
     samples = (job / "primary.txt").read_text(encoding="ascii").splitlines()[1::4]
-    assert samples[0].split()[6:] == samples[6].split()[6:] == ["e","0","0","500","0"]
-    assert samples[5].split()[6:] == ["i","0","500","0","0"]
+    assert samples[0].split()[6:] == samples[6].split()[6:] == ["e","e","0","0","500","0"]
+    assert samples[5].split()[6:] == ["i","i","0","500","0","0"]
     assert len(samples[7].split()) == 6
     assert "1\town_tail\td\tj" in context and "1\town_tail\td\te" not in context
     # Scope indexes 0, 5 and 6 refer to the same written form. Index 6
@@ -616,8 +658,8 @@ def check(decoder, job):
     subprocess.check_output([sys.executable, "-I", "-S", "-X", "utf8", decoder / "root_rules.py"], cwd=job)
     direct = (job / "primary.txt").read_text(encoding="ascii").splitlines()
     # The older hook heuristic returns L, but the stem crosses the bar.
-    assert direct[-7].split()[4:7] == ["l", "0", "j"]
-    assert direct[-7].split()[7:] == [str(n) for pt in final for n in pt]
+    assert direct[-7].split()[4:8] == ["l", "0", "j", "?"]
+    assert direct[-7].split()[8:] == [str(n) for pt in final for n in pt]
     assert len(direct[-3].split()) == len(direct[-8].split()) == 6
 
 

@@ -88,6 +88,7 @@ def reproduce(tmp, output):
     b2 = tmp / "b2"
     b2.mkdir()
     shutil.copyfile(HERE / "b2/generate.py", b2 / "generate.py")
+    shutil.copyfile(DECODER / "roots.py", b2 / "roots.py")
     # B2 regenerates its B1 layered control. B3 pins both intermediate hashes.
     run(*PYTHON, b2 / "generate.py", "first", env=clean)
     shutil.copyfile(b2 / "first/freeze.json", output / "b2-freeze.json")

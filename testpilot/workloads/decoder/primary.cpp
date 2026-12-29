@@ -13,9 +13,9 @@ int main() {
         std::istringstream input(line);
         if (!(input >> form >> roots >> whole >> component >> stroke >> frame) || frame > 2) return 2;
         std::vector<liukai::formula::Point> path;
-        char observed = '?';
+        char observed = '?', confirmed = '?';
         if (input >> std::ws && !input.eof()) {
-            if (!(input >> observed)) return 2;
+            if (!(input >> observed >> confirmed)) return 2;
             do {
                 liukai::formula::Point point;
                 if (!(input >> point.x >> point.y)) return 2;
@@ -30,7 +30,8 @@ int main() {
         std::cout << primary(form, roots, whole, component, stroke, frame != 0) << '\t'
                   << primary(form, roots, whole, component, stroke, frame == 2) << '\t'
                   << primary(form, roots, whole, component, stroke, frame == 2, path, observed) << '\t'
-                  << proof << '\n';
+                  << proof << '\t'
+                  << primary(form, roots, whole, component, stroke, frame == 2, path, confirmed) << '\n';
     }
     return std::cin.eof() && std::cout ? 0 : 1;
 }

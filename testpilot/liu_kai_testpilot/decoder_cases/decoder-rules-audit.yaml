@@ -31,6 +31,12 @@ pass_criteria:
   - {metric: traced_new_hits, equals: 0}
   - {metric: traced_outside, equals: 0}
   - {metric: traced_top, equals: 20179}
+  - {metric: confirmed_full, equals: 17675}
+  - {metric: confirmed_top, equals: 20193}
+  - {metric: confirmed_hit, equals: 25996}
+  - {metric: confirmed_new_hits, equals: 0}
+  - {metric: confirmed_lost_hits, equals: 0}
+  - {metric: confirmed_outside, equals: 0}
   - {metric: terminal_agree, equals: 3493}
   - {metric: terminal_conflict, equals: 2374}
   - {metric: terminal_recovered, equals: 0}
