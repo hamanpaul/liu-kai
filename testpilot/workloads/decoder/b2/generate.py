@@ -14,7 +14,16 @@ SECTIONS=('TRADITIONAL','SIMPLIFIED','TW_SIMPLIFIED','JAPANESE')
 def require(condition,message):
     if not condition:raise ValueError(message)
 require(sys.flags.isolated and sys.flags.no_site,"python -I -S -X utf8 generate.py <new-folder>")
-shapes_only=sys.argv[2:]==['--han']
+extensions=sys.argv[2:]==['--han-extensions']
+shapes_only=extensions or sys.argv[2:]==['--han']
+if extensions:
+    # CHISE 705448fa48702f98de8a23bd69349028270c9814. Glyph structures only.
+    for block,sha in zip("GHIJ",(
+        "1f8f8cc7d911ccf86c196ce4de43d7e4ca03689ee83d4e3e380120eac336c64d",
+        "e239d31373777a953c755ba99ae7a502a33823bddd0fc9af4e61e3cd8f209e0c",
+        "a84694c801290033b7e3f79303c71fcdcae595afc3a47481496dc051832369d0",
+        "0910def2870d1e4cb38c4064f060de5efc48bb73fee6d5f7447657fa121fa260"),strict=True):
+        FILES[IDS.parent/f'IDS-UCS-Ext-{block}.txt']=sha
 hierarchy_only=sys.argv[2:]==['--hierarchy']
 require((len(sys.argv)==2 or shapes_only or hierarchy_only) and re.fullmatch('[a-z0-9_-]+',sys.argv[1]),"use a fresh subdirectory")
 OUT=D/sys.argv[1]
@@ -156,6 +165,16 @@ for line in inputs[IDS].decode('utf8').splitlines():
         if text and text!=ch and '&' not in text:
             opts.append((text,reg.rstrip(']')))
     if opts:ids[ch]=opts
+if extensions:
+    for path,raw in inputs.items():
+        if path in (IDS,HAN):continue
+        for line in raw.decode('utf8').splitlines():
+            if not line.startswith('U+'):continue
+            cp,ch,expr,*_=line.split('\t')
+            require(chr(int(cp[2:],16))==ch,'invalid extension scalar')
+            # Ignore annotation fields, self-references and external entities.
+            if ch not in ids and expr!=ch and '&' not in expr and expr:
+                ids[ch]=[(expr,'')]
 def shape(ch,region):
     opts=ids.get(ch,())
     for query in [region,'']:

@@ -19,12 +19,14 @@ SETUP = "LIUKAI_REFERENCE_SETUP"
 PATCH = "LIUKAI_A2_PATCH"
 BASE = "LIUKAI_A2_BASE"
 INPUT_FILES = ("inputs/Unihan.zip", "inputs/ids.txt", "inputs/graphics-bddc96d.txt")
+EXTENSION_FILES = tuple(f"inputs/chise-705448f/IDS-UCS-Ext-{block}.txt" for block in "GHIJ")
 REQUIREMENTS = {
     "contract": (),
     "a2-contract": (),
     "a2-compat": (DATA, REFERENCE, "JAVA_HOME"),
     "a2-rebuild": (DATA, PATCH),
     "han-scope": (DATA,),
+    "han-extensions": (DATA,),
     "shortcuts": (DATA, REFERENCE),
     "rules": (DATA,),
     "rules-compare": (DATA, REFERENCE),
@@ -93,14 +95,15 @@ class Plugin(PluginBase):
             if not os.environ.get(name) or not Path(os.environ[name]).exists():
                 return fail(case, "FailEnv", f"Missing {name}")
         if DATA in REQUIREMENTS[action]:
-            for filename in INPUT_FILES:
+            files = INPUT_FILES + EXTENSION_FILES if action == "han-extensions" else INPUT_FILES
+            for filename in files:
                 if not (Path(os.environ[DATA]) / filename).is_file():
                     return fail(case, "FailEnv", f"Missing {DATA}/{filename}")
         if action in ("windows", "windows-delta", "windows-events", "windows-package", "windows-sandbox",
                       "windows-upgrade", "layouts") and sys.platform != "win32":
             return fail(case, "FailEnv", "Windows with MinGW-w64 required")
         if action in ("contract", "benchmark", "ranking", "demand", "b4", "b4-compare",
-                      "a2-compat", "a2-rebuild", "a2-product", "han-scope", "jni", "windows", "events",
+                      "a2-compat", "a2-rebuild", "a2-product", "han-scope", "han-extensions", "jni", "windows", "events",
                       "windows-events", "windows-package", "windows-sandbox", "windows-upgrade",
                       "control", "layouts", "shortcuts", "rules", "rules-compare") and not shutil.which(os.environ.get("CXX", "g++")):
             return fail(case, "FailEnv", "C++17 compiler not found. Set CXX.")

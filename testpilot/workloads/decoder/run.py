@@ -543,7 +543,7 @@ def offline_control(tmp, output):
     return verify_image(tmp, output, table, image)
 
 
-def verify_image(tmp, output, table, image, *, replay_windows=False):
+def verify_native(tmp, output, table, image):
     oracle = tmp / "control.rows"
     modes = ("TRADITIONAL", "SIMPLIFIED", "TW_SIMPLIFIED", "JAPANESE")
     with oracle.open("w", encoding="ascii") as rows:
@@ -554,7 +554,11 @@ def verify_image(tmp, output, table, image, *, replay_windows=False):
     build(HERE / "benchmark.cpp", binary)
     run(binary, image, oracle, checks)
     with checks.open(encoding="ascii") as f:
-        metrics = {"control_" + k: int(v) for k, v in next(csv.DictReader(f)).items()}
+        return {"control_" + k: int(v) for k, v in next(csv.DictReader(f)).items()}
+
+
+def verify_image(tmp, output, table, image, *, replay_windows=False):
+    metrics = verify_native(tmp, output, table, image)
     kotlin = events(tmp, table, image)
     metrics.update({"kotlin_" + k: v for k, v in kotlin.items()})
     if replay_windows and os.name == "nt":
@@ -992,10 +996,18 @@ def main(action, output):
             metrics = {"verified": 1}
         elif action == "a2-product":
             metrics = product_index(tmp, output)
-        elif action == "han-scope":
+        elif action in ("han-scope", "han-extensions"):
             inputs = Path(os.environ.pop("LIUKAI_BENCH_DATA")) / "inputs"
             measure = runpy.run_path(str(HERE / "han.py"))["measure"]
-            metrics = measure(tmp, output, HERE, DECODER, inputs, PYTHON, build)
+            metrics = measure(tmp, output, HERE, DECODER, inputs, PYTHON, build,
+                              extensions=action == "han-extensions")
+            if action == "han-extensions":
+                table, image = tmp / "first/extension.tsv", tmp / "extension.a2"
+                compile_index(table, image)
+                metrics.update(verify_native(tmp, output, table, image))
+                metrics["extension_bytes"] = image.stat().st_size
+                check(metrics["extension_added"] == metrics["control_pairs"] == metrics["control_reverse"],
+                      "missing supplementary ideograph")
         elif action in ("android-package", "android-release", "android-upgrade", "android-profile"):
             metrics = android_package(tmp, output, release=action != "android-package")
             if action == "android-profile":

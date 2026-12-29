@@ -40,11 +40,61 @@ def counts(chars, features, codes):
     return metrics
 
 
-def measure(tmp, output, here, decoder, inputs, python, build):
+BLOCKS = {"G": (0x30000, 0x3134A), "H": (0x31350, 0x323AF),
+          "I": (0x2EBF0, 0x2EE5D), "J": (0x323B0, 0x33479)}
+
+
+def scope_rows(chars):
+    return "".join(f"TRADITIONAL\t{ch}\tT\t{ch}\t0\n" for ch in chars).encode()
+
+
+def extend(job, chars, original, binary, python, invoke):
+    """Only fill unassigned keys. Never borrow a code from the shipped data."""
+    baseline = {ch: row.partition(b"\t")[0] for ch, row in zip(chars, original.splitlines(), strict=True)}
+    pending = {chr(cp): block for block, (start, stop) in BLOCKS.items()
+               for cp in range(start, stop + 1) if not baseline[chr(cp)]}
+    text = "".join(pending).encode()
+    invoke(*python, "b2/generate.py", "extra", "--han-extensions", data=text)
+    shapes = (job / "b2/extra/shapes.tsv").read_bytes()
+    (job / "shapes.tsv").write_bytes(shapes)
+    (job / "scope.tsv").write_bytes(scope_rows(pending))
+    features = invoke(*python, "features.py", "features")
+    codes = invoke(binary, data=features)
+    extra = counts(pending, features, codes)
+    accepted = {}
+    summary = {block: {"pending": 0, "added": 0} for block in BLOCKS}
+    for (ch, block), row, result in zip(pending.items(), features.splitlines(), codes.splitlines(), strict=True):
+        summary[block]["pending"] += 1
+        primary = result.partition(b"\t")[0]
+        if primary and b"?" not in row.split()[0]:
+            summary[block]["added"] += 1
+            accepted[ch] = primary
+    if len(accepted) != extra["han_generated"] - extra["han_partial"]:
+        raise ValueError("inconsistent extension count")
+    combined = baseline | accepted
+    metrics = {"extension_pending": len(pending), "extension_added": len(accepted),
+               "added_partial": sum(ch in accepted and b"?" in line.split()[0]
+                                    for ch, line in zip(pending, features.splitlines(), strict=True)),
+               "existing_changes": sum(bool(k) and combined[c] != k for c, k in baseline.items()),
+               "combined_generated": sum(map(bool, combined.values()))}
+    data = b"\n".join(combined.values())
+    hashes = {k: hashlib.sha256(v).hexdigest() for k, v in
+              (("scope", text), ("shapes", shapes), ("features", features), ("native", codes), ("combined", data))}
+    # No word frequencies or old order. Write a temporary non-BMP index source
+    # in scalar order for the C++ lookup tests only.
+    with (job / "extension.tsv").open("wb") as table:
+        table.write(b"section\tcode\ttext\tfreq\torder\n")
+        for ordinal, char in enumerate(sorted(accepted)):
+            table.write(b"TRADITIONAL\t" + accepted[char] + f"\t{char}\t0\t{ordinal}\n".encode())
+    hashes["table"] = hashlib.sha256((job / "extension.tsv").read_bytes()).hexdigest()
+    return dict(blocks=summary, metrics=metrics, diagnostics=extra, hashes=hashes)
+
+
+def measure(tmp, output, here, decoder, inputs, python, build, *, extensions=False):
     chars = "".join(ch for ch in map(chr, range(0x110000)) if HAN.fullmatch(ch))
     if len(chars) != 101996:
         raise ValueError("Unicode 17.0 Unified_Ideograph count")
-    scope = "".join(f"TRADITIONAL\t{ch}\tT\t{ch}\t0\n" for ch in chars).encode()
+    scope = scope_rows(chars)
     binary = tmp / ("compose.exe" if os.name == "nt" else "compose")
     build(here / "b4/compose.cpp", binary)
     clean = {k: v for k, v in os.environ.items() if not k.startswith("LIUKAI_")}
@@ -53,6 +103,10 @@ def measure(tmp, output, here, decoder, inputs, python, build):
         "graphics.txt": inputs / "graphics-bddc96d.txt", "b2/generate.py": here / "b2/generate.py",
         "geometry.py": here / "b3/geometry.py", "features.py": here / "b4/features.py",
     }
+    if extensions:
+        for block in BLOCKS:
+            name = f"IDS-UCS-Ext-{block}.txt"
+            sources["inputs/" + name] = inputs / "chise-705448f" / name
     manifest = {}
     for attempt in ("first", "repeat"):
         job = tmp / attempt
@@ -81,7 +135,17 @@ def measure(tmp, output, here, decoder, inputs, python, build):
                    for name, blob in (("shapes.tsv", shapes), ("features", features), ("native", codes))}
         if manifest.setdefault("results", results) != results:
             raise ValueError("non-reproducible Unicode generation")
+        if extensions:
+            current = extend(job, chars, codes, binary, python, invoke)
+            if manifest.setdefault("extended", current) != current:
+                raise ValueError("non-reproducible extension readings")
     metrics = {**counts(chars, features, codes), "han_reproducible": 1}
+    if extensions:
+        metrics.update(manifest["extended"]["metrics"])
+        metrics["combined_unresolved"] = len(chars) - metrics["combined_generated"]
+        metrics["complete_roots"] = metrics["combined_generated"] - metrics["han_partial"]
+        if current["hashes"]["combined"] != "51a06ed53143b22385c6c8f2e6960c9f9961e4029aa43333995cd89bd281b0b3":
+            raise ValueError("unexpected Unicode key assignment")
     manifest["metrics"] = metrics
     (output / "han-unicode.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     return metrics

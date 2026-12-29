@@ -56,6 +56,12 @@ def test_environment(subject, monkeypatch, tmp_path):
     monkeypatch.setenv(decoder.REFERENCE, __file__)
     assert not p.verify_env(cases["b3-compare"], None)
     fake_inputs(tmp_path)
+    assert not p.verify_env(cases["han-extensions"], None)
+    for name in decoder.EXTENSION_FILES:
+        path = tmp_path / name
+        path.parent.mkdir(exist_ok=True, parents=True)
+        path.touch()
+    assert p.verify_env(cases["han-extensions"], None)
     assert p.verify_env(cases["b3-compare"], None)
     monkeypatch.delenv(decoder.APK, raising=False)
     assert not p.verify_env(cases["bundle-identity"], None)

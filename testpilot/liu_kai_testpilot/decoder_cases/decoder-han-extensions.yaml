@@ -1,0 +1,24 @@
+id: decoder-han-extensions
+name: 用公開擴充 G 至 J 字形補查缺失主碼，保留已生成的結果
+steps:
+  - id: run
+    action: han-extensions
+    timeout: 360
+pass_criteria:
+  - {metric: han_total, equals: 101996}
+  - {metric: han_generated, equals: 86253}
+  - {metric: han_unresolved, equals: 15743}
+  - {metric: han_reproducible, equals: 1}
+  - {metric: existing_changes, equals: 0}
+  - {metric: added_partial, equals: 0}
+  - {metric: extension_pending, equals: 14050}
+  - {metric: extension_added, equals: 13343}
+  - {metric: combined_generated, equals: 99596}
+  - {metric: complete_roots, equals: 99432}
+  - {metric: combined_unresolved, equals: 2400}
+  - {metric: extension_bytes, equals: 136348}
+  - {metric: control_keys, equals: 11679}
+  - {metric: control_assists, equals: 93432}
+  - {metric: control_pairs, equals: 13343}
+  - {metric: control_reverse, equals: 13343}
+  - {metric: control_probes, equals: 3817216}
