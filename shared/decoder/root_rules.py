@@ -106,6 +106,7 @@ def features(geo, strokes, optics):
     endings = {c: strokes.tail(geo, paths) for c, paths in medians.items()}
     widths = {c: len(paths) for c, paths in medians.items()}
     widths.update({c: 1 for c in "丶一丨丿乀"})
+    grids = {c: shape for c, paths in medians.items() if (shape := strokes.grid(geo, paths))}
     segmented = {}
     for mode, char, region, form, _ in rows("scope.tsv"):
         number, last, parts = shapes.get((region, form), ("0", "?", "?"))
@@ -129,10 +130,21 @@ def features(geo, strokes, optics):
             return token if token in mapping else shapes.get((region, token), ("", "", ""))[2]
         crossed = optics.interleaved(ids, ids.get(form, ""), parts, flatten) if form not in mapping else ""
         other = [r for r in alternatives[mode, char, form] if r != parts]
+        # Single-reading control. Start with the shape, never an output code.
+        # A confirmed enclosure or interleaving defines a boundary first.
+        paths = medians.get(form)
+        boundary = optics.enclosure(ids.get(form, ""), flatten) if form not in mapping else ""
+        primary = grids.get(form) or crossed or boundary
+        if not primary:
+            primary = optics.larger_root(parts, other, widths, paths, segmenter.best)
+            if "?" in primary and segmented[form]:
+                primary = segmented[form]
+            adjusted = optics.visual_order(primary, paths, widths, form in boxes)
+            primary = adjusted or optics.sections(primary, paths, widths, grids, strokes.dots)
         other = (other + ["?", "?"])[:2]
         for roots, tail in ((parts, last), (parts, final), (segmented[form] or "?", final),
                             (ordered or "?", final), (crossed or "?", final),
-                            (other[0], final), (other[1], final)):
+                            (other[0], final), (other[1], final), (primary, final)):
             if tail != "?" and tail not in ENDINGS:
                 raise ValueError("unrecognized final stroke")
             spelling = "".join(mapping.get(r, "?") for r in roots)
@@ -140,7 +152,7 @@ def features(geo, strokes, optics):
 
 
 if __name__ == "__main__":
-    # Isolated subprocess. Load only the two staged geometry modules.
+    # Isolated subprocess. Load only the staged geometry modules.
     from types import ModuleType
     def load(name):
         module = ModuleType(name)

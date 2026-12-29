@@ -40,6 +40,61 @@ def bounds(paths):
     return min(xs), min(ys), max(xs), max(ys)
 
 
+def larger_root(primary, choices, widths, paths, match):
+    """Prefer more strokes at the first difference, with evidence at that position."""
+    if not paths or not all(widths.get(r) for r in primary):
+        return primary
+    best = tuple(widths[r] for r in primary)
+    if sum(best) != len(paths):
+        return primary
+    result = primary
+    for other in choices:
+        sizes = tuple(widths.get(r, 0) for r in other)
+        if not all(sizes) or sum(sizes) != len(paths) or sizes <= best:
+            continue
+        i = next(i for i, (a, b) in enumerate(zip(primary, other)) if a != b)
+        if sizes[i] <= widths[primary[i]]:
+            continue
+        start = sum(sizes[:i])
+        fit = match(paths[start:start + sizes[i]])
+        if fit and fit[1] == other[i]:
+            result, best = other, sizes
+    return result
+
+
+def enclosure(expr, decompose):
+    """Three-sided enclosures keep their outside root, even when closed last."""
+    if len(expr) != 3 or expr[0] not in "⿵⿶⿷":
+        return ""
+    if expr[1] not in {"⿵": "冂冖勹門", "⿶": "凵", "⿷": "匚匸"}[expr[0]]:
+        return ""
+    inside = decompose(expr[2])
+    return expr[1] + inside if inside and "?" not in inside else ""
+
+
+def sections(parts, paths, widths, grids, dots):
+    """Keep a closed grid and each compact dot group together."""
+    if not paths or any(not widths.get(root) for root in parts):
+        return parts
+    sizes = [widths[root] for root in parts]
+    if sum(sizes) != len(paths):
+        return parts
+    result = []
+    start = 0
+    for root, size in zip(parts, sizes, strict=True):
+        if root == "丶":
+            start += 1
+            continue
+        if start:
+            result.append(dots(paths[:start]) or "丶" * start)
+        result.append(grids.get(root, root))
+        paths = paths[start+size:]
+        start = 0
+    if start:
+        result.append(dots(paths) or "丶" * start)
+    return "".join(result)
+
+
 def visual_order(parts, paths, widths, enclosed=False):
     """Return a changed order only when every stroke can be accounted for."""
     if not paths or len(parts) < 2 or "?" in parts:

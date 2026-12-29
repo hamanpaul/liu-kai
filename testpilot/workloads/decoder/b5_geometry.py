@@ -28,6 +28,45 @@ def _frame(geo, paths):
     return None
 
 
+def grid(geo, paths):
+    """A vertical through a divided box can project above or below its frame."""
+    if len(paths) != 5:
+        return ""
+    left, bend, *rest = paths
+    verticals = [p for p in rest if geo.direction(p) == "v"]
+    bars = sorted((p for p in rest if geo.direction(p) == "h"), key=lambda p: p[0][1])
+    if len(verticals) != 1 or len(bars) != 2:
+        return ""
+    stem, (base, middle) = verticals[0], bars
+    if _frame(geo, (left, bend, base)) != (0, 1) or geo.crossing(stem, middle) != "j":
+        return ""
+    y0, y1 = base[0][1], left[0][1]
+    margin = (y1 - y0) / 8
+    if not y0 + margin < middle[0][1] < y1 - margin:
+        return ""
+    if not base[0][0] < stem[0][0] < base[-1][0] or stem[0][1] < y1 - margin or stem[-1][1] > y0 + margin:
+        return ""
+    above = stem[0][1] > y1 + margin
+    below = stem[-1][1] < y0 - margin
+    return "丨" * above + "田" + "丨" * below
+
+
+def dots(paths):
+    """Recognize separated short strokes only within an existing run of dots."""
+    if len(paths) not in (2, 3, 4):
+        return ""
+    if any(max(abs(p[0][i] - p[-1][i]) for i in (0, 1)) > 240 for p in paths):
+        return ""
+    x, y = zip(*(p[0] for p in paths))
+    if len(paths) == 4:
+        if max(y) - min(y) < 100 and all(b - a > 50 for a, b in zip(x, x[1:])):
+            return "灬"
+    elif max(x) - min(x) < 160 and all(a - b > 50 for a, b in zip(y, y[1:])):
+        if paths[-1][-1][1] > paths[-1][0][1] and paths[-1][-1][0] > paths[-1][0][0]:
+            return "冫" if len(paths) == 2 else "氵"
+    return ""
+
+
 def tail(geo, paths):
     if not paths or not paths[-1]:
         return ""
@@ -107,6 +146,10 @@ def tests(geo, visual):
     assert not visual.interleaved({}, "⿻木⿰人人一", "木人人", str)
     assert not visual.interleaved(pair, "⿻土吅", "土口八", str)
     assert not visual.interleaved({}, "⿻大⿰口人", "大口人", str)
+    for op, outer in zip("⿵⿶⿷", "冂凵匚", strict=True):
+        assert visual.enclosure(op + outer + "木", str) == outer + "木"
+    assert not visual.enclosure("⿵匚木", str)
+    assert not visual.enclosure("⿵冂?", str)
     s = geo.resample
     h = s([(100, 300), (500, 300)])
     v = s([(300, 500), (300, 100)])
@@ -117,6 +160,27 @@ def tests(geo, visual):
     bend = s([(0, 600), (600, 600), (600, 0)])
     base = s([(0, 0), (600, 0)])
     box = (left, bend, h, v, base)
+    for start, end, roots in ((600, 0, "田"), (750, 0, "丨田"), (600, -150, "田丨"), (750, -150, "丨田丨")):
+        stem = s([(300, start), (300, end)])
+        assert grid(geo, (left, bend, stem, h, base)) == roots
+        assert grid(geo, (left, bend, h, base, stem)) == roots
+    assert not grid(geo, (left, bend, h, s([(50, 750), (50, -150)]), base))
+    high = s([(100, 600), (155, 540)])
+    mid = s([(80, 400), (145, 330)])
+    rise = s([(70, 100), (190, 220)])
+    assert dots((high, mid, rise)) == "氵" and dots((mid, rise)) == "冫"
+    assert not dots((high, mid))
+    fire = tuple(s([(x, 140), (x + 30, 55)]) for x in (50, 200, 350, 500))
+    assert dots(fire) == "灬"
+    widths = {"丶": 1, "十": 2, "丨": 1, "一": 1, "甲": 5}
+    assert visual.sections("十丶丶丶丶", (h, v, *fire), widths, {}, dots) == "十灬"
+    assert visual.sections("甲", box, widths, {"甲": "田丨"}, dots) == "田丨"
+    assert visual.sections("甲", (h, v), widths, {"甲": "田丨"}, dots) == "甲"
+    larger = visual.larger_root
+    fit = geo.Segmenter({"十": (h, v)}, {"十": "j"}).best
+    assert larger("一丨", ["十"], widths, (h, v), fit) == "十"
+    assert larger("一丨", ["十"], widths, (h, h), fit) == "一丨"
+    assert larger("十", ["一丨", "十丨"], widths, (h, v), fit) == "十"
     cases = {"a": (dot,), "e": (h,), "i": (v,), "j": (h, *[dot] * 5, v),
              "k": (s([(0, 600), (0, 300), (600, 300), (600, 0)]),),
              "l": (s([(0, 600), (0, 0), (600, 0)]),), "n": (n,),

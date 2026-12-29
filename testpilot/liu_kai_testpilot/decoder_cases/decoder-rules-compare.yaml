@@ -38,3 +38,18 @@ pass_criteria:
   - {metric: probes_per_index, equals: 3817216}
   - {metric: stroke_queries, equals: 107034}
   - {metric: rounds, equals: 9}
+  - {metric: single_reading, equals: 1}
+  - {metric: basic_ranked_hit, equals: 25694}
+  - {metric: step_ending_hits, equals: 25207}
+  - {metric: step_ending_new_hits, equals: 590}
+  - {metric: step_ending_lost_hits, equals: 1077}
+  - {metric: step_sections_new_hits, equals: 41}
+  - {metric: step_sections_lost_hits, equals: 171}
+  - {metric: sectioned_ranked_hit, equals: 25077}
+  - {metric: sectioned_ranked_new_hits, equals: 631}
+  - {metric: sectioned_ranked_lost_hits, equals: 1248}
+  - {metric: sectioned_ranked_top, equals: 19455}
+  - {metric: sectioned_ranked_full, equals: 17068}
+  - {metric: single_rounds, equals: 9}
+  - {metric: single_probes_per_index, equals: 3817216}
+  - {metric: single_stroke_queries, equals: 25090}

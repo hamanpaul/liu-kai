@@ -1020,6 +1020,10 @@ def main(action, output):
                     metrics.update(measure(tmp, output, HERE, DECODER, build, reader, write, PYTHON))
                     if reader is not None:
                         metrics.update(benchmark(tmp, output, ("b4", "b5")))
+                        single = output / "single"
+                        single.mkdir()
+                        timings = benchmark(tmp, single, ("basic", "sectioned"))
+                        metrics.update({"single_" + key: value for key, value in timings.items()})
                 elif action in ("a2-compat", "a2-rebuild"):
                     metrics.update(compatibility(tmp, output, rebuild=action == "a2-rebuild"))
                 elif action == "shortcuts":

@@ -1,4 +1,5 @@
 """Blind generation and independent comparison of component-level rules."""
+from collections import defaultdict
 import hashlib
 import os
 import runpy
@@ -11,7 +12,33 @@ FROZEN = "af2fd5b3ac70a24e321e1f108d2f4d248e529b5907367c598b06d3c18c23fc7c"
 VISUAL_FREEZE = "c7b1a7888c4b9428ec662996933a8ec6a16cfe17643e1e7d1eff8cda3d754c8c"
 ORDER_FREEZE = "54e288789dddfe8f6996c2b8fac078485e9986c85b0725568343b9a3c0c06855"
 RANK_FREEZE = "565ec32d6239dcc0a7c0e5c19c6caff67ff3f6b278373de560484c58e0dd371b"
+SINGLE_FREEZE = "a6c8148c807bf8dff8427d99bd54567112dfca3dd9b62d189511f7060f305d66"
 RULES = ("roots", "ending", "segments", "visual", "interleaved", "alternative1", "alternative2")
+
+
+def one_per_character(tmp, job, lines):
+    # No alternative readings or short codes. Both controls get the same
+    # public frequency weight, then scalar order for a deterministic tie.
+    scope = (job / "scope.tsv").read_text(encoding="utf-8").splitlines()
+    columns = len(RULES) + 1
+    digest = hashlib.sha256()
+    for name, column in (("basic", 0), ("sectioned", len(RULES))):
+        groups = defaultdict(list)
+        for record, row in zip(scope, lines[column::columns], strict=True):
+            mode, char, _, _, weight = record.split("\t")
+            key = row.partition(b"\t")[0].decode("ascii")
+            if key:
+                groups[mode, key].append((-int(weight), char))
+        table = ["section\tcode\ttext\tposition\tvariant\n"]
+        for (mode, code), chars in sorted(groups.items()):
+            for pos, (_, char) in enumerate(sorted(chars), 1):
+                table.append(f"{mode}\t{code}\t{char}\t{pos}\t0\n")
+        folder = tmp / name / job.name
+        folder.mkdir(parents=True)
+        data = "".join(table).encode()
+        (folder / "dictionary.tsv").write_bytes(data)
+        digest.update(hashlib.sha256(data).digest())
+    return digest.hexdigest()
 
 
 def generate(tmp, job, here, decoder, compiler, python):
@@ -24,7 +51,10 @@ def generate(tmp, job, here, decoder, compiler, python):
     clean = {k: v for k, v in os.environ.items() if not k.startswith("LIUKAI_")}
     features = subprocess.check_output([*python, "root_rules.py"], env=clean, cwd=work)
     emitted = subprocess.check_output([compiler], input=features, env=clean, cwd=work)
-    raw = emitted.replace(b"\r\n", b"\n")
+    lines = emitted.replace(b"\r\n", b"\n").splitlines(keepends=True)
+    single = one_per_character(tmp, job, lines)
+    # Keep the seven-column experiment and its frozen order unchanged.
+    raw = b"".join(line for i, line in enumerate(lines) if i % (len(RULES) + 1) < len(RULES))
     # Keep every B4 position. Reuse the same independent assignment limits,
     # assist-key exclusions, layer weights and frequency tie breaks as B4.
     ordered = tmp / "b5" / job.name
@@ -39,7 +69,7 @@ def generate(tmp, job, here, decoder, compiler, python):
     ranked = subprocess.check_output([*python, "features.py", "inclusive"], env=clean, cwd=ordered)
     ranked = ranked.replace(b"\r\n", b"\n")
     (ordered / "dictionary.tsv").write_bytes(ranked)
-    return raw, int((work / "tested.txt").read_text(encoding="ascii")), ranked
+    return raw, int((work / "tested.txt").read_text(encoding="ascii")), ranked, single
 
 
 def measure(tmp, output, here, decoder, build, reader, write, python):
@@ -48,12 +78,13 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     compiler = tmp / ("rules" + (".exe" if os.name == "nt" else ""))
     build(here / "b4/compose.cpp", compiler)
     first = tmp / "b4/first"
-    raw, classified, ranked = generate(tmp, first, here, decoder, compiler, python)
-    if (raw, classified, ranked) != generate(tmp, tmp / "b4/repeat", here, decoder, compiler, python):
+    raw, classified, ranked, single = generate(tmp, first, here, decoder, compiler, python)
+    if (raw, classified, ranked, single) != generate(tmp, tmp / "b4/repeat", here, decoder, compiler, python):
         raise ValueError("unstable rule output")
     sha = hashlib.sha256(raw).hexdigest()
     ordered_sha = hashlib.sha256(ranked).hexdigest()
-    write(output / "rules-freeze.json", {"codes_sha256": sha, "columns": RULES, "ranked_sha256": ordered_sha})
+    write(output / "rules-freeze.json", {"codes_sha256": sha, "columns": RULES, "ranked_sha256": ordered_sha,
+                                         "single_sha256": single})
     features = raw.decode("ascii").splitlines()
     for count, expected in ((3, FROZEN), (4, VISUAL_FREEZE)):
         previous_rows = (line for i, line in enumerate(raw.splitlines(keepends=True)) if i % len(RULES) < count)
@@ -66,12 +97,19 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     evaluation = runpy.run_path(str(here / "b3/evaluate.py"))
     old = evaluation["read"](first / "dictionary.tsv")
     new = evaluation["read"](tmp / "b5/first/dictionary.tsv")
+    basic, sectioned = (evaluation["read"](tmp / name / "first/dictionary.tsv")
+                        for name in ("basic", "sectioned"))
+    for table in (basic, sectioned):
+        pairs = evaluation["pairs"](table)
+        if len(pairs) != len(evaluation["chars"](pairs)):
+            raise ValueError("multiple codes in single-reading control")
+    result["single_reading"] = 1
     if not all(new.get(key, [])[:len(seq)] == seq for key, seq in old.items()):
         raise ValueError("lost a B4 candidate position")
     result["b4_preserved"] = 1
     if reader is None:
         return result
-    if sha != ORDER_FREEZE or ordered_sha != RANK_FREEZE:
+    if sha != ORDER_FREEZE or ordered_sha != RANK_FREEZE or single != SINGLE_FREEZE:
         raise ValueError("run reference-free rules first and verify the frozen hash")
 
     # Reproduce the previous proposal set in isolation. No patch is loaded.
@@ -91,9 +129,22 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     reference = evaluation["read"](reader(tmp))
     truth = evaluation["pairs"](reference)
     first_choice = {key: seq[0] for key, seq in reference.items()}
+    # Change one factor at a time, reusing only predictions frozen above.
+    if branches["roots"] != evaluation["pairs"](basic):
+        raise ValueError("single reading baseline does not equal the basic branch")
+    steps = {}
+    prior = branches["roots"]
+    for name, proposed in (("ending", branches["ending"]), ("sections", evaluation["pairs"](sectioned))):
+        steps[name] = {"new_hits": len((proposed - prior) & truth),
+                       "lost_hits": len((prior - proposed) & truth),
+                       "hits": len(proposed & truth)}
+        result.update({"step_" + name + "_" + k: v for k, v in steps[name].items()})
+        prior = proposed
+    write(output / "single-steps.json", steps)
     estimates = {}
-    for name, predictions in (("b4", old), ("b5", new)):
-        scores = evaluation["stat"](reference, old, predictions)
+    for name, predictions, baseline in (("b4", old, old), ("b5", new, old),
+                                        ("basic", basic, basic), ("sectioned", sectioned, basic)):
+        scores = evaluation["stat"](reference, baseline, predictions)
         scores["extra_keys"] = len(predictions.keys() - reference.keys())
         estimates[name] = scores
         result.update({name + "_ranked_" + k: v for k, v in scores.items()})
