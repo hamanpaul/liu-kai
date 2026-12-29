@@ -691,12 +691,12 @@ def compatibility(tmp, output, rebuild=False):
     check(frozen["derived"] == "135cd3479ca9b8601d2c65fea6dcb640efffe3c34935a64ecc7e2cf0a7180246",
           "changed shortcut proposal set")
     compiler = [*PYTHON, DECODER / "compile_index.py"]
-    patch = tmp / "exceptions"
+    patch = tmp / "audit"
     if rebuild:
         check("LIUKAI_REFERENCE_TSV" not in os.environ, "reference leaked into rebuild")
         source = Path(os.environ.pop("LIUKAI_A2_PATCH"))
         patch.mkdir()
-        for name in ("exceptions.a2", "ranks.bin"):
+        for name in ("unresolved.a2", "ranks.bin"):
             shutil.copyfile(source / name, patch / name)
     else:
         table = control_table(tmp)
@@ -704,7 +704,7 @@ def compatibility(tmp, output, rebuild=False):
         previous = None
         for name, path in sources.items():
             destination = patch if name == "derived" else tmp / (name + "-patch")
-            report = json.loads(subprocess.check_output([*compiler, "split", path, table, destination]))
+            report = json.loads(subprocess.check_output([*compiler, "split", path, table, destination, "--audit"]))
             if previous:
                 check(all(row["exceptions"] <= previous[m]["exceptions"] for m, row in report.items()),
                       "lost a structural reading")
@@ -723,7 +723,7 @@ def compatibility(tmp, output, rebuild=False):
                 measurements[prefix + "tw_matched"] = coverage["TRADITIONAL"]["matched"]
     # Link with no path to the reference or user data.
     image = tmp / "lookup.a2"
-    run(*compiler, "link", sources["derived"], patch, image)
+    run(*compiler, "link", sources["derived"], patch, image, "--audit")
     check(hashlib.sha256(image.read_bytes()).hexdigest() == PRODUCT_SHA256, "wrong A2 version")
     if rebuild:
         metrics = {"reference_free": 1, "control_bytes": image.stat().st_size}
@@ -735,17 +735,17 @@ def compatibility(tmp, output, rebuild=False):
         metrics.update(measurements)
         metrics["ids_added"] = metrics["ids_formula"] - metrics["structural_formula"]
         metrics["b3_added"] = metrics["derived_formula"] - metrics["ids_formula"]
-    metrics["exceptions_bytes"] = (patch / "exceptions.a2").stat().st_size
+    metrics["exceptions_bytes"] = (patch / "unresolved.a2").stat().st_size
     metrics["ranks_bytes"] = (patch / "ranks.bin").stat().st_size
     metrics["byte_identical"] = 1
-    files = [patch / "exceptions.a2", patch / "ranks.bin", image]
+    files = [patch / "unresolved.a2", patch / "ranks.bin", image]
     sums = {f.relative_to(tmp).as_posix(): hashlib.sha256(f.read_bytes()).hexdigest() for f in files}
     write(output / "a2-sha256.json", sums)
     if os.environ.get("LIUKAI_A2_EXPORT") == "1":
         # Never include real tables in the TestPilot report or in version control.
         dest = ROOT / "build/decoder" / ("rebuild" if rebuild else "compat")
         # Different recipes may reproduce the same index with different patches.
-        dest /= sums["exceptions/ranks.bin"][:16]
+        dest /= sums["audit/ranks.bin"][:16]
         dest.mkdir(parents=True, exist_ok=True)
         for name, expected in sums.items():
             if rebuild and name != "lookup.a2":
@@ -1009,11 +1009,16 @@ def main(action, output):
             gradle(":core:check", ":cli:check", ":app:testDebugUnitTest", "assembleDebug")
             metrics = {"verified": 1}
         elif action in ("reproduce", "compare", "benchmark", "windows", "control", "ranking",
-                        "bundle", "layouts", "demand", "b4", "b4-compare", "a2-compat", "a2-rebuild", "shortcuts"):
+                        "bundle", "layouts", "demand", "b4", "b4-compare", "a2-compat", "a2-rebuild", "shortcuts",
+                        "rules", "rules-compare"):
             metrics = reproduce(tmp, output)
-            if action in ("b4", "b4-compare", "a2-compat", "a2-rebuild", "shortcuts"):
+            if action in ("b4", "b4-compare", "a2-compat", "a2-rebuild", "shortcuts", "rules", "rules-compare"):
                 metrics.update(component_rules(tmp, output))
-                if action in ("a2-compat", "a2-rebuild"):
+                if action in ("rules", "rules-compare"):
+                    measure = runpy.run_path(str(HERE / "rules.py"))["measure"]
+                    reader = control_table if action == "rules-compare" else None
+                    metrics.update(measure(tmp, output, HERE, DECODER, build, reader, write, PYTHON))
+                elif action in ("a2-compat", "a2-rebuild"):
                     metrics.update(compatibility(tmp, output, rebuild=action == "a2-rebuild"))
                 elif action == "shortcuts":
                     measure = runpy.run_path(str(HERE / "shortcuts.py"))["measure"]

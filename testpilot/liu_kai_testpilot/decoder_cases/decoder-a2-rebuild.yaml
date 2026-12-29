@@ -1,5 +1,5 @@
 id: decoder-a2-rebuild
-name: 只使用公開公式輸入與例外表重建跨平台 A2
+name: 只使用公開公式輸入與待查差異重建跨平台 A2 測試索引
 steps:
   - id: run
     action: a2-rebuild

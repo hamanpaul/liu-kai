@@ -11,7 +11,8 @@ from pathlib import Path
 ALPHABET = "',.[]abcdefghijklmnopqrstuvwxyz"
 MODES = ("TRADITIONAL", "SIMPLIFIED", "TW_SIMPLIFIED", "JAPANESE")
 MAGIC = b"LKAI0001"
-RANK_MAGIC = b"LKOR0001"
+AUDIT_MAGIC = b"LKOR0001"  # Historical automatic deltas are research data only.
+RANK_MAGIC = b"LKOR0002"
 RANK_HEADER = struct.Struct("<8s32s32s32s4H")
 RANK_ENTRY = struct.Struct("<HHB")
 RECORDS = (struct.Struct("<IH"), struct.Struct("<II"))
@@ -113,8 +114,24 @@ def source_rows(image):
     return sections
 
 
-def split(primary, target, directory):
-    """Extract the compatibility layer after formula generation is complete."""
+def reviewed_pairs(path):
+    accepted = set()
+    if path:
+        with path.open(encoding="utf-8-sig") as stream:
+            if stream.readline().rstrip("\n") != "section\tcode\ttext\treason":
+                raise ValueError("expected explicit exception reasons")
+            for line in stream:
+                name, code, text, reason = line.rstrip("\n").split("\t")
+                pair = name, key(code), ord(text)
+                if name not in MODES or not reason.strip() or pair in accepted:
+                    raise ValueError("invalid or duplicate exception")
+                accepted.add(pair)
+    return accepted
+
+
+def split(primary, target, directory, *, audit=False, reviewed=None):
+    """Unexplained gaps are never implicitly accepted as final exceptions."""
+    accepted = reviewed_pairs(reviewed)
     missing, ranks, counts = {}, bytearray(), []
     report = {}
     for mode in MODES:
@@ -126,28 +143,34 @@ def split(primary, target, directory):
         for k, cp, freq, pos, length in target[mode]:
             row = available.pop((k, cp), None)
             if row is None:
+                if not audit:
+                    if (mode, k, cp) not in accepted:
+                        raise ValueError("unreviewed gap in " + mode)
+                    accepted.remove((mode, k, cp))
                 extra.append((k, cp, freq, len(extra), length))
             else:
                 ranks.extend(RANK_ENTRY.pack(pos, row, freq))
         counts.append(len(target[mode]) - len(extra))
         report[mode] = {"formula": counts[-1], "exceptions": len(extra), "excluded": len(available)}
+    if accepted:
+        raise ValueError("stale or redundant exceptions")
     image = encode(missing)
-    header = RANK_HEADER.pack(RANK_MAGIC, digest(encode(primary)), digest(image),
+    header = RANK_HEADER.pack(AUDIT_MAGIC if audit else RANK_MAGIC, digest(encode(primary)), digest(image),
                               digest(encode(target)), *counts)
     directory.mkdir()
-    (directory / "exceptions.a2").write_bytes(image)
+    (directory / ("unresolved.a2" if audit else "exceptions.a2")).write_bytes(image)
     (directory / "ranks.bin").write_bytes(header + ranks)
     return report
 
 
-def link(primary, directory):
+def link(primary, directory, *, audit=False):
     """Recover original source order without consulting any original dictionary."""
     plan = (directory / "ranks.bin").read_bytes()
-    image = (directory / "exceptions.a2").read_bytes()
+    image = (directory / ("unresolved.a2" if audit else "exceptions.a2")).read_bytes()
     if len(plan) < RANK_HEADER.size:
         raise ValueError("short rank header")
     magic, base, delta, expected, *counts = RANK_HEADER.unpack_from(plan)
-    if magic != RANK_MAGIC or base != digest(encode(primary)) or delta != digest(image):
+    if magic != (AUDIT_MAGIC if audit else RANK_MAGIC) or base != digest(encode(primary)) or delta != digest(image):
         raise ValueError("wrong A2 inputs")
     if len(plan) != RANK_HEADER.size + sum(counts) * RANK_ENTRY.size:
         raise ValueError("bad rank length")
@@ -203,15 +226,21 @@ def main():
     if len(sys.argv) > 1 and sys.argv[1] in ("split", "link"):
         parser = argparse.ArgumentParser(description=__doc__)
         parser.add_argument("command", choices=("split", "link"))
+        mode = parser.add_mutually_exclusive_group()
+        mode.add_argument("--audit", action="store_true", help="research only, keep unresolved rows separate")
+        mode.add_argument("--reviewed", type=Path, help="split only: explicitly reviewed exceptions with reasons")
         parser.add_argument("primary", type=Path)
         parser.add_argument("source", type=Path, help="reference TSV for split, patch directory for link")
         parser.add_argument("output", type=Path)
         args = parser.parse_args()
         primary = read_rows(args.primary)
         if args.command == "split":
-            print(json.dumps(split(primary, read_rows(args.source), args.output)))
+            print(json.dumps(split(primary, read_rows(args.source), args.output,
+                                   audit=args.audit, reviewed=args.reviewed)))
         else:
-            image = link(primary, args.source)
+            if args.reviewed:
+                parser.error("--reviewed is only valid for split")
+            image = link(primary, args.source, audit=args.audit)
             with args.output.open("xb") as stream:
                 stream.write(image)
         return

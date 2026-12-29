@@ -55,12 +55,27 @@ linked = root / "linked.a2"
 expected = root / "expected.a2"
 parts = root / "patch"
 execute(reference, expected)
-execute("split", root / "structural.tsv", reference, root / "structural-patch")
-execute("link", root / "structural.tsv", root / "structural-patch", linked)
+trial = root / "structural-patch"
+execute("split", root / "structural.tsv", reference, trial, "--audit")
+assert not (trial / "exceptions.a2").exists()
+execute("link", root / "structural.tsv", trial, linked, "--audit")
 assert linked.read_bytes() == expected.read_bytes()
 linked.unlink()
+(trial / "unresolved.a2").rename(trial / "exceptions.a2")
+execute("link", root / "structural.tsv", trial, linked, ok=False)
 execute(extra, root / "extra.a2")
-execute("split", formula, reference, parts)
+reviewed = root / "reviewed.tsv"
+note = ("section\tcode\ttext\treason\n"
+        f"{t}\tab\t星\tshortcut\n{t}\tabcd\t雨\tmanual assignment\n"
+        f"{t}\tacbd\t星\ttolerated spelling\n{j}\tzz\t𠮷\tlegacy alternate\n")
+execute("split", formula, reference, parts, ok=False)
+for invalid in (note.rsplit(f"{j}\t", 1)[0], note.replace("shortcut", "  "),
+                note + f"{t}\tab\t星\tduplicate\n", note + f"{t}\tabcd\t河\tobsolete\n"):
+    reviewed.write_text(invalid, encoding="utf-8")
+    execute("split", formula, reference, parts, "--reviewed", reviewed, ok=False)
+    assert not parts.exists()
+reviewed.write_text(note, encoding="utf-8")
+execute("split", formula, reference, parts, "--reviewed", reviewed)
 assert (parts / "exceptions.a2").read_bytes() == (root / "extra.a2").read_bytes()
 reference.unlink()  # Assembly cannot consult the source table.
 execute("link", formula, parts, linked)
@@ -78,7 +93,7 @@ for name in ("exceptions.a2", "ranks.bin"):
 empty = fixture("empty.tsv", [])
 for i, (source, target) in enumerate(((formula, formula), (empty, extra), (formula, empty))):
     part = root / f"patch-{i}"
-    execute("split", source, target, part)
+    execute("split", source, target, part, *(("--reviewed", reviewed) if source == empty else ()))
     execute("link", source, part, linked)
     execute(target, expected)
     assert linked.read_bytes() == expected.read_bytes()

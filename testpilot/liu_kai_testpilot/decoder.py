@@ -26,6 +26,8 @@ REQUIREMENTS = {
     "a2-rebuild": (DATA, PATCH),
     "han-scope": (DATA,),
     "shortcuts": (DATA, REFERENCE),
+    "rules": (DATA,),
+    "rules-compare": (DATA, REFERENCE),
     "a2-product": (BASE, REFERENCE, "JAVA_HOME"),
     "android-package": (BASE, "ANDROID_HOME", "JAVA_HOME"),
     "android-release": (APK, RELEASE_APK, "ANDROID_HOME", "JAVA_HOME"),
@@ -100,7 +102,7 @@ class Plugin(PluginBase):
         if action in ("contract", "benchmark", "ranking", "demand", "b4", "b4-compare",
                       "a2-compat", "a2-rebuild", "a2-product", "han-scope", "jni", "windows", "events",
                       "windows-events", "windows-package", "windows-sandbox", "windows-upgrade",
-                      "control", "layouts", "shortcuts") and not shutil.which(os.environ.get("CXX", "g++")):
+                      "control", "layouts", "shortcuts", "rules", "rules-compare") and not shutil.which(os.environ.get("CXX", "g++")):
             return fail(case, "FailEnv", "C++17 compiler not found. Set CXX.")
         if action in ("android", "android-storage", "android-upgrade", "android-profile") and not re.fullmatch(
                 r"emulator-\d+", os.getenv("LIUKAI_EMULATOR", "")):

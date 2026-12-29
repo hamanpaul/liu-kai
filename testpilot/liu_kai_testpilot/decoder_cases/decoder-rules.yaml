@@ -1,0 +1,10 @@
+id: decoder-rules
+name: 僅用公開字形、字音和部件語義重現取碼及末筆分類，禁止原表與例外檔
+steps:
+  - id: run
+    action: rules
+    timeout: 420
+pass_criteria:
+  - {metric: repeatable, equals: 1}
+  - {metric: reference_free, equals: 1}
+  - {metric: tail_classes, equals: 11}

@@ -1,5 +1,5 @@
 id: decoder-a2-compat
-name: 獨立公式加 A2 例外表重建正式資料並核對兩端查詢
+name: 用待查差異模擬重建相容資料並核對兩端查詢，不核准例外
 steps:
   - id: run
     action: a2-compat

@@ -1,0 +1,18 @@
+id: decoder-rules-compare
+name: 比對凍結後的部件、整字末筆和筆順分節，逐項辨識剩餘缺口
+steps:
+  - id: run
+    action: rules-compare
+    timeout: 420
+pass_criteria:
+  - {metric: repeatable, equals: 1}
+  - {metric: baseline_matched, equals: 28863}
+  - {metric: baseline_missed, equals: 43034}
+  - {metric: roots_standalone, equals: 25694}
+  - {metric: roots_unsupported, equals: 0}
+  - {metric: ending_hits, equals: 590}
+  - {metric: ending_unsupported, equals: 1685}
+  - {metric: segments_hits, equals: 180}
+  - {metric: segments_unsupported, equals: 2757}
+  - {metric: matched, equals: 29633}
+  - {metric: recovered_mode_chars, equals: 589}
