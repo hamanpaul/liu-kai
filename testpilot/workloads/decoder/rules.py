@@ -29,6 +29,8 @@ SPELLINGS = ("contracted", "quick", "symbols")
 CONTEXT = ("own_tail", "same_key", "tiers", "crossings", "local_tail", "embedded")
 LOCAL = ("native_tail", "native_split", "native_sections", "native_visual", "native_variant")
 COMPONENTS = ("inner_local", "inner_regional", "inner_alias", "inner_edges")
+BOUNDED = ("bounded_alias", "bounded_edges", "bounded_initial", "alias_edges")
+PROPAGATION = (*BOUNDED, "shared_form", "directed_form")
 COLUMNS = (*RULES, "sectioned", *TREES, "alternate", "fire", "inside", "contracted")
 STRIDE = len(COLUMNS)
 RECOVERY = ("roots", "ending", "alternate", "sectioned", "recursive")
@@ -38,6 +40,14 @@ REGIONAL_ORDER = "58b50d8dde36a8397e79aec1068cba3ec4dd46a5866922f52d0d3fd040d4b5
 REGIONAL_FREEZE = "a2142bb312616c0939808ee67143287848385dd0df4d1aea7bb0725d45486181"
 FILLED_ORDER = "693ead70f44e455d11e3ee1eba97e7a591e9224a6e912812b48f0b1f53a936d5"
 TRANSFER_FREEZE = {
+    "propagation": "c1df88bd69d40eb8ab0f6b51f51749cdd29c60a9a64f0f11612b7ceaf01fa135",
+    "propagation_order": "00f9d8905b79beba70c2b94e694bca6cb25b914b68b915011aebb338bd22e517",
+    "bounded_alias_order": "2e173e1ae897c14b5d8ea9b9b627b1e87ee94a671284fe841fc3431775d3f08e",
+    "bounded_edges_order": "75689a027788837c7e3071456af1404e8cffddebea06a9010b5916a5833a384c",
+    "bounded_initial_order": "ada15719f6e0073d9ba228ed34a9da445e4fedd2ff035a646d8087ff078e36f1",
+    "alias_edges_order": "0e70a03844014cc0b5d57b678899aeaec23f53bc1f2eb532228e34ca6bb33741",
+    "shared_form_order": "96b1b7371463dcea7b962e3677b1633f33041a731532e1ead48205f89d7c2309",
+    "directed_form_order": "6e5984c19efa670910cd193c814cc6efb67db23349785f7b56b8ccb1bea494d2",
     "components": "0a75b9d562a6567920673ab54b6bf80a56be9a7aa52f24e2b17638bf82b31f1e",
     "components_order": "c7a31d1417b32dbee15243c5348be5f3af281cd838bb1ae61d9108e603fad8f2",
     "inner_local_order": "d40f24c673c2b6f6f1aca9a03cf6066a5d20f24edfdb192afe39cde63baeb222",
@@ -182,7 +192,7 @@ def generate(tmp, job, here, decoder, compiler, python, previous):
     extra = list(rows(work / "contexts.tsv"))
     payload = "".join(f"{code} {tail} ? 0{' -' * len(code)}\n" for _, _, code, tail in extra)
     stream = subprocess.check_output([compiler], input=payload.encode("ascii"), env=clean, cwd=work)
-    contextual = {name: [] for name in (*CONTEXT, *LOCAL, *COMPONENTS, "bars")}
+    contextual = {name: [] for name in (*CONTEXT, *LOCAL, *COMPONENTS, *BOUNDED, "bars")}
     for (index, name, _, _), line in zip(extra, stream.decode("ascii").splitlines(), strict=True):
         m, c, *_ = inputs[int(index)]
         contextual[name].append((m, line.partition("\t")[0], c))
@@ -278,7 +288,7 @@ def freeze(tmp, output, here, decoder, build, write, python, *, stages=False, bl
     names = ("primary", "structural", "ids", "derived") if stages else ("derived",)
     sources = {name: tmp / (name + ".tsv") for name in
                (*names, "integrated", "projected", "nested", "regional", "transfer", "converted", "spelling",
-                "contextual", "localized", "components")}
+                "contextual", "localized", "components", "propagation")}
     frozen = {}
 
     def pin_order(name, folder, candidates):
@@ -345,7 +355,7 @@ def freeze(tmp, output, here, decoder, build, write, python, *, stages=False, bl
                 pin_order(name, tmp / name / attempt, candidates)
                 expanded = proposals["fill"](expanded, candidates)
             safe = proposals["on_existing_paths"](reserved, expanded)
-            if stage == "components":
+            if stage in ("components", "propagation"):
                 # New multi-candidate keys may introduce selection gestures.
                 safe = {k: v for k, v in safe.items() if k in reserved or len(v) == 1}
             pin_order(stage, tmp / stage / attempt, safe)
@@ -364,7 +374,18 @@ def freeze(tmp, output, here, decoder, build, write, python, *, stages=False, bl
         safe, context_counts = extend("contextual", CONTEXT, additions(CONTEXT), "spelling", safe)
         safe, local_counts = extend("localized", LOCAL, additions(LOCAL), "contextual", safe)
         pin_order("bars", tmp / "bars" / attempt, next(novel_groups((context["bars"],), weights, seen.copy())))
-        _, component_counts = extend("components", COMPONENTS, additions(COMPONENTS), "localized", safe)
+        safe, component_counts = extend("components", COMPONENTS, additions(COMPONENTS), "localized", safe)
+
+        def native_sources():
+            # Do not propagate earlier transfers. The regional union predates
+            # borrowing, and context contains only direct shape readings.
+            yield from generated_pairs(content["regional"])
+            for name in (*CONTEXT, *LOCAL, *COMPONENTS, *BOUNDED):
+                yield from context[name]
+
+        same, directed = proposals["written_forms"](inputs, native_sources(), variants, reverse)
+        additions_by_form = novel_groups((*(context[k] for k in BOUNDED), same, directed), weights, seen)
+        _, propagation_counts = extend("propagation", PROPAGATION, additions_by_form, "components", safe)
         # Separate control without any protection for prior readings. This
         # makes regressions visible even if the cumulative union gains hits.
         sectioned = read(tmp / "sectioned" / attempt / "dictionary.tsv")
@@ -387,6 +408,7 @@ def freeze(tmp, output, here, decoder, build, write, python, *, stages=False, bl
     write(output / "contextual.json", context_counts)
     write(output / "localized.json", local_counts)
     write(output / "components.json", component_counts)
+    write(output / "propagation.json", propagation_counts)
     write(output / "component-usage.json", usage)
     write(output / "stroke-coverage.json", coverage)
     write(output / "proposals.json", base_counts)
@@ -467,11 +489,13 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     contextual = evaluation["read"](tmp / "contextual/first/dictionary.tsv")
     localized = evaluation["read"](tmp / "localized/first/dictionary.tsv")
     components = evaluation["read"](tmp / "components/first/dictionary.tsv")
+    propagation = evaluation["read"](tmp / "propagation/first/dictionary.tsv")
     substitution = evaluation["read"](tmp / "substitution/first/dictionary.tsv")
     for label, base, candidate in (("filled", vacant, filled), ("transferred", filled, transferred),
                                     ("paths", filled, paths), ("converted", paths, converted),
                                     ("spelling", converted, spelling), ("contextual", spelling, contextual),
-                                    ("localized", contextual, localized), ("components", localized, components)):
+                                    ("localized", contextual, localized), ("components", localized, components),
+                                    ("propagation", components, propagation)):
         extra = candidate.keys() - base.keys()
         if any(candidate.get(k) != v for k, v in base.items()):
             raise ValueError("replaced an existing candidate")
@@ -479,7 +503,7 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
             raise ValueError("shadowed a selection key")
         result[label + "_new_keys"] = len(extra)
         before, after = continuations(base), continuations(candidate)
-        if label in ("paths", "converted", "spelling", "contextual", "localized", "components") and before != after:
+        if label in ("paths", "converted", "spelling", "contextual", "localized", "components", "propagation") and before != after:
             raise ValueError("continuation changed")
         result[label + "_changed_prefixes"] = sum(after[k] != v for k, v in before.items())
         result[label + "_new_prefixes"] = len(after.keys() - before.keys())
@@ -537,8 +561,9 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     resolved, contexts = check_family("contextual", CONTEXT, final, spelling, contextual)
     local, locales = check_family("localized", LOCAL, resolved, contextual, localized)
     reused, donors = check_family("components", COMPONENTS, local, localized, components)
+    propagated, forms = check_family("propagation", PROPAGATION, reused, components, propagation)
     usage = json.loads((output / "component-usage.json").read_bytes())
-    for name in COMPONENTS:
+    for name in (*COMPONENTS, *BOUNDED):
         counts = usage.get(name, {})
         result[name + "_components"] = len(counts)
         result[name + "_applications"] = sum(counts.values())
@@ -601,7 +626,7 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     tree_pairs = {name: evaluation["pairs"](group) for name, group in trees.items()}
     for stage, family in (("regional", tree_pairs), ("transfer", transfers), ("converted", conversions),
                           ("spelling", spellings_added), ("contextual", contexts), ("localized", locales),
-                          ("components", donors)):
+                          ("components", donors), ("propagation", forms)):
         by_mode = {}
         for name, pairs in family.items():
             novel = pairs - seen
@@ -653,6 +678,7 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
                                         ("spelling", spelling, converted),
                                         ("contextual", contextual, spelling),
                                         ("localized", localized, contextual), ("components", components, localized),
+                                        ("propagation", propagation, components),
                                         ("substitution", substitution, sectioned),
                                         ("basic", basic, basic), ("sectioned", sectioned, basic),
                                         ("supplement", supplement, basic), *tree_steps):
@@ -688,19 +714,20 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     audit["converted_unresolved"] = reachability["partition"](reference, truth - combined, han.fullmatch)
     gap = runpy.run_path(str(here / "gap_audit.py"))
     for stage, all_pairs in (("spelling", final), ("contextual", resolved), ("localized", local),
-                             ("components", reused)):
+                             ("components", reused), ("propagation", propagated)):
         missing = gap["summarize"](all_pairs, truth - all_pairs, han.fullmatch)
         write(output / (stage + "-audit.json"), missing)
         result[stage + "_unresolved"] = missing["total"]
     prior = reachability["assists"](filled)
     for stage, groups in (("paths", paths), ("converted", converted), ("spelling", spelling),
-                          ("contextual", contextual), ("localized", localized), ("components", components)):
+                          ("contextual", contextual), ("localized", localized), ("components", components),
+                          ("propagation", propagation)):
         following = reachability["assists"](groups)
         for key, old_keys, new_keys in zip(("windows", "android"), prior, following, strict=True):
             audit[key][stage + "_lost"] = len(old_keys - new_keys)
             audit[key][stage + "_added"] = len(new_keys - old_keys)
             result[key + "_" + stage + "_lost"] = len(old_keys - new_keys)
-            if stage == "components":
+            if stage in ("components", "propagation"):
                 result[key + "_" + stage + "_added"] = len(new_keys - old_keys)
             if not old_keys <= new_keys:
                 raise ValueError("lost a prior selection")
@@ -710,7 +737,7 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     for label, pairs in (("rules", current), ("integrated", integrated), ("projected", projected_pairs),
                          ("nested", nested), ("regional", regional), ("transfer", transfer),
                          ("converted", combined), ("spelling", final), ("contextual", resolved), ("localized", local),
-                         ("components", reused)):
+                         ("components", reused), ("propagation", propagated)):
         gaps = previous["gap_counts"](first / "scope.tsv", pairs, truth, han)
         if sum(gaps.values()) + len(pairs & truth) != len(truth):
             raise ValueError("unaccounted reference pairs")
@@ -725,7 +752,7 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     for prefix, proposals in (("", integrated), ("projected_", projected_pairs), ("nested_", nested),
                               ("regional_", regional), ("transfer_", transfer), ("converted_", combined),
                               ("spelling_", final), ("contextual_", resolved), ("localized_", local),
-                              ("components_", reused)):
+                              ("components_", reused), ("propagation_", propagated)):
         found = evaluation["chars"](proposals & truth)
         result[prefix + "only_code_misses"] = len(only - found)
         result[prefix + "multi_code_misses"] = len(multi - found)

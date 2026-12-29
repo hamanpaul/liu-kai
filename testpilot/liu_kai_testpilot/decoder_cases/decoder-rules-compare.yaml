@@ -218,6 +218,48 @@ pass_criteria:
   - {metric: strokes_T_glyphs, equals: 2184}
   - {metric: strokes_T_new, equals: 33}
   - {metric: substitution_changed, equals: 403}
+  - {metric: alias_edges_applications, equals: 1755}
+  - {metric: alias_edges_components, equals: 253}
+  - {metric: bounded_alias_applications, equals: 2796}
+  - {metric: bounded_alias_components, equals: 353}
+  - {metric: bounded_edges_applications, equals: 17126}
+  - {metric: bounded_edges_components, equals: 1505}
+  - {metric: bounded_initial_applications, equals: 30321}
+  - {metric: bounded_initial_components, equals: 1969}
+  - {metric: propagation_changed_prefixes, equals: 0}
+  - {metric: propagation_extendable_leaves, equals: 0}
+  - {metric: propagation_new_keys, equals: 1683}
+  - {metric: propagation_new_prefixes, equals: 0}
+  - {metric: propagation_proposed, equals: 209069}
+  - {metric: windows_propagation_lost, equals: 0}
+  - {metric: android_propagation_lost, equals: 0}
+  - {metric: windows_propagation_added, equals: 0}
+  - {metric: android_propagation_added, equals: 0}
+  - {metric: propagation_ranked_lost_hits, equals: 0}
+  - {metric: propagation_ranked_top_loss, equals: 0}
+  - {metric: propagation_ranked_full_loss, equals: 0}
+  - {metric: propagation_rounds, equals: 9}
+  - {metric: propagation_probes_per_index, equals: 3817216}
+  - {metric: alias_edges_hit, equals: 62}
+  - {metric: alias_edges_novel, equals: 1153}
+  - {metric: bounded_alias_hit, equals: 123}
+  - {metric: bounded_alias_novel, equals: 715}
+  - {metric: bounded_edges_hit, equals: 8}
+  - {metric: bounded_edges_novel, equals: 511}
+  - {metric: bounded_initial_hit, equals: 378}
+  - {metric: bounded_initial_novel, equals: 21112}
+  - {metric: directed_form_hit, equals: 226}
+  - {metric: directed_form_novel, equals: 10685}
+  - {metric: propagation_multi_code_misses, equals: 4119}
+  - {metric: propagation_only_code_misses, equals: 3174}
+  - {metric: propagation_ranked_extra_keys, equals: 50563}
+  - {metric: propagation_ranked_full, equals: 19372}
+  - {metric: propagation_ranked_hit, equals: 30902}
+  - {metric: propagation_ranked_top, equals: 24104}
+  - {metric: propagation_stroke_queries, equals: 109960}
+  - {metric: propagation_unresolved, equals: 35145}
+  - {metric: shared_form_hit, equals: 346}
+  - {metric: shared_form_novel, equals: 12521}
   - {metric: components_changed_prefixes, equals: 0}
   - {metric: components_extendable_leaves, equals: 0}
   - {metric: components_new_keys, equals: 27}

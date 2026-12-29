@@ -96,8 +96,16 @@ pass_criteria:
   - {metric: components_tw_matched, equals: 13512}
   - {metric: components_exceptions, equals: 36288}
   - {metric: components_excluded, equals: 126763}
-  - {metric: exceptions_bytes, equals: 300816}
-  - {metric: ranks_bytes, equals: 178157}
+  - {metric: components_unresolved_bytes, equals: 300816}
+  - {metric: components_rank_bytes, equals: 178157}
+  - {metric: propagation_formula, equals: 36752}
+  - {metric: propagation_added, equals: 1143}
+  - {metric: propagation_han_matched, equals: 15629}
+  - {metric: propagation_tw_matched, equals: 13633}
+  - {metric: propagation_exceptions, equals: 35145}
+  - {metric: propagation_excluded, equals: 172317}
+  - {metric: exceptions_bytes, equals: 291598}
+  - {metric: ranks_bytes, equals: 183872}
   - {metric: control_bytes, equals: 587912}
   - {metric: han_in_scope, equals: 20026}
   - {metric: han_generated, equals: 19828}

@@ -62,6 +62,48 @@ def convert(weights, spellings, native, simplified, traditional, known):
                  for groups in (tw, alternate))
 
 
+def written_forms(scope, native, simplified, traditional):
+    """Transfer native readings once, by written form or an explicit Unicode edge."""
+    t, s, j = "TRADITIONAL", "SIMPLIFIED", "JAPANESE"
+    directions = {t: (simplified, ("TW_SIMPLIFIED", s)), s: (traditional, (t,))}
+    by_form, targets = defaultdict(set), set()
+    for mode, char, _, form, _ in scope:
+        by_form[form].add((mode, char))
+        targets.add((mode, char))
+
+    same, directed = set(), set()
+    for mode, code, char in native:
+        if mode not in (t, s, j) or (mode, char) not in by_form.get(char, ()):
+            continue
+        if not code.isascii() or not code.isalpha():
+            continue
+        same.update((dest, code, out) for dest, out in by_form[char] if dest != mode)
+        if mode in directions:
+            variants, modes = directions[mode]
+            directed.update((dest, code, out) for out in variants.get(char, ())
+                            for dest in modes if (dest, out) in targets)
+    return sorted(same), sorted(directed)
+
+
+def written_forms_tests():
+    t, s, j, tw = "TRADITIONAL", "SIMPLIFIED", "JAPANESE", "TW_SIMPLIFIED"
+    scope = [(t, "甲", "T", "甲", 4), (s, "甲", "G", "甲", 0), (j, "甲", "J", "甲", 2),
+             (tw, "乙", "T", "甲", 1), (s, "丙", "G", "丙", 1), (tw, "丙", "T", "丁", 3),
+             (t, "丁", "T", "丁", 5), (s, "戊", "G", "己", 9), (tw, "戊", "T", "戊", 1),
+             (t, "戊", "T", "戊", 3)]
+    native = [(t, "ab", "甲"), (t, "ab", "甲"), (j, "cd", "甲"), (s, "e", "丙"), (t, "fg", "丁"),
+              (tw, "h", "戊"), (s, "i", "戊"), (j, "k", "丁"), (t, "a.", "甲"), (t, "字", "甲")]
+    simplified, traditional = {"甲": ("丙", "戊", "缺")}, {"丙": ("丁", "缺")}
+    # The same input may produce another output. A directed edge cannot
+    # be reversed or chain through 丙 to create a reading for 丁.
+    same = [(s, "ab", "甲"), (j, "ab", "甲"), (tw, "ab", "乙"), (t, "cd", "甲"),
+            (s, "cd", "甲"), (tw, "cd", "乙"), (tw, "fg", "丙")]
+    directed = [(s, "ab", "丙"), (tw, "ab", "丙"), (s, "ab", "戊"), (tw, "ab", "戊"), (t, "e", "丁")]
+    expected = sorted(same), sorted(directed)
+    assert written_forms(scope, native, simplified, traditional) == expected
+    assert written_forms(reversed(scope), reversed(native), simplified, traditional) == expected
+
+
 def on_existing_paths(reserved, expanded):
     """Allow a new complete code only at an existing interior prefix."""
     reachable = {(mode, code[:n]) for mode, code in reserved for n in range(1, len(code))}

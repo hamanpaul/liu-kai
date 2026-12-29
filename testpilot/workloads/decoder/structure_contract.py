@@ -49,7 +49,8 @@ def check_bars(decoder):
 
 
 def check_variants(decoder, structure):
-    variants = runpy.run_path(str(decoder / "embedded.py"))["variants"]
+    embedded = runpy.run_path(str(decoder / "embedded.py"))
+    variants = embedded["variants"]
     roots = dict(zip("木口日火水土辶", "abcdefg", strict=True))
     ids = {"甲": "⿰木口", "乙": "⿱甲日", "丙": "⿲乙甲乙", "丁": "⿺辶甲",
            "戊": "⿰甲木", "己": "⿱甲己", "庚": "⿰甲辛"}
@@ -64,6 +65,18 @@ def check_variants(decoder, structure):
     assert read("丁") == (("甲", "火辶"),)
     # Self, atomic root, mismatched order, cycle, and unknown sibling.
     assert all(read(form) == () for form in "甲木戊己庚")
+
+    # The parent agrees with both outer components and the middle one's
+    # raw roots. Only the middle branch disagrees with its own children.
+    ids |= {"壬": "⿲癸戊癸", "癸": "⿰水土"}
+    raw |= {"壬": "水土口木木水土", "癸": "水土"}
+    changes = {"癸": "火", "甲": "水日", "木": "土", "壬": "木"}
+    assert variants(structure, ids, roots, raw, changes)("壬") == ()
+    bounded = embedded["bounded"](structure, ids, roots, raw, changes)
+    assert bounded("壬") == (("癸", "火口木木火"),)
+    assert bounded("丁") == (("甲", "水日辶"),)
+    assert all(bounded(form) == () for form in "戊木甲庚")
+    assert embedded["bounded"](structure, ids, roots, raw, {"甲": "水?"})("丁") == ()
 
 
 def check(decoder, job):

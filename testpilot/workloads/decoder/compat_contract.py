@@ -44,6 +44,7 @@ t, s, j = "TRADITIONAL", "SIMPLIFIED", "JAPANESE"
 structural = runpy.run_path(str(Path(__file__).with_name("shortcuts.py")))["structural_source"]
 proposals = runpy.run_path(str(compiler.with_name("proposals.py")))
 proposals["quick_tests"]()
+proposals["written_forms_tests"]()
 runpy.run_path(str(compiler.with_name("symbols.py")))["tests"]()
 runpy.run_path(str(workload / "gap_audit.py"))["tests"]()
 merge = proposals["union"]

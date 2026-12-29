@@ -703,6 +703,7 @@ def compatibility(tmp, output, rebuild=False):
     sources, *_ = freeze(tmp, output, HERE, DECODER, build, write, PYTHON, stages=not rebuild)
     compiler = [*PYTHON, DECODER / "compile_index.py"]
     patch = tmp / "audit"
+    final_stage = next(reversed(sources))
     if rebuild:
         check("LIUKAI_REFERENCE_TSV" not in os.environ, "reference leaked into rebuild")
         source = Path(os.environ.pop("LIUKAI_A2_PATCH"))
@@ -714,7 +715,7 @@ def compatibility(tmp, output, rebuild=False):
         measurements = {}
         previous = None
         for name, path in sources.items():
-            destination = patch if name == "components" else tmp / (name + "-patch")
+            destination = patch if name == final_stage else tmp / (name + "-patch")
             report = json.loads(subprocess.check_output([*compiler, "split", path, table, destination, "--audit"]))
             if previous:
                 check(all(row["exceptions"] <= previous[m]["exceptions"] for m, row in report.items()),
@@ -739,7 +740,7 @@ def compatibility(tmp, output, rebuild=False):
                 measurements[prefix + "tw_matched"] = coverage["TRADITIONAL"]["matched"]
     # Link with no path to the reference or user data.
     image = tmp / "lookup.a2"
-    run(*compiler, "link", sources["components"], patch, image, "--audit")
+    run(*compiler, "link", sources[final_stage], patch, image, "--audit")
     check(hashlib.sha256(image.read_bytes()).hexdigest() == PRODUCT_SHA256, "wrong A2 version")
     if rebuild:
         metrics = {"reference_free": 1, "control_bytes": image.stat().st_size}
@@ -1057,6 +1058,7 @@ def main(action, output):
                                                        ("contextual", "spelling", "contextual"),
                                                        ("localized", "contextual", "localized"),
                                                        ("components", "localized", "components"),
+                                                       ("propagation", "components", "propagation"),
                                                        ("substitution", "sectioned", "substitution")):
                             (output / folder).mkdir()
                             timings = benchmark(tmp, output / folder, (start, profile))

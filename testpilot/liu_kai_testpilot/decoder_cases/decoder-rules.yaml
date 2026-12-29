@@ -57,6 +57,19 @@ pass_criteria:
   - {metric: strokes_T_glyphs, equals: 2184}
   - {metric: strokes_T_new, equals: 33}
   - {metric: substitution_changed, equals: 403}
+  - {metric: alias_edges_applications, equals: 1755}
+  - {metric: alias_edges_components, equals: 253}
+  - {metric: bounded_alias_applications, equals: 2796}
+  - {metric: bounded_alias_components, equals: 353}
+  - {metric: bounded_edges_applications, equals: 17126}
+  - {metric: bounded_edges_components, equals: 1505}
+  - {metric: bounded_initial_applications, equals: 30321}
+  - {metric: bounded_initial_components, equals: 1969}
+  - {metric: propagation_changed_prefixes, equals: 0}
+  - {metric: propagation_extendable_leaves, equals: 0}
+  - {metric: propagation_new_keys, equals: 1683}
+  - {metric: propagation_new_prefixes, equals: 0}
+  - {metric: propagation_proposed, equals: 209069}
   - {metric: components_changed_prefixes, equals: 0}
   - {metric: components_extendable_leaves, equals: 0}
   - {metric: components_new_keys, equals: 27}

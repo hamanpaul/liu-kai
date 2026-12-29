@@ -374,6 +374,11 @@ def features(geo, strokes, optics, structure, crossing, embedded, data, extra):
                       for name, choices in (("inner_local", alternatives_by_form[r]),
                                             ("inner_regional", foreign), ("inner_alias", paired),
                                             ("inner_edges", compact))}
+        initial = {c: seq[0] for c, seq in raw.items() if len(seq) >= 2}
+        alias_edges = {c: seq[0] + seq[-1] for c, seq in paired.items() if len(seq) >= 3}
+        changes[r].update({name: embedded.bounded(structure, expressions[r], mapping, raw, choices)
+                           for name, choices in (("bounded_alias", paired), ("bounded_edges", compact),
+                                                 ("bounded_initial", initial), ("alias_edges", alias_edges))})
     usage = defaultdict(Counter)
     for index, (_, _, region, form, _) in enumerate(rows("scope.tsv")):
         number, declared, _ = shapes.get((region, form), ("0", "?", "?"))

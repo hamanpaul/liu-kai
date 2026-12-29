@@ -2,7 +2,7 @@
 from functools import lru_cache
 
 
-def _streams(structure, expressions, roots, fallback, changes, separate):
+def _streams(structure, expressions, roots, fallback, changes, separate, bounded=False):
     @lru_cache(None)
     def tree(form):
         return structure.parse(expressions.get(form, ""))
@@ -10,11 +10,23 @@ def _streams(structure, expressions, roots, fallback, changes, separate):
     def known(parts):
         return parts and all(r in roots and r != "?" and not "①" <= r <= "⑳" for r in parts)
 
+    def direct(item):
+        # Only anonymous IDS groups open here. Named children are indivisible.
+        if isinstance(item, tuple):
+            return "".join(direct(child) for child in structure.children(item))
+        if "①" <= item <= "⑳":
+            return "?"
+        return item if item in roots else fallback.get(item) or "?"
+
     def visit(item, path):
         if isinstance(item, tuple):
-            streams = [visit(child, path) for child in structure.children(item)]
+            children = structure.children(item)
+            streams = [visit(child, path) for child in children]
             if None in streams:
-                return None
+                if not bounded:
+                    return None
+                # A cycle in an alias chain invalidates only that child.
+                streams = [s or (direct(child), {}) for child, s in zip(children, streams)]
             original = "".join(raw for raw, _ in streams)
             # Repeated occurrences share one choice. Other branches stay intact.
             names = dict.fromkeys(name for _, edits in streams for name in edits)
@@ -37,6 +49,9 @@ def _streams(structure, expressions, roots, fallback, changes, separate):
             edits[item] = local
 
         branch = tree(item)
+        if bounded and (not branch or direct(branch) != original):
+            # The parent verified this component, but no interior boundary.
+            return original, edits
         if separate and branch is None and expressions.get(item):
             return None
         if isinstance(branch, tuple) or (separate and branch):
@@ -66,6 +81,12 @@ def reader(structure, expressions, roots, fallback, sections):
 def variants(structure, expressions, roots, fallback, changes):
     """Return one full root stream per changed component, in IDS writing order."""
     collect = _streams(structure, expressions, roots, fallback, changes, separate=True)
+    return lambda form: tuple(collect(form).items())
+
+
+def bounded(structure, expressions, roots, fallback, changes):
+    """Offer each component separately within its verified parent boundary."""
+    collect = _streams(structure, expressions, roots, fallback, changes, separate=True, bounded=True)
     return lambda form: tuple(collect(form).items())
 
 
