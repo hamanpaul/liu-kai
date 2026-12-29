@@ -1020,10 +1020,14 @@ def main(action, output):
                     metrics.update(measure(tmp, output, HERE, DECODER, build, reader, write, PYTHON))
                     if reader is not None:
                         metrics.update(benchmark(tmp, output, ("b4", "b5")))
-                        single = output / "single"
-                        single.mkdir()
-                        timings = benchmark(tmp, single, ("basic", "sectioned"))
-                        metrics.update({"single_" + key: value for key, value in timings.items()})
+                        for folder, profile in (("single", "sectioned"), ("reserve", "supplement")):
+                            (output / folder).mkdir()
+                            timings = benchmark(tmp, output / folder, ("basic", profile))
+                            metrics.update({folder + "_" + key: value for key, value in timings.items()})
+                        check(metrics["reserve_next_queries"] == metrics["basic_prefixes"] - metrics["changed_prefixes"],
+                              "prefix comparison disagrees with A2")
+                        check(metrics["reserve_exact_queries"] == metrics["reserve_basic_keys"], "lost an exact lookup")
+                        check(metrics["reserve_reverse_queries"] == metrics["reserve_basic_reverse"], "lost a reverse lookup")
                 elif action in ("a2-compat", "a2-rebuild"):
                     metrics.update(compatibility(tmp, output, rebuild=action == "a2-rebuild"))
                 elif action == "shortcuts":

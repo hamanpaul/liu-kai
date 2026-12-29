@@ -13,7 +13,27 @@ VISUAL_FREEZE = "c7b1a7888c4b9428ec662996933a8ec6a16cfe17643e1e7d1eff8cda3d754c8
 ORDER_FREEZE = "54e288789dddfe8f6996c2b8fac078485e9986c85b0725568343b9a3c0c06855"
 RANK_FREEZE = "565ec32d6239dcc0a7c0e5c19c6caff67ff3f6b278373de560484c58e0dd371b"
 SINGLE_FREEZE = "a6c8148c807bf8dff8427d99bd54567112dfca3dd9b62d189511f7060f305d66"
+SUPPLEMENT_FREEZE = "fd11af001dd235d09bf0d3349cfa67fab2930b27e245608419ab3d7d91b0021a"
 RULES = ("roots", "ending", "segments", "visual", "interleaved", "alternative1", "alternative2")
+
+
+def save_candidates(folder, groups):
+    table = ["section\tcode\ttext\tposition\tvariant\n"]
+    for (mode, code), chars in sorted(groups.items()):
+        for pos, (_, char) in enumerate(sorted(chars), 1):
+            table.append(f"{mode}\t{code}\t{char}\t{pos}\t0\n")
+    folder.mkdir(parents=True)
+    data = "".join(table).encode()
+    (folder / "dictionary.tsv").write_bytes(data)
+    return hashlib.sha256(data).digest()
+
+
+def continuations(groups):
+    by_prefix = defaultdict(set)
+    for mode, code in groups:
+        for i, next_key in enumerate(code):
+            by_prefix[mode, code[:i]].add(next_key)
+    return by_prefix
 
 
 def one_per_character(tmp, job, lines):
@@ -22,6 +42,7 @@ def one_per_character(tmp, job, lines):
     scope = (job / "scope.tsv").read_text(encoding="utf-8").splitlines()
     columns = len(RULES) + 1
     digest = hashlib.sha256()
+    controls = {}
     for name, column in (("basic", 0), ("sectioned", len(RULES))):
         groups = defaultdict(list)
         for record, row in zip(scope, lines[column::columns], strict=True):
@@ -29,16 +50,20 @@ def one_per_character(tmp, job, lines):
             key = row.partition(b"\t")[0].decode("ascii")
             if key:
                 groups[mode, key].append((-int(weight), char))
-        table = ["section\tcode\ttext\tposition\tvariant\n"]
-        for (mode, code), chars in sorted(groups.items()):
-            for pos, (_, char) in enumerate(sorted(chars), 1):
-                table.append(f"{mode}\t{code}\t{char}\t{pos}\t0\n")
-        folder = tmp / name / job.name
-        folder.mkdir(parents=True)
-        data = "".join(table).encode()
-        (folder / "dictionary.tsv").write_bytes(data)
-        digest.update(hashlib.sha256(data).digest())
-    return digest.hexdigest()
+        controls[name] = groups
+        digest.update(save_candidates(tmp / name / job.name, groups))
+    # Reserve basic candidate lists and their assisted selections. These
+    # assignments come solely from the public control, never the reference.
+    basic = controls["basic"]
+    assigned = {(mode, c) for (mode, _), chars in basic.items() for _, c in chars}
+    supplement = dict(basic)
+    for (mode, key), chars in controls["sectioned"].items():
+        if (mode, key) in basic or (key[-1] in "vrsfwlcb" and (mode, key[:-1]) in basic):
+            continue
+        missing = [(w, c) for w, c in chars if (mode, c) not in assigned]
+        if missing:
+            supplement[mode, key] = missing
+    return digest.hexdigest(), save_candidates(tmp / "supplement" / job.name, supplement).hex()
 
 
 def generate(tmp, job, here, decoder, compiler, python):
@@ -84,7 +109,7 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     sha = hashlib.sha256(raw).hexdigest()
     ordered_sha = hashlib.sha256(ranked).hexdigest()
     write(output / "rules-freeze.json", {"codes_sha256": sha, "columns": RULES, "ranked_sha256": ordered_sha,
-                                         "single_sha256": single})
+                                         "single_sha256": single[0], "supplement_sha256": single[1]})
     features = raw.decode("ascii").splitlines()
     for count, expected in ((3, FROZEN), (4, VISUAL_FREEZE)):
         previous_rows = (line for i, line in enumerate(raw.splitlines(keepends=True)) if i % len(RULES) < count)
@@ -97,19 +122,29 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     evaluation = runpy.run_path(str(here / "b3/evaluate.py"))
     old = evaluation["read"](first / "dictionary.tsv")
     new = evaluation["read"](tmp / "b5/first/dictionary.tsv")
-    basic, sectioned = (evaluation["read"](tmp / name / "first/dictionary.tsv")
-                        for name in ("basic", "sectioned"))
-    for table in (basic, sectioned):
+    basic, sectioned, supplement = (evaluation["read"](tmp / name / "first/dictionary.tsv")
+                                    for name in ("basic", "sectioned", "supplement"))
+    for table in (basic, sectioned, supplement):
         pairs = evaluation["pairs"](table)
         if len(pairs) != len(evaluation["chars"](pairs)):
             raise ValueError("multiple codes in single-reading control")
     result["single_reading"] = 1
+    if not all(supplement.get(key) == seq for key, seq in basic.items()):
+        raise ValueError("reserved basic group changed")
+    result["basic_preserved"] = 1
+    before, after = continuations(basic), continuations(supplement)
+    if any(not keys <= after[prefix] for prefix, keys in before.items()):
+        raise ValueError("lost a basic next key")
+    result["basic_prefixes"] = len(before)
+    result["changed_prefixes"] = sum(keys != after[prefix] for prefix, keys in before.items())
+    result["new_prefixes"] = len(after.keys() - before.keys())
+    result["extendable_leaves"] = len((after.keys() - before.keys()) & basic.keys())
     if not all(new.get(key, [])[:len(seq)] == seq for key, seq in old.items()):
         raise ValueError("lost a B4 candidate position")
     result["b4_preserved"] = 1
     if reader is None:
         return result
-    if sha != ORDER_FREEZE or ordered_sha != RANK_FREEZE or single != SINGLE_FREEZE:
+    if sha != ORDER_FREEZE or ordered_sha != RANK_FREEZE or single != (SINGLE_FREEZE, SUPPLEMENT_FREEZE):
         raise ValueError("run reference-free rules first and verify the frozen hash")
 
     # Reproduce the previous proposal set in isolation. No patch is loaded.
@@ -143,7 +178,8 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     write(output / "single-steps.json", steps)
     estimates = {}
     for name, predictions, baseline in (("b4", old, old), ("b5", new, old),
-                                        ("basic", basic, basic), ("sectioned", sectioned, basic)):
+                                        ("basic", basic, basic), ("sectioned", sectioned, basic),
+                                        ("supplement", supplement, basic)):
         scores = evaluation["stat"](reference, baseline, predictions)
         scores["extra_keys"] = len(predictions.keys() - reference.keys())
         estimates[name] = scores

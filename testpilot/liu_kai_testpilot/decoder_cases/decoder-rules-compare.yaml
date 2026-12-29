@@ -53,3 +53,17 @@ pass_criteria:
   - {metric: single_rounds, equals: 9}
   - {metric: single_probes_per_index, equals: 3817216}
   - {metric: single_stroke_queries, equals: 25090}
+  - {metric: basic_preserved, equals: 1}
+  - {metric: supplement_ranked_hit, equals: 25856}
+  - {metric: supplement_ranked_top_gain, equals: 124}
+  - {metric: supplement_ranked_full_gain, equals: 100}
+  - {metric: supplement_ranked_extra_keys, equals: 9858}
+  - {metric: basic_prefixes, equals: 14284}
+  - {metric: changed_prefixes, equals: 178}
+  - {metric: new_prefixes, equals: 1}
+  - {metric: extendable_leaves, equals: 0}
+  - {metric: supplement_ranked_lost_hits, equals: 0}
+  - {metric: supplement_ranked_top_loss, equals: 0}
+  - {metric: supplement_ranked_full_loss, equals: 0}
+  - {metric: reserve_rounds, equals: 9}
+  - {metric: reserve_probes_per_index, equals: 3817216}

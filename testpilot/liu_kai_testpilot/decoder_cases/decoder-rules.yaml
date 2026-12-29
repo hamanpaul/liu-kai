@@ -10,3 +10,4 @@ pass_criteria:
   - {metric: tail_classes, equals: 11}
   - {metric: b4_preserved, equals: 1}
   - {metric: single_reading, equals: 1}
+  - {metric: basic_preserved, equals: 1}
