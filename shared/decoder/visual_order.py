@@ -72,8 +72,14 @@ def enclosure(expr, decompose):
     return expr[1] + inside if inside and "?" not in inside else ""
 
 
-def sections(parts, paths, widths, grids, dots):
+def sections(parts, paths, widths, grids, dots, enclosed=False):
     """Keep a closed grid and each compact dot group together."""
+    if parts.startswith("囗") and len(parts) > 1:
+        # The outside is written in two runs. Never consume its strokes as
+        # a contiguous prefix, even when the width of 囗 is known.
+        if not enclosed or not paths or len(paths) <= 3:
+            return parts
+        return "囗" + sections(parts[1:], paths[2:-1], widths, grids, dots)
     if not paths or any(not widths.get(root) for root in parts):
         return parts
     sizes = [widths[root] for root in parts]

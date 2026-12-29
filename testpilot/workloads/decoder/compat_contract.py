@@ -3,8 +3,13 @@ from pathlib import Path
 import runpy
 import subprocess
 import sys
+from types import SimpleNamespace
 
 root, compiler = map(Path, sys.argv[1:])
+workload = Path(__file__).parent
+geometry = SimpleNamespace(**runpy.run_path(str(workload / "b3/geometry.py")))
+visual = SimpleNamespace(**runpy.run_path(str(compiler.with_name("visual_order.py"))))
+runpy.run_path(str(workload / "b5_geometry.py"))["tests"](geometry, visual)
 header = "section\tcode\ttext\tfreq\torder\n"
 
 

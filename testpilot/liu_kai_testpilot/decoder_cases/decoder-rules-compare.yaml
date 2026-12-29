@@ -24,6 +24,10 @@ pass_criteria:
   - {metric: alternative_unsupported, equals: 4572}
   - {metric: matched, equals: 30777}
   - {metric: integrated_matches, equals: 32063}
+  - {metric: only_code_targets, equals: 20091}
+  - {metric: only_code_misses, equals: 3494}
+  - {metric: multi_code_targets, equals: 17017}
+  - {metric: multi_code_misses, equals: 4957}
   - {metric: picked_matched, equals: 114}
   - {metric: picked_contains_first, equals: 94}
   - {metric: picked_assigned_matched, equals: 2}

@@ -143,8 +143,9 @@ def features(geo, strokes, optics):
             primary = optics.larger_root(parts, other, widths, paths, segmenter.best)
             if "?" in primary and segmented[form]:
                 primary = segmented[form]
+            enclosed = ids.get(form, "").startswith("⿴囗") and strokes.full_frame(geo, paths)
             adjusted = optics.visual_order(primary, paths, widths, form in boxes)
-            primary = adjusted or optics.sections(primary, paths, widths, grids, strokes.dots)
+            primary = adjusted or optics.sections(primary, paths, widths, grids, strokes.dots, enclosed)
         other = (other + ["?", "?"])[:2]
         for roots, tail in ((parts, last), (parts, final), (segmented[form] or "?", final),
                             (ordered or "?", final), (crossed or "?", final),

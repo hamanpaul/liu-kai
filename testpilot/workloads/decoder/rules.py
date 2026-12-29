@@ -1,5 +1,5 @@
 """Blind generation and independent comparison of component-level rules."""
-from collections import defaultdict
+from collections import Counter, defaultdict
 import hashlib
 import os
 import runpy
@@ -283,8 +283,17 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     result["matched"] = len(current & truth)
     result["recovered_mode_chars"] = len(unmatched & {(m, c) for m, _, c in current & truth})
     han = runpy.run_path(str(here / "han.py"))["HAN"]
-    gaps = previous["gap_counts"](first / "scope.tsv", current, truth, han)
-    if sum(gaps.values()) + result["matched"] != len(truth):
-        raise ValueError("unaccounted reference pairs")
-    write(output / "rules-gaps.json", gaps)
+    for label, pairs in (("rules", current), ("integrated", integrated)):
+        gaps = previous["gap_counts"](first / "scope.tsv", pairs, truth, han)
+        if sum(gaps.values()) + len(pairs & truth) != len(truth):
+            raise ValueError("unaccounted reference pairs")
+        write(output / (label + "-gaps.json"), gaps)
+    # A single existing code is an unambiguous target, regardless of length.
+    # Multiple codes do not identify which one is primary. Count by mode.
+    expected = Counter((m, c) for m, _, c in truth if han.fullmatch(c))
+    found = Counter((m, c) for m, _, c in integrated & truth if han.fullmatch(c))
+    result["only_code_targets"] = sum(n == 1 for n in expected.values())
+    result["only_code_misses"] = sum(n == 1 and not found[key] for key, n in expected.items())
+    result["multi_code_targets"] = len(expected) - result["only_code_targets"]
+    result["multi_code_misses"] = len(expected) - len(found) - result["only_code_misses"]
     return result

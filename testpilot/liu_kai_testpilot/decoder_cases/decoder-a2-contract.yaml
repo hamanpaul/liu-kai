@@ -1,5 +1,5 @@
 id: decoder-a2-contract
-name: 用合成資料核對 A2 例外表的簡碼、容錯碼、權重、排序與損壞拒絕
+name: 用合成資料核對筆順分節和 A2 例外表的簡碼、容錯碼、權重、排序與損壞拒絕
 steps:
   - id: run
     action: a2-contract

@@ -86,12 +86,16 @@ def tail(geo, paths):
     return geo.tail(paths[-1:])
 
 
+def full_frame(geo, paths):
+    return bool(paths) and len(paths) > 3 and _frame(geo, paths) == (0, 1)
+
+
 def split(geo, segmenter, paths, enclosed=False):
     """Cover every stroke once. Only a verified enclosure may span its contents."""
     if not 3 <= len(paths) <= 24:
         return None
     if enclosed:
-        if len(paths) <= 3 or _frame(geo, paths) != (0, 1):
+        if not full_frame(geo, paths):
             return None
         paths = paths[2:-1]
     n = len(paths)
@@ -174,6 +178,14 @@ def tests(geo, visual):
     assert dots(fire) == "灬"
     widths = {"丶": 1, "十": 2, "丨": 1, "一": 1, "甲": 5}
     assert visual.sections("十丶丶丶丶", (h, v, *fire), widths, {}, dots) == "十灬"
+    framed = (left, bend, *fire, base)
+    assert full_frame(geo, framed) and not full_frame(geo, framed[:-1])
+    assert not full_frame(geo, None) and not full_frame(geo, (left, bend, base))
+    assert visual.sections("囗丶丶丶丶", framed, widths | {"囗": 3}, {}, dots, enclosed=True) == "囗灬"
+    assert visual.sections("囗丶丶丶丶", (left, bend, *([mid] * 4), base),
+                           widths, {}, dots, enclosed=True) == "囗丶丶丶丶"
+    assert visual.sections("囗丶丶丶丶", framed, widths | {"囗": 3}, {}, dots) == "囗丶丶丶丶"
+    assert visual.sections("囗丶丶丶", framed, widths, {}, dots, enclosed=True) == "囗丶丶丶"
     assert visual.sections("甲", box, widths, {"甲": "田丨"}, dots) == "田丨"
     assert visual.sections("甲", (h, v), widths, {"甲": "田丨"}, dots) == "甲"
     larger = visual.larger_root
