@@ -1,6 +1,46 @@
 """Combine generated readings before comparison. Never read a reference or ranks."""
-from collections import Counter
+from collections import Counter, defaultdict
 from itertools import combinations
+
+
+def transfer(scope, primary, simplified):
+    """Try another region's spelling of the input form, never chain proposals."""
+    candidates = {(mode, char): code for (mode, code), group in primary.items() for char in group}
+    if sum(map(len, primary.values())) != len(candidates):
+        raise ValueError("expected a single primary spelling")
+    traditional = {short: long for long, short in simplified.items()}
+    if len(traditional) != len(simplified):
+        raise ValueError("expected reversible forms")
+    local = defaultdict(set)
+    targets = {}
+    for mode, char, _, form, weight in scope:
+        targets[mode, char] = form, int(weight)
+        key = candidates.get((mode, char))
+        if key:
+            local[form].add(key)
+
+    common, variant = defaultdict(list), defaultdict(list)
+    for (mode, char), (form, weight) in targets.items():
+        own = candidates.get((mode, char))
+        for code in local[form] - {own}:
+            common[mode, code].append((-weight, char))
+        if mode == "TRADITIONAL":
+            other = candidates.get(("SIMPLIFIED", simplified.get(form)))
+        elif mode == "SIMPLIFIED":
+            other = candidates.get(("TRADITIONAL", traditional.get(form)))
+        else:
+            continue
+        if other and other not in local[form]:
+            variant[mode, other].append((-weight, char))
+
+    return tuple({k: [c for _, c in sorted(xs)] for k, xs in choices.items()}
+                 for choices in (common, variant))
+
+
+def on_existing_paths(reserved, expanded):
+    """Allow a new complete code only at an existing interior prefix."""
+    reachable = {(mode, code[:n]) for mode, code in reserved for n in range(1, len(code))}
+    return fill(reserved, {k: v for k, v in expanded.items() if k not in reserved and k in reachable})
 
 
 def fill(reserved, offers):

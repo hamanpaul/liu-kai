@@ -50,8 +50,14 @@ pass_criteria:
   - {metric: regional_excluded, equals: 118987}
   - {metric: regional_han_matched, equals: 15337}
   - {metric: regional_tw_matched, equals: 13327}
-  - {metric: exceptions_bytes, equals: 321318}
-  - {metric: ranks_bytes, equals: 165442}
+  - {metric: transfer_formula, equals: 34090}
+  - {metric: transfer_tw_matched, equals: 13429}
+  - {metric: transfer_han_matched, equals: 15436}
+  - {metric: transfer_added, equals: 1024}
+  - {metric: transfer_exceptions, equals: 37807}
+  - {metric: transfer_excluded, equals: 120308}
+  - {metric: exceptions_bytes, equals: 313062}
+  - {metric: ranks_bytes, equals: 170562}
   - {metric: han_in_scope, equals: 20026}
   - {metric: han_generated, equals: 19828}
   - {metric: han_shipped, equals: 19191}

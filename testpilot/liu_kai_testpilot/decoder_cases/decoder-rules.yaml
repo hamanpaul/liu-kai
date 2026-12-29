@@ -22,6 +22,15 @@ pass_criteria:
   - {metric: filled_new_keys, equals: 164}
   - {metric: filled_new_prefixes, equals: 61}
   - {metric: filled_extendable_leaves, equals: 14}
+  - {metric: transfer_proposed, equals: 154398}
+  - {metric: transferred_new_keys, equals: 1354}
+  - {metric: transferred_changed_prefixes, equals: 947}
+  - {metric: transferred_new_prefixes, equals: 361}
+  - {metric: transferred_extendable_leaves, equals: 98}
+  - {metric: paths_new_keys, equals: 89}
+  - {metric: paths_changed_prefixes, equals: 0}
+  - {metric: paths_new_prefixes, equals: 0}
+  - {metric: paths_extendable_leaves, equals: 0}
   - {metric: basic_preserved, equals: 1}
   - {metric: integrated_rows, equals: 147419}
   - {metric: largest_mode, equals: 63976}

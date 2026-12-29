@@ -118,6 +118,12 @@ def features(geo, strokes, optics, structure):
         if origin == "B2":
             alternatives[m, c, f].append(roots)
             successful.setdefault((m, c), (f, roots))
+    # Keep B8 fallback provenance for B9. A simplified output may have
+    # several traditional inputs, only one of which could be decomposed.
+    with Path("alternate.tsv").open("w", encoding="utf-8") as out:
+        for m, c, _, form, _ in rows("scope.tsv"):
+            if (m, c) in successful and successful[m, c][0] != form:
+                print(m, c, successful[m, c][0], sep="\t", file=out)
     medians = {}
     for line in Path("graphics.txt").read_bytes().splitlines():
         glyph = json.loads(line)

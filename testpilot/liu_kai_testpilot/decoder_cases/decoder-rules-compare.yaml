@@ -94,6 +94,35 @@ pass_criteria:
   - {metric: filled_rounds, equals: 9}
   - {metric: filled_probes_per_index, equals: 3817216}
   - {metric: filled_stroke_queries, equals: 109123}
+  - {metric: common_novel, equals: 152}
+  - {metric: common_hit, equals: 35}
+  - {metric: variant_novel, equals: 2193}
+  - {metric: variant_hit, equals: 989}
+  - {metric: transfer_only_code_misses, equals: 3272}
+  - {metric: transfer_multi_code_misses, equals: 4535}
+  - {metric: transferred_ranked_new_hits, equals: 541}
+  - {metric: transferred_ranked_lost_hits, equals: 0}
+  - {metric: transferred_ranked_top, equals: 24491}
+  - {metric: transferred_ranked_top_loss, equals: 0}
+  - {metric: transferred_ranked_full, equals: 19755}
+  - {metric: transferred_ranked_full_loss, equals: 0}
+  - {metric: transfer_stroke_queries, equals: 109172}
+  - {metric: transfer_probes_per_index, equals: 3817216}
+  - {metric: transfer_rounds, equals: 9}
+  - {metric: windows_assists_lost, equals: 0}
+  - {metric: android_assists_lost, equals: 1}
+  - {metric: windows_paths_lost, equals: 0}
+  - {metric: android_paths_lost, equals: 0}
+  - {metric: paths_ranked_hit, equals: 30773}
+  - {metric: paths_ranked_full, equals: 19280}
+  - {metric: paths_ranked_top, equals: 23999}
+  - {metric: paths_ranked_extra_keys, equals: 49159}
+  - {metric: paths_stroke_queries, equals: 109172}
+  - {metric: paths_ranked_full_loss, equals: 0}
+  - {metric: paths_ranked_top_loss, equals: 0}
+  - {metric: paths_ranked_lost_hits, equals: 0}
+  - {metric: paths_rounds, equals: 9}
+  - {metric: paths_probes_per_index, equals: 3817216}
   - {metric: b6_ranked_hit, equals: 30697}
   - {metric: b6_ranked_top, equals: 23867}
   - {metric: b6_ranked_full, equals: 19139}

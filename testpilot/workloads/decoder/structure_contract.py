@@ -71,11 +71,11 @@ def check(decoder):
     def emitted(**codes):
         return [(codes.get(name, "") + "\tother\n").encode() for name in controls["COLUMNS"]]
     rows = emitted(roots="r", ending="e", alternate="a", sectioned="s", recursive="t", fire="f", inside="i")
-    assert choose("recovered", rows) == "r"
-    assert choose("fire", rows) == "f"
-    assert choose("inside", rows) == "i"
-    assert choose("recovered", emitted(ending="e", alternate="a")) == "e"
-    assert choose("inside", emitted(alternate="a", sectioned="s")) == "a"
-    assert choose("recovered", emitted(sectioned="s", recursive="t")) == "s"
-    assert choose("recovered", emitted(recursive="t")) == "t"
-    assert choose("recovered", emitted()) == ""
+    assert choose("recovered", rows, "甲", "乙") == ("r", "甲")
+    assert choose("fire", rows, "甲", "乙") == ("f", "甲")
+    assert choose("inside", rows, "甲", "乙") == ("i", "甲")
+    assert choose("recovered", emitted(ending="e", alternate="a"), "甲", "乙") == ("e", "甲")
+    assert choose("inside", emitted(alternate="a", sectioned="s"), "甲", "乙") == ("a", "乙")
+    assert choose("recovered", emitted(sectioned="s", recursive="t"), "甲", "乙") == ("s", "甲")
+    assert choose("recovered", emitted(recursive="t"), "甲", "乙") == ("t", "甲")
+    assert choose("recovered", emitted(), "甲", "乙") == ("", "甲")

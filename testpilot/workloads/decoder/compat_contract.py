@@ -36,6 +36,47 @@ merge = proposals["union"]
 project = proposals["project"]
 runpy.run_path(str(compiler.with_name("kana.py")))["tests"]()
 tw = "TW_SIMPLIFIED"
+audit = runpy.run_path(str(workload / "reachability.py"))
+reachable = audit["assists"]
+demo = {(t, "a"): list("一二三四五六七八九十"), (t, "avx"): ["水"], (t, "ar"): ["木"],
+        (t, "abcd"): ["甲", "乙"], (s, "a"): ["火", "土"]}
+win, android = reachable(demo)
+assert (t, "av", "二") in win - android and (s, "av", "土") in android
+assert (t, "aw", "六") in win - android and (t, "ab", "九") in win - android
+assert (t, "as", "四") in android and (t, "af", "五") in android
+assert (t, "abcdv", "乙") in android and android <= win
+assert not any(m == t and key == "ar" for m, key, _ in win)
+assert len(win) == 9 and len(android) == 4
+expanded = demo | {(t, "afx"): ["月"], (t, "abc"): ["日"], (s, "abc"): ["口"]}
+assert (t, "af", "五") not in reachable(expanded)[1]
+kept = proposals["on_existing_paths"](demo, expanded | {(t, "av"): ["春"]})
+assert kept == demo | {(t, "abc"): ["日"]}
+assert reachable(kept) == (win, android)
+missing = {(t, "av", "二"), (s, "ar", "土"), (s, "ac", "七"), (t, "a", "一"), (t, "z", "！")}
+gap = audit["partition"](demo, missing, lambda c: c != "！")
+assert gap == {"matching_rank": 1, "other_rank": 1, "other_parent": 1, "single": 1, "non_han": 1}
+transfer = proposals["transfer"]
+scope = [(t, "甲", "T", "甲", "1"), (j, "甲", "J", "甲", "1"),
+         (s, "甲", "G", "甲", "1"), (s, "马", "G", "马", "2"),
+         (t, "馬", "T", "馬", "3"), (tw, "马", "T", "馬", "5")]
+source = {(t, "abc"): ["甲"], (j, "abd"): ["甲"], (s, "ade"): ["马"],
+          (t, "abcx"): ["馬"], (tw, "xyz"): ["马"]}
+common, variant = transfer(scope, source, {"馬": "马"})
+assert common == {(t, "abd"): ["甲"], (j, "abc"): ["甲"], (s, "abc"): ["甲"],
+                  (s, "abd"): ["甲"], (tw, "abcx"): ["马"], (t, "xyz"): ["馬"]}
+assert variant == {(t, "ade"): ["馬"], (s, "abcx"): ["马"]}
+assert transfer(reversed(scope), source, {"馬": "马"}) == (common, variant)
+assert transfer(scope, source, {}) == (common, {})
+for inputs, aliases in ((source, {"馬": "马", "乙": "马"}), (source | {(t, "xx"): ["甲"]}, {})):
+    try:
+        transfer(scope, inputs, aliases)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("ambiguous input accepted")
+assert transfer(scope, source | {(s, "abc"): ["甲"]}, {})[0].get((s, "abc")) is None
+assert not any(k[0] == tw for k in variant)
+assert source[tw, "xyz"] == ["马"]
 fill = proposals["fill"]
 reserved = {(t, "ab"): ["甲", "乙"], (t, "z"): ["水"]}
 offered = {(t, "ab"): ["丁"], (t, "abv"): ["人"], (t, "cyv"): ["口"],
@@ -152,3 +193,64 @@ for i, (source, target) in enumerate(((formula, formula), (empty, extra), (formu
     execute(target, expected)
     assert linked.read_bytes() == expected.read_bytes()
     linked.unlink()
+
+
+def check_wide_audit():
+    import struct
+
+    # Only the second mode grows. Narrow matches on both sides and an empty
+    # third mode catch mistakes in the offsets between sections.
+    source = fixture("large.tsv", ((s, "abcdefg"[i // 10000], chr(0x4e00 + i % 10000), 0, i)
+                                   for i in range(65535)))
+    target = fixture("small.tsv", [(t, "x", "星", 3, 0), (s, "y", "河", 5, 0),
+                                   (s, "z", "雲", 127, 1), (j, "w", "月", 9, 0)])
+    execute(target, expected)
+    for n, lines in ((65535, f"{t}\tx\t星\t0\t0\n{j}\tw\t月\t0\t0\n"),
+                     (65536, f"{s}\ty\t河\t0\t65535\n"), (65537, f"{s}\tz\t雲\t0\t65536\n")):
+        with source.open("a", encoding="utf-8") as out:
+            out.write(lines)
+        audit = root / f"audit-{n}"
+        execute("split", source, target, audit, "--audit")
+        plan = audit / "ranks.bin"
+        valid = plan.read_bytes()
+        assert valid[:8] == (b"LKOR0001" if n == 65535 else b"LKOR0003")
+        execute("link", source, audit, linked, "--audit")
+        assert linked.read_bytes() == expected.read_bytes()
+        linked.unlink()
+        if n == 65536:
+            execute("split", source, source, root / "oversized-target", "--audit", ok=False)
+
+    execute("split", source, target, root / "oversized-release", ok=False)
+    start = struct.calcsize("<8s32s32s32s4H")
+    first = struct.pack("<HHB", 0, 0, 3)
+    middle = struct.pack("<HHBHHB", 0, 65535, 5, 1, 0, 255)
+    last = struct.pack("<HHB", 0, 0, 9)
+    assert valid[start:] == first + middle + last
+    # Shift a narrow entry across modes without changing the total byte count.
+    shifted = valid[:start - 8] + struct.pack("<4H", 0, 2, 0, 2) + valid[start:]
+    lost_bit = valid[:start + 14] + b"\x7f" + last
+    for bad in (b"LKOR0001" + valid[8:], valid[:-1], shifted, lost_bit, valid[:start] + last + middle + first):
+        plan.write_bytes(bad)
+        execute("link", source, audit, linked, "--audit", ok=False)
+    plan.write_bytes(valid)
+    # Even a change to an unused proposal invalidates the source digest.
+    source.write_bytes(source.read_bytes().replace(b"\t0\t0", b"\t1\t0", 1))
+    execute("link", source, audit, linked, "--audit", ok=False)
+
+    with source.open("a", encoding="utf-8") as out:
+        for i in range(65537, 131071):
+            out.write(f"{s}\t{'ghijklmnop'[i // 10000 - 6]}\t{chr(0x4e00 + i % 10000)}\t0\t{i}\n")
+        out.write(f"{s}\tq\t雪\t0\t131071\n")
+    edge = fixture("edge.tsv", [(s, "q", "雪", 127, 0)])
+    execute("split", source, edge, root / "max-rank", "--audit")
+    assert (root / "max-rank/ranks.bin").read_bytes()[-5:] == struct.pack("<HHB", 0, 65535, 255)
+    execute("link", source, root / "max-rank", linked, "--audit")
+    execute(edge, expected)
+    assert linked.read_bytes() == expected.read_bytes()
+    linked.unlink()
+    with source.open("a", encoding="utf-8") as out:
+        out.write(f"{s}\tr\t雨\t0\t131072\n")
+    execute("split", source, edge, root / "overflow", "--audit", ok=False)
+
+
+check_wide_audit()

@@ -13,6 +13,7 @@ MODES = ("TRADITIONAL", "SIMPLIFIED", "TW_SIMPLIFIED", "JAPANESE")
 MAGIC = b"LKAI0001"
 AUDIT_MAGIC = b"LKOR0001"  # Historical automatic deltas are research data only.
 RANK_MAGIC = b"LKOR0002"
+WIDE_AUDIT_MAGIC = b"LKOR0003"
 RANK_HEADER = struct.Struct("<8s32s32s32s4H")
 RANK_ENTRY = struct.Struct("<HHB")
 RECORDS = (struct.Struct("<IH"), struct.Struct("<II"))
@@ -78,6 +79,24 @@ def digest(data):
     return hashlib.sha256(data).digest()
 
 
+def rank_source(primary, audit):
+    largest = max(len(primary[mode]) for mode in MODES)
+    if not audit or largest <= 65535:
+        return (AUDIT_MAGIC if audit else RANK_MAGIC), digest(encode(primary))
+    if largest > (1 << 17):
+        raise ValueError("too many research proposals in section")
+
+    # The full source no longer fits A2. Bind mode boundaries, source order
+    # and unused proposals as well as the rows selected by the plan.
+    source = hashlib.sha256()
+    record = struct.Struct("<IIBIB")  # key, scalar, frequency, order, length
+    for mode in MODES:
+        source.update(struct.pack("<I", len(primary[mode])))
+        for row in primary[mode]:
+            source.update(record.pack(*row))
+    return WIDE_AUDIT_MAGIC, source.digest()
+
+
 def source_rows(image):
     """Build-time inverse of encode. Only canonical, byte-exact images are accepted."""
     if len(image) < 32 or image[:8] != MAGIC:
@@ -132,6 +151,7 @@ def reviewed_pairs(path):
 def split(primary, target, directory, *, audit=False, reviewed=None):
     """Unexplained gaps are never implicitly accepted as final exceptions."""
     accepted = reviewed_pairs(reviewed)
+    magic, base = rank_source(primary, audit)
     missing, ranks, counts = {}, bytearray(), []
     report = {}
     for mode in MODES:
@@ -149,14 +169,15 @@ def split(primary, target, directory, *, audit=False, reviewed=None):
                     accepted.remove((mode, k, cp))
                 extra.append((k, cp, freq, len(extra), length))
             else:
-                ranks.extend(RANK_ENTRY.pack(pos, row, freq))
+                # Frequencies occupy 7 bits. LKOR0003 stores source bit 16
+                # in the unused high bit without growing the 5-byte record.
+                ranks.extend(RANK_ENTRY.pack(pos, row & 65535, freq | ((row >> 16) << 7)))
         counts.append(len(target[mode]) - len(extra))
         report[mode] = {"formula": counts[-1], "exceptions": len(extra), "excluded": len(available)}
     if accepted:
         raise ValueError("stale or redundant exceptions")
     image = encode(missing)
-    header = RANK_HEADER.pack(AUDIT_MAGIC if audit else RANK_MAGIC, digest(encode(primary)), digest(image),
-                              digest(encode(target)), *counts)
+    header = RANK_HEADER.pack(magic, base, digest(image), digest(encode(target)), *counts)
     directory.mkdir()
     (directory / ("unresolved.a2" if audit else "exceptions.a2")).write_bytes(image)
     (directory / "ranks.bin").write_bytes(header + ranks)
@@ -170,7 +191,8 @@ def link(primary, directory, *, audit=False):
     if len(plan) < RANK_HEADER.size:
         raise ValueError("short rank header")
     magic, base, delta, expected, *counts = RANK_HEADER.unpack_from(plan)
-    if magic != (AUDIT_MAGIC if audit else RANK_MAGIC) or base != digest(encode(primary)) or delta != digest(image):
+    expected_magic, source = rank_source(primary, audit)
+    if magic != expected_magic or base != source or delta != digest(image):
         raise ValueError("wrong A2 inputs")
     if len(plan) != RANK_HEADER.size + sum(counts) * RANK_ENTRY.size:
         raise ValueError("bad rank length")
@@ -182,6 +204,9 @@ def link(primary, directory, *, audit=False):
         previous, used = -1, set()
         for _ in range(count):
             pos, index, freq = next(entries)
+            if magic == WIDE_AUDIT_MAGIC:
+                index |= (freq >> 7) << 16
+                freq &= 127
             if not previous < pos < len(rows) or index >= len(primary[mode]) or index in used or freq > 127:
                 raise ValueError("bad formula rank")
             previous = pos
