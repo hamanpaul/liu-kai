@@ -78,7 +78,8 @@ inline std::unique_ptr<Engine> load_engine_from(const std::filesystem::path& dir
                 return source ? source : source_of(registered() / names[name]);
             };
         };
-        auto [sections, entries] = indexed ? load_indexed_dictionary(dictionary) : load_dictionary(dictionary, 0);
+        auto [sections, entries] = indexed ? load_indexed_dictionary(dictionary, loaded->stamps[0])
+                                          : load_dictionary(dictionary, 0);
         if (!entries) return nullptr;
         for (std::size_t at = 1; !indexed && at < sections.size(); ++at)
             sections[at] = LazyTable<CodeTable>(

@@ -1,0 +1,4 @@
+{
+    global: Java_com_hamanpaul_liukai_decoder_NativeIndex_*;
+    local: *;
+};

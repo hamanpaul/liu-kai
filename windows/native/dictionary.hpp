@@ -10,13 +10,15 @@ struct Dictionary {
 };
 
 // Keep a single immutable image, without holding the installer file open.
-inline Dictionary load_indexed_dictionary(const ByteSource& source) {
+inline Dictionary load_indexed_dictionary(const ByteSource& source, std::uint64_t file_size = 0) {
+    // Four sections of up to 65,535 records plus bucket and hint directories.
+    constexpr std::size_t limit = 3 * 1024 * 1024;
+    if (file_size > limit) throw std::runtime_error("A2 too large");
     std::string bytes;
+    bytes.reserve(static_cast<std::size_t>(file_size));
     std::array<char, 16384> chunk;
     while (const auto n = source(chunk.data(), chunk.size())) {
-        // Four sections of up to 65,535 rows with at most 10 bytes per
-        // record (including reverse ids), plus bucket and hint directories.
-        if (bytes.size() + n > 3 * 1024 * 1024) throw std::runtime_error("A2 too large");
+        if (n > chunk.size() || n > limit - bytes.size()) throw std::runtime_error("A2 too large");
         bytes.append(chunk.data(), n);
     }
     auto image = std::make_shared<const liukai::Image>(std::move(bytes));

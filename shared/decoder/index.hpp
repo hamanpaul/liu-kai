@@ -72,18 +72,27 @@ inline std::string unpack(Row key) {
     return s;
 }
 inline Row checksum(std::string_view bytes) {
+    // CRC-32 slicing by four. Check the same bytes, skipping the stored CRC.
     static constexpr auto table=[] {
-        std::array<Row,256> result{};
+        std::array<std::array<Row,256>,4> result{};
         for (Row i=0;i<256;++i) {
             Row c=i;
-            for (unsigned j=0;j<8;++j) c=(c>>1)^((c&1)?0xedb88320u:0u);
-            result[i]=c;
+            for (auto& slice:result) {
+                for (unsigned j=0;j<8;++j) c=(c>>1)^((c&1)?0xedb88320u:0u);
+                slice[i]=c;
+            }
         }
         return result;
     }();
     Row result=0xffffffffu;
-    for (auto part:{bytes.substr(0,28),bytes.substr(32)})
-        for (unsigned char c:part) result=table[(result^c)&255]^(result>>8);
+    for (auto part:{bytes.substr(0,28),bytes.substr(32)}) {
+        while (part.size()>=4) {
+            const auto word=result^u32(reinterpret_cast<Bytes>(part.data()));
+            result=table[3][word&255]^table[2][(word>>8)&255]^table[1][(word>>16)&255]^table[0][word>>24];
+            part.remove_prefix(4);
+        }
+        for (unsigned char c:part) result=table[0][(result^c)&255]^(result>>8);
+    }
     return ~result;
 }
 } // namespace detail

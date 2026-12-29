@@ -39,6 +39,16 @@ int main(int argc, char** argv) {
     assert(compose("ab?dz",'x').empty());
     assert(compose("ab",0).empty() && compose("",'o').empty());
     auto bytes = read(argv[1]);
+    // Include every trailing byte count and ensure the stored CRC is skipped.
+    for (std::size_t n=32;n<48;++n) {
+        Row crc=0xffffffffu;
+        for (std::size_t i=0;i<n;++i) {
+            if (i>=28 && i<32) continue;
+            crc^=static_cast<unsigned char>(bytes[i]);
+            for (unsigned j=0;j<8;++j) crc=(crc>>1)^((crc&1)?0xedb88320u:0u);
+        }
+        assert(detail::checksum(std::string_view(bytes).substr(0,n))==~crc);
+    }
     const Index index(bytes);
     auto& t = index[0];
     assert(t.size() == 11);
