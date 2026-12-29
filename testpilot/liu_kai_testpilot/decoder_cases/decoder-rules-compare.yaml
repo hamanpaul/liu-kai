@@ -235,6 +235,45 @@ pass_criteria:
   - {metric: angled_readings, equals: 39995}
   - {metric: completed_readings, equals: 39995}
   - {metric: initial_readings, equals: 39655}
+  - {metric: canonical_readings, equals: 40066}
+  - {metric: priority_source_proposed, equals: 214410}
+  - {metric: canonical_canonical_bytes, equals: 376910}
+  - {metric: canonical_initial_bytes, equals: 373116}
+  - {metric: canonical_probes_per_index, equals: 3817216}
+  - {metric: canonical_ranked_full, equals: 17675}
+  - {metric: canonical_ranked_full_gain, equals: 13}
+  - {metric: canonical_ranked_full_loss, equals: 0}
+  - {metric: canonical_ranked_hit, equals: 25996}
+  - {metric: canonical_ranked_lost_hits, equals: 0}
+  - {metric: canonical_ranked_new_hits, equals: 25}
+  - {metric: canonical_ranked_top, equals: 20193}
+  - {metric: canonical_replaced_abstained, equals: 7}
+  - {metric: canonical_replaced_both, equals: 44}
+  - {metric: canonical_replaced_lost, equals: 79}
+  - {metric: canonical_replaced_missed, equals: 28}
+  - {metric: canonical_replaced_preserved, equals: 79}
+  - {metric: canonical_rounds, equals: 9}
+  - {metric: canonical_stroke_queries, equals: 28238}
+  - {metric: canonical_tw_primary_match, equals: 12154}
+  - {metric: canonical_tw_single_primary, equals: 7781}
+  - {metric: completed_replaced_abstained, equals: 7}
+  - {metric: completed_replaced_both, equals: 44}
+  - {metric: completed_replaced_lost, equals: 79}
+  - {metric: completed_replaced_missed, equals: 28}
+  - {metric: completed_replaced_preserved, equals: 79}
+  - {metric: priority_source_multi_code_misses, equals: 4064}
+  - {metric: priority_source_only_code_misses, equals: 3128}
+  - {metric: priority_source_unresolved, equals: 34184}
+  - {metric: sealed_ranked_full, equals: 17662}
+  - {metric: sealed_ranked_full_gain, equals: 0}
+  - {metric: sealed_ranked_full_loss, equals: 0}
+  - {metric: sealed_ranked_hit, equals: 25971}
+  - {metric: sealed_ranked_lost_hits, equals: 1}
+  - {metric: sealed_ranked_new_hits, equals: 0}
+  - {metric: sealed_ranked_top, equals: 20179}
+  - {metric: sealed_tw_primary_match, equals: 12137}
+  - {metric: sealed_tw_single_primary, equals: 7770}
+  - {metric: sealed_readings, equals: 39995}
   - {metric: angled_ranked_full, equals: 17662}
   - {metric: angled_ranked_hit, equals: 25972}
   - {metric: angled_ranked_lost_hits, equals: 0}

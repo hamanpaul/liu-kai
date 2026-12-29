@@ -144,8 +144,28 @@ pass_criteria:
   - {metric: mode_han_outside_codes, equals: 17170}
   - {metric: mode_han_single_targets, equals: 20091}
   - {metric: mode_han_single_primary, equals: 15314}
-  - {metric: exceptions_bytes, equals: 284280}
-  - {metric: ranks_bytes, equals: 188412}
+  - {metric: four_key_unresolved_bytes, equals: 284280}
+  - {metric: four_key_rank_bytes, equals: 188412}
+  - {metric: canonical_mode_han_alternatives_only, equals: 3924}
+  - {metric: canonical_mode_han_exact, equals: 788}
+  - {metric: canonical_mode_han_extra_codes, equals: 157266}
+  - {metric: canonical_mode_han_missed, equals: 7192}
+  - {metric: canonical_mode_han_outside_codes, equals: 17173}
+  - {metric: canonical_mode_han_primary_match, equals: 25992}
+  - {metric: canonical_tw_han_alternatives_only, equals: 1537}
+  - {metric: canonical_tw_han_exact, equals: 363}
+  - {metric: canonical_tw_han_extra_codes, equals: 71579}
+  - {metric: canonical_tw_han_missed, equals: 3188}
+  - {metric: canonical_tw_han_outside_codes, equals: 1858}
+  - {metric: canonical_tw_han_primary_match, equals: 12154}
+  - {metric: exceptions_bytes, equals: 283852}
+  - {metric: priority_source_added, equals: 53}
+  - {metric: priority_source_exceptions, equals: 34184}
+  - {metric: priority_source_excluded, equals: 176697}
+  - {metric: priority_source_formula, equals: 37713}
+  - {metric: priority_source_han_matched, equals: 15693}
+  - {metric: priority_source_tw_matched, equals: 13691}
+  - {metric: ranks_bytes, equals: 188677}
   - {metric: control_bytes, equals: 587912}
   - {metric: han_in_scope, equals: 20026}
   - {metric: han_generated, equals: 19828}

@@ -757,10 +757,15 @@ def compatibility(tmp, output, rebuild=False):
             else:
                 measurements[prefix + "han_matched"] = coverage["all"]["matched"]
                 measurements[prefix + "tw_matched"] = coverage["TRADITIONAL"]["matched"]
-        fidelity = runpy.run_path(str(HERE / "gap_audit.py"))["han_fidelity"](primary, derived, shipped)
-        write(output / "han-fidelity.json", fidelity)
-        for label, mode in (("mode", "by_mode"), ("tw", "TRADITIONAL")):
-            measurements.update({label + "_han_" + k: v for k, v in fidelity[mode].items()})
+            if name == "four_key":
+                earlier = derived
+        fidelity = runpy.run_path(str(HERE / "gap_audit.py"))["han_fidelity"]
+        canonical = han_pairs(tmp / "canonical/first/dictionary.tsv", han)
+        for prefix, single, all_codes in (("", primary, earlier), ("canonical_", canonical, derived)):
+            report = fidelity(single, all_codes, shipped)
+            write(output / (prefix + "han-fidelity.json"), report)
+            for label, mode in (("mode", "by_mode"), ("tw", "TRADITIONAL")):
+                measurements.update({prefix + label + "_han_" + k: v for k, v in report[mode].items()})
     # Link with no path to the reference or user data.
     image = tmp / "lookup.a2"
     run(*compiler, "link", sources[final_stage], patch, image, "--audit")
@@ -1090,7 +1095,8 @@ def main(action, output):
                                                        ("kept_four", "raw_four", "kept_four"),
                                                        ("menus", "propagation", "menus"),
                                                        ("substitution", "sectioned", "substitution"),
-                                                       ("primary", "initial", "angled")):
+                                                       ("primary", "initial", "angled"),
+                                                       ("canonical", "initial", "canonical")):
                             (output / folder).mkdir()
                             timings = benchmark(tmp, output / folder, (start, profile))
                             metrics.update({folder + "_" + key: value for key, value in timings.items()})

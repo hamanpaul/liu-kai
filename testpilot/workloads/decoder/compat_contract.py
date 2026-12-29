@@ -192,6 +192,20 @@ merged, counts = merge(generated, scope, codes, iter(ranked))
 assert counts == {t: 7, s: 3}
 assert merged == generated + (f"{t}\tcd\t星\t0\t5\n{t}\tcd\t河\t0\t6\n"
                               f"{s}\tab\t雪\t0\t1\n{s}\tab\t星\t0\t2\n").encode()
+direct = [["section", "code", "text", "position", "variant"],
+          [t, "ab", "河", "1", "0"], [t, "ab", "星", "2", "0"], [s, "ab", "星", "1", "0"]]
+ordered, totals = proposals["primary_first"](iter(direct), generated)
+assert totals == {t: 5, s: 2}
+assert ordered == (header + f"{t}\tab\t河\t0\t0\n{t}\tab\t星\t0\t1\n{s}\tab\t星\t0\t0\n"
+                   f"{t}\tabcd\t星\t0\t2\n{t}\tmist\t星\t0\t3\n{t}\tabcd\t河\t0\t4\n"
+                   f"{s}\tqq\t雪\t0\t1\n").encode()
+for bad in ([t, "cd", "星", "1", "0"], [t, "ab", "星", "3", "0"],
+            [t, "ab", "雪", "1", "0"], [s, "", "雪", "1", "0"]):
+    try:
+        proposals["primary_first"](iter([*direct, bad]), generated)
+    except ValueError:
+        continue
+    raise AssertionError("invalid primary reading accepted")
 for short, values in ((scope, codes[:-1]), (scope[:-1], codes)):
     try:
         merge(generated, short, values)

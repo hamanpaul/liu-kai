@@ -387,7 +387,7 @@ def check(decoder, job):
     assert len(stream) == 5 * stride and controls["COLUMNS"][-1] == "contracted"
     direct = (job / "primary.txt").read_text(encoding="ascii").splitlines()
     assert len(direct) == 10 and direct[::2] == direct[1::2]
-    assert direct[4] == direct[6] == f"{ord('丙')} ott n n ? 1"
+    assert direct[4] == direct[6] == f"{ord('丙')} ott n n ? 2"
     assert direct[8] == f"{ord('丙')} c?? e ? ? 0"
     # Two modes share a T glyph but have different shortcuts. The enclosure's
     # closing stroke takes priority over the initial fallback ending.

@@ -313,8 +313,11 @@ def features(geo, strokes, optics, structure, crossing, embedded, data, extra, d
         traces = endings if region == "G" else models[region][1]
         local_paths = medians if region == "G" else native[region]
         stroke = traces.get(form) if form in local_paths else None
-        framed = stroke == "o" or (parts.startswith("囗") and any(
-            expr.startswith("⿴囗") for expr in local[region].get(form, ())))
+        # Only an unambiguous local enclosure outranks the declared ending.
+        # A box seen in stroke data alone remains ordinary stroke evidence.
+        expressions_here = local[region].get(form, ()) if parts.startswith("囗") else ()
+        frames = [expr.startswith("⿴囗") for expr in expressions_here]
+        framed = 2 if frames and all(frames) else int(stroke == "o" or any(frames))
         for sequence in (parts, special[region](form) or parts):
             letters_b4 = "".join(visual[region].get(p, "?") for p in sequence)
             root_tail = ends[region].get(sequence[-1], "?")
@@ -324,7 +327,7 @@ def features(geo, strokes, optics, structure, crossing, embedded, data, extra, d
                 target = form if form in local_paths else sequence[-1]
                 if target in local_paths:
                     evidence = "l" if turning_hook(local_paths[target][-1]) else traces.get(target)
-            print(ord(form), letters_b4, last, root_tail, evidence or "?", int(framed), file=direct)
+            print(ord(form), letters_b4, last, root_tail, evidence or "?", framed, file=direct)
         mapping = keys[region]
         if form in mapping and form not in visual[region] and "?" in parts:
             parts = form

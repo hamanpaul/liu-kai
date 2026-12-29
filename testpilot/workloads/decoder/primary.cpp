@@ -6,8 +6,13 @@ int main() {
     unsigned form;
     std::string roots;
     char whole, component, stroke;
-    bool frame;
-    while (std::cin >> form >> roots >> whole >> component >> stroke >> frame)
-        std::cout << liukai::formula::primary(form, roots, whole, component, stroke, frame) << '\n';
+    unsigned frame;
+    while (std::cin >> form >> roots >> whole >> component >> stroke >> frame) {
+        if (frame > 2) return 2;
+        // B23 accepted a geometric outline (1) as a structural frame (2).
+        using liukai::formula::primary;
+        std::cout << primary(form, roots, whole, component, stroke, frame != 0) << '\t'
+                  << primary(form, roots, whole, component, stroke, frame == 2) << '\n';
+    }
     return std::cin.eof() && std::cout ? 0 : 1;
 }

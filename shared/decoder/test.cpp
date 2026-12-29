@@ -81,6 +81,10 @@ static void check_primary() {
         assert(primary(U'甲',invalid,'a','e','i',true).empty());
     assert(primary(U'甲',"abc",'?','?','?',true)=="abc");
     assert(primary(U'甲',"abcdez",'a','e','i',true)=="abcz");
+    assert(primary(U'甲',"ta",'a','e','o',false)=="taa");
+    assert(primary(U'甲',"ta",'?','e','o',false)=="tae");
+    assert(primary(U'甲',"ta",'?','z','o',false)=="tao");
+    assert(primary(U'甲',"ta",'a','e','o',true)=="tao");
 }
 int main(int argc, char** argv) {
     assert(argc == 2);

@@ -34,7 +34,7 @@ PROPAGATION = (*BOUNDED, "shared_form", "directed_form")
 GLYPHS = ("kana_forms", "compat_forms", "phonetic_forms", "drawn_forms")
 MAXIMUM = ("maximal", "maximal_tail", "maximal_inner", "regional_inner")
 RADICALS = ("radical_shape", "radical_sound", "radical_meaning")
-DIRECT = ("initial", "completed", "angled")
+DIRECT = ("initial", "completed", "angled", "sealed", "canonical")
 SINGLE_KEY_STAGES = ("components", "propagation", "glyphs", "largest")
 COLUMNS = (*RULES, "sectioned", *TREES, "alternate", "fire", "inside", "contracted")
 STRIDE = len(COLUMNS)
@@ -45,6 +45,9 @@ REGIONAL_ORDER = "58b50d8dde36a8397e79aec1068cba3ec4dd46a5866922f52d0d3fd040d4b5
 REGIONAL_FREEZE = "a2142bb312616c0939808ee67143287848385dd0df4d1aea7bb0725d45486181"
 FILLED_ORDER = "693ead70f44e455d11e3ee1eba97e7a591e9224a6e912812b48f0b1f53a936d5"
 TRANSFER_FREEZE = {
+    "sealed_order": "76d7734b29a9b5687db2f47e80efdc149f6967d9bbdd58411ac55889339e0cf7",
+    "canonical_order": "c3cabfc2fe349f0b0fdc58ba2ee24e4d899280328be52f3fac45bf4de393bfbf",
+    "priority_source": "0d731d2e08cbf52aa75ac54416d5e4d3c89e86689e91dbdb8fad451c8d82a434",
     "initial_order": "2f7cd449f16538f06a6f04e51533c60cfcee588cac317da52d188e65c8a47397",
     "completed_order": "c7b5e4233e951972fa027260d342009dd79ee76579116dc5f0cd98a6651d7dc5",
     "angled_order": "735047057bd12a0a257a9c712bbbf14fd33bba261fd7bebf2edc66b6e5f55021",
@@ -195,15 +198,21 @@ def compose_streams(compiler, streams, work):
     return (line.partition("\t")[0] for line in result.decode("ascii").splitlines())
 
 
-def primary_controls(tmp, job, compiler, inputs, weights, rows):
+def primary_controls(tmp, job, compiler, inputs, weights, rows, regional):
     # Same public weights and original glyph in all stages. Never substitute
     # the converted text for the written form when deciding numeral status.
     folder = tmp / ("rules-" + job.name)
     clean = {k: v for k, v in os.environ.items() if not k.startswith("LIUKAI_")}
     output = subprocess.check_output([compiler], input=(folder / "primary.txt").read_bytes(),
                                      env=clean, cwd=folder).decode("ascii").splitlines()
+    old, revised = zip(*(line.split("\t") for line in output), strict=True)
     original = (codes[0] for codes in rows(job / "codes.tsv"))
-    for column in (original, output[::2], output[1::2]):
+    sealed = revised[1::2]
+    # The regional reader already resolves a single primary from public
+    # roots. It may fill an abstention but never displace a direct answer.
+    backup = {(m, c): k for (m, k), group in regional.items() for c in group}
+    canonical = (key or backup.get((m, c), "") for (m, c, *_), key in zip(inputs, sealed, strict=True))
+    for column in (original, old[::2], old[1::2], sealed, canonical):
         pairs = ((m, k, c) for (m, c, *_), k in zip(inputs, column, strict=True))
         yield next(novel_groups((pairs,), weights, set()))
 
@@ -363,7 +372,7 @@ def freeze(tmp, output, here, decoder, build, write, python, *, stages=False, bl
     names = ("primary", "structural", "ids", "derived") if stages else ("derived",)
     sources = {name: tmp / (name + ".tsv") for name in
                (*names, "integrated", "projected", "nested", "regional", "transfer", "converted", "spelling",
-                "contextual", "localized", *SINGLE_KEY_STAGES, "four_key")}
+                "contextual", "localized", *SINGLE_KEY_STAGES, "four_key", "priority_source")}
     frozen = {}
 
     def pin_order(name, folder, candidates):
@@ -422,7 +431,8 @@ def freeze(tmp, output, here, decoder, build, write, python, *, stages=False, bl
         native = native_spellings(inputs, rows(layer / "codes.tsv"),
             (rows(tmp / n / attempt / "dictionary.tsv") for n in (*TREES, *REGIONAL)))
         weights = {(m, c): int(weight) for m, c, _, _, weight in inputs}
-        for name, control in zip(DIRECT, primary_controls(tmp, job, direct, inputs, weights, rows), strict=True):
+        controls = primary_controls(tmp, job, direct, inputs, weights, rows, primary)
+        for name, control in zip(DIRECT, controls, strict=True):
             pin_order(name, tmp / name / attempt, control)
         raw_four, visible = four_key_controls(tmp, job, compiler, inputs, weights, rows)
         kept = runpy.run_path(str(decoder / "visible.py"))["preserve"](raw_four, visible)
@@ -509,6 +519,8 @@ def freeze(tmp, output, here, decoder, build, write, python, *, stages=False, bl
         # explanations. Unmatched rows cannot become approved exceptions.
         content["four_key"], four_counts = merge(content["largest"], (), (),
                                                    rows(tmp / "kept_four" / attempt / "dictionary.tsv"))
+        content["priority_source"], priority_counts = proposals["primary_first"](
+            rows(tmp / "canonical" / attempt / "dictionary.tsv"), content["four_key"])
         # Probe ambiguous radical names separately. Do not add guesses to
         # the production source or to the compatibility exception budget.
         alternatives = list(novel_groups((context[name] for name in RADICALS), weights, seen))
@@ -545,6 +557,7 @@ def freeze(tmp, output, here, decoder, build, write, python, *, stages=False, bl
     write(output / "glyphs.json", glyph_counts)
     write(output / "largest.json", largest_counts)
     write(output / "four_key.json", four_counts)
+    write(output / "priority_source.json", priority_counts)
     write(output / "component-usage.json", usage)
     write(output / "stroke-coverage.json", coverage)
     write(output / "proposals.json", base_counts)
@@ -743,6 +756,14 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     if with_four != with_largest | retained:
         raise ValueError("unverified four-key union")
     result["four_key_proposed"] = len(with_four)
+    main = evaluation["pairs"](singles["canonical"])
+    sealed = evaluation["pairs"](singles["sealed"])
+    if not sealed <= main or not (main - sealed) <= evaluation["pairs"](trees["inside"]):
+        raise ValueError("invalid regional fallback")
+    priority_source = set(generated_pairs(sources["priority_source"].read_bytes()))
+    if priority_source != with_four | main:
+        raise ValueError("canonical reading displaced a prior derivation")
+    result["priority_source_proposed"] = len(priority_source)
     variants = {name: evaluation["pairs"](evaluation["read"](tmp / name / "first/dictionary.tsv"))
                 for name in RADICALS}
     extra = set().union(*variants.values())
@@ -889,7 +910,9 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
                                         ("supplement", supplement, basic), *tree_steps,
                                         ("initial", singles["initial"], singles["initial"]),
                                         ("completed", singles["completed"], singles["initial"]),
-                                        ("angled", singles["angled"], singles["completed"])):
+                                        ("angled", singles["angled"], singles["completed"]),
+                                        ("sealed", singles["sealed"], singles["angled"]),
+                                        ("canonical", singles["canonical"], singles["sealed"])):
         scores = evaluation["stat"](reference, baseline, predictions)
         scores["extra_keys"] = len(predictions.keys() - reference.keys())
         estimates[name] = scores
@@ -962,6 +985,7 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     before, after = ({(m, c): k for m, k, c in evaluation["pairs"](singles[name])}
                      for name in ("initial", "completed"))
     reasons = defaultdict(Counter)
+    prior_by_source = defaultdict(dict)
     direct = (tmp / "rules-first/primary.txt").read_text(encoding="ascii").splitlines()[::2]
     for (mode, char, _, form, _), features_row in zip(scope, direct, strict=True):
         old_key, new_key = before.get((mode, char)), after.get((mode, char))
@@ -970,13 +994,26 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
         point, roots, whole, part, stroke, frame = features_row.split()
         if int(point) != ord(form) or len(roots) > 2:
             raise ValueError("completion changed an unrelated root sequence")
-        source = "frame" if frame == "1" else "invalid_z" if "z" in (whole, part) else "fallback"
+        source = "frame" if frame != "0" else "invalid_z" if "z" in (whole, part) else "fallback"
+        if old_key:
+            prior_by_source[source][mode, char] = old_key
         reasons[source].update(changed=1, gained=int((mode, new_key, char) in truth),
                                lost=int((mode, old_key, char) in truth), abstained=int(not new_key))
     if (sum(r["gained"] for r in reasons.values()) != estimates["completed"]["new_hits"] or
             sum(r["lost"] for r in reasons.values()) != estimates["completed"]["lost_hits"]):
         raise ValueError("unaccounted primary change")
     write(output / "completion-deltas.json", reasons)
+    replacements = {}
+    for name in ("completed", "canonical"):
+        revised = {(m, c): k for m, k, c in evaluation["pairs"](singles[name])}
+        by_source = replacements[name] = {}
+        for group, former in {**prior_by_source, "total": before}.items():
+            counts = gap["replacement_status"](former, revised, truth, priority_source)
+            if counts["lost"] != counts["preserved"]:
+                raise ValueError("primary change lost a prior compatibility reading")
+            by_source[group] = counts
+        result.update({name + "_replaced_" + k: v for k, v in by_source["total"].items()})
+    write(output / "primary-replacements.json", replacements)
     # Separate gains over the three-path control from gains beyond the entire
     # independent B20 union. Never infer a rule from a reference spelling.
     all_four = {p for p in truth if len(p[1]) == 4 and han.fullmatch(p[2])}
@@ -1012,7 +1049,7 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     write(output / "radical-recovery.json", report)
     for stage, all_pairs in (("spelling", final), ("contextual", resolved), ("localized", local),
                              ("components", reused), ("propagation", propagated), ("glyphs", with_glyphs),
-                             ("largest", with_largest), ("four_key", with_four)):
+                             ("largest", with_largest), ("four_key", with_four), ("priority_source", priority_source)):
         missing = gap["summarize"](all_pairs, truth - all_pairs, han.fullmatch)
         write(output / (stage + "-audit.json"), missing)
         result[stage + "_unresolved"] = missing["total"]
@@ -1036,7 +1073,7 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
                          ("nested", nested), ("regional", regional), ("transfer", transfer),
                          ("converted", combined), ("spelling", final), ("contextual", resolved), ("localized", local),
                          ("components", reused), ("propagation", propagated), ("glyphs", with_glyphs),
-                         ("largest", with_largest), ("four_key", with_four)):
+                         ("largest", with_largest), ("four_key", with_four), ("priority_source", priority_source)):
         gaps = previous["gap_counts"](first / "scope.tsv", pairs, truth, han)
         if sum(gaps.values()) + len(pairs & truth) != len(truth):
             raise ValueError("unaccounted reference pairs")
@@ -1052,7 +1089,7 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
                               ("regional_", regional), ("transfer_", transfer), ("converted_", combined),
                               ("spelling_", final), ("contextual_", resolved), ("localized_", local),
                               ("components_", reused), ("propagation_", propagated), ("glyphs_", with_glyphs),
-                              ("largest_", with_largest), ("four_key_", with_four)):
+                              ("largest_", with_largest), ("four_key_", with_four), ("priority_source_", priority_source)):
         found = evaluation["chars"](proposals & truth)
         result[prefix + "only_code_misses"] = len(only - found)
         result[prefix + "multi_code_misses"] = len(multi - found)

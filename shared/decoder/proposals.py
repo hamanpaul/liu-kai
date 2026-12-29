@@ -238,3 +238,26 @@ def union(base, scope, codes, *ranked):
         for mode, code, char, *_ in table:
             add(mode, code, char)
     return ("\n".join(records) + "\n").encode("utf-8"), dict(counts)
+
+
+def primary_first(primary, prior):
+    """Give one direct reading per mode and character precedence over prior proposals."""
+    header = b"section\tcode\ttext\tfreq\torder\n"
+    columns = next(primary, None)
+    if not prior.startswith(header) or columns != ["section", "code", "text", "position", "variant"]:
+        raise ValueError("invalid proposal header")
+
+    def checked():
+        yield columns
+        seen, positions = set(), Counter()
+        for mode, code, char, position, variant in primary:
+            positions[mode, code] += 1
+            if (mode not in ("TRADITIONAL", "SIMPLIFIED", "TW_SIMPLIFIED", "JAPANESE")
+                    or not 1 <= len(code) <= 4 or not code.isascii() or not code.isalpha() or not code.islower()
+                    or len(char) != 1 or (mode, char) in seen
+                    or position != str(positions[mode, code]) or variant != "0"):
+                raise ValueError("invalid primary reading")
+            seen.add((mode, char))
+            yield mode, code, char
+
+    return union(header, (), (), checked(), (line.split("\t") for line in prior.decode().splitlines()))

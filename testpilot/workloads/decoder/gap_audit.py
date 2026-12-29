@@ -112,6 +112,20 @@ def han_fidelity(primary, proposed, shipped):
     return {**counts, "by_mode": total}
 
 
+def replacement_status(former, current, truth, available):
+    """Partition changed former hits, including legal alternate replacements."""
+    counts = dict(lost=0, both=0, missed=0, abstained=0, preserved=0)
+    for (mode, char), old in former.items():
+        new = current.get((mode, char))
+        pair = mode, old, char
+        if pair in truth and new != old:
+            counts["lost"] += 1
+            status = "abstained" if not new else "both" if (mode, new, char) in truth else "missed"
+            counts[status] += 1
+            counts["preserved"] += pair in available
+    return counts
+
+
 def tests():
     proposals = {(0, key, "字") for key in ("abcd", "xbcz", "ab")}
     missing = {(0, key, "字") for key in ("qbcd", "axcd", "abcf", "abcz", "acd", "abv", "aaa")}
@@ -134,3 +148,14 @@ def tests():
     assert rows["next"]["matched"] == 1 and rows["next"]["recovered"] == 0
     assert rows["remaining"] == rows["unseen_after"] == 1
     assert rows["shortest"] == {1: 1} and rows["longest"] == {2: 1}
+    former = {(0, "甲"): "a", (1, "甲"): "a", (0, "乙"): "b", (0, "丙"): "c",
+              (0, "丁"): "d", (0, "戊"): "e", (0, "庚"): "f"}
+    current = {(0, "甲"): "x", (1, "甲"): "x", (0, "乙"): "b", (0, "丙"): "y",
+               (0, "戊"): "", (0, "庚"): "", (0, "己"): "z"}
+    truth = {(0, "a", "甲"), (1, "a", "甲"), (0, "x", "甲"), (0, "b", "乙"),
+             (0, "c", "丙"), (1, "y", "丙"), (0, "d", "丁"), (0, "f", "庚")}
+    available = {(0, "a", "甲"), (0, "c", "丙"), (0, "b", "乙"), (1, "d", "丁")}
+    assert replacement_status(former, current, truth, available) == dict(
+        lost=5, both=1, missed=2, abstained=2, preserved=2)
+    assert replacement_status({}, current, truth, available) == dict(
+        lost=0, both=0, missed=0, abstained=0, preserved=0)
