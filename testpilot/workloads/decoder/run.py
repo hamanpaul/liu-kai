@@ -58,7 +58,19 @@ def contract(tmp):
     compile_index(SYNTHETIC, image)
     build(DECODER / "test.cpp", binary)
     run(binary, image)
-    return {"verified": 1, "bytes": image.stat().st_size}
+    # Exercise the benchmark writer with more candidates than its synthetic
+    # frequency scale can distinguish. The A2 order field must retain ties.
+    fixture = tmp / "crowded/first"
+    fixture.mkdir(parents=True)
+    rows = ["section\tcode\ttext\tposition\tvariant\n"]
+    rows.extend(f"TRADITIONAL\t,q\t{chr(0x4e00+i)}\t{i+1}\t0\n" for i in range(66))
+    (fixture / "dictionary.tsv").write_text("".join(rows), encoding="utf-8")
+    files, metrics = prepare_images(tmp, ("crowded",))
+    read = runpy.run_path(str(DECODER / "compile_index.py"))["source_rows"]
+    decoded = read(files[0].read_bytes())["TRADITIONAL"]
+    check([r[1] for r in decoded] == list(range(0x4e00, 0x4e00+66)), "lost or reordered candidates")
+    check([r[2] for r in decoded] == list(range(63, -1, -1)) + [0, 0], "bad synthetic frequency")
+    return {"verified": 1, "bytes": image.stat().st_size, **metrics}
 
 
 def reproduce(tmp, output):
@@ -188,7 +200,12 @@ def prepare_images(tmp, names):
                       else tmp / name / "first/dictionary.tsv")
             for line in source.read_text(encoding="utf-8").splitlines()[1:]:
                 mode, code, text, pos, _ = line.split("\t")
-                freq, order = 64 - int(pos), counts[mode]
+                # Synthetic frequencies bottom out at zero. Keep every row
+                # in its original order, including positions beyond 64.
+                position = int(pos)
+                check(position >= 1, "invalid candidate position")
+                freq, order = max(0, 64 - position), counts[mode]
+                metrics[name + "_max_position"] = max(metrics.get(name + "_max_position", 0), position)
                 table.write(f"{mode}\t{code}\t{text}\t{freq}\t{order}\n")
                 oracle.write(f"{modes.index(mode)} {code} {ord(text)} {freq} {order}\n")
                 counts[mode] += 1
@@ -1060,6 +1077,8 @@ def main(action, output):
                                                        ("components", "localized", "components"),
                                                        ("propagation", "components", "propagation"),
                                                        ("evidence", "propagation", "evidence"),
+                                                       ("glyphs", "propagation", "glyphs"),
+                                                       ("menus", "propagation", "menus"),
                                                        ("substitution", "sectioned", "substitution")):
                             (output / folder).mkdir()
                             timings = benchmark(tmp, output / folder, (start, profile))

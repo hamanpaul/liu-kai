@@ -6,3 +6,4 @@ steps:
     timeout: 120
 pass_criteria:
   - {metric: verified, equals: 1}
+  - {metric: crowded_max_position, equals: 66}

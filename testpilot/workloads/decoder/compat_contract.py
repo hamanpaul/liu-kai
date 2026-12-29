@@ -54,6 +54,8 @@ assert proposals["corroborate"](ranked, [(t, "k", "水"), (s, "b", "金")], [dir
     (t, "k"): list("木水土")}
 assert ranked[t, "k"] == list("木水火土")
 runpy.run_path(str(compiler.with_name("symbols.py")))["tests"]()
+for name in ("phonetic_symbols", "drawn_symbols"):
+    runpy.run_path(str(compiler.with_name(name + ".py")))["tests"]()
 runpy.run_path(str(workload / "gap_audit.py"))["tests"]()
 merge = proposals["union"]
 project = proposals["project"]

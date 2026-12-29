@@ -218,6 +218,55 @@ pass_criteria:
   - {metric: strokes_T_glyphs, equals: 2184}
   - {metric: strokes_T_new, equals: 33}
   - {metric: substitution_changed, equals: 403}
+  - {metric: glyphs_changed_prefixes, equals: 0}
+  - {metric: glyphs_extendable_leaves, equals: 0}
+  - {metric: glyphs_new_keys, equals: 0}
+  - {metric: glyphs_new_prefixes, equals: 0}
+  - {metric: glyphs_proposed, equals: 211233}
+  - {metric: windows_glyphs_lost, equals: 0}
+  - {metric: android_glyphs_lost, equals: 0}
+  - {metric: windows_glyphs_added, equals: 0}
+  - {metric: android_glyphs_added, equals: 0}
+  - {metric: glyphs_ranked_lost_hits, equals: 0}
+  - {metric: glyphs_ranked_top_loss, equals: 0}
+  - {metric: glyphs_ranked_full_loss, equals: 0}
+  - {metric: menus_rounds, equals: 9}
+  - {metric: menus_probes_per_index, equals: 3817216}
+  - {metric: glyphs_rounds, equals: 9}
+  - {metric: glyphs_probes_per_index, equals: 3817216}
+  - {metric: compat_forms_hit, equals: 434}
+  - {metric: compat_forms_novel, equals: 772}
+  - {metric: drawn_forms_hit, equals: 27}
+  - {metric: drawn_forms_novel, equals: 480}
+  - {metric: glyphs_multi_code_misses, equals: 4119}
+  - {metric: glyphs_only_code_misses, equals: 3174}
+  - {metric: glyphs_ranked_extra_keys, equals: 50563}
+  - {metric: glyphs_ranked_full, equals: 19372}
+  - {metric: glyphs_ranked_full_gain, equals: 0}
+  - {metric: glyphs_ranked_hit, equals: 30902}
+  - {metric: glyphs_ranked_new_hits, equals: 0}
+  - {metric: glyphs_ranked_top, equals: 24104}
+  - {metric: glyphs_stroke_queries, equals: 112807}
+  - {metric: glyphs_unresolved, equals: 34365}
+  - {metric: kana_forms_hit, equals: 120}
+  - {metric: kana_forms_novel, equals: 360}
+  - {metric: menus_android_added, equals: 620}
+  - {metric: menus_android_lost, equals: 0}
+  - {metric: menus_changed_prefixes, equals: 118}
+  - {metric: menus_new_prefixes, equals: 355}
+  - {metric: menus_ranked_extra_keys, equals: 50946}
+  - {metric: menus_ranked_full, equals: 19723}
+  - {metric: menus_ranked_full_gain, equals: 367}
+  - {metric: menus_ranked_full_loss, equals: 16}
+  - {metric: menus_ranked_hit, equals: 31682}
+  - {metric: menus_ranked_new_hits, equals: 780}
+  - {metric: menus_ranked_top, equals: 24458}
+  - {metric: menus_stroke_queries, equals: 112783}
+  - {metric: menus_menus_max_position, equals: 65}
+  - {metric: menus_windows_added, equals: 708}
+  - {metric: menus_windows_lost, equals: 0}
+  - {metric: phonetic_forms_hit, equals: 199}
+  - {metric: phonetic_forms_novel, equals: 552}
   - {metric: evidence_keys, equals: 37838}
   - {metric: evidence_pairs, equals: 44042}
   - {metric: evidence_removed, equals: 63210}
