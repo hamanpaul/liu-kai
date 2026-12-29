@@ -29,6 +29,7 @@ New-Item -ItemType Directory -Force build/testpilot | Out-Null
 | `decoder-a2-product` | 比對例外表重建與 Windows 既有公開資料產生的產品索引，逐一核對 71,897 筆配對與兩端輸入，不允許新增字碼或更動候選順序 |
 | `decoder-windows-package` | 驗證 WiX 建置輸出、封裝索引、TSF DLL 在隔離文件上屏及檔案卸載交易。未安裝或註冊輸入法 |
 | `decoder-windows-sandbox` | 在一個全新離線 Windows Sandbox 核對安裝後的 DLL、索引及八個真實輸入案例。含 WinForms、RichEdit、WPF、長英文、同音、注音、Shift 及切回視窗後的 Shift |
+| `decoder-windows-upgrade` | 在一個空白的離線 Windows Sandbox 安裝 0.1.6，再升級至新版。核對暫時提供給舊程序的資料、八個輸入案例及卸載清理 |
 | `decoder-android-package` | 透過 Gradle 建置 A2 debug APK、測試 APK 與 JVM 單元測試，核對字表、報告以及 arm64-v8a、armeabi-v7a、x86、x86_64 的原生庫 |
 | `decoder-android-release` | 在 Linux 建置環境指定 `LIUKAI_RELEASE_APK` 和 `LIUKAI_REFERENCE_APK`（0.1.5）。驗證成品版本和簽章，記錄 APK、字表壓縮前後及各 ABI 程式庫大小，不執行安裝 |
 | `decoder-android-storage` | 在指定模擬器的 debug APK 執行隔離儲存測試，驗證升級、自訂詞、使用者匯入損壞與恢復。完整 E2E 在設定 `LIUKAI_A2_BASE` 時一併執行並收集覆蓋率 |
@@ -93,7 +94,13 @@ $env:LIUKAI_REFERENCE_APK = (Resolve-Path '<本機 liu-kai-android-0.1.5.apk>').
 
 B1 到 B4 使用隔離的 Python 行程、檔案白名單及雜湊檢查。生成行程不接收原表或 APK 路徑。需要對照資料的測例都在各自的生成與核對完成後才讀取原表。只有 `decoder-bundle-identity` 和 `decoder-android-release` 需要舊版 APK。B3 的兩次生成清單 SHA-256 都須等於 `6b773f9746c5bb14ba5d342a47999d9b08d3806d9e2a2b1d094f94b15fd52a91`。這些檢查界定生成器的資料流，不代表已取得各項資料的散布授權。
 
-Windows 的 `decoder-windows-profile`、`decoder-windows-layouts` 及 `decoder-a2-product` 需要本機有 [Windows 0.1.6 原始碼](https://github.com/hamanpaul/liu-kai/commit/9217964f96665fbbfb409d47bfd9591fb0f13f0d) 的 Git 物件。三者在比對階段只取該版本的 C++ 標頭，以當時的 TSV 查詢方式作為基準。`decoder-a2-product` 另將實際相容索引的量測存入 `windows-profile.json`，原始資料在 `windows-load.csv` 和 `windows-stroke.csv`。載入時間為五個新程序的中位數，未清系統快取。逐鍵時間為九輪查詢平均耗時的中位數，不涵蓋輸入視窗及螢幕繪製。
+Windows 的 `decoder-windows-profile`、`decoder-windows-layouts` 及 `decoder-a2-product` 需要本機有 [Windows 0.1.6 原始碼](https://github.com/hamanpaul/liu-kai/commit/9217964f96665fbbfb409d47bfd9591fb0f13f0d) 的 Git 物件。前兩者是索引實驗，結果不能代表輸入法反應時間。
+
+Windows 的 `decoder-a2-product` 以發版旗標分別編譯舊版及本版的載入器和輸入引擎。每版各啟動五個新程序，交錯執行，保留系統檔案快取。以 QueryPerformanceCounter 分開量載入、首鍵、四種模式共 252,132 次按鍵的 p50、p95、p99，另記首鍵後私有記憶體與工作集增量。逐鍵核對組字、提交文字、候選、選取、頁碼和提示。原始數字在 `windows-engine.csv`，各欄中位數在 `windows-profile.json`。測試目錄只放該版的主字表，不含 TSF、宿主及畫面繪製。
+
+同一測例另以舊版載入器模擬已開啟的程式。先載入繁中，移走舊檔後首次切換其他模式。只有 A2 時必須重現輸出差異。再從 A2 還原供舊程序使用的 TSV，逐位元組核對舊檔並重播同一批按鍵，結果必須完全一致。這項檢查在 `windows-upgrade.json`。全新安裝不產生 TSV。從舊表升級時，MSI 排定重開機刪除過渡檔，較早卸載也會清除。
+
+Android 的封裝測例核對四種 ABI 的九個 JNI 匯出、原生庫未壓縮、APK 及 64 位元 ELF 的 16 KiB 對齊。簽署成品另驗證簽章及容量，不能取代裝置實測。
 
 ## A2 相容例外表
 
@@ -141,11 +148,14 @@ $env:LIUKAI_WINDOWS_DIST = (Resolve-Path 'windows/dist/platform').Path
 # 以下需 Windows Sandbox CLI，且目前沒有執行中的沙盒。
 $env:LIUKAI_WSB = "$env:LOCALAPPDATA\Microsoft\WindowsApps\wsb.exe"
 & $tp --root build/testpilot liu_kai_decoder --case decoder-windows-sandbox
+# 升級測例需用比 0.1.6 新的候選版，前一個沙盒關閉後再執行。
+$env:LIUKAI_REFERENCE_SETUP = (Resolve-Path 'liu-kai-windows-0.1.6-x64-setup.exe').Path
+& $tp --root build/testpilot liu_kai_decoder --case decoder-windows-upgrade
 ```
 
-沙盒案例先在主機編譯既有輸入測試宿主並驗證測試契約，只在新建的沙盒內安裝。測試包唯讀，只有此次的 `guest/` 輸出資料夾可寫。結束時只停止此次建立的沙盒。這個案例測全新安裝，跨版升級與解除安裝另外驗收。
+兩個沙盒案例先在主機編譯既有輸入測試宿主並驗證測試契約，只在新建的沙盒內安裝。測試包唯讀，只有此次的 `guest/` 輸出資料夾可寫。結束時只停止此次建立的沙盒。升級案例核對舊版安裝檔 SHA-256、過渡檔雜湊、重開機清理排程及卸載後目錄，不重啟主機。
 
-Windows 會優先使用 `LIUKAI_A2_BASE`，未設定時使用 repo 原有的公開資產產生相同索引。安裝目錄只含一份 `dictionary.a2`。舊目錄可繼續讀取 TSV；若目錄內已有 A2 但內容毀損，禁止切到同目錄的舊檔。測試涵蓋資料移除後的既有工作階段、重開、兩種查詢工具與封裝 DLL。上述回放與隔離文件驗證不能取代沙盒升級測試。
+Windows 會優先使用 `LIUKAI_A2_BASE`，未設定時使用 repo 原有的公開資產產生相同索引。安裝包的主字表只含 `dictionary.a2`。舊目錄可繼續讀取 TSV。若目錄內已有 A2 但內容毀損，禁止切到同目錄的舊檔。升級時由已核對雜湊的 A2 產生相容資料，測試包若沿用 0.1.6 或以前的版號，僅在解除安裝時移除，不為可能重用的舊版路徑排定開機刪除。
 
 Android 發行建置需要 `LIUKAI_A2_BASE`、NDK 27.0.12077973 和 CMake 3.22.1。未設定時保留原有的本地字表及無字表開發建置。內建 A2 只載入一次，自訂詞在繁中查詢時合併，匯入的字表優先，清除後回到內建資料。以 TestPilot 的 Kotlin 逐鍵測例和原先 `CompiledTable` 的合併結果對照，涵蓋同碼優先、長碼、反查、同音排序、萬用字及翻頁。
 

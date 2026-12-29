@@ -40,6 +40,12 @@ function Invoke-LayoutTest([string]$Msi, [string]$Failure, [string[]]$Switches) 
 function Build-UserContext([string]$ToolchainBin, [string]$Directory, [string]$Version, $Files,
                            [string]$OutputName, [string]$Failure) {
     $constants = [ordered]@{RuntimeVersion=$Version}
+    # The historical R64 migration patch has no A2 or upgrade-view action.
+    $constants.DictionarySha256 = if ($Files['dictionary.a2']) { Get-Sha256 $Files['dictionary.a2'] } else { '' }
+    # Prior releases own dictionary.tsv permanently. Never queue deletion
+    # for a name that a reinstall of one of those versions can use.
+    $constants.TransientTable = if ($Version -cmatch '^[0-9]+\.[0-9]+\.[0-9]+$' -and
+        [version]$Version -gt [version]'0.1.6') { 'yes' } else { 'no' }
     $bound = [ordered]@{ManifestSha256='package-manifest.json'; HelperSha256='LiuKaiInstaller.exe';
         TsfSha256='BoshiamyTsf.dll'; SettingsSha256='LiuKaiSettings.exe'; BrandingSha256='branding.dll';
         DiagnosticsSha256='collect-install-diagnostics.ps1'; HistorySha256='legacy-history-probe.exe'}

@@ -269,7 +269,7 @@ def windows_dist():
     return version, dist, runtime, installer
 
 
-def windows_sandbox(tmp, output):
+def windows_sandbox(tmp, output, upgrade=False):
     version, dist, runtime, installer = windows_dist()
     check(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version), "invalid product version")
     packet = tmp / "packet"
@@ -292,6 +292,13 @@ def windows_sandbox(tmp, output):
                 "dll": hashlib.sha256((runtime / "BoshiamyTsf.dll").read_bytes()).hexdigest()}
     check((dist / "release/SHA256SUMS.txt").read_text().strip().split() ==
           [expected["setup"], installer.name], "release setup mismatch")
+    if upgrade:
+        check(tuple(map(int, version.split("."))) > (0, 1, 6), "expected a newer version")
+        previous = packet / "previous.exe"
+        shutil.copyfile(os.environ["LIUKAI_REFERENCE_SETUP"], previous)
+        expected["previous"] = hashlib.sha256(previous.read_bytes()).hexdigest()
+        check(expected["previous"] == "5325f850ee7cb68b3a33f0cd1681c97ede4ab6c9c67d6374d45aaab955ad2cfa",
+              "expected Windows 0.1.6")
     write(packet / "expected.json", expected)
     write(output / "expected.json", expected)
     guest = output / "guest"
@@ -300,6 +307,7 @@ def windows_sandbox(tmp, output):
     result = json.loads((guest / "result.json").read_bytes())
     check(result["verified"] == expected, "unexpected installation")
     return {"installed_image": 1, "os_input_cases": len(result["passed"]),
+            "upgraded_and_removed": int(result.get("upgraded_and_removed") is True),
             "focus_shift": int("winforms_textbox-shift_english-focus_away_back" in result["passed"])}
 
 
@@ -554,6 +562,60 @@ def verify_image(tmp, output, table, image, *, replay_windows=False):
     return {**metrics, "control_bytes": image.stat().st_size}
 
 
+def product_windows_profile(tmp, output, table, image, expected):
+    old = baseline(tmp, "windows/native/*.hpp")
+    source = HERE / "windows_engine.cpp"
+    flags = subprocess.check_output(["pwsh", "-NoProfile", "-NonInteractive", "-File",
+                                     ROOT / "windows/native/windows-release-flags.ps1"], text=True).splitlines()
+    for name, root, asset in (("tsv", old, table), ("index", ROOT, image)):
+        runtime = tmp / name
+        runtime.mkdir()
+        shutil.copyfile(asset, runtime / ("dictionary" + asset.suffix))
+        run(os.environ.get("CXX", "g++"), *flags, "-I", root / "windows/native",
+            source, "-lpsapi", "-o", tmp / (name + ".exe"))
+    script = tmp / "script.txt"
+    with table.open(encoding="utf-8-sig") as data:
+        modes = ("TRADITIONAL", "SIMPLIFIED", "TW_SIMPLIFIED", "JAPANESE")
+        keys = dict.fromkeys((modes.index(r["section"]), r["code"])
+                             for r in csv.DictReader(data, delimiter="\t", quoting=csv.QUOTE_NONE))
+    check(len(keys) == expected["control_keys"], "incomplete Windows script")
+    script.write_text("".join(f"{mode} {key}\n" for mode, key in keys), encoding="ascii")
+    fields = "load_us,first_us,private_delta,working_set_delta,events,p50_ns,p95_ns,p99_ns"
+    samples = ["trial,format," + fields + "\n"]
+    reference = None
+    for trial in range(5):
+        for name in (("index", "tsv") if trial % 2 else ("tsv", "index")):
+            trace = tmp / "trace.txt"
+            row = subprocess.check_output([tmp / (name + ".exe"), tmp / name, script, trace], text=True)
+            digest = hashlib.sha256(trace.read_bytes()).digest()
+            if reference is None:
+                reference = digest
+            check(digest == reference, "Windows engine output changed")
+            samples.append(f"{trial},{name}," + row)
+    (output / "windows-engine.csv").write_text("".join(samples), encoding="ascii")
+    profile = {"baseline_commit": BASE_COMMIT, "keys": len(keys)}
+    for name in ("tsv", "index"):
+        rows = [r for r in csv.DictReader(samples) if r["format"] == name]
+        check(len(rows) == 5 and all(int(r["events"]) == expected["windows_events"] for r in rows),
+              "incomplete Windows engine replay")
+        for key in fields.split(","):
+            profile[name + "_" + key] = statistics.median(float(r[key]) for r in rows)
+    write(output / "windows-profile.json", profile)
+    def old_host_matches(label):
+        legacy = tmp / label / "upgrade-fixture"
+        shutil.copytree(tmp / "tsv", legacy)
+        registered = tmp / label / "registered"
+        shutil.copytree(tmp / "index", registered)
+        run(tmp / "tsv.exe", legacy, script, trace, registered)
+        return hashlib.sha256(trace.read_bytes()).digest() == reference
+
+    check(not old_host_matches("control-host"), "upgrade control did not exercise lazy loading")
+    run(tmp / "events.exe", "--upgrade-view", tmp / "index")
+    check((tmp / "index/dictionary.tsv").read_bytes() == table.read_bytes(), "wrong compatibility view")
+    check(old_host_matches("with-view"), "old process lost candidates on upgrade")
+    write(output / "windows-upgrade.json", {"pre_a2_control_reproduced": 1, "events": expected["windows_events"]})
+
+
 def product_index(tmp, output):
     base = Path(os.environ.pop("LIUKAI_A2_BASE"))
     check(base.suffix == ".a2", "use the rebuilt A2 image")
@@ -567,10 +629,7 @@ def product_index(tmp, output):
     metrics = verify_image(tmp, output, table, image, replay_windows=True)
     check(hashlib.sha256(image.read_bytes()).hexdigest() == PRODUCT_SHA256, "unexpected product A2")
     if os.name == "nt":
-        profile = windows_profile(tmp, output, table, image)
-        check(profile["pairs"] == metrics["control_pairs"] and profile["keys"] == metrics["control_keys"],
-              "incomplete Windows profile")
-        write(output / "windows-profile.json", profile)
+        product_windows_profile(tmp, output, table, image, metrics)
     write(output / "a2-sha256.json", {"dictionary.a2": PRODUCT_SHA256})
     return {**metrics, "product_identical": 1}
 
@@ -646,14 +705,26 @@ def compatibility(tmp, output, rebuild=False):
 ANDROID_ABIS = {"armeabi-v7a": 40, "arm64-v8a": 183, "x86": 3, "x86_64": 62}
 
 
-def check_abi(abi, data):
+def check_abi(abi, library):
+    data = library.read_bytes()
     kind = 2 if abi.endswith("64") or abi == "arm64-v8a" else 1
     check(data[:6] == b"\x7fELF" + bytes([kind, 1]) and
           int.from_bytes(data[18:20], "little") == ANDROID_ABIS[abi], "ABI mismatch")
-    check(b"Java_com_hamanpaul_liukai_decoder_NativeIndex_lookup\0" in data, "missing JNI")
+    prebuilt = Path(os.environ["ANDROID_HOME"]) / "ndk/27.0.12077973/toolchains/llvm/prebuilt"
+    reader, = prebuilt.glob("*/bin/llvm-readelf" + EXE)
+    lines = subprocess.check_output([reader, "-W", "-l", "--dyn-syms", library], text=True).splitlines()
+    exports = {row[-1] for line in lines if len(row := line.split()) == 8
+               and row[4] in ("GLOBAL", "WEAK") and row[6] != "UND"}
+    methods = "symbols metadata frequency matches open release lookup next reverse".split()
+    check(exports == {"Java_com_hamanpaul_liukai_decoder_NativeIndex_" + name for name in methods},
+          f"unexpected JNI exports for {abi}")
+    if kind == 2:
+        alignments = [int(line.split()[-1], 16) for line in lines if line.strip().startswith("LOAD ")]
+        check(alignments and min(alignments) >= 16384, f"unaligned ELF segments for {abi}")
+    return len(data)
 
 
-def android_package(output, release=False):
+def android_package(tmp, output, release=False):
     metrics = {}
     if release:
         apk = Path(os.environ["LIUKAI_RELEASE_APK"])
@@ -668,6 +739,8 @@ def android_package(output, release=False):
     else:
         gradle(":app:testDebugUnitTest", ":app:assembleDebug", ":app:assembleDebugAndroidTest")
         apk = ROOT / "app/build/outputs/apk/debug/app-debug.apk"
+    sdk = Path(os.environ["ANDROID_HOME"])
+    run(sdk / "build-tools/35.0.0" / ("zipalign" + EXE), "-c", "-P", "16", "4", apk)
     sizes = {}
     with zipfile.ZipFile(apk) as archive:
         check("assets/bundled.liutable" not in archive.namelist(), "duplicate bundled data")
@@ -676,9 +749,11 @@ def android_package(output, release=False):
         check(hashlib.sha256(image).hexdigest() == PRODUCT_SHA256, "wrong APK dictionary")
         check(PRODUCT_SHA256[:16] in archive.read("assets/dictionary-report.txt").decode(), "wrong report")
         for abi in ANDROID_ABIS:
-            data = archive.read(f"lib/{abi}/libliukai_decoder.so")
-            check_abi(abi, data)
-            sizes[abi] = len(data)
+            native = archive.getinfo(f"lib/{abi}/libliukai_decoder.so")
+            check(native.compress_type == zipfile.ZIP_STORED, f"compressed native library for {abi}")
+            library = tmp / f"{abi}.so"
+            library.write_bytes(archive.read(native))
+            sizes[abi] = check_abi(abi, library)
     write(output / "payload.json", {"dictionary_sha256": PRODUCT_SHA256, "native_bytes": sizes,
                                    "apk_bytes": apk.stat().st_size, "apk_sha256": hashlib.sha256(apk.read_bytes()).hexdigest()})
     return {**metrics, "apk_bytes": apk.stat().st_size, "image_verified": 1,
@@ -698,11 +773,10 @@ def ndk(tmp, target=None):
         run(cmake, "-S", DECODER / "jni", "-B", dest, "-G", "Ninja",
             "-DCMAKE_MAKE_PROGRAM=" + (tools / ("ninja" + EXE)).as_posix(),
             "-DCMAKE_TOOLCHAIN_FILE=" + toolchain.as_posix(), "-DANDROID_ABI=" + abi,
-            "-DANDROID_PLATFORM=android-30", "-DCMAKE_BUILD_TYPE=Release")
+            "-DANDROID_PLATFORM=android-30", "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON",
+            "-DCMAKE_BUILD_TYPE=Release")
         run(cmake, "--build", dest, "--parallel", "2")
-        data = (dest / "libliukai_decoder.so").read_bytes()
-        check_abi(abi, data)
-        metrics[abi + "_bytes"] = len(data)
+        metrics[abi + "_bytes"] = check_abi(abi, dest / "libliukai_decoder.so")
     return {"abis": len(metrics), **metrics}
 
 
@@ -776,7 +850,7 @@ def main(action, output):
         elif action == "a2-product":
             metrics = product_index(tmp, output)
         elif action in ("android-package", "android-release"):
-            metrics = android_package(output, release=action == "android-release")
+            metrics = android_package(tmp, output, release=action == "android-release")
         elif action == "android-storage":
             metrics = android_storage(output)
         elif action == "gradle":
@@ -818,8 +892,8 @@ def main(action, output):
             metrics = windows_events(tmp)
         elif action == "windows-package":
             metrics = windows_package(tmp, output)
-        elif action == "windows-sandbox":
-            metrics = windows_sandbox(tmp, output)
+        elif action in ("windows-sandbox", "windows-upgrade"):
+            metrics = windows_sandbox(tmp, output, upgrade=action == "windows-upgrade")
         elif action == "windows-delta":
             metrics = windows_gradle_delta(tmp, output)
         elif action == "ndk":

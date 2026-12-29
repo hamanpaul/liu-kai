@@ -76,7 +76,8 @@ def test_environment(subject, monkeypatch, tmp_path):
 
 def test_reference_boundaries(subject, monkeypatch, tmp_path):
     p, cases = subject
-    for name in (decoder.DATA, decoder.REFERENCE, decoder.APK, decoder.RELEASE_APK, decoder.PATCH, decoder.BASE):
+    for name in (decoder.DATA, decoder.REFERENCE, decoder.APK, decoder.RELEASE_APK, decoder.PATCH, decoder.BASE,
+                 decoder.SETUP):
         monkeypatch.setenv(name, str(tmp_path / name))
     readers = {"b1-ranking", "b3-compare", "release-parity", "offline-control",
                "bundle-identity", "windows-layouts", "b4-compare", "b4-release-parity", "a2-compat", "a2-product"}
@@ -91,15 +92,17 @@ def test_reference_boundaries(subject, monkeypatch, tmp_path):
         assert (decoder.REFERENCE in child) == (key in readers)
         assert (decoder.APK in child) == (key in ("bundle-identity", "android-release"))
         assert (decoder.RELEASE_APK in child) == (key == "android-release")
+        assert (decoder.SETUP in child) == (key == "windows-upgrade")
         assert (decoder.PATCH in child) == (key == "a2-rebuild")
         assert (decoder.BASE in child) == (key in ("a2-product", "android-package"))
         if key in readers or key == "a2-rebuild":
             assert "private" not in response["output"]
 
 
-def test_sandbox_install_is_not_retried(subject, monkeypatch):
+@pytest.mark.parametrize("case", ["windows-sandbox", "windows-upgrade"])
+def test_sandbox_install_is_not_retried(subject, monkeypatch, case):
     p, cases = subject
-    job = dict(cases["windows-sandbox"], _attempt_index=2)
+    job = dict(cases[case], _attempt_index=2)
     worker = Mock()
     monkeypatch.setattr(subprocess, "run", worker)
     result = p.execute_step(job, job["steps"][0], None)

@@ -7,6 +7,7 @@
 #include "registration-error.hpp"
 #include "fresh-root.hpp"
 #include "retired-files.hpp"
+#include "upgrade-table.hpp"
 #include "modern-categories.hpp"
 #include "failure-collector.hpp"
 #include "early-failure-collector.hpp"
@@ -381,7 +382,8 @@ extern "C" __declspec(dllexport) UINT __stdcall PrepareFreshRegistration(MSIHAND
     if (!set_properties(install, {L"ResumeDoctorAfterUpgrade"}, data))
         trace_stage(install, L"doctor-resume-data-unavailable");
     return prepare_failure_collection(install, L"CollectInstallFailure", sid, root) &&
-        set_properties(install, {L"RecoverLegacyOrphan", L"RegisterFresh", L"RollbackFresh"}, data) &&
+        set_properties(install, {L"RecoverLegacyOrphan", L"RegisterFresh", L"RollbackFresh",
+                                 L"CreateUpgradeView", L"UndoUpgradeView"}, data) &&
         set_properties(install, {L"LIUKAIINSTALLTOKEN"}, widen_ascii(token)) &&
         set_properties(install, {L"LIUKAIINSTALLSID"}, sid) ? ERROR_SUCCESS : ERROR_INSTALL_FAILURE;
 }
@@ -408,6 +410,50 @@ extern "C" __declspec(dllexport) UINT __stdcall RecoverLegacyOrphan(MSIHANDLE in
         action.check(HRESULT_FROM_WIN32(code), L"script");
         action.trace(L"complete");
     });
+}
+
+// Only an upgrade from a text deployment needs this view. Never take paths
+// or file contents from the previous installation or from MSI search results.
+static UINT upgrade_view(MSIHANDLE install, bool undo) {
+    const Action action{install, L"upgrade-view-"};
+    return action.run([&] {
+        const Context context(install, 5);
+        action.check(context.status, context.stage);
+        const auto directory = fs::path(context.request().x64_binary_path).parent_path();
+        const auto target = directory / L"dictionary.tsv";
+        if (undo && retired_files::absent(target)) return;
+        const auto image = directory / L"dictionary.a2";
+        std::string bytes;
+        action.require(absolute_no_reparse(image, true) &&
+                       boshiamy::win32::read_file(image, 3u << 20, &bytes) == ERROR_SUCCESS &&
+                       storage::sha256_bytes(bytes) == kWixDictionarySha256, L"image", HRESULT_FROM_WIN32(ERROR_CRC));
+        const auto text = liukai::upgrade::legacy_table(std::make_shared<const liukai::Image>(std::move(bytes)));
+        const auto hash = storage::sha256_bytes(text);
+        if (undo) {
+            action.require(retired_files::verified(target, hash) && DeleteFileW(target.c_str()),
+                           L"rollback", E_ACCESSDENIED);
+            return;
+        }
+        bool written = false;
+        {
+            auto file = storage::create_new(target);
+            if (!file) action.check(HRESULT_FROM_WIN32(GetLastError()), L"create");
+            written = boshiamy::win32::write_all(file.get(), text) == ERROR_SUCCESS && FlushFileBuffers(file.get());
+        }
+        if (!written) DeleteFileW(target.c_str());
+        action.require(written, L"write", HRESULT_FROM_WIN32(ERROR_WRITE_FAULT));
+        // Commit only. A test build may still have an old release number.
+        // In that case let MSI remove the view on uninstall, never at boot.
+        if (std::string_view(kWixTransientTable) == "yes")
+            action.check(retired_files::move_verified(target, nullptr, hash), L"schedule");
+        action.trace(L"ready");
+    });
+}
+extern "C" __declspec(dllexport) UINT __stdcall CreateUpgradeView(MSIHANDLE install) {
+    return upgrade_view(install, false);
+}
+extern "C" __declspec(dllexport) UINT __stdcall UndoUpgradeView(MSIHANDLE install) {
+    return upgrade_view(install, true);
 }
 
 extern "C" __declspec(dllexport) UINT __stdcall RegisterFresh(MSIHANDLE install) {

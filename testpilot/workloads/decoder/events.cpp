@@ -2,6 +2,7 @@
 #include "engine_loader.hpp"
 #include "lookup.hpp"
 #include "analysis_hints.hpp"
+#include "wix/upgrade-table.hpp"
 #include <fstream>
 #include <sstream>
 
@@ -40,6 +41,18 @@ Outcome step(Input& engine,char event) {
 }
 
 int main(int argc,char** argv) {
+    if (argc==3 && std::string_view(argv[1])=="--upgrade-view") {
+        const auto folder=std::filesystem::path(argv[2]);
+        std::ifstream in(folder/"dictionary.a2",std::ios::binary);
+        check(in && !std::filesystem::exists(folder/"dictionary.tsv"));
+        std::string bytes(std::istreambuf_iterator<char>(in),{});
+        auto image=std::make_shared<const liukai::Image>(std::move(bytes));
+        std::ofstream out(folder/"dictionary.tsv",std::ios::binary);
+        out<<liukai::upgrade::legacy_table(image);
+        out.close();
+        check(out);
+        return 0;
+    }
     check(argc==4 || (argc==5 && std::string_view(argv[4])=="--all"));
     std::ifstream table(argv[1],std::ios::binary);
     auto dictionary=load_dictionary(table);

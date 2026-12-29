@@ -8,17 +8,37 @@ Start-Transcript -Path C:\Results\guest.log
 function Assert-Hash([string]$Path, [string]$Expected) {
     if ((Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash -ine $Expected) { throw "Unexpected hash: $Path" }
 }
+function Invoke-Setup([string]$Path, [string]$Operation, [string]$Stage) {
+    $p = Start-Process $Path -ArgumentList "/$Operation /quiet /norestart /log C:\Results\$Stage.log" -WorkingDirectory $env:TEMP -WindowStyle Hidden -PassThru
+    $null = $p.Handle
+    if (!$p.WaitForExit(180000) -or $p.ExitCode -notin @(0,3010)) { throw "$Stage failed: $($p.ExitCode)" }
+}
 $expected = Get-Content C:\Packet\expected.json -Raw | ConvertFrom-Json
+$upgrade = $expected.PSObject.Properties.Name -contains 'previous'
+if ($upgrade) {
+    $previous = Join-Path $env:TEMP 'previous.exe'
+    Copy-Item C:\Packet\previous.exe -Destination $previous
+    Assert-Hash $previous $expected.previous
+    Invoke-Setup $previous install previous
+    $oldTable = "$product\versions\0.1.6\x64\dictionary.tsv"
+    $oldHash = (Get-FileHash $oldTable).Hash
+}
 $setup = Join-Path $env:TEMP 'setup.exe'
 Copy-Item C:\Packet\setup.exe -Destination $setup
 Assert-Hash $setup $expected.setup
-$p = Start-Process $setup -ArgumentList '/install /quiet /norestart /log C:\Results\install.log' -WorkingDirectory $env:TEMP -WindowStyle Hidden -PassThru
-$null = $p.Handle
-if (!$p.WaitForExit(180000) -or $p.ExitCode -ne 0) { throw "Clean install failed: $($p.ExitCode)" }
+Invoke-Setup $setup install install
 $runtime = Join-Path $product "versions\$($expected.version)\x64"
 Assert-Hash "$runtime\BoshiamyTsf.dll" $expected.dll
 Assert-Hash "$runtime\dictionary.a2" $expected.image
-if (Test-Path "$runtime\dictionary.tsv") { throw 'Unexpected second dictionary.' }
+if ($upgrade) {
+    if (Test-Path $oldTable) { throw 'Old runtime was not retired.' }
+    Assert-Hash "$runtime\dictionary.tsv" $oldHash
+    $manager = 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager'
+    $pending = Get-ItemPropertyValue -Path $manager -Name PendingFileRenameOperations
+    if ($pending -notcontains "\??\$runtime\dictionary.tsv" -or $pending -contains "\??\$oldTable") {
+        throw 'Unexpected reboot cleanup for the legacy table.'
+    }
+} elseif (Test-Path "$runtime\dictionary.tsv") { throw 'Unexpected second dictionary.' }
 $passed = @()
 $runner = 'C:\Packet\windows\native\tests\run-input-sandbox-tests.ps1'
 foreach ($editor in 'winforms_textbox','richedit50w','wpf_textbox') {
@@ -45,5 +65,9 @@ foreach ($editor in 'winforms_textbox','richedit50w','wpf_textbox') {
         $passed += $name
     }
 }
-@{verified=$expected; passed=$passed} | ConvertTo-Json -Depth 4 | Set-Content C:\Results\result.json -Encoding UTF8
+if ($upgrade) {
+    Invoke-Setup $setup uninstall uninstall
+    if (Test-Path $product) { throw 'Runtime remains after uninstall.' }
+}
+@{verified=$expected; passed=$passed; upgraded_and_removed=$upgrade} | ConvertTo-Json -Depth 4 | Set-Content C:\Results\result.json -Encoding UTF8
 Stop-Transcript
