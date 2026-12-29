@@ -36,13 +36,17 @@ def sound_key(root, reading):
 
 def lexical_data(archive):
     sounds, variants, simplified, traditional = {}, defaultdict(set), {}, {}
+    totals = {}
     with zipfile.ZipFile(archive) as z:
-        for name in ("Readings", "Variants"):
+        for name in ("Readings", "Variants", "IRGSources"):
             for line in z.read("Unihan_" + name + ".txt").decode().splitlines():
                 if not line.startswith("U+"):
                     continue
                 cp, field, value = line.split("\t")
-                if field == "kMandarin":
+                if field == "kTotalStrokes" and value.isdecimal():
+                    # A region-dependent count needs its own stroke trace.
+                    totals[chr(int(cp[2:], 16))] = int(value)
+                elif field == "kMandarin":
                     sounds[chr(int(cp[2:], 16))] = value.split()
                 elif field in ("kTraditionalVariant", "kSimplifiedVariant"):
                     char = chr(int(cp[2:], 16))
@@ -52,7 +56,11 @@ def lexical_data(archive):
                     direction[char] = forms
     unique = {c: other for c, choices in variants.items() if len(choices) == 1
               for other in choices if c != other and variants.get(other) == {c}}
-    return sounds, unique, simplified, traditional
+    return sounds, unique, simplified, traditional, totals
+
+
+def regional_widths(totals, traces):
+    return totals | {c: len(paths) for c, paths in traces.items()}
 
 
 def primitives(visual, sounds, aliases):
@@ -163,7 +171,7 @@ def features(geo, strokes, optics, structure, crossing, embedded, data, extra):
         else:
             shapes[region, ch] = (flag, last, parts)
             fallback[region][ch] = parts
-    sounds, aliases, simplified, traditional = lexical_data("Unihan.zip")
+    sounds, aliases, simplified, traditional, totals = lexical_data("Unihan.zip")
     keys = dict(primitives(visual, sounds, aliases))
     with Path("simplified.tsv").open("w", encoding="utf-8") as single, \
             Path("conversion.tsv").open("w", encoding="utf-8") as directed:
@@ -237,6 +245,13 @@ def features(geo, strokes, optics, structure, crossing, embedded, data, extra):
             bars_conflict=sum(c in mapping and mapping[c] != key for c, key in detected.items()))
         component[r] = structure.shortcut_reader(expressions[r], mapping, fallback[r], bars[r])
     sections = defaultdict(dict)
+    region_sections = defaultdict(dict)
+    largest = {}
+    matched = defaultdict(dict)
+    for r, mapping in keys.items():
+        traces = medians if r == "G" else native[r]
+        sizes = regional_widths(totals, traces)
+        largest[r] = structure.maximal_reader(local[r], mapping, fallback[r], sizes)
     alternatives_by_form = defaultdict(dict)
 
     def offer(index, family, code, tail):
@@ -303,6 +318,19 @@ def features(geo, strokes, optics, structure, crossing, embedded, data, extra):
         def letters(sequence):
             return "".join(mapping.get(r, "?") for r in sequence)
 
+        if form not in mapping:
+            candidates = largest[region](form)
+            if len(candidates) == 1 and candidates[0] != parts:
+                matched[region][form] = candidates[0]
+            for seq in candidates:
+                end = independent_sections(seq, boxes, form) or known_tail(declared, seq, ends[region])
+                offer(index, "maximal", letters(seq), end)
+                # If the root-based ending and the local pen stroke disagree,
+                # compare both, keeping the evidence sources separate.
+                stroke = (endings if region == "G" else models[region][1]).get(form)
+                if len(seq) <= 2 and not closing and stroke and stroke != end:
+                    offer(index, "maximal_tail", letters(seq), stroke)
+
         # Keep a single alternative *before* truncation and completion.
         # TW_SIMPLIFIED shares the written T forms and never supplies a donor.
         if mode != "TW_SIMPLIFIED" and form not in mapping:
@@ -339,6 +367,8 @@ def features(geo, strokes, optics, structure, crossing, embedded, data, extra):
         coverage[region]["different"] += int(bool(paths) and paths != local_paths)
         read, tails, sizes, _ = models[region]
         local_split, order, section, frame = read(*shape)
+        if form not in mapping and section != parts and section and all(c in mapping for c in section):
+            region_sections[region][form] = section
         tail = closing or tails.get(form) or last
         # Retain even an abstention for the one-reading replacement control.
         print(index, "native_sections", letters(section) or "?", tail, sep="\t", file=extra)
@@ -379,6 +409,12 @@ def features(geo, strokes, optics, structure, crossing, embedded, data, extra):
         changes[r].update({name: embedded.bounded(structure, expressions[r], mapping, raw, choices)
                            for name, choices in (("bounded_alias", paired), ("bounded_edges", compact),
                                                  ("bounded_initial", initial), ("alias_edges", alias_edges))})
+        # These two controls use only local or untagged structures. Other
+        # regional IDS are not evidence for the boundaries of this glyph.
+        selected = {token: expressions[r][token] if expressions[r][token] in forms else forms[0]
+                    for token, forms in local[r].items()}
+        for name, choices in (("maximal_inner", matched[r]), ("regional_inner", region_sections[r])):
+            changes[r][name] = embedded.bounded(structure, selected, mapping, raw, choices)
     usage = defaultdict(Counter)
     for index, (_, _, region, form, _) in enumerate(rows("scope.tsv")):
         number, declared, _ = shapes.get((region, form), ("0", "?", "?"))

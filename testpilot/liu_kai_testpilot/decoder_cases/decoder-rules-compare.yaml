@@ -218,6 +218,42 @@ pass_criteria:
   - {metric: strokes_T_glyphs, equals: 2184}
   - {metric: strokes_T_new, equals: 33}
   - {metric: substitution_changed, equals: 403}
+  - {metric: largest_changed_prefixes, equals: 0}
+  - {metric: largest_extendable_leaves, equals: 0}
+  - {metric: largest_new_keys, equals: 6}
+  - {metric: largest_new_prefixes, equals: 0}
+  - {metric: largest_proposed, equals: 211808}
+  - {metric: maximal_inner_applications, equals: 4135}
+  - {metric: maximal_inner_components, equals: 246}
+  - {metric: regional_inner_applications, equals: 254}
+  - {metric: regional_inner_components, equals: 24}
+  - {metric: windows_largest_lost, equals: 0}
+  - {metric: android_largest_lost, equals: 0}
+  - {metric: windows_largest_added, equals: 0}
+  - {metric: android_largest_added, equals: 0}
+  - {metric: largest_ranked_lost_hits, equals: 0}
+  - {metric: largest_ranked_top_loss, equals: 0}
+  - {metric: largest_ranked_full_loss, equals: 0}
+  - {metric: largest_rounds, equals: 9}
+  - {metric: largest_probes_per_index, equals: 3817216}
+  - {metric: largest_multi_code_misses, equals: 4119}
+  - {metric: largest_only_code_misses, equals: 3174}
+  - {metric: largest_ranked_extra_keys, equals: 50568}
+  - {metric: largest_ranked_full, equals: 19372}
+  - {metric: largest_ranked_full_gain, equals: 0}
+  - {metric: largest_ranked_hit, equals: 30902}
+  - {metric: largest_ranked_new_hits, equals: 0}
+  - {metric: largest_ranked_top, equals: 24104}
+  - {metric: largest_stroke_queries, equals: 112807}
+  - {metric: largest_unresolved, equals: 34363}
+  - {metric: maximal_hit, equals: 0}
+  - {metric: maximal_inner_hit, equals: 2}
+  - {metric: maximal_inner_novel, equals: 16}
+  - {metric: maximal_novel, equals: 468}
+  - {metric: maximal_tail_hit, equals: 0}
+  - {metric: maximal_tail_novel, equals: 45}
+  - {metric: regional_inner_hit, equals: 0}
+  - {metric: regional_inner_novel, equals: 46}
   - {metric: glyphs_changed_prefixes, equals: 0}
   - {metric: glyphs_extendable_leaves, equals: 0}
   - {metric: glyphs_new_keys, equals: 0}

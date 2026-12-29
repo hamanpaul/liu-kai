@@ -112,8 +112,16 @@ pass_criteria:
   - {metric: glyphs_tw_matched, equals: 13633}
   - {metric: glyphs_exceptions, equals: 34365}
   - {metric: glyphs_excluded, equals: 173701}
-  - {metric: exceptions_bytes, equals: 285312}
-  - {metric: ranks_bytes, equals: 187772}
+  - {metric: glyphs_unresolved_bytes, equals: 285312}
+  - {metric: glyphs_rank_bytes, equals: 187772}
+  - {metric: largest_formula, equals: 37534}
+  - {metric: largest_added, equals: 2}
+  - {metric: largest_han_matched, equals: 15629}
+  - {metric: largest_tw_matched, equals: 13633}
+  - {metric: largest_exceptions, equals: 34363}
+  - {metric: largest_excluded, equals: 174274}
+  - {metric: exceptions_bytes, equals: 285296}
+  - {metric: ranks_bytes, equals: 187782}
   - {metric: control_bytes, equals: 587912}
   - {metric: han_in_scope, equals: 20026}
   - {metric: han_generated, equals: 19828}

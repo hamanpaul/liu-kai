@@ -79,10 +79,69 @@ def check_variants(decoder, structure):
     assert embedded["bounded"](structure, ids, roots, raw, {"甲": "水?"})("丁") == ()
 
 
+def check_maximal_reader(structure):
+    build = structure["maximal_reader"]
+    roots = dict(zip("木口土林森水火辶", "moelswfz", strict=True))
+    widths = dict(zip("木口土林森水火辶", (4, 3, 3, 8, 12, 4, 4, 3), strict=True))
+
+    # These are synthetic shapes. A complete named root remains intact;
+    # unnamed equivalents may associate only along the same ordered axis.
+    local = {"林": ("⿰木口",), "森": ("⿲木口土",),
+             "甲": ("⿰木⿰口土",), "乙": ("⿰⿰木口土",),
+             "丙": ("⿲木口土",), "丁": ("⿰木戊",), "戊": ("⿰口土",),
+             "己": ("⿱木⿰口土",), "庚": ("⿰口⿰木土",),
+             "辛": ("⿺辶⿰木口",), "壬": ("⿱林土",), "癸": ("⿳木口土",)}
+    read = build(local, roots, {"林": "木口", "森": "木口土"}, widths)
+    assert read("林") == ("林",) and read("森") == ("森",)
+    assert all(read(char) == ("森",) for char in "甲乙丙丁")
+    assert read("己") == ("木口土",) and read("癸") == ("木口土",)
+    assert read("庚") == ("口木土",)
+    assert read("辛") == ("林辶",) and read("壬") == ("林土",)
+
+    # Either adjacent pair of a three-part expression can form a root.
+    # The first different root wins by stroke count, not the sum or tail.
+    pairs = {"林": ("⿰木口",), "森": ("⿰口土",),
+             "甲": ("⿲木口土",), "乙": ("⿳木口土",)}
+    assert build(pairs, roots, {}, widths)("甲") == ("林土",)
+    assert build(pairs, roots, {}, widths)("乙") == ("木口土",)
+    right = {key: value for key, value in pairs.items() if key != "林"}
+    assert build(right, roots, {}, widths)("甲") == ("木森",)
+
+    # Matching leaves do not prove a root's identity, and two different
+    # named roots with the same structure make that substitution ambiguous.
+    ambiguous = local | {"水": ("⿰木口",), "子": ("⿰木口",),
+                         "丑": ("⿱木口",), "寅": ("⿰口木",)}
+    read = build(ambiguous, roots, {}, widths)
+    assert read("子") == read("丑") == ("木口",)
+    assert read("寅") == ("口木",) and read("林") == ("林",)
+
+    alternatives = {"甲": ("⿰木森", "⿰林土"),
+                    "乙": ("⿰木口", "⿰木林"),
+                    "丙": ("⿰水土", "⿰火土", "⿰水土")}
+    read = build(alternatives, roots, {}, widths)
+    assert read("甲") == ("林土",) and read("乙") == ("木林",)
+    assert read("丙") == ("水土", "火土")
+    unknown_widths = {root: count for root, count in widths.items() if root != "森"}
+    assert build(alternatives, roots, {}, unknown_widths)("甲") == ("林土", "木森")
+
+    # Only an IDS-less leaf (or a self spelling) may use its complete known
+    # fallback. Unknown strokes, malformed IDS and cycles reject that branch.
+    local = {"甲": ("⿰乙木",), "丙": ("①",), "丁": ("⿰②木",),
+             "戊": ("⿰己木",), "己": ("⿱戊土",), "庚": ("⿰木",),
+             "辛": ("辛",), "壬": ("⿰木口", "⿰癸木")}
+    fallback = {"乙": "口土", "丙": "木", "丁": "木", "戊": "口",
+                "庚": "口", "辛": "木口", "子": "木?", "丑": "木未"}
+    read = build(local, roots, fallback, widths)
+    assert read("甲") == ("口土木",) and read("乙") == ("口土",)
+    assert read("辛") == read("壬") == ("木口",)
+    assert all(read(char) == () for char in "丙丁戊己庚癸子丑寅")
+
+
 def check(decoder, job):
     check_bars(decoder)
     structure = runpy.run_path(str(decoder / "structure.py"))
     check_variants(decoder, SimpleNamespace(**structure))
+    check_maximal_reader(structure)
     parse = structure["parse"]
     assert parse("⿲牛羊馬") == ("⿲", "牛", "羊", "馬")
     for incomplete in ("", "⿰日", "⿳日月", "⿱木木木", "⿰木&foo;", "⿾木", "㇯王一"):
@@ -207,7 +266,12 @@ def check(decoder, job):
         shutil.copyfile(path, job / path.name)
     with ZipFile(job / "Unihan.zip", "w") as archive:
         archive.writestr("Unihan_Readings.txt", "")
+        archive.writestr("Unihan_IRGSources.txt", "U+6728\tkTotalStrokes\t4\nU+7530\tkTotalStrokes\t5 6\n")
         archive.writestr("Unihan_Variants.txt", "U+7532\tkSimplifiedVariant\tU+4E59\n")
+    totals = rules["lexical_data"](job / "Unihan.zip")[-1]
+    assert totals == {"木": 4}
+    assert rules["regional_widths"](totals, {"木": (1, 2, 3), "田": (1, 2)}) == {"木": 3, "田": 2}
+    assert rules["regional_widths"](totals, {}) == {"木": 4}
     (job / "scope.tsv").write_text("TRADITIONAL\t甲\tT\t甲\t1\nTRADITIONAL\t乙\tT\t乙\t2\n"
                                   "TRADITIONAL\t丙\tT\t丙\t3\nTW_SIMPLIFIED\t丁\tT\t丙\t4\n"
                                   "JAPANESE\t丙\tJ\t丙\t5\n", encoding="utf-8")

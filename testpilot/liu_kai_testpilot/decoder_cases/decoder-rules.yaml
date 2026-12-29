@@ -57,6 +57,15 @@ pass_criteria:
   - {metric: strokes_T_glyphs, equals: 2184}
   - {metric: strokes_T_new, equals: 33}
   - {metric: substitution_changed, equals: 403}
+  - {metric: largest_changed_prefixes, equals: 0}
+  - {metric: largest_extendable_leaves, equals: 0}
+  - {metric: largest_new_keys, equals: 6}
+  - {metric: largest_new_prefixes, equals: 0}
+  - {metric: largest_proposed, equals: 211808}
+  - {metric: maximal_inner_applications, equals: 4135}
+  - {metric: maximal_inner_components, equals: 246}
+  - {metric: regional_inner_applications, equals: 254}
+  - {metric: regional_inner_components, equals: 24}
   - {metric: glyphs_changed_prefixes, equals: 0}
   - {metric: glyphs_extendable_leaves, equals: 0}
   - {metric: glyphs_new_keys, equals: 0}

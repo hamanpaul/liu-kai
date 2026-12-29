@@ -205,3 +205,104 @@ def analyzer(expressions, roots, fallback):
                      ((False, False), (True, False), (True, True)))
 
     return read
+
+
+def maximal_reader(local, roots, fallback, widths):
+    """Prefer intact roots, then larger roots at the first differing position."""
+    axes = {"⿰": "⿰", "⿲": "⿰", "⿱": "⿱", "⿳": "⿱"}
+
+    @lru_cache(None)
+    def trees(char):
+        return tuple(dict.fromkeys(tree for expr in local.get(char, ())
+                                   if not any("①" <= c <= "⑳" for c in expr)
+                                   and (tree := parse(expr)) and tree != char))
+
+    @lru_cache(None)
+    def signature(item, depth=12):
+        # Open an unambiguous name only for comparison. Never use its
+        # expanded leaves as a substitute for the named root in the output.
+        if isinstance(item, str):
+            forms = trees(item)
+            if len(forms) != 1:
+                return item
+            return signature(forms[0], depth - 1) if depth else None
+        op = axes.get(item[0], item[0])
+        parts = []
+        for child in item[1:]:
+            shape = signature(child, depth)
+            if shape is None:
+                return None
+            if op in axes and isinstance(shape, tuple) and shape[0] == op:
+                parts.extend(shape[1:])
+            else:
+                parts.append(shape)
+        return (op, *parts)
+
+    index = {}
+    for root in roots:
+        for tree in trees(root):
+            shape = signature(tree)
+            if isinstance(shape, tuple) and index.setdefault(shape, root) != root:
+                index[shape] = None
+
+    def prefer(options):
+        best, kept, unranked = (), {}, {}
+        for parts in options:
+            keys = "".join(roots[r] for r in parts)
+            rank = tuple(widths.get(r, 0) for r in parts)
+            if not all(rank):
+                # Unknown stroke counts cannot defeat a measured alternative.
+                if len(unranked) < 3:
+                    unranked.setdefault(keys, parts)
+                continue
+            if rank > best:
+                best, kept = rank, {}
+            if rank == best and len(kept) < 3:
+                kept.setdefault(keys, parts)
+        for keys, parts in unranked.items():
+            kept.setdefault(keys, parts)
+        return tuple(kept.values())[:3]
+
+    def join(items, path):
+        # Bound ties after each child, before combining with the next.
+        options = ("",)
+        for child in items:
+            suffixes = visit(child, path)
+            if not suffixes:
+                return ()
+            options = prefer(a + b for a in options for b in suffixes)
+        return options
+
+    @lru_cache(8192)
+    def visit(item, path):
+        if isinstance(item, str):
+            if item in path or "①" <= item <= "⑳":
+                return ()
+            if item in roots:
+                return (item,)
+            if len(path) >= 12:
+                return ()
+            forms = trees(item)
+            if not forms:
+                parts = fallback.get(item, "")
+                if any(expr != item for expr in local.get(item, ())):
+                    return ()
+                return (parts,) if parts and all(r in roots for r in parts) else ()
+            return prefer(seq for tree in forms for seq in visit(tree, path + (item,)))
+
+        root = index.get(signature(item))
+        if root:
+            return (root,)
+        items = children(item)
+        options = join(items, path)
+        if item[0] in "⿲⿳":
+            # Only the two adjacent pairs are legal in a three-part row or stack.
+            for i in (0, 1):
+                pair = (axes[item[0]], *items[i:i + 2])
+                root = index.get(signature(pair))
+                if root:
+                    options += join([*items[:i], root, *items[i + 2:]], path)
+            return prefer(options)
+        return options
+
+    return lambda char: visit(char, ())
