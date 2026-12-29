@@ -95,7 +95,18 @@ def split(geo, segmenter, paths, enclosed=False):
     return roots if score <= .8 * n + .9 and len(roots) <= 6 else None
 
 
-def tests(geo):
+def tests(geo, visual):
+    visual_order = visual.visual_order
+    # A nested overlay can be split only if both flanks are present.
+    pair = {"吅": "⿰口口"}
+    assert visual.interleaved(pair, "⿱⿻土吅八", "土口口八", str) == "十口口一八"
+    assert visual.interleaved({}, "⿻木⿰人人", "木人人", str) == "十人人八"
+    assert visual.interleaved({}, "⿰⿻木⿰人人⿲木人人", "木人人木人人", str) == "十人人八木人人"
+    assert visual.interleaved({}, "⿰⿲木人人⿻木⿰人人", "木人人木人人", str) == "木人人十人人八"
+    assert not visual.interleaved({}, "⿱⿻木⿰人人一", "木人人八", str)
+    assert not visual.interleaved({}, "⿻木⿰人人一", "木人人", str)
+    assert not visual.interleaved(pair, "⿻土吅", "土口八", str)
+    assert not visual.interleaved({}, "⿻大⿰口人", "大口人", str)
     s = geo.resample
     h = s([(100, 300), (500, 300)])
     v = s([(300, 500), (300, 100)])
@@ -117,4 +128,16 @@ def tests(geo):
     assert split(geo, seg, (dot, h, v, dot)) == "丶十丶"
     assert split(geo, seg, (dot, dot, h, v)) is None
     assert split(geo, seg, (dot, h, v, dot), True) is None
+    widths = dict(a=1, b=1, c=1, 丶=1)
+    a, b, c = (((x, 0), (x + 5, 100)) for x in (10, 30, 50))
+    high = ((30, 0), (35, 150))
+    above, below = ((34, 140), (37, 130)), ((8, -10), (9, -12))
+    assert visual_order("cab", (c, a, b), widths) == "abc"
+    assert visual_order("abc", (a, high, c), widths) == "bac"
+    assert visual_order("a丶", (a, above), widths) == "丶a"
+    assert visual_order("丶a", (below, a), widths) == "a丶"
+    assert visual_order("丶a", (((12, 50), (13, 40)), a), widths) == "a丶"
+    assert visual_order("囗a丶", (left, bend, a, above, base), widths, True) == "囗丶a"
+    assert not visual_order("a丶", (a, b, above), widths)
+    assert not visual_order("abc", (a, a, c), widths)
     return set(cases)

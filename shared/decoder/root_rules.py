@@ -72,7 +72,7 @@ def independent_sections(parts, boxes, root):
     return ""
 
 
-def features(geo, strokes):
+def features(geo, strokes, optics):
     visual, ends, shapes = defaultdict(dict), {}, {}
     for kind, region, ch, flag, last, parts in rows("shapes.tsv"):
         if kind == "R":
@@ -81,16 +81,33 @@ def features(geo, strokes):
         else:
             shapes[region, ch] = (flag, last, parts)
     keys = dict(primitives("Unihan.zip", visual))
-    boxes = {row[1] for row in rows("ids.txt")
-             if row[0].startswith("U+") and any(f.startswith("⿴囗") for f in row[2:])}
+    boxes, expressions = set(), {r: {} for r in visual}
+    for row in rows("ids.txt"):
+        if not row[0].startswith("U+"):
+            continue
+        _, ch, *forms = row
+        if any(f.startswith("⿴囗") for f in forms):
+            boxes.add(ch)
+        for region, selected in expressions.items():
+            preferred = next((f for f in forms if region in f.partition("[")[2]), None)
+            if preferred or forms:
+                selected[ch] = (preferred or forms[0]).partition("[")[0]
+    # Existing B2 alternatives carry their original primitive sequence. Read
+    # only the shape fields, never reuse an earlier code as an answer.
+    alternatives = defaultdict(list)
+    for m, c, f, _, _, roots, origin, _ in rows("decompositions.tsv"):
+        if origin == "B2":
+            alternatives[m, c, f].append(roots)
     medians = {}
     for line in Path("graphics.txt").read_bytes().splitlines():
         glyph = json.loads(line)
         medians[glyph["character"]] = tuple(geo.resample(p) for p in glyph["medians"])
     segmenter = geo.Segmenter(medians, set().union(*keys.values()))
     endings = {c: strokes.tail(geo, paths) for c, paths in medians.items()}
+    widths = {c: len(paths) for c, paths in medians.items()}
+    widths.update({c: 1 for c in "丶一丨丿乀"})
     segmented = {}
-    for _, _, region, form, _ in rows("scope.tsv"):
+    for mode, char, region, form, _ in rows("scope.tsv"):
         number, last, parts = shapes.get((region, form), ("0", "?", "?"))
         mapping = keys[region]
         if form in mapping and form not in visual[region] and "?" in parts:
@@ -106,7 +123,16 @@ def features(geo, strokes):
         if form not in segmented:
             segmented[form] = (strokes.split(geo, segmenter, medians[form], form in boxes)
                                if form in medians and form not in mapping else None)
-        for roots, tail in ((parts, last), (parts, final), (segmented[form] or "?", final)):
+        ordered = optics.visual_order(parts, medians.get(form), widths, form in boxes)
+        ids = expressions[region]
+        def flatten(token):
+            return token if token in mapping else shapes.get((region, token), ("", "", ""))[2]
+        crossed = optics.interleaved(ids, ids.get(form, ""), parts, flatten) if form not in mapping else ""
+        other = [r for r in alternatives[mode, char, form] if r != parts]
+        other = (other + ["?", "?"])[:2]
+        for roots, tail in ((parts, last), (parts, final), (segmented[form] or "?", final),
+                            (ordered or "?", final), (crossed or "?", final),
+                            (other[0], final), (other[1], final)):
             if tail != "?" and tail not in ENDINGS:
                 raise ValueError("unrecognized final stroke")
             spelling = "".join(mapping.get(r, "?") for r in roots)
@@ -122,10 +148,11 @@ if __name__ == "__main__":
         return module
 
     geo, strokes = load("geometry"), load("b5_geometry")
-    tested = strokes.tests(geo)
+    visual = load("visual_order")
+    tested = strokes.tests(geo, visual)
     assert tested == ENDINGS
     Path("tested.txt").write_text(str(len(tested)), encoding="ascii")
     assert sound_key("刀", "dāo") == "d" and sound_key("雨", "yǔ") == "u"
     assert sound_key("又", "yòu") == sound_key("又", "yo\u0300u") == "u"
     assert not sound_key("林", "lin") and MEANING["車"][0] == "c"
-    features(geo, strokes)
+    features(geo, strokes, visual)

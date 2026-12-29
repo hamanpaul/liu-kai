@@ -1018,6 +1018,8 @@ def main(action, output):
                     measure = runpy.run_path(str(HERE / "rules.py"))["measure"]
                     reader = control_table if action == "rules-compare" else None
                     metrics.update(measure(tmp, output, HERE, DECODER, build, reader, write, PYTHON))
+                    if reader is not None:
+                        metrics.update(benchmark(tmp, output, ("b4", "b5")))
                 elif action in ("a2-compat", "a2-rebuild"):
                     metrics.update(compatibility(tmp, output, rebuild=action == "a2-rebuild"))
                 elif action == "shortcuts":

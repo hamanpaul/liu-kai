@@ -1,5 +1,5 @@
 id: decoder-rules-compare
-name: 比對凍結後的部件、整字末筆和筆順分節，逐項辨識剩餘缺口
+name: 比對凍結後的字碼、首選、完整候選順序、缺口與同輸出 A2 查詢速度
 steps:
   - id: run
     action: rules-compare
@@ -14,5 +14,27 @@ pass_criteria:
   - {metric: ending_unsupported, equals: 1685}
   - {metric: segments_hits, equals: 180}
   - {metric: segments_unsupported, equals: 2757}
-  - {metric: matched, equals: 29633}
-  - {metric: recovered_mode_chars, equals: 589}
+  - {metric: before_visual, equals: 29633}
+  - {metric: before_visual_recovered, equals: 589}
+  - {metric: visual_hits, equals: 14}
+  - {metric: visual_unsupported, equals: 242}
+  - {metric: interleaved_hits, equals: 1}
+  - {metric: interleaved_unsupported, equals: 14}
+  - {metric: alternative_hits, equals: 1129}
+  - {metric: alternative_unsupported, equals: 4572}
+  - {metric: matched, equals: 30777}
+  - {metric: recovered_mode_chars, equals: 1015}
+  - {metric: b4_preserved, equals: 1}
+  - {metric: b4_ranked_hit, equals: 29837}
+  - {metric: b4_ranked_full, equals: 18652}
+  - {metric: b5_ranked_hit, equals: 29906}
+  - {metric: b5_ranked_lost_hits, equals: 0}
+  - {metric: b5_ranked_top, equals: 23184}
+  - {metric: b5_ranked_top_loss, equals: 0}
+  - {metric: b5_ranked_full, equals: 18591}
+  - {metric: b5_ranked_full_gain, equals: 31}
+  - {metric: b5_ranked_full_loss, equals: 92}
+  - {metric: b5_ranked_extra_keys, equals: 48552}
+  - {metric: probes_per_index, equals: 3817216}
+  - {metric: stroke_queries, equals: 107034}
+  - {metric: rounds, equals: 9}

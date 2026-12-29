@@ -3,7 +3,6 @@ from pathlib import Path
 import hashlib,json,collections,os,sys
 from itertools import combinations
 root=Path(__file__).resolve().parent
-os.chdir(root)
 def require(x,msg):
     if not x:raise ValueError(msg)
 def sha(p):return hashlib.sha256(p.read_bytes()).hexdigest()
@@ -68,6 +67,7 @@ def components(m, truth, base, expanded, compact):
     Path('evaluation.json').write_text(json.dumps(out,indent=2)+'\n',encoding='utf8')
 
 def main():
+    os.chdir(root)
     m=frozen()
     base=read('../b2/first/dictionary.tsv')
     new=read('first/dictionary.tsv')
