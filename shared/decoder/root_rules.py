@@ -279,13 +279,14 @@ def features(geo, strokes, optics, structure, crossing, embedded, data, extra, d
         for m, c, _, form, _ in rows("scope.tsv"):
             if (m, c) in successful and successful[m, c][0] != form:
                 print(m, c, successful[m, c][0], sep="\t", file=out)
-    medians = data.read("graphics.txt", geo)
+    terminals = {"G": {}, "T": {}, "J": {}}
+    medians = data.read("graphics.txt", geo, terminals=terminals["G"])
     roots = set().union(*keys.values())
     analyze, endings, widths, recover = stroke_model(geo, strokes, optics, medians, roots)
     native, models, coverage = {}, {}, {}
     by_region = {"G": medians}
     for region, filename in (("T", "graphicsZhHant.txt"), ("J", "graphicsJa.txt")):
-        traces = native[region] = data.read(filename, geo)
+        traces = native[region] = data.read(filename, geo, terminals=terminals[region])
         by_region[region] = data.overlay(medians, traces)
         models[region] = stroke_model(geo, strokes, optics, by_region[region], roots)
         coverage[region] = {"glyphs": len(traces), "available": 0, "new": 0, "different": 0}
@@ -297,7 +298,7 @@ def features(geo, strokes, optics, structure, crossing, embedded, data, extra, d
                     if len(paths) == 3 and (key := crossing.classify_bars(geo, paths))}
         bars[r] = {c: key for c, key in detected.items() if c not in mapping}
         coverage.setdefault(r, {}).update(larger=0, recovered=0, boundary=0, eye=0, eye_checked=0,
-            eye_attempts=0, special=0, proven_merge=0,
+            eye_attempts=0, special=0, proven_merge=0, terminal_glyph=0, terminal_root=0,
             bars_detected=len(detected), bars_unknown=len(bars[r]),
             bars_conflict=sum(c in mapping and mapping[c] != key for c, key in detected.items()))
         component[r] = structure.shortcut_reader(expressions[r], mapping, fallback[r], bars[r])
@@ -378,20 +379,30 @@ def features(geo, strokes, optics, structure, crossing, embedded, data, extra, d
             if qualified == before_boundaries and all(r in direct_roots for r in resolved):
                 qualified = resolved
         labels = [root_source(seq, direct_roots) for seq in (resolved, proven, qualified)]
-        for sequence, base, extended, output in ((parts, parts, False, direct), (angled or parts, parts, False, direct),
-                                                 (resolved, resolved, True, direct), (proven, proven, True, direct),
-                                                 (qualified, qualified, False, origins)):
+        streams = ((parts, parts, False, direct), (angled or parts, parts, False, direct),
+                   (resolved, resolved, True, direct), (proven, proven, True, direct),
+                   (qualified, qualified, False, origins))
+        for column, (sequence, base, extended, output) in enumerate(streams):
             frames = [expr.startswith("⿴囗") for expr in expressions_here] if base.startswith("囗") else ()
             framed = 2 if frames and all(frames) else int(stroke == "o" or any(frames))
             letters_b4 = "".join(direct_roots.get(p, mapping.get(p, "?") if extended else "?") for p in sequence)
             root_tail = ends[region].get(sequence[-1], "?")
             evidence = stroke
-            if len(sequence) < 3 and last not in ENDINGS and root_tail not in ENDINGS:
+            terminal = ()
+            if len(sequence) < 3:
                 # Only inspect the terminal stroke. A dot after a hook is a dot.
                 target = form if form in local_paths else sequence[-1]
                 if target in local_paths:
-                    evidence = "l" if turning_hook(local_paths[target][-1]) else traces.get(target)
+                    if last not in ENDINGS and root_tail not in ENDINGS:
+                        evidence = "l" if turning_hook(local_paths[target][-1]) else traces.get(target)
+                    if column == 1 and framed != 2 and "?" not in letters_b4 and form not in NUMBERS:
+                        terminal = terminals[region][target]
+                        coverage[region]["terminal_glyph" if target == form else "terminal_root"] += 1
             record = f"{ord(form)} {letters_b4} {last} {root_tail} {evidence or '?'} {framed}"
+            if terminal:
+                # The older hook heuristic can hide a crossing. Carry the
+                # whole-shape relationship separately from that baseline.
+                record += f" {traces.get(target) or '?'} " + " ".join(str(n) for point in terminal for n in point)
             print("\t".join([*labels, record]) if output is origins else record, file=output)
         if form in mapping and form not in visual[region] and "?" in parts:
             parts = form
@@ -571,7 +582,7 @@ if __name__ == "__main__":
         exec(compile(Path(name + ".py").read_bytes(), name + ".py", "exec"), module.__dict__)
         return module
 
-    geo, strokes = load("geometry"), load("b5_geometry")
+    geo, strokes = load("geometry"), load("segmentation")
     visual = load("visual_order")
     tested = strokes.tests(geo, visual)
     assert tested == ENDINGS

@@ -19,3 +19,19 @@ pass_criteria:
   - {metric: qualified_hit, equals: 25994}
   - {metric: qualified_top, equals: 20193}
   - {metric: qualified_full, equals: 17674}
+  - {metric: shape_answers, equals: 5867}
+  - {metric: shape_baseline_hits, equals: 4139}
+  - {metric: shape_hits, equals: 3253}
+  - {metric: shape_lost_hits, equals: 1328}
+  - {metric: shape_new_hits, equals: 442}
+  - {metric: traced_beyond_source, equals: 0}
+  - {metric: traced_full, equals: 17663}
+  - {metric: traced_hit, equals: 25970}
+  - {metric: traced_lost_hits, equals: 26}
+  - {metric: traced_new_hits, equals: 0}
+  - {metric: traced_outside, equals: 0}
+  - {metric: traced_top, equals: 20179}
+  - {metric: terminal_agree, equals: 3493}
+  - {metric: terminal_conflict, equals: 2374}
+  - {metric: terminal_recovered, equals: 0}
+  - {metric: terminal_unresolved, equals: 291}

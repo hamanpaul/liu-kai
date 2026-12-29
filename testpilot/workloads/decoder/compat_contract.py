@@ -8,7 +8,7 @@ from types import SimpleNamespace
 root, compiler = map(Path, sys.argv[1:])
 workload = Path(__file__).parent
 runpy.run_path(str(workload / "structure_contract.py"))["check"](compiler.parent, root / "forms")
-geometry = SimpleNamespace(**runpy.run_path(str(workload / "b3/geometry.py")))
+geometry = SimpleNamespace(**runpy.run_path(str(compiler.with_name("geometry.py"))))
 runpy.run_path(str(compiler.with_name("stroke_data.py")))["tests"](geometry, root)
 visual = SimpleNamespace(**runpy.run_path(str(compiler.with_name("visual_order.py"))))
 structure = SimpleNamespace(**runpy.run_path(str(compiler.with_name("structure.py"))))
@@ -21,7 +21,7 @@ paths = [geometry.resample(p) for p in (((100, 400), (800, 400)),
         ((580, 700), (220, 100)), ((470, 240), (740, 240)))]
 assert context(geometry, crossing, paths, "𠂇一", {"一": 1}, {"𠂇": "x", "一": "e"}, "e", False) == ("je", "e")
 assert context(geometry, crossing, paths[2:] + paths[:2], "木", {}, {"木": "t"}, "x", False) == ("t", "j")
-runpy.run_path(str(workload / "b5_geometry.py"))["tests"](geometry, visual)
+runpy.run_path(str(compiler.with_name("segmentation.py")))["tests"](geometry, visual)
 header = "section\tcode\ttext\tfreq\torder\n"
 
 

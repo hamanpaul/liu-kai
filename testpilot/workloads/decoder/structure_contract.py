@@ -11,7 +11,7 @@ from zipfile import ZipFile
 
 
 def check_bars(decoder):
-    geo = SimpleNamespace(**runpy.run_path(str(Path(__file__).parent / "b3/geometry.py")))
+    geo = SimpleNamespace(**runpy.run_path(str(decoder / "geometry.py")))
     crossing = SimpleNamespace(**runpy.run_path(str(decoder / "crossing.py")))
     classify = crossing.classify_bars
 
@@ -35,7 +35,7 @@ def check_bars(decoder):
                   ((500, 350),), ((500, 850), (500, 100), (290, 240))):
         assert detect(top, bottom, other) == ""
     assert detect(top, bottom) == detect(top, bottom, through, through) == ""
-    split = runpy.run_path(str(Path(__file__).with_name("b5_geometry.py")))["split"]
+    split = runpy.run_path(str(decoder / "segmentation.py"))["split"]
     group = tuple(map(geo.resample, (top, bottom, through)))
     free = geo.resample([(1000, 700), (1100, 300)])
     template = Mock()
@@ -399,6 +399,15 @@ def check(decoder, job):
     # The primary spellings are the first C++ field. An optional adjacent
     # expansion after a tab must never stand in for a missing primary.
     controls = runpy.run_path(str(Path(__file__).with_name("rules.py")))
+    count = controls["terminal_evidence"]
+    assert count(["ao", "bij", "za", "", "ee"], ["ao", "bix", "", "tt", "-"]) == dict(
+        agree=1, conflict=1, unresolved=1, recovered=1)
+    try:
+        count(["ao"], ["bo"])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("stroke-only proof changed roots")
     replace = controls["substitute"]
     weights = {("TRADITIONAL", c): i for i, c in enumerate("甲乙丙丁")}
     original = {("TRADITIONAL", "aa"): ["乙", "甲"], ("TRADITIONAL", "bb"): ["丙"]}
@@ -440,11 +449,10 @@ def check(decoder, job):
 
     # Verify the real IDS columns, including their fallback on an unresolved
     # final component. A known whole-glyph ending must still win.
-    here = Path(__file__).parent
     job.mkdir()
     for path in (decoder / "structure.py", decoder / "visual_order.py", decoder / "crossing.py",
                  decoder / "embedded.py", decoder / "stroke_data.py",
-                 here / "b3/geometry.py", here / "b5_geometry.py"):
+                 decoder / "geometry.py", decoder / "segmentation.py"):
         shutil.copyfile(path, job / path.name)
     with ZipFile(job / "Unihan.zip", "w") as archive:
         archive.writestr("Unihan_Readings.txt", "")
@@ -505,6 +513,10 @@ def check(decoder, job):
     assert direct[0] == direct[6] == f"{ord('甲')} to ? o e 0"
     assert direct[5] == f"{ord('甲')} tc ? o i 0"
     assert direct[7] == f"{ord('甲')} to ? o ? 0"
+    samples = (job / "primary.txt").read_text(encoding="ascii").splitlines()[1::4]
+    assert samples[0].split()[6:] == samples[6].split()[6:] == ["e","0","0","500","0"]
+    assert samples[5].split()[6:] == ["i","0","500","0","0"]
+    assert len(samples[7].split()) == 6
     assert "1\town_tail\td\tj" in context and "1\town_tail\td\te" not in context
     # Scope indexes 0, 5 and 6 refer to the same written form. Index 6
     # converts to another output. Index 7 is mainland and must be untouched.
@@ -590,10 +602,28 @@ def check(decoder, job):
     assert direct[-1].split()[1] == "yo"
     assert decision() == ["alias", "alias", "explicit", direct[-4]]
 
+    # Only the B24 input with no declared ending needs raw terminal evidence.
+    # Keep the actual final stroke of the written form, not the preceding one
+    # or a stroke from the converted output / another regional font.
+    with (job / "scope.tsv").open("a", encoding="utf-8") as out:
+        out.write("TW_SIMPLIFIED\t甲\tT\t癸\t1\nJAPANESE\t癸\tJ\t癸\t1\n")
+    with (job / "shapes.tsv").open("a", encoding="utf-8") as out:
+        for region in ("T", "J"):
+            out.write(f"R\t{region}\t乙\tz\tz\t-\nG\t{region}\t癸\t0\t?\t木乙\n")
+    with (job / "graphicsZhHant.txt").open("a", encoding="utf-8") as out:
+        final = [[200,300],[200,0],[600,0],[600,140]]
+        print(json.dumps({"character": "癸", "medians": [[[0,175],[400,175]], final]}), file=out)
+    subprocess.check_output([sys.executable, "-I", "-S", "-X", "utf8", decoder / "root_rules.py"], cwd=job)
+    direct = (job / "primary.txt").read_text(encoding="ascii").splitlines()
+    # The older hook heuristic returns L, but the stem crosses the bar.
+    assert direct[-7].split()[4:7] == ["l", "0", "j"]
+    assert direct[-7].split()[7:] == [str(n) for pt in final for n in pt]
+    assert len(direct[-3].split()) == len(direct[-8].split()) == 6
+
 
 def check_sibling_order(decoder, parse):
     visual = runpy.run_path(str(decoder / "visual_order.py"))
-    geo = runpy.run_path(str(Path(__file__).parent / "b3/geometry.py"))
+    geo = runpy.run_path(str(decoder / "geometry.py"))
     order = visual["sibling_order"]
     dot = [(50, 90), (55, 85)]
     low = [(0, 25), (25, 20)]

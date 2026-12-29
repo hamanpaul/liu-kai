@@ -82,8 +82,8 @@ def reproduce(tmp, output):
         target = tmp / name
         target.parent.mkdir(exist_ok=True, parents=True)
         shutil.copyfile(data / name, target)
-    for name in ("geometry.py", "generate.py"):
-        shutil.copyfile(HERE / "b3" / name, b3 / name)
+    shutil.copyfile(DECODER / "geometry.py", b3 / "geometry.py")
+    shutil.copyfile(HERE / "b3/generate.py", b3 / "generate.py")
     clean = {k: v for k, v in os.environ.items() if not k.startswith("LIUKAI_")}
     b2 = tmp / "b2"
     b2.mkdir()

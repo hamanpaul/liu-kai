@@ -82,6 +82,18 @@ pass_criteria:
   - {metric: proven_source_proposed, equals: 214410}
   - {metric: qualified_readings, equals: 40066}
   - {metric: qualified_source_proposed, equals: 214410}
+  - {metric: strokes_G_terminal_glyph, equals: 1454}
+  - {metric: strokes_G_terminal_root, equals: 123}
+  - {metric: strokes_J_terminal_glyph, equals: 1176}
+  - {metric: strokes_J_terminal_root, equals: 0}
+  - {metric: strokes_T_terminal_glyph, equals: 1158}
+  - {metric: strokes_T_terminal_root, equals: 2247}
+  - {metric: terminal_agree, equals: 3493}
+  - {metric: terminal_conflict, equals: 2374}
+  - {metric: terminal_recovered, equals: 0}
+  - {metric: terminal_unresolved, equals: 291}
+  - {metric: traced_readings, equals: 40066}
+  - {metric: traced_source_proposed, equals: 214410}
   - {metric: strokes_G_proven_merge, equals: 2}
   - {metric: strokes_J_proven_merge, equals: 155}
   - {metric: strokes_T_proven_merge, equals: 654}

@@ -59,6 +59,49 @@ static void check_lower(std::string data, Row buckets) {
     assert(prefix.first==7 && prefix.end==8);
     assert(index[0].next("zzb")==symbol_bit('g'));
 }
+static void check_terminal() {
+    using formula::Point;
+    using formula::terminal;
+    auto check = [](char key, std::vector<Point> path) {
+        for (double scale : {0.25, 1., 4.}) {
+            std::vector<Point> dense;
+            for (const auto& p : path) {
+                Point q{scale*p.x+27, scale*p.y-32};
+                if (!dense.empty())
+                    dense.push_back({(dense.back().x+q.x)/2, (dense.back().y+q.y)/2});
+                dense.push_back(q);
+                dense.push_back(q);
+            }
+            assert(terminal(dense,'?') == key);
+        }
+        assert(terminal(path,'?') == key);
+        for (char relation : std::string_view("ojx")) assert(terminal(path, relation) == relation);
+    };
+    // Upward-positive. Neither a short hook nor its length changes a vertical stem.
+    check('i', {{0,100},{0,0},{-10,7}});
+    check('i', {{0,100},{1,53},{2,0},{-7,12}});
+    check('l', {{0,100},{0,0},{70,0},{70,12}});
+    check('l', {{0,100},{0,0},{38,0}});
+    check('k', {{0,100},{0,68},{45,68},{45,0}});
+    check('y', {{0,100},{50,100},{50,0},{40,8}});
+    check('y', {{0,100},{70,100},{25,25}});
+    check('e', {{0,0},{35,25}});
+    check('?', {{0,100},{60,0}});
+    check('?', {{0,100},{-60,0}});
+    check('?', {{0,0},{0,0}});
+    check('?', {{0,100},{60,100},{60,50},{0,50},{0,0},{60,0}});
+    check('?', {});
+    assert(terminal({{0,100},{50,0}}, 'a') == 'a');
+    assert(terminal({{0,100},{0,0},{70,0},{70,10}}, 'n') == 'l');
+    // An unresolved curved sweep keeps the original hook evidence. A proven
+    // relationship to a different stroke still overrides that heuristic.
+    const std::vector<Point> curved{{0,80},{50,90},{10,40},{20,0},{80,20}};
+    assert(terminal(curved, 'l', 'n') == 'l');
+    assert(terminal(curved, 'l', 'j') == 'j');
+    assert(terminal(curved, 'l', 'x') == 'x');
+    assert(terminal(curved, 'l', 'o') == 'o');
+}
+
 static void check_primary() {
     using formula::primary;
     for (char tail : std::string_view("aeijklnopxy")) {
@@ -85,10 +128,20 @@ static void check_primary() {
     assert(primary(U'甲',"ta",'?','e','o',false)=="tae");
     assert(primary(U'甲',"ta",'?','z','o',false)=="tao");
     assert(primary(U'甲',"ta",'a','e','o',true)=="tao");
+    const std::vector<formula::Point> folded{{0,100},{0,0},{70,0},{70,10}};
+    assert(primary(U'甲',"ta",'?','?','n',false,folded)=="tal");
+    assert(primary(U'甲',"ta",'?','?','x',false,folded)=="tax");
+    assert(primary(U'甲',"ta",'?','?','l',false,folded,'j')=="taj");
+    assert(primary(U'甲',"ta",'?','e','n',false,folded)=="tae");
+    assert(primary(U'甲',"ta",'a','e','n',false,folded)=="taa");
+    assert(primary(U'甲',"ta",'?','?','n',true,folded)=="tao");
+    assert(primary(U'三',"ta",'?','?','n',false,folded)=="s");
+    assert(primary(U'甲',"tac",'?','?','n',false,folded)=="tac");
 }
 int main(int argc, char** argv) {
     assert(argc == 2);
     using namespace formula;
+    check_terminal();
     check_primary();
     assert(compose("v",'e') == "ve");
     assert(expand("v",0,"pyy",'e') == "pyy");
