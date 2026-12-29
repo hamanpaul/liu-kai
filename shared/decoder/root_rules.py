@@ -1,5 +1,5 @@
 """Offline features from public shapes and independently generated component keys."""
-from collections import defaultdict
+from collections import Counter, defaultdict
 from functools import lru_cache
 import json
 from pathlib import Path
@@ -80,6 +80,13 @@ def known_tail(last, parts, endings):
     if last == "?":
         last = endings.get(parts[-1], "?")
     return last if last in ENDINGS else "?"
+
+
+def unique_alternative(forms, token, original):
+    """Keep one distinct alternative, not a regional majority vote."""
+    options = {table[token] for table in forms.values()
+               if token in table and table[token] != original and "?" not in table[token]}
+    return options.pop() if len(options) == 1 else ""
 
 
 def emit(spelling, tail, number):
@@ -230,6 +237,7 @@ def features(geo, strokes, optics, structure, crossing, embedded, data, extra):
             bars_conflict=sum(c in mapping and mapping[c] != key for c, key in detected.items()))
         component[r] = structure.shortcut_reader(expressions[r], mapping, fallback[r], bars[r])
     sections = defaultdict(dict)
+    alternatives_by_form = defaultdict(dict)
 
     def offer(index, family, code, tail):
         if code and (len(code) >= 3 or tail in ENDINGS):
@@ -295,6 +303,13 @@ def features(geo, strokes, optics, structure, crossing, embedded, data, extra):
         def letters(sequence):
             return "".join(mapping.get(r, "?") for r in sequence)
 
+        # Keep a single alternative *before* truncation and completion.
+        # TW_SIMPLIFIED shares the written T forms and never supplies a donor.
+        if mode != "TW_SIMPLIFIED" and form not in mapping:
+            alternative = next((s for s in other if "?" not in letters(s)), None)
+            if alternative:
+                alternatives_by_form[region][form] = alternative
+
         for seq in (*trees, primary, *other, split):
             if seq and len(seq) <= 2 and seq != parts:
                 offer(index, "own_tail", letters(seq), known_tail(declared, seq, ends[region]))
@@ -344,6 +359,22 @@ def features(geo, strokes, optics, structure, crossing, embedded, data, extra):
     # Resolve embedded components only after collecting the shape of every
     # standalone section. A child's supplementary key is never part of a root.
     nested = {r: embedded.reader(structure, expressions[r], keys[r], fallback[r], sections[r]) for r in keys}
+    changes = {}
+    for r, mapping in keys.items():
+        raw = fallback[r]
+        # Never translate a component by a many-to-one correspondence.
+        # A regional match to the original is already represented.
+        foreign, paired = {}, {}
+        for token, original in raw.items():
+            foreign[token] = unique_alternative(fallback, token, original)
+            if token in aliases:
+                paired[token] = unique_alternative(fallback, aliases[token], original)
+        compact = {c: seq[0] + seq[-1] for c, seq in raw.items() if len(seq) >= 3}
+        changes[r] = {name: embedded.variants(structure, expressions[r], mapping, raw, choices)
+                      for name, choices in (("inner_local", alternatives_by_form[r]),
+                                            ("inner_regional", foreign), ("inner_alias", paired),
+                                            ("inner_edges", compact))}
+    usage = defaultdict(Counter)
     for index, (_, _, region, form, _) in enumerate(rows("scope.tsv")):
         number, declared, _ = shapes.get((region, form), ("0", "?", "?"))
         if number == "1":
@@ -352,6 +383,13 @@ def features(geo, strokes, optics, structure, crossing, embedded, data, extra):
         if seq:
             tail = known_tail(declared, seq, ends[region])
             offer(index, "embedded", "".join(keys[region].get(c, "?") for c in seq), tail)
+        for name, read in changes[region].items():
+            for token, variant in read(form):
+                tail = independent_sections(variant, boxes, form) or known_tail(declared, variant, ends[region])
+                if len(variant) >= 3 or tail in ENDINGS:
+                    usage[name][token] += 1
+                    offer(index, name, "".join(keys[region][c] for c in variant), tail)
+    Path("component-usage.json").write_text(json.dumps(usage, sort_keys=True), encoding="ascii")
 
 
 if __name__ == "__main__":

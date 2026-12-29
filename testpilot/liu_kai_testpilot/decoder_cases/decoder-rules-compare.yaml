@@ -218,6 +218,44 @@ pass_criteria:
   - {metric: strokes_T_glyphs, equals: 2184}
   - {metric: strokes_T_new, equals: 33}
   - {metric: substitution_changed, equals: 403}
+  - {metric: components_changed_prefixes, equals: 0}
+  - {metric: components_extendable_leaves, equals: 0}
+  - {metric: components_new_keys, equals: 27}
+  - {metric: components_new_prefixes, equals: 0}
+  - {metric: components_proposed, equals: 162372}
+  - {metric: inner_alias_applications, equals: 1207}
+  - {metric: inner_alias_components, equals: 170}
+  - {metric: inner_edges_applications, equals: 6638}
+  - {metric: inner_edges_components, equals: 682}
+  - {metric: inner_local_applications, equals: 1832}
+  - {metric: inner_local_components, equals: 131}
+  - {metric: inner_regional_applications, equals: 2371}
+  - {metric: inner_regional_components, equals: 175}
+  - {metric: windows_components_lost, equals: 0}
+  - {metric: android_components_lost, equals: 0}
+  - {metric: windows_components_added, equals: 0}
+  - {metric: android_components_added, equals: 0}
+  - {metric: components_ranked_lost_hits, equals: 0}
+  - {metric: components_ranked_top_loss, equals: 0}
+  - {metric: components_ranked_full_loss, equals: 0}
+  - {metric: components_rounds, equals: 9}
+  - {metric: components_probes_per_index, equals: 3817216}
+  - {metric: components_multi_code_misses, equals: 4369}
+  - {metric: components_only_code_misses, equals: 3212}
+  - {metric: components_ranked_extra_keys, equals: 49343}
+  - {metric: components_ranked_full, equals: 19320}
+  - {metric: components_ranked_hit, equals: 30834}
+  - {metric: components_ranked_top, equals: 24048}
+  - {metric: components_stroke_queries, equals: 109906}
+  - {metric: components_unresolved, equals: 36288}
+  - {metric: inner_alias_hit, equals: 94}
+  - {metric: inner_alias_novel, equals: 306}
+  - {metric: inner_edges_hit, equals: 75}
+  - {metric: inner_edges_novel, equals: 278}
+  - {metric: inner_local_hit, equals: 0}
+  - {metric: inner_local_novel, equals: 1}
+  - {metric: inner_regional_hit, equals: 0}
+  - {metric: inner_regional_novel, equals: 21}
   - {metric: bars_novel, equals: 3}
   - {metric: bars_hit, equals: 0}
   - {metric: strokes_G_bars_conflict, equals: 0}

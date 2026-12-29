@@ -48,9 +48,28 @@ def check_bars(decoder):
     assert split(geo, template, group, fallback=classify) == "大"
 
 
+def check_variants(decoder, structure):
+    variants = runpy.run_path(str(decoder / "embedded.py"))["variants"]
+    roots = dict(zip("木口日火水土辶", "abcdefg", strict=True))
+    ids = {"甲": "⿰木口", "乙": "⿱甲日", "丙": "⿲乙甲乙", "丁": "⿺辶甲",
+           "戊": "⿰甲木", "己": "⿱甲己", "庚": "⿰甲辛"}
+    raw = {"木": "木", "甲": "木口", "乙": "木口日", "丙": "木口日木口木口日",
+           "丁": "木口辶", "戊": "口木木", "己": "木口日", "庚": "木口?"}
+    read = variants(structure, ids, roots, raw, {"甲": "火", "乙": "水土", "木": "土"})
+    # Replace all occurrences of one named component, preserving the full
+    # stream. Parent and child replacements must never be combined.
+    nested = read("丙")
+    assert len(nested) == 2 and dict(nested) == {"甲": "火日火火日", "乙": "水土木口水土"}
+    assert read("乙") == (("甲", "火日"),)
+    assert read("丁") == (("甲", "火辶"),)
+    # Self, atomic root, mismatched order, cycle, and unknown sibling.
+    assert all(read(form) == () for form in "甲木戊己庚")
+
+
 def check(decoder, job):
     check_bars(decoder)
     structure = runpy.run_path(str(decoder / "structure.py"))
+    check_variants(decoder, SimpleNamespace(**structure))
     parse = structure["parse"]
     assert parse("⿲牛羊馬") == ("⿲", "牛", "羊", "馬")
     for incomplete in ("", "⿰日", "⿳日月", "⿱木木木", "⿰木&foo;", "⿾木", "㇯王一"):
@@ -119,6 +138,11 @@ def check(decoder, job):
     assert structure["completion"]("凵土", "土凵", "e", {}) == "?"
     assert structure["completion"]("土土", "土土", "x", {"土": "e"}) == "x"
     rules = runpy.run_path(str(decoder / "root_rules.py"))
+    alternate = rules["unique_alternative"]
+    forms = {"T": {"甲": "木日"}, "G": {"甲": "木日"}, "J": {"甲": "木口"}}
+    assert alternate(forms, "甲", "木日") == "木口"
+    assert not alternate(forms, "甲", "木火")
+    assert not alternate(forms | {"J": {"甲": "木?"}}, "甲", "木日")
     # A complete regional root must not inhibit splitting the same glyph
     # elsewhere (or inherit another region's split on a later lookup).
     strokes = Mock()
@@ -229,10 +253,20 @@ def check(decoder, job):
             print(json.dumps({"character": form, "medians": traces}), file=out)
     with (job / "ids.txt").open("a", encoding="utf-8") as out:
         out.write("U+5DF1\t己\t⿰木戊\nU+6728\t木\t⿰口戊\n")
+        out.write("U+4E01\t丁\t⿱甲日\nU+8F9B\t辛\t⿰丁口\n")
     with (job / "scope.tsv").open("a", encoding="utf-8") as out:
         out.write("TRADITIONAL\t己\tT\t己\t1\nTRADITIONAL\t木\tT\t木\t1\n")
+        out.write("TRADITIONAL\t丁\tT\t丁\t1\nTRADITIONAL\t辛\tT\t辛\t1\n")
     with (job / "shapes.tsv").open("a", encoding="utf-8") as out:
         out.write("G\tT\t己\t0\tj\t木?\n")
+        out.write("G\tT\t丁\t0\t?\t木口日\nG\tT\t辛\t0\t?\t木口日口\n")
+    # A component contributes the raw roots 日木, never its standalone code.
+    (job / "decompositions.tsv").write_text("TRADITIONAL\t甲\t甲\tunused\t1\t日木\tB2\t1\n", encoding="utf-8")
     subprocess.check_output([sys.executable, "-I", "-S", "-X", "utf8", decoder / "root_rules.py"], cwd=job)
     rows = (job / "contexts.tsv").read_text(encoding="utf-8").splitlines()
     assert [r for r in rows if "\tbars\t" in r] == ["8\tbars\ttq\tj"]
+    assert "10\tinner_local\tdtd\te" in rows
+    assert "11\tinner_local\tdtdo\to" in rows
+    assert "11\tinner_edges\ttdo\to" in rows
+    usage = json.loads((job / "component-usage.json").read_bytes())
+    assert usage["inner_local"]["甲"] == 2

@@ -88,8 +88,16 @@ pass_criteria:
   - {metric: localized_tw_matched, equals: 13495}
   - {metric: localized_exceptions, equals: 36457}
   - {metric: localized_excluded, equals: 126326}
-  - {metric: exceptions_bytes, equals: 302178}
-  - {metric: ranks_bytes, equals: 177312}
+  - {metric: localized_unresolved_bytes, equals: 302178}
+  - {metric: localized_rank_bytes, equals: 177312}
+  - {metric: components_formula, equals: 35609}
+  - {metric: components_added, equals: 169}
+  - {metric: components_han_matched, equals: 15540}
+  - {metric: components_tw_matched, equals: 13512}
+  - {metric: components_exceptions, equals: 36288}
+  - {metric: components_excluded, equals: 126763}
+  - {metric: exceptions_bytes, equals: 300816}
+  - {metric: ranks_bytes, equals: 178157}
   - {metric: control_bytes, equals: 587912}
   - {metric: han_in_scope, equals: 20026}
   - {metric: han_generated, equals: 19828}

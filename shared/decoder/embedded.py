@@ -2,7 +2,7 @@
 from functools import lru_cache
 
 
-def reader(structure, expressions, roots, fallback, sections):
+def _streams(structure, expressions, roots, fallback, changes, separate):
     @lru_cache(None)
     def tree(form):
         return structure.parse(expressions.get(form, ""))
@@ -15,32 +15,58 @@ def reader(structure, expressions, roots, fallback, sections):
             streams = [visit(child, path) for child in structure.children(item)]
             if None in streams:
                 return None
-            return tuple("".join(column) for column in zip(*streams))
+            original = "".join(raw for raw, _ in streams)
+            # Repeated occurrences share one choice. Other branches stay intact.
+            names = dict.fromkeys(name for _, edits in streams for name in edits)
+            return original, {name: "".join(edits.get(name, raw) for raw, edits in streams)
+                              for name in names}
 
         if item in path or "①" <= item <= "⑳":
             return None
         if item in roots:
-            return item, item
+            return item, {}
         original = fallback.get(item)
         if len(path) >= 16 or not known(original):
             return None
-        local = sections.get(item) if path else None
+        edits = {}
+        local = changes.get(item) if path else None
         if local != original and known(local):
-            return original, local
+            if not separate:
+                # The original reader applies all outermost sections together.
+                return original, {None: local}
+            edits[item] = local
 
         branch = tree(item)
-        if isinstance(branch, tuple):
+        if separate and branch is None and expressions.get(item):
+            return None
+        if isinstance(branch, tuple) or (separate and branch):
             result = visit(branch, path + (item,))
-            # A different decomposition cannot establish the same boundaries.
-            if result is None or result[0] == original:
-                return result
-        return original, original
+            if result is None:
+                return None
+            if result[0] != original:
+                return None if separate else (original, {})
+            edits.update(result[1])
+        return original, edits
 
     def read(form):
         result = visit(form, ())
-        return result[1] if result and result[0] != result[1] else ""
+        if not result:
+            return {}
+        original, edits = result
+        return {name: seq for name, seq in edits.items() if seq != original}
 
     return read
+
+
+def reader(structure, expressions, roots, fallback, sections):
+    collect = _streams(structure, expressions, roots, fallback, sections, separate=False)
+    return lambda form: collect(form).get(None, "")
+
+
+def variants(structure, expressions, roots, fallback, changes):
+    """Return one full root stream per changed component, in IDS writing order."""
+    collect = _streams(structure, expressions, roots, fallback, changes, separate=True)
+    return lambda form: tuple(collect(form).items())
 
 
 def tests(structure):
