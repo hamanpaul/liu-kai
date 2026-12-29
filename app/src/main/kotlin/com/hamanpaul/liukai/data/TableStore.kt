@@ -32,7 +32,7 @@ private class BuiltIn(context: Context) {
     private val base = NativeTable(index, Language.TRADITIONAL.ordinal)
     private val others = Language.entries.drop(1).associateWith { NativeTable(index, it.ordinal) }
     private val readings = Readings.loadBundled()
-    private val report = context.assets.open("dictionary-report.txt").bufferedReader().use { it.readText() }
+    private val report = context.assets.open("dictionary-report.txt").readAllAndClose().toString(Charsets.UTF_8)
 
     fun load(phrases: List<UserPhrase>, stamp: Long) =
         LoadedTables(base.withUserPhrases(phrases), readings, others, report, true, stamp)

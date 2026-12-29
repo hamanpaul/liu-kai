@@ -35,8 +35,9 @@ class NativeTable(private val index: NativeIndex, private val mode: Int) : CodeL
         if (pattern.any { it != many && it !in alphabet }) return emptyList()
         return index.wildcard(mode, pattern.replace(many, '*'), limit).map { packed ->
             val code = buildString {
-                for (shift in 15 downTo 0 step 5) {
-                    val id = (packed.toInt() ushr shift) and 31
+                // A2 packs four 5-bit symbols, high slot first. Zero ends a short code.
+                for (slot in 0 until 4) {
+                    val id = (packed.toInt() ushr (15 - slot * 5)) and 31
                     if (id == 0) break
                     append(symbols[id - 1])
                 }

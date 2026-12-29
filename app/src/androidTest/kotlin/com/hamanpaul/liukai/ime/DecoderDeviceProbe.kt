@@ -25,9 +25,15 @@ internal object DecoderDeviceProbe {
             // Simulate the previous APK's seeded copy. A new APK must supply
             // the index even if that copy can no longer be opened.
             val old = File(folder, "table.liutb")
+            fun seed(data: String) = TableStore.seedBundled(folder) { data.byteInputStream() }
+            seed("old bundled data")
+            check(old.readText() == "old bundled data" && File(folder, "table.bundled").exists())
+            seed("must not overwrite an existing copy")
+            check(old.readText() == "old bundled data")
+            check(old.delete())
+            seed("must not reseed when the marker remains")
+            check(!old.exists() && TableStore.load(context) == null)
             old.writeText("old bundled data")
-            File(folder, "table.bundled").createNewFile()
-            File(folder, "table.seeded").createNewFile()
             val builtIn = checkNotNull(TableStore.load(context))
             check(builtIn.bundled && builtIn === TableStore.load(context))
             check(builtIn.traditional.candidates("pyy").isEmpty())
@@ -37,6 +43,8 @@ internal object DecoderDeviceProbe {
             check(builtIn.traditional.codesOf("佳") == listOf("ve"))
             check(builtIn.traditional.codesOf("複字").isEmpty())
             check(builtIn.traditional.wildcard("pyya", 1) == listOf("儔" to "pyya"))
+            check(builtIn.traditional.wildcard("ve", 2) == listOf("佳" to "ve", "隹" to "ve"))
+            check("TRADITIONAL" in builtIn.report && "dictionary.a2" in builtIn.report)
             check(builtIn.traditional.candidates("ffy") == listOf("房", "燡", "堃", "烾"))
             check(builtIn.traditional.candidates("yoo") == listOf("吉"))
             check(builtIn.traditional.candidates("pyya").contains("儔"))
