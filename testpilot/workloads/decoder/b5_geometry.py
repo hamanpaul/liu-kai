@@ -199,6 +199,10 @@ def tests(geo, visual):
     assert larger("一丨", ["十"], widths, (h, v), fit) == "十"
     assert larger("一丨", ["十"], widths, (h, h), fit) == "一丨"
     assert larger("十", ["一丨", "十丨"], widths, (h, v), fit) == "十"
+    assert full_frame(geo, box) and not grid(geo, box)
+    assert larger("囗一丨", ["囗十"], split_widths, box, fit, enclosed=True) == "囗十"
+    assert larger("囗一丨", ["囗十"], split_widths, (left, bend, h, h, base),
+                  fit, enclosed=True) == "囗一丨"
     cases = {"a": (dot,), "e": (h,), "i": (v,), "j": (h, *[dot] * 5, v),
              "k": (s([(0, 600), (0, 300), (600, 300), (600, 0)]),),
              "l": (s([(0, 600), (0, 0), (600, 0)]),), "n": (n,),

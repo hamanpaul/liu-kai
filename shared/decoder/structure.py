@@ -66,11 +66,48 @@ def completion(before, after, last, ends):
     return last if before[-1] == after[-1] else ends.get(after[-1], "?")
 
 
-def analyzer(expressions, roots, fallback):
+def _tree_lookup(expressions):
     @lru_cache(None)
     def tree(char):
         return parse(expressions.get(char, ""))
 
+    return tree
+
+
+def shortcut_reader(expressions, roots, fallback, abbreviations):
+    """Emit untruncated keys only when a named IDS component was shortened."""
+    tree = _tree_lookup(expressions)
+
+    def read(char):
+        shortened = False
+
+        def visit(item, path):
+            nonlocal shortened
+            if isinstance(item, str):
+                if item in path or "①" <= item <= "⑳":
+                    return "?"
+                if path and item in abbreviations:
+                    shortened = True
+                    return abbreviations[item]
+                if item in roots:
+                    return roots[item]
+                if len(path) >= 16:
+                    return "?"
+                shape = tree(item)
+                if not isinstance(shape, tuple):
+                    return "".join(roots.get(r, "?") for r in (fallback.get(item) or "?"))
+                path += (item,)
+                item = shape
+            return "".join(visit(child, path) for child in children(item))
+
+        keys = visit(char, ())
+        return keys if shortened else ""
+
+    return read
+
+
+def analyzer(expressions, roots, fallback):
+    tree = _tree_lookup(expressions)
     # Match the operator and all its ordered children before applying writing
     # order. Identical leaves alone do not distinguish stacks from columns.
     index = {}

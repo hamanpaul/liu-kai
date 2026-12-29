@@ -8,5 +8,5 @@ pass_criteria:
   - {metric: reference_free, equals: 1}
   - {metric: byte_identical, equals: 1}
   - {metric: control_bytes, equals: 587912}
-  - {metric: exceptions_bytes, equals: 307660}
-  - {metric: ranks_bytes, equals: 173912}
+  - {metric: exceptions_bytes, equals: 302748}
+  - {metric: ranks_bytes, equals: 176957}

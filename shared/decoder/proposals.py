@@ -123,6 +123,37 @@ def two_keys(primary, simplified):
     return {"picked": picked, "borrowed": borrowed}
 
 
+def quick(primary, weights):
+    """Offer one shortcut per frequent character, before existing-key checks."""
+    ranked = ((mode, -weights[mode, char], char, code)
+              for (mode, char), code in primary.items()
+              if len(code) >= 3 and weights[mode, char] > 0)
+    winners = {}
+    for mode, _, char, code in sorted(ranked):
+        # In frequency order, try the prefix first, then the outer letters.
+        for short in (code[:2], code[0] + code[-1]):
+            if (mode, short) not in winners:
+                winners[mode, short] = [char]
+                break
+    return winners
+
+
+def quick_tests():
+    t, s = "TRADITIONAL", "SIMPLIFIED"
+    primary = {(t, "一"): "abc", (t, "二"): "abxd", (t, "三"): "acd",
+               (t, "四"): "ce", (t, "五"): "fgj", (t, "六"): "ijk",
+               (t, "乙"): "mnn", (t, "丁"): "mnn", (s, "一"): "abc"}
+    weights = {(t, "一"): 5, (t, "二"): 9, (t, "三"): 3,
+               (t, "四"): 99, (t, "五"): 0, (t, "六"): -1,
+               (t, "乙"): 2, (t, "丁"): 2, (s, "一"): 1}
+    # The fallback of a more frequent character beats a later prefix.
+    # Equal weights use Unicode order, independent of dictionary iteration.
+    expected = {(t, "ab"): ["二"], (t, "ac"): ["一"], (t, "ad"): ["三"],
+                (t, "mn"): ["丁"], (s, "ab"): ["一"]}
+    assert quick(primary, weights) == expected
+    assert quick(dict(reversed(primary.items())), weights) == expected
+
+
 def union(base, scope, codes, *ranked):
     """Keep the first derivation of each (mode, code, scalar) in fixed order."""
     records = base.decode("utf-8").splitlines()

@@ -37,6 +37,20 @@ def check(decoder, job):
     loop = build({"甲": "⿰乙木", "乙": "⿱甲水"}, "木水", {})
     assert loop("甲")[-1] == "?水木"
 
+    # Only named descendants may use a shortcut. Keep raw keys for C++ to
+    # complete or truncate after assembling the whole character.
+    short = structure["shortcut_reader"](
+        families | {"甲": "⿰森口", "乙": "⿱木甲", "丙": "⿺辶⿰森森",
+                    "丁": "⿰森戊", "戊": "⿰木", "己": "⿰森庚", "庚": "⿰木己",
+                    "辛": "⿳甲木甲", "壬": "⿰林森", "林": "⿰森森"},
+        {"木": "m", "口": "o", "辶": "w", "林": "l"},
+        {"戊": "木口水"}, {"森": "s", "乙": "y", "己": "j"})
+    assert short("甲") == "so" and short("乙") == "mso"
+    assert short("丙") == "ssw" and short("辛") == "somso"
+    assert short("丁") == "smo?" and short("己") == "sm?"
+    assert short("壬") == "ls" and not short("林")
+    assert not short("森") and not short("戊") and not short("水")
+
     # A shortened fire stroke must belong to a complete identified component.
     repair = structure["regional"]
     shapes = {"甲": "⿰马木", "乙": "⿰木鸟", "丙": "⿱⿰鱼马木", "丁": "⿰木乌",
@@ -94,15 +108,26 @@ def check(decoder, job):
     with ZipFile(job / "Unihan.zip", "w") as archive:
         archive.writestr("Unihan_Readings.txt", "")
         archive.writestr("Unihan_Variants.txt", "U+7532\tkSimplifiedVariant\tU+4E59\n")
-    (job / "scope.tsv").write_text("TRADITIONAL\t甲\tT\t甲\t1\nTRADITIONAL\t乙\tT\t乙\t2\n", encoding="utf-8")
-    (job / "shapes.tsv").write_text("R\tT\t木\tt\tn\t-\nR\tT\t口\to\to\t-\n"
-                                  "G\tT\t甲\t0\t?\t木?\nG\tT\t乙\t0\te\t木?\n", encoding="utf-8")
-    (job / "ids.txt").write_text("U+7532\t甲\t⿰木口\nU+4E59\t乙\t⿰木口\n", encoding="utf-8")
+    (job / "scope.tsv").write_text("TRADITIONAL\t甲\tT\t甲\t1\nTRADITIONAL\t乙\tT\t乙\t2\n"
+                                  "TRADITIONAL\t丙\tT\t丙\t3\nTW_SIMPLIFIED\t丁\tT\t丙\t4\n"
+                                  "JAPANESE\t丙\tJ\t丙\t5\n", encoding="utf-8")
+    (job / "shapes.tsv").write_text("R\tT\t木\tt\tn\t-\nR\tT\t口\to\to\t-\nR\tT\t囗\to\to\t-\n"
+                                   "G\tT\t甲\t0\t?\t木?\nG\tT\t乙\t0\te\t木?\nG\tT\t丙\t0\tn\t囗木木\n"
+                                   "R\tJ\t口\tc\to\t-\nG\tJ\t丙\t0\te\t口木木\n", encoding="utf-8")
+    (job / "ids.txt").write_text("U+7532\t甲\t⿰木口\nU+4E59\t乙\t⿰木口\n"
+                                "U+4E19\t丙\t⿴囗森[T]\t⿰口森[J]\n", encoding="utf-8")
+    (job / "abbreviations.tsv").write_text("TRADITIONAL\t森\ts\nTW_SIMPLIFIED\t森\tf\n"
+                                          "JAPANESE\t森\tj\n", encoding="utf-8")
     for name in ("graphics.txt", "decompositions.tsv"):
         (job / name).touch()
     stream = subprocess.check_output([sys.executable, "-I", "-S", "-X", "utf8", decoder / "root_rules.py"],
                                      cwd=job).splitlines()
-    assert len(stream) == 2 * controls["STRIDE"]
+    stride = controls["STRIDE"]
+    assert len(stream) == 5 * stride and controls["COLUMNS"][-1] == "contracted"
+    # Two modes share a T glyph but have different shortcuts. The enclosure's
+    # closing stroke takes priority over the initial fallback ending.
+    assert stream[stride - 1::stride] == [b"? ? ? 0 -", b"? e ? 0 -", b"os o ? 0 - -",
+                                          b"of o ? 0 - -", b"cj e ? 0 - -"]
     for column in controls["TREES"]:
         pos = controls["COLUMNS"].index(column)
         assert stream[pos].split()[:2] == [b"to", b"o"]

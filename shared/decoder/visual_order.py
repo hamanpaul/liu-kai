@@ -40,7 +40,7 @@ def bounds(paths):
     return min(xs), min(ys), max(xs), max(ys)
 
 
-def larger_root(primary, choices, widths, paths, match):
+def larger_root(primary, choices, widths, paths, match, enclosed=False):
     """Prefer more strokes at the first difference, with evidence at that position."""
     if not paths or not all(widths.get(r) for r in primary):
         return primary
@@ -56,6 +56,9 @@ def larger_root(primary, choices, widths, paths, match):
         if sizes[i] <= widths[primary[i]]:
             continue
         start = sum(sizes[:i])
+        if enclosed and i and primary.startswith("囗"):
+            # The shared frame closes after the entire interior.
+            start -= 1
         fit = match(paths[start:start + sizes[i]])
         if fit and fit[1] == other[i]:
             result, best = other, sizes

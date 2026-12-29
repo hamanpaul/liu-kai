@@ -1,5 +1,6 @@
-"""Offline feature extraction. No character-code pairs or ranking input."""
+"""Offline features from public shapes and independently generated component keys."""
 from collections import defaultdict
+from functools import lru_cache
 import json
 from pathlib import Path
 import re
@@ -81,14 +82,22 @@ def known_tail(last, parts, endings):
     return last if last in ENDINGS else "?"
 
 
+def emit(spelling, tail, number):
+    if tail != "?" and tail not in ENDINGS:
+        raise ValueError("unrecognized final stroke")
+    print(spelling, tail, "?", number, *(["-"] * len(spelling)))
+
+
 def features(geo, strokes, optics, structure):
     visual, ends, shapes = defaultdict(dict), defaultdict(dict), {}
+    fallback = defaultdict(dict)
     for kind, region, ch, flag, last, parts in rows("shapes.tsv"):
         if kind == "R":
             visual[region][ch] = flag
             ends[region][ch] = last
         else:
             shapes[region, ch] = (flag, last, parts)
+            fallback[region][ch] = parts
     sounds, aliases, simplified, traditional = lexical_data("Unihan.zip")
     keys = dict(primitives(visual, sounds, aliases))
     with Path("simplified.tsv").open("w", encoding="utf-8") as single, \
@@ -111,8 +120,17 @@ def features(geo, strokes, optics, structure):
             preferred = next((f for f in forms if region in f.partition("[")[2]), None)
             if preferred or forms:
                 selected[ch] = (preferred or forms[0]).partition("[")[0]
-    readers = {r: structure.analyzer(expressions[r], keys[r],
-               {c: p for (region, c), (_, _, p) in shapes.items() if region == r}) for r in keys}
+    readers = {r: structure.analyzer(expressions[r], keys[r], fallback[r]) for r in keys}
+    abbreviations = defaultdict(dict)
+    for mode, form, letter in rows("abbreviations.tsv"):
+        if len(form) != 1 or len(letter) != 1 or not "a" <= letter <= "z":
+            raise ValueError("invalid component shortcut")
+        abbreviations[mode][form] = letter
+
+    @lru_cache(None)
+    def shortcuts(mode, region):
+        return structure.shortcut_reader(expressions[region], keys[region], fallback[region], abbreviations[mode])
+
     # Existing B2 alternatives carry their original primitive sequence. Read
     # only the shape fields, never reuse an earlier code as an answer.
     alternatives = defaultdict(list)
@@ -162,10 +180,10 @@ def features(geo, strokes, optics, structure):
         boundary = optics.enclosure(ids.get(form, ""), flatten) if form not in mapping else ""
         primary = grids.get(form) or crossed or boundary
         if not primary:
-            primary = optics.larger_root(parts, other, widths, paths, segmenter.best)
+            enclosed = ids.get(form, "").startswith("⿴囗") and strokes.full_frame(geo, paths)
+            primary = optics.larger_root(parts, other, widths, paths, segmenter.best, enclosed)
             if "?" in primary and segmented[form]:
                 primary = segmented[form]
-            enclosed = ids.get(form, "").startswith("⿴囗") and strokes.full_frame(geo, paths)
             primary = optics.sections(primary, paths, widths, grids, strokes.dots, enclosed)
         # Recompose the first viable shape with its own ending. A converted
         # output can have more than one possible traditional source form.
@@ -181,10 +199,9 @@ def features(geo, strokes, optics, structure):
                             (sequence, alternate_tail),
                             *((r, structure.completion(parts, r, last, ends[region]))
                               for r in (fire, ordered_frame))):
-            if tail != "?" and tail not in ENDINGS:
-                raise ValueError("unrecognized final stroke")
             spelling = "".join(mapping.get(r, "?") for r in roots)
-            print(spelling, tail, "?", number, *(["-"] * len(spelling)))
+            emit(spelling, tail, number)
+        emit(shortcuts(mode, region)(form) or "?", final, number)
 
 
 if __name__ == "__main__":

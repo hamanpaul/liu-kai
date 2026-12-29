@@ -146,6 +146,32 @@ pass_criteria:
   - {metric: converted_ranked_top, equals: 24021}
   - {metric: converted_ranked_full, equals: 19297}
   - {metric: converted_ranked_extra_keys, equals: 49266}
+  - {metric: spelling_proposed, equals: 160532}
+  - {metric: spelling_new_keys, equals: 55}
+  - {metric: spelling_changed_prefixes, equals: 0}
+  - {metric: spelling_new_prefixes, equals: 0}
+  - {metric: spelling_extendable_leaves, equals: 0}
+  - {metric: spelling_ranked_lost_hits, equals: 0}
+  - {metric: spelling_ranked_top_loss, equals: 0}
+  - {metric: spelling_ranked_full_loss, equals: 0}
+  - {metric: windows_spelling_lost, equals: 0}
+  - {metric: android_spelling_lost, equals: 0}
+  - {metric: spelling_rounds, equals: 9}
+  - {metric: spelling_probes_per_index, equals: 3817216}
+  - {metric: contracted_novel, equals: 274}
+  - {metric: contracted_hit, equals: 8}
+  - {metric: quick_novel, equals: 1245}
+  - {metric: quick_hit, equals: 61}
+  - {metric: symbols_novel, equals: 1414}
+  - {metric: symbols_hit, equals: 540}
+  - {metric: spelling_unresolved, equals: 36528}
+  - {metric: spelling_only_code_misses, equals: 3262}
+  - {metric: spelling_multi_code_misses, equals: 4410}
+  - {metric: spelling_ranked_hit, equals: 30812}
+  - {metric: spelling_ranked_top, equals: 24028}
+  - {metric: spelling_ranked_full, equals: 19303}
+  - {metric: spelling_ranked_extra_keys, equals: 49303}
+  - {metric: spelling_stroke_queries, equals: 109777}
   - {metric: b6_ranked_hit, equals: 30697}
   - {metric: b6_ranked_top, equals: 23867}
   - {metric: b6_ranked_full, equals: 19139}
