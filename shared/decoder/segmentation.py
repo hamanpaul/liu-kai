@@ -28,9 +28,51 @@ def _frame(geo, paths):
     return None
 
 
-def grid(geo, paths):
+def _projected(geo, left, bend, base, middle, stem):
+    """Read upper and lower extensions against the two local edges of a tilted box."""
+    corner = max(bend)
+    width = corner[0] - bend[0][0]
+    height = left[0][1] - base[0][1]
+    scale = min(width, height)
+    if (scale <= 0 or geo.direction(left) != "v" or left[0][1] <= left[-1][1]
+            or base[0][0] >= base[-1][0] or middle[0][0] >= middle[-1][0]
+            or corner[1] - bend[-1][1] < height / 2):
+        return ""
+    # Check adjacent corners, not the horizontal offset of the entire wall.
+    # The side strokes may continue a short way below the closing bar.
+    slack = scale / 4
+    if geo.length(geo.delta(left[0], bend[0])) > slack:
+        return ""
+    if not (min(left[0][0], base[0][0]) <= middle[0][0] < middle[-1][0] <= corner[0]):
+        return ""
+    for side, point in ((left, base[0]), (bend, base[-1])):
+        dx, dy = geo.delta(side[-1], point)
+        if abs(dx) > slack or not -slack <= dy <= 2 * slack:
+            return ""
+
+    def edge(a, b, x):
+        return a[1] + (b[1] - a[1]) * (x - a[0]) / (b[0] - a[0])
+
+    if not (bend[0][0] < stem[0][0] < corner[0] and base[0][0] < stem[-1][0] < base[-1][0]):
+        return ""
+    top = edge(bend[0], corner, stem[0][0])
+    bottom = edge(base[0], base[-1], stem[-1][0])
+    margin = (top - bottom) / 8
+    if margin <= 0 or not all(bottom + margin < y < top - margin for _, y in middle):
+        return ""
+    if stem[0][1] < top - margin or stem[-1][1] > bottom + margin:
+        return ""
+    # The common intersection test rejects endpoint contacts in glyph units.
+    def scaled(path):
+        return [(x * 512 / scale, y * 512 / scale) for x, y in path]
+    if geo.crossing(scaled(stem), scaled(middle)) != "j":
+        return ""
+    return "丨" * (stem[0][1] > top + margin) + "田" + "丨" * (stem[-1][1] < bottom - margin)
+
+
+def grid(geo, paths, *, projected=False):
     """A vertical through a divided box can project above or below its frame."""
-    if len(paths) != 5:
+    if len(paths) != 5 or any(len(p) < 2 for p in paths):
         return ""
     left, bend, *rest = paths
     verticals = [p for p in rest if geo.direction(p) == "v"]
@@ -38,6 +80,8 @@ def grid(geo, paths):
     if len(verticals) != 1 or len(bars) != 2:
         return ""
     stem, (base, middle) = verticals[0], bars
+    if projected:
+        return _projected(geo, left, bend, base, middle, stem)
     if _frame(geo, (left, bend, base)) != (0, 1) or geo.crossing(stem, middle) != "j":
         return ""
     y0, y1 = base[0][1], left[0][1]

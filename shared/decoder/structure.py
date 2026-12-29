@@ -482,21 +482,23 @@ def sibling_tree(expr):
     return group(parse(expr))
 
 
-def symmetry_reader(single, roots, flatten, cuts, clusters):
-    """Account for the entire original subtree before splitting a shared stem."""
+def section_reader(single, roots, flatten, cuts, clusters):
+    """Account for the entire original subtree before splitting its stems."""
     compact = {parse(expr): parts for expr, parts in clusters.items()}
 
     @lru_cache(8192)
     def tree(c):
         return parse(single.get(c, ""))
 
-    def visit(node, path):
+    def visit(node, path, grids):
         # Return both the source and revised root stream. Never replace a
         # matching substring in a neighboring component or open an intact root.
         if isinstance(node, str):
             raw = flatten(node)
+            if grids and node in grids and raw:
+                return raw, grids[node]
             if node not in roots and node not in path and len(path) < 12 and tree(node):
-                before, after = visit(tree(node), path + (node,))
+                before, after = visit(tree(node), path + (node,), grids)
                 if before and (not raw or raw == before):
                     return before, after
             return (raw or "?",) * 2
@@ -511,7 +513,7 @@ def symmetry_reader(single, roots, flatten, cuts, clusters):
                 return "?", "?"
             left, right = sides[1:]
             if left == right:
-                before, after = visit(left, path)
+                before, after = visit(left, path, grids)
                 before, after = before * 2, after * 2
             elif pair == "北" and (left, right) == ("③", "匕") and flatten(pair) == "爿匕":
                 # The opposed hooks are a mirrored pair only in this named
@@ -521,13 +523,13 @@ def symmetry_reader(single, roots, flatten, cuts, clusters):
                 return "?", "?"
             top, bottom = cuts[centre]
             return centre + before, top + after + bottom
-        children_parts = [visit(child, path) for child in children(node)]
+        children_parts = [visit(child, path, grids) for child in children(node)]
         return tuple("".join(seq) for seq in zip(*children_parts))
 
-    def split(form, parts):
-        if "?" in parts or len(parts) < 3:
+    def split(form, parts, grids):
+        if "?" in parts or len(parts) < (2 if grids else 3):
             return ""
-        before, after = visit(tree(form), (form,))
+        before, after = visit(tree(form), (form,), grids)
         return after if before == parts and before != after else ""
 
     return split
@@ -542,9 +544,11 @@ def primary_reader(local, roots, fallback, widths, paths, signature, optics, clu
     def flatten(c):
         return c if c in roots else fallback.get(c, "")
 
-    symmetry = symmetry_reader(single, roots, flatten, optics.STEM_CUTS, clusters or {})
+    sections = section_reader(single, roots, flatten, optics.STEM_CUTS, clusters or {})
 
-    def read(form):
+    def read(form, grids=None):
+        if grids and form in grids and all(c in roots for c in grids[form]):
+            return grids[form]
         if form in roots:
             return form
         angled = special(form)
@@ -559,7 +563,7 @@ def primary_reader(local, roots, fallback, widths, paths, signature, optics, clu
         expr = single.get(form)
         if not expr:
             return parts
-        split = symmetry(form, parts)
+        split = sections(form, parts, grids)
         if not split and "?" in parts:
             split = optics.enclosure(expr, flatten)
         if split and all(c in roots for c in split):

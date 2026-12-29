@@ -371,10 +371,69 @@ def check_visible_reader(decoder):
 
 # Public examples in 分節取碼 ⑥, https://boshiamy.com/tutorial_beginner.php?page=4
 SECTIONS = {"乘": "gffs", "爽": "jxxb", "喪": "jook"}
+FRAMES = {"申": "iqi", "油": "wiq"}  # 分節取碼 ①
+
+
+def check_frames(decoder, primary):
+    geo = SimpleNamespace(**runpy.run_path(str(decoder / "geometry.py")))
+    strokes = runpy.run_path(str(decoder / "segmentation.py"))
+    def recognize(geometry, paths):
+        return strokes["grid"](geometry, paths, projected=True)
+    left = [(50, 640), (110, 570), (175, 125)]
+    bend = [(110, 605), (670, 655), (760, 615), (685, 65)]
+    base = [(185, 150), (680, 215)]
+    bar = [(190, 380), (655, 420)]
+    for top, bottom, expected in ((630, 185, "田"), (820, 185, "丨田"),
+                                  (630, -60, "田丨"), (820, -60, "丨田丨")):
+        stem = [(420, top), (410, bottom)]
+        for order in ((stem, bar, base), (bar, stem, base), (bar, base, stem)):
+            paths = (left, bend, *order)
+            assert recognize(geo, paths) == expected
+            reduced = [[(x / 5 + 90, y / 5 - 60) for x, y in p] for p in paths]
+            assert recognize(geo, reduced) == expected
+    stem = [(420, 820), (410, -60)]
+    for wall in (bend[:-1], bend[:-1] + [(680, 450)], bend[:-1] + [(680, -350)],
+                 [(110, 605), (680, 180)]):
+        assert not recognize(geo, (left, wall, bar, base, stem))
+    for line in ([(420, 460), (420, 180)], [(420, 820), (420, 305)],
+                 [(420, 820), (730, -60)], [(420, -60), (420, 820)]):
+        assert not recognize(geo, (left, bend, bar, base, line))
+    assert not recognize(geo, (left, bend, [(420, 420), (650, 420)], base, [(420, 820), (420, -60)]))
+    assert not recognize(geo, (left, bend, bar, base))
+    # A tilted base intersects the stem above the lower left corner.
+    assert recognize(geo, (left, bend, bar, base, [(550, 630), (550, 130)])) == "田丨"
+    assert not recognize(geo, (left, bend, [(-300, 390), (900, 400)], base, stem))
+    assert not recognize(geo, (left, bend, [], base, stem))
+
+    inventory = runpy.run_path(str(decoder / "roots.py"))
+    roots = inventory["family"]
+    build = runpy.run_path(str(decoder / "structure.py"))["primary_reader"]
+    optics = SimpleNamespace(**runpy.run_path(str(decoder / "visual_order.py")))
+    local = {"油": ("⿰氵由",), "申": ("申",), "由": ("由",),
+             "\ue100": ("⿰口油",), "\ue101": ("⿰申申",), "\ue102": ("⿰木申",),
+             "\ue103": ("⿰氵由", "⿰氵田"), "\ue104": ("⿺辶由",)}
+    _, derive = inventory["reader"]({c: [(expr, "T") for expr in forms]
+                                      for c, forms in local.items()}, "T")
+    original = {c: derive(c)[0][1] for c in local}
+    original["\ue102"] = "木日一"
+    read = build(local, roots, original, {}, {}, None, optics)
+    grids = {"申": recognize(geo, (left, bend, bar, base, stem)),
+             "由": recognize(geo, (left, bend, [(420, 820), (420, 185)], bar, base))}
+    assert read("申", grids) == "丨田丨" and read("由", grids) == "丨田"
+    assert read("油", grids) == "氵丨田" and read("\ue100", grids) == "口氵丨田"
+    assert read("\ue101", grids) == "丨田丨丨田丨"
+    assert read("\ue104", grids) == "丨田辶"
+    for c in "\ue102\ue103":
+        assert read(c, grids) == original[c]
+    assert read("油", {}) == original["油"] and read("申", {}) == original["申"]
+    stream = "".join(f"{ord(c)} {''.join(roots[p] for p in read(c, grids))} ? ? ? 0\n" for c in FRAMES)
+    output = subprocess.check_output([primary], input=stream.encode("ascii")).decode("ascii")
+    assert [row.split("\t")[-1] for row in output.splitlines()] == list(FRAMES.values())
 
 
 def check_sections(decoder, primary):
     """Exercise published structures and invented forms with the same reader."""
+    check_frames(decoder, primary)
     shapes = {"乘": "⿻禾北", "北": "⿰③匕", "爽": "⿻大㸚", "㸚": "⿰爻爻",
               "爻": "⿱㐅乂", "喪": "⿱⿻土吅⿰𠄌⿺乀丿", "吅": "⿰口口",
               "\ue000": "⿻禾北", "\ue001": "⿻大⿰口口", "\ue002": "⿰口爽",
@@ -788,6 +847,26 @@ def check(decoder, job):
     assert direct[-7].split()[8:] == [str(n) for pt in final for n in pt]
     assert len(direct[-3].split()) == len(direct[-8].split()) == 6
     assert (job / "engine.txt").read_text(encoding="ascii").splitlines()[-2:] == [direct[-7], direct[-3]]
+
+
+    # A mainland trace must not change the same form in T/J. The converted
+    # output also uses its written form's geometry, never the output's traces.
+    with (job / "shapes.tsv").open("a", encoding="utf-8") as out:
+        for region in "GTJ":
+            for c, k, tail in (("田", "q", "o"), ("丨", "i", "i"), ("\ue0f0", "b", "e")):
+                out.write(f"R\t{region}\t{c}\t{k}\t{tail}\t-\n")
+            out.write(f"G\t{region}\t\ue0f0\t0\t?\t\ue0f0\n")
+    with (job / "scope.tsv").open("a", encoding="utf-8") as out:
+        out.write("SIMPLIFIED\t\ue0f0\tG\t\ue0f0\t1\nTW_SIMPLIFIED\t\ue0f1\tT\t\ue0f0\t1\n"
+                  "JAPANESE\t\ue0f0\tJ\t\ue0f0\t1\n")
+    for file, c in (("graphics.txt", "\ue0f0"), ("graphicsZhHant.txt", "\ue0f1")):
+        with (job / file).open("a", encoding="utf-8") as out:
+            print(json.dumps({"character": c, "medians": [
+                [[0,600],[0,0]], [[0,600],[600,600],[600,0]], [[50,300],[550,300]],
+                [[0,0],[600,0]], [[300,800],[300,-200]]]}), file=out)
+    subprocess.check_output([sys.executable, "-I", "-S", "-X", "utf8", decoder / "root_rules.py"], cwd=job)
+    assert [row.split()[1] for row in (job / "grid.txt").read_text().splitlines()[-3:]] == ["iqi", "b", "b"]
+    assert [row.split()[1] for row in (job / "engine.txt").read_text().splitlines()[-3:]] == ["b"] * 3
 
 
 def check_sibling_order(decoder, parse):

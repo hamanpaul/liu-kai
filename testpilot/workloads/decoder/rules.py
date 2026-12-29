@@ -35,7 +35,8 @@ GLYPHS = ("kana_forms", "compat_forms", "phonetic_forms", "drawn_forms")
 MAXIMUM = ("maximal", "maximal_tail", "maximal_inner", "regional_inner")
 RADICALS = ("radical_shape", "radical_sound", "radical_meaning")
 ROOT_TRIALS = ("unified", "proven", "qualified")
-PRIMARY_TRIALS = (*ROOT_TRIALS, "traced", "confirmed", "engine")
+READERS = ("engine", "grid")
+PRIMARY_TRIALS = (*ROOT_TRIALS, "traced", "confirmed", *READERS)
 DIRECT = ("initial", "completed", "angled", "sealed", "canonical", *PRIMARY_TRIALS)
 SINGLE_KEY_STAGES = ("components", "propagation", "glyphs", "largest")
 COLUMNS = (*RULES, "sectioned", *TREES, "alternate", "fire", "inside", "contracted")
@@ -47,6 +48,8 @@ REGIONAL_ORDER = "58b50d8dde36a8397e79aec1068cba3ec4dd46a5866922f52d0d3fd040d4b5
 REGIONAL_FREEZE = "a2142bb312616c0939808ee67143287848385dd0df4d1aea7bb0725d45486181"
 FILLED_ORDER = "693ead70f44e455d11e3ee1eba97e7a591e9224a6e912812b48f0b1f53a936d5"
 TRANSFER_FREEZE = {
+    "grid_direct": "27090e33146bdc63ef2a1afff436723f10bd0993942dab4ab6a2db60c58099cd",
+    "grid_order": "73791a54a1df504d8a03e8ffadcf043c9ec76484c9d123f7edc11e3fae31147a",
     "engine_direct": "3a58ae64846d8d6dffafe46c562e91f0c8402e6ccbecb9a93bf2675926ef0a3c",
     "engine_order": "4894b1fd9740887eec1571c887a68e26cd8576d01c7adf1e969b8f38fa01193c",
     "confirmed_order": "c3cabfc2fe349f0b0fdc58ba2ee24e4d899280328be52f3fac45bf4de393bfbf",
@@ -248,18 +251,24 @@ def primary_controls(tmp, job, compiler, inputs, weights, rows, regional, frozen
     if frozen.setdefault("root_origins", digest) != digest:
         raise ValueError("unstable root origins")
     batch = (folder / "primary.txt").read_bytes() + origin_payload(evidence, rows(job / "scope.tsv"), inputs)
-    batch += (folder / "engine.txt").read_bytes()
+    batch += b"".join((folder / (name + ".txt")).read_bytes() for name in READERS)
     output = subprocess.check_output([compiler], input=batch,
                                      env=clean, cwd=folder).decode("ascii").splitlines()
     old, revised, traced, proof, confirmed = zip(*(line.split("\t") for line in output), strict=True)
     end = 4 * len(inputs)
     old, revised, qualified = old[:end], revised[:end], revised[end:end + len(inputs)]
-    engine = confirmed[end + len(inputs):]
-    payload = "\n".join(engine).encode("ascii")
-    (folder / "engine-direct.txt").write_bytes(payload)
-    digest = hashlib.sha256(payload).hexdigest()
-    if frozen.setdefault("engine_direct", digest) != digest:
-        raise ValueError("unstable engine readings")
+    offset = end + len(inputs)
+    if len(confirmed) != offset + len(inputs) * len(READERS):
+        raise ValueError("incomplete primary readings")
+    readings = {}
+    for name in READERS:
+        values = readings[name] = confirmed[offset:offset + len(inputs)]
+        offset += len(inputs)
+        payload = "\n".join(values).encode("ascii")
+        (folder / (name + "-direct.txt")).write_bytes(payload)
+        digest = hashlib.sha256(payload).hexdigest()
+        if frozen.setdefault(name + "_direct", digest) != digest:
+            raise ValueError("unstable " + name + " readings")
     original = (codes[0] for codes in rows(job / "codes.tsv"))
     sealed = revised[1::4]
     proof = proof[1:end:4]
@@ -277,13 +286,14 @@ def primary_controls(tmp, job, compiler, inputs, weights, rows, regional, frozen
     canonical = [key or backup.get((m, c), "") for (m, c, *_), key in zip(inputs, sealed, strict=True)]
     # Keep missing direct answers visible even when the comparison falls back.
     stats = Counter("direct" if key else "fallback" if prior else "blank"
-                    for key, prior in zip(engine, canonical, strict=True))
+                    for key, prior in zip(readings["engine"], canonical, strict=True))
     (folder / "engine.json").write_text(json.dumps(stats), encoding="ascii")
     def selected(column):
         return (key or prior for key, prior in zip(column, canonical, strict=True))
     for column in (original, old[::4], old[1::4], sealed, canonical,
                    selected(revised[2::4]), selected(revised[3::4]), selected(qualified),
-                   selected(traced[1:end:4]), selected(confirmed[1:end:4]), selected(engine)):
+                   selected(traced[1:end:4]), selected(confirmed[1:end:4]),
+                   *(selected(readings[name]) for name in READERS)):
         pairs = ((m, k, c) for (m, c, *_), k in zip(inputs, column, strict=True))
         yield next(novel_groups((pairs,), weights, set()))
 
@@ -728,29 +738,38 @@ def audit(tmp, output, here, decoder, build, reader, write, python):
     prior = {(m, key, c) for m, key, c in evaluation["pairs"](canonical) if (m, c) in covered}
     pairs = evaluation["pairs"]
     proposed = pairs(tables["source"])
-    raw = (tmp / "rules-first/engine-direct.txt").read_text(encoding="ascii").split("\n")
-    direct = {(m, key, c) for (m, c, *_), key in zip(scope, raw, strict=True) if key}
     # These lesson examples are test expectations only. The derivation has
     # already finished twice, and no fallback can supply an expected reading.
-    examples = runpy.run_path(str(here / "structure_contract.py"))["SECTIONS"]
-    verified = sum(("TRADITIONAL", key, c) in direct for c, key in examples.items())
-    assisted = pairs(tables["engine"]) - direct
-    if not direct <= pairs(tables["engine"]) or not assisted <= pairs(canonical):
-        raise ValueError("engine fallback displaced a direct answer")
+    lesson = runpy.run_path(str(here / "structure_contract.py"))
+    direct, assisted, changes = {}, {}, {}
+    records = (tmp / "rules-first/primary.txt").read_text(encoding="ascii").splitlines()[1::4]
+    previous = records
+    for name in READERS:
+        raw = (tmp / f"rules-first/{name}-direct.txt").read_text(encoding="ascii").split("\n")
+        direct[name] = {(m, key, c) for (m, c, *_), key in zip(scope, raw, strict=True) if key}
+        selected = pairs(tables[name])
+        assisted[name] = selected - direct[name]
+        if not direct[name] <= selected or not assisted[name] <= pairs(canonical):
+            raise ValueError("engine fallback displaced a direct answer")
+        streams = (tmp / f"rules-first/{name}.txt").read_text(encoding="ascii").splitlines()
+        changes[name] = {}
+        for (m, c, _, form, _), earlier, stream in zip(scope, previous, streams, strict=True):
+            original, keys, *_ = earlier.split()
+            written, new_keys, *_ = stream.split()
+            if original != written or written != str(ord(form)):
+                raise ValueError("unaligned engine input")
+            changes[name][m, c] = stream_change(keys, new_keys)
+        previous = streams
+    verified = sum(("TRADITIONAL", key, c) in direct["engine"] for c, key in lesson["SECTIONS"].items())
+    grid_examples = sum(("TRADITIONAL", key, c) in direct["grid"]
+                        for c, key in (lesson["SECTIONS"] | lesson["FRAMES"]).items())
     novel = shape - proposed
     # Attribute each change from the generated features before reading the old table.
     baseline, current, confirmed = ({(m, c): k for m, k, c in pairs(tables[name])}
                                     for name in ("canonical", "traced", "confirmed"))
-    records = (tmp / "rules-first/primary.txt").read_text(encoding="ascii").splitlines()[1::4]
-    decisions = {(m, c): k for m, k, c in pairs(tables["engine"])}
-    streams = (tmp / "rules-first/engine.txt").read_text(encoding="ascii").splitlines()
-    origins, changes = {}, {}
-    for (m, c, _, form, _), record, stream in zip(scope, records, streams, strict=True):
+    origins = {}
+    for (m, c, *_), record in zip(scope, records, strict=True):
         fields = record.split()
-        written, new_keys, *_ = stream.split()
-        if fields[0] != written or written != str(ord(form)):
-            raise ValueError("unaligned engine input")
-        changes[m, c] = stream_change(fields[1], new_keys)
         if len(fields) > 6:
             override = fields[4] == "l" and fields[6] in ("o", "j", "x")
             origins[m, c] = ("hook_to_" + fields[6]) if override else "raw_stroke"
@@ -758,17 +777,15 @@ def audit(tmp, output, here, decoder, build, reader, write, python):
     truth = pairs(reference)
     write(output / "terminal-changes.json", gap["by_origin"](baseline, current, truth, origins))
     write(output / "confirmed-changes.json", gap["by_origin"](current, confirmed, truth, origins))
-    changed = gap["by_origin"](baseline, decisions, truth, changes)
-    write(output / "engine-changes.json", changed)
-    both = sum(group["both"] for group in changed.values())
     result = dict(repeatable=1, **primary_stats(output), section_examples=verified,
-                  engine_direct_hits=len(direct & truth), engine_fallback_hits=len(assisted & truth),
+                  grid_examples=grid_examples,
                   shape_answers=len(shape), shape_hits=len(shape & truth),
                   shape_outside=len(novel), shape_beyond_source=len(novel & truth),
                   shape_baseline_hits=len(prior & truth), shape_new_hits=len((shape - prior) & truth),
                   shape_lost_hits=len((prior - shape) & truth))
     for name, table in tables.items():
-        stats = gap["fidelity"](evaluation["stat"], reference, canonical, table)
+        prior_table = tables["engine"] if name == "grid" else canonical
+        stats = gap["fidelity"](evaluation["stat"], reference, prior_table, table)
         result.update({name + "_" + k: v for k, v in stats.items()})
         if name in PRIMARY_TRIALS:
             added = pairs(table) - proposed
@@ -776,12 +793,23 @@ def audit(tmp, output, here, decoder, build, reader, write, python):
             result[name + "_beyond_source"] = len(added & truth)
     # Pair gains and losses can describe the same character twice. Keep
     # those cases visible and never add the trial candidates to the A2 input.
-    result["engine_both_valid"] = both
-    result["engine_gain_only"] = result["engine_new_hits"] - both
-    result["engine_loss_only"] = result["engine_lost_hits"] - both
-    result["engine_union_hit"] = result["source_hit"] + result["engine_beyond_source"]
-    result["engine_union_missing"] = result["source_ref_pairs"] - result["engine_union_hit"]
-    result["engine_union_extra"] = result["source_extra"] + result["engine_outside"] - result["engine_beyond_source"]
+    combined = proposed.copy()
+    for name in READERS:
+        entries = pairs(tables[name])
+        decisions = {(m, c): k for m, k, c in entries}
+        changed = gap["by_origin"](baseline, decisions, truth, changes[name])
+        write(output / (name + "-changes.json"), changed)
+        baseline = decisions
+        both = sum(group["both"] for group in changed.values())
+        result[name + "_direct_hits"] = len(direct[name] & truth)
+        result[name + "_fallback_hits"] = len(assisted[name] & truth)
+        result[name + "_both_valid"] = both
+        result[name + "_gain_only"] = result[name + "_new_hits"] - both
+        result[name + "_loss_only"] = result[name + "_lost_hits"] - both
+        combined.update(entries)
+        result[name + "_union_hit"] = len(combined & truth)
+        result[name + "_union_missing"] = len(truth - combined)
+        result[name + "_union_extra"] = len(combined - truth)
     return result
 
 
