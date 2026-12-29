@@ -306,3 +306,68 @@ def maximal_reader(local, roots, fallback, widths):
         return options
 
     return lambda char: visit(char, ())
+
+
+def special_enclosure(local, roots, fallback):
+    """Read above a 戈-like enclosure first, then its wall and lower corner."""
+    @lru_cache(None)
+    def forms(char):
+        return tuple(dict.fromkeys(parse(s) for s in local.get(char, ()) if s != char))
+
+    # Each result carries the stream, whether a boundary was used, and
+    # whether this subtree can still enclose a lower corner.
+    @lru_cache(4096)
+    def visit(item, path):
+        if item is None:
+            return None
+        if isinstance(item, str):
+            if item in path or len(path) >= 12 or "①" <= item <= "⑳":
+                return None
+            if item in roots:
+                return item, False, item == "𭠍"
+            if item == "戈":
+                return "丶𭠍", False, True
+            options = forms(item)
+            if not options:
+                raw = fallback.get(item)
+                return (raw, False, False) if raw else None
+            results = {visit(tree, path + (item,)) for tree in options}
+            if len(results) != 1 or None in results:
+                return None
+            stream, used, wall = results.pop()
+            if not used and not wall:
+                stream = fallback.get(item) or stream
+            return stream, used, wall
+
+        if item == ("⿺", "𭠍", "丶"):
+            return "丶𭠍", False, True
+        parts = [visit(child, path) for child in children(item)]
+        if None in parts:
+            return None
+        if parts[0][2] and item[0] == "⿶":
+            return parts[1][0] + parts[0][0], True, True
+        if parts[0][2] and item[0] == "⿹":
+            return parts[0][0] + parts[1][0], True, False
+        return "".join(p[0] for p in parts), any(p[1] for p in parts), False
+
+    def read(form):
+        result = visit(form, ())
+        if result and result[1] and all(r in roots for r in result[0]):
+            return result[0]
+        return ""
+
+    return read
+
+
+def special_tests():
+    roots = dict.fromkeys("木口十耳丶𭠍辶", "a")
+    local = {"甲": ("⿶戈十",), "乙": ("⿹甲木",), "丙": ("⿰耳乙",),
+             "丁": ("⿹⿶𭠍十木",), "戊": ("⿹⿺𭠍丶口",), "己": ("⿺辶丙",),
+             "庚": ("⿹戈口", "⿹戈木"), "辛": ("⿹戈辛",), "壬": ("⿹戈①",),
+             "癸": ("⿰耳戈",), "口": ("⿹戈十",), "子": ("⿹戈丑",)}
+    read = special_enclosure(local, roots, {"丑": "木口"})
+    assert read("甲") == "十丶𭠍" and read("乙") == "十丶𭠍木"
+    assert read("丙") == "耳十丶𭠍木" and read("己") == "耳十丶𭠍木辶"
+    assert read("丁") == "十𭠍木" and read("戊") == "丶𭠍口"
+    assert read("子") == "丶𭠍木口"
+    assert not any(map(read, "庚辛壬癸口"))

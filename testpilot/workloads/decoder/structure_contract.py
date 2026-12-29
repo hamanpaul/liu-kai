@@ -222,6 +222,13 @@ def check(decoder, job):
     structure = runpy.run_path(str(decoder / "structure.py"))
     check_variants(decoder, SimpleNamespace(**structure))
     check_maximal_reader(structure)
+    structure["special_tests"]()
+    rules = runpy.run_path(str(decoder / "root_rules.py"))
+    hook = rules["turning_hook"]
+    assert hook([(0, 8), (5, 9), (1, 4), (2, 0), (8, 2)])
+    assert not hook([(0, 8), (5, 9), (1, 4), (2, 0), (8, 0)])
+    assert not hook([(0, 8), (5, 9), (1, 4), (2, 0), (2, 2)])
+    assert not hook([(0, 8), (4, 4), (5, 2)])
     check_radical_reader(decoder, SimpleNamespace(**structure))
     check_visible_reader(decoder)
     parse = structure["parse"]
@@ -291,7 +298,6 @@ def check(decoder, job):
     assert structure["completion"]("凵土", "土凵", "e", {"凵": "l"}) == "l"
     assert structure["completion"]("凵土", "土凵", "e", {}) == "?"
     assert structure["completion"]("土土", "土土", "x", {"土": "e"}) == "x"
-    rules = runpy.run_path(str(decoder / "root_rules.py"))
     radicals = rules["radical_keys"](
         {"木": "x", "水": "i", "口": "p", "人": "n", "一": "a"},
         {"水": "木口", "口": "木?", "一": "木口", "人": "人一"},
@@ -379,6 +385,10 @@ def check(decoder, job):
                                      cwd=job).splitlines()
     stride = controls["STRIDE"]
     assert len(stream) == 5 * stride and controls["COLUMNS"][-1] == "contracted"
+    direct = (job / "primary.txt").read_text(encoding="ascii").splitlines()
+    assert len(direct) == 10 and direct[::2] == direct[1::2]
+    assert direct[4] == direct[6] == f"{ord('丙')} ott n n ? 1"
+    assert direct[8] == f"{ord('丙')} c?? e ? ? 0"
     # Two modes share a T glyph but have different shortcuts. The enclosure's
     # closing stroke takes priority over the initial fallback ending.
     assert stream[stride - 1::stride] == [b"? ? ? 0 -", b"? e ? 0 -", b"os o ? 0 - -",
@@ -406,6 +416,10 @@ def check(decoder, job):
                                      cwd=job).splitlines()
     context = (job / "contexts.tsv").read_text(encoding="utf-8").splitlines()
     assert "0\town_tail\td\te" in context and "0\town_tail\td\to" not in context
+    direct = (job / "primary.txt").read_text(encoding="ascii").splitlines()[::2]
+    assert direct[0] == direct[6] == f"{ord('甲')} to ? o e 0"
+    assert direct[5] == f"{ord('甲')} tc ? o i 0"
+    assert direct[7] == f"{ord('甲')} to ? o ? 0"
     assert "1\town_tail\td\tj" in context and "1\town_tail\td\te" not in context
     # Scope indexes 0, 5 and 6 refer to the same written form. Index 6
     # converts to another output. Index 7 is mainland and must be untouched.
@@ -438,3 +452,18 @@ def check(decoder, job):
     assert "11\tinner_edges\ttdo\to" in rows
     usage = json.loads((job / "component-usage.json").read_bytes())
     assert usage["inner_local"]["甲"] == 2
+
+    # An enclosing stroke can have a different placement in another region.
+    # Verify actual ordering in the C++ input, including the written scalar.
+    with (job / "shapes.tsv").open("a", encoding="utf-8") as out:
+        for region in "TJ":
+            out.write(f"R\t{region}\t丶\ta\ta\t-\nR\t{region}\t𭠍\tq\t?\t-\n")
+            out.write(f"G\t{region}\t庚\t0\t?\t木木\n")
+    with (job / "scope.tsv").open("a", encoding="utf-8") as out:
+        out.write("TW_SIMPLIFIED\t壬\tT\t庚\t0\nJAPANESE\t庚\tJ\t庚\t0\n")
+    with (job / "ids.txt").open("a", encoding="utf-8") as out:
+        out.write("U+5E9A\t庚\t⿹⿶戈口口[T]\t⿰口戈[J]\n")
+    subprocess.check_output([sys.executable, "-I", "-S", "-X", "utf8", decoder / "root_rules.py"], cwd=job)
+    direct = (job / "primary.txt").read_text(encoding="ascii").splitlines()
+    assert [row.split()[1] for row in direct[-4:]] == ["tt", "oaqo", "tt", "tt"]
+    assert all(row.startswith(str(ord("庚")) + " ") for row in direct[-4:])

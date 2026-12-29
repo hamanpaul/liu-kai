@@ -1,5 +1,6 @@
 #include "index.hpp"
 #include "formula.hpp"
+#include "primary.hpp"
 #include <algorithm>
 #include <array>
 #include <cassert>
@@ -58,9 +59,33 @@ static void check_lower(std::string data, Row buckets) {
     assert(prefix.first==7 && prefix.end==8);
     assert(index[0].next("zzb")==symbol_bit('g'));
 }
+static void check_primary() {
+    using formula::primary;
+    for (char tail : std::string_view("aeijklnopxy")) {
+        assert(primary(U'甲',"z",tail,'x','y',false)==std::string("z")+tail);
+        assert(primary(U'甲',"az",'z',tail,'y',false)==std::string("az")+tail);
+        assert(primary(U'甲',"az",'?','z',tail,false)==std::string("az")+tail);
+        assert(primary(U'甲',"az",tail,'x','y',true)=="azo");
+    }
+    const std::u32string_view digits=U"〇一二三四五六七八九十";
+    const std::string_view keys="oersfwlcbkj";
+    for (std::size_t i=0;i<digits.size();++i) {
+        assert(primary(digits[i],"?",'z','?','?',true)==std::string(1,keys[i]));
+        assert(primary(digits[i],"",'a','e','i',false)==std::string(1,keys[i]));
+        const auto parts=std::string("z")+keys[i];
+        assert(primary(U'甲',parts,'x','?','?',false)==parts+"x");
+    }
+    for (char invalid : std::string_view("z?0A"))
+        assert(primary(U'甲',"ab",invalid,invalid,invalid,false).empty());
+    for (const char* invalid : {"","?","a?","?a","A","a1","?bcd","ab?d","abcd?"})
+        assert(primary(U'甲',invalid,'a','e','i',true).empty());
+    assert(primary(U'甲',"abc",'?','?','?',true)=="abc");
+    assert(primary(U'甲',"abcdez",'a','e','i',true)=="abcz");
+}
 int main(int argc, char** argv) {
     assert(argc == 2);
     using namespace formula;
+    check_primary();
     assert(compose("v",'e') == "ve");
     assert(expand("v",0,"pyy",'e') == "pyy");
     assert(expand("av",1,"pyy",'e') == "apyy");

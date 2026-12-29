@@ -232,6 +232,30 @@ pass_criteria:
   - {metric: visible_removed, equals: 34}
   - {metric: visible_targets, equals: 21900}
   - {metric: four_key_proposed, equals: 214346}
+  - {metric: angled_readings, equals: 39995}
+  - {metric: completed_readings, equals: 39995}
+  - {metric: initial_readings, equals: 39655}
+  - {metric: angled_ranked_full, equals: 17662}
+  - {metric: angled_ranked_hit, equals: 25972}
+  - {metric: angled_ranked_lost_hits, equals: 0}
+  - {metric: angled_ranked_new_hits, equals: 23}
+  - {metric: angled_ranked_top, equals: 20179}
+  - {metric: angled_tw_primary_match, equals: 12137}
+  - {metric: angled_tw_single_primary, equals: 7770}
+  - {metric: completed_ranked_full, equals: 17635}
+  - {metric: completed_ranked_hit, equals: 25949}
+  - {metric: completed_ranked_lost_hits, equals: 79}
+  - {metric: completed_ranked_new_hits, equals: 278}
+  - {metric: completed_ranked_top, equals: 20155}
+  - {metric: completed_tw_primary_match, equals: 12124}
+  - {metric: completed_tw_single_primary, equals: 7761}
+  - {metric: initial_tw_primary_match, equals: 12033}
+  - {metric: initial_tw_single_primary, equals: 7721}
+  - {metric: primary_angled_bytes, equals: 376290}
+  - {metric: primary_initial_bytes, equals: 373116}
+  - {metric: primary_probes_per_index, equals: 3817216}
+  - {metric: primary_rounds, equals: 9}
+  - {metric: primary_stroke_queries, equals: 28251}
   - {metric: four_key_multi_code_misses, equals: 4072}
   - {metric: four_key_only_code_misses, equals: 3139}
   - {metric: four_key_raw_matched, equals: 118}

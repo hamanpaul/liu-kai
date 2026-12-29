@@ -1089,7 +1089,8 @@ def main(action, output):
                                                        ("visible", "raw_four", "visible"),
                                                        ("kept_four", "raw_four", "kept_four"),
                                                        ("menus", "propagation", "menus"),
-                                                       ("substitution", "sectioned", "substitution")):
+                                                       ("substitution", "sectioned", "substitution"),
+                                                       ("primary", "initial", "angled")):
                             (output / folder).mkdir()
                             timings = benchmark(tmp, output / folder, (start, profile))
                             metrics.update({folder + "_" + key: value for key, value in timings.items()})

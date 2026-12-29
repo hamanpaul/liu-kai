@@ -34,6 +34,7 @@ PROPAGATION = (*BOUNDED, "shared_form", "directed_form")
 GLYPHS = ("kana_forms", "compat_forms", "phonetic_forms", "drawn_forms")
 MAXIMUM = ("maximal", "maximal_tail", "maximal_inner", "regional_inner")
 RADICALS = ("radical_shape", "radical_sound", "radical_meaning")
+DIRECT = ("initial", "completed", "angled")
 SINGLE_KEY_STAGES = ("components", "propagation", "glyphs", "largest")
 COLUMNS = (*RULES, "sectioned", *TREES, "alternate", "fire", "inside", "contracted")
 STRIDE = len(COLUMNS)
@@ -44,6 +45,9 @@ REGIONAL_ORDER = "58b50d8dde36a8397e79aec1068cba3ec4dd46a5866922f52d0d3fd040d4b5
 REGIONAL_FREEZE = "a2142bb312616c0939808ee67143287848385dd0df4d1aea7bb0725d45486181"
 FILLED_ORDER = "693ead70f44e455d11e3ee1eba97e7a591e9224a6e912812b48f0b1f53a936d5"
 TRANSFER_FREEZE = {
+    "initial_order": "2f7cd449f16538f06a6f04e51533c60cfcee588cac317da52d188e65c8a47397",
+    "completed_order": "c7b5e4233e951972fa027260d342009dd79ee76579116dc5f0cd98a6651d7dc5",
+    "angled_order": "735047057bd12a0a257a9c712bbbf14fd33bba261fd7bebf2edc66b6e5f55021",
     "raw_four_order": "ae8306156884b6aeae9206fff12c728fbd5d2df3341d370c4510d97fd3d47be1",
     "visible_order": "7332f14e115b098c911f99108dacbae8ae0c4fc7d3cb17cc941381912e301493",
     "kept_four_order": "4d6b80d8b9e727c7f3fa0a606f391093b9920048f5bc902b5153256db2f63262",
@@ -189,6 +193,19 @@ def compose_streams(compiler, streams, work):
     payload = "".join(f"{code} {tail} ? 0{' -' * len(code)}\n" for code, tail in streams)
     result = subprocess.check_output([compiler], input=payload.encode("ascii"), env=clean, cwd=work)
     return (line.partition("\t")[0] for line in result.decode("ascii").splitlines())
+
+
+def primary_controls(tmp, job, compiler, inputs, weights, rows):
+    # Same public weights and original glyph in all stages. Never substitute
+    # the converted text for the written form when deciding numeral status.
+    folder = tmp / ("rules-" + job.name)
+    clean = {k: v for k, v in os.environ.items() if not k.startswith("LIUKAI_")}
+    output = subprocess.check_output([compiler], input=(folder / "primary.txt").read_bytes(),
+                                     env=clean, cwd=folder).decode("ascii").splitlines()
+    original = (codes[0] for codes in rows(job / "codes.tsv"))
+    for column in (original, output[::2], output[1::2]):
+        pairs = ((m, k, c) for (m, c, *_), k in zip(inputs, column, strict=True))
+        yield next(novel_groups((pairs,), weights, set()))
 
 
 def four_key_controls(tmp, job, compiler, inputs, weights, rows):
@@ -341,6 +358,8 @@ def freeze(tmp, output, here, decoder, build, write, python, *, stages=False, bl
     build(decoder / "hierarchy.cpp", binary)
     compiler = tmp / ("rules" + (".exe" if os.name == "nt" else ""))
     build(here / "b4/compose.cpp", compiler)
+    direct = tmp / ("primary" + (".exe" if os.name == "nt" else ""))
+    build(here / "primary.cpp", direct)
     names = ("primary", "structural", "ids", "derived") if stages else ("derived",)
     sources = {name: tmp / (name + ".tsv") for name in
                (*names, "integrated", "projected", "nested", "regional", "transfer", "converted", "spelling",
@@ -403,6 +422,8 @@ def freeze(tmp, output, here, decoder, build, write, python, *, stages=False, bl
         native = native_spellings(inputs, rows(layer / "codes.tsv"),
             (rows(tmp / n / attempt / "dictionary.tsv") for n in (*TREES, *REGIONAL)))
         weights = {(m, c): int(weight) for m, c, _, _, weight in inputs}
+        for name, control in zip(DIRECT, primary_controls(tmp, job, direct, inputs, weights, rows), strict=True):
+            pin_order(name, tmp / name / attempt, control)
         raw_four, visible = four_key_controls(tmp, job, compiler, inputs, weights, rows)
         kept = runpy.run_path(str(decoder / "visible.py"))["preserve"](raw_four, visible)
         for name, control in (("raw_four", raw_four), ("visible", visible), ("kept_four", kept)):
@@ -672,11 +693,14 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     basic, sectioned, supplement = (evaluation["read"](tmp / name / "first/dictionary.tsv")
                                     for name in ("basic", "sectioned", "supplement"))
     trees = {name: evaluation["read"](tmp / name / "first/dictionary.tsv") for name in (*TREES, *REGIONAL)}
-    for table in (basic, sectioned, supplement, substitution, *trees.values()):
+    singles = {name: evaluation["read"](tmp / name / "first/dictionary.tsv") for name in DIRECT}
+    for table in (basic, sectioned, supplement, substitution, *trees.values(), *singles.values()):
         pairs = evaluation["pairs"](table)
         if len(pairs) != len(evaluation["chars"](pairs)):
             raise ValueError("multiple codes in single-reading control")
     result["single_reading"] = 1
+    for name, table in singles.items():
+        result[name + "_readings"] = sum(map(len, table.values()))
     projected_pairs = evaluation["pairs"](evaluation["read"](sources["projected"]))
     nested = evaluation["pairs"](evaluation["read"](sources["nested"]))
     result["nested_proposed"] = len(nested)
@@ -762,6 +786,9 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
         raise ValueError("lost a B4 candidate position")
     result["b4_preserved"] = 1
     previous = runpy.run_path(str(here / "shortcuts.py"))
+    original = previous["structural_source"](first, expand=False)
+    if evaluation["pairs"](singles["initial"]) != set(generated_pairs(original)):
+        raise ValueError("baseline differs from original B4 primary")
     integrated = evaluation["pairs"](evaluation["read"](sources["integrated"]))
     scores = {(m, c): (-int(freq), ord(c)) for m, c, _, _, freq in scope}
     args = decoder, previous, evaluation, integrated, new, scores
@@ -859,7 +886,10 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
                                         ("evidence", evidence, propagation),
                                         ("substitution", substitution, sectioned),
                                         ("basic", basic, basic), ("sectioned", sectioned, basic),
-                                        ("supplement", supplement, basic), *tree_steps):
+                                        ("supplement", supplement, basic), *tree_steps,
+                                        ("initial", singles["initial"], singles["initial"]),
+                                        ("completed", singles["completed"], singles["initial"]),
+                                        ("angled", singles["angled"], singles["completed"])):
         scores = evaluation["stat"](reference, baseline, predictions)
         scores["extra_keys"] = len(predictions.keys() - reference.keys())
         estimates[name] = scores
@@ -917,6 +947,36 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     audit = reachability["compare"](filled, transferred, reference, truth - transfer, han.fullmatch)
     audit["converted_unresolved"] = reachability["partition"](reference, truth - combined, han.fullmatch)
     gap = runpy.run_path(str(here / "gap_audit.py"))
+    def han_pairs(table):
+        return {(m, c, k) for m, k, c in evaluation["pairs"](table) if han.fullmatch(c)}
+    shipped = han_pairs(reference)
+    primary_report = {}
+    for name, table in singles.items():
+        pairs = han_pairs(table)
+        report = primary_report[name] = gap["han_fidelity"](pairs, pairs, shipped)
+        for key in ("primary_match", "single_primary"):
+            result[f"{name}_tw_{key}"] = report["TRADITIONAL"][key]
+    write(output / "primary-coverage.json", primary_report)
+    # Explain changes in the completion step by its evidence, never by the
+    # expected spelling. Do not export individual characters or their keys.
+    before, after = ({(m, c): k for m, k, c in evaluation["pairs"](singles[name])}
+                     for name in ("initial", "completed"))
+    reasons = defaultdict(Counter)
+    direct = (tmp / "rules-first/primary.txt").read_text(encoding="ascii").splitlines()[::2]
+    for (mode, char, _, form, _), features_row in zip(scope, direct, strict=True):
+        old_key, new_key = before.get((mode, char)), after.get((mode, char))
+        if old_key == new_key:
+            continue
+        point, roots, whole, part, stroke, frame = features_row.split()
+        if int(point) != ord(form) or len(roots) > 2:
+            raise ValueError("completion changed an unrelated root sequence")
+        source = "frame" if frame == "1" else "invalid_z" if "z" in (whole, part) else "fallback"
+        reasons[source].update(changed=1, gained=int((mode, new_key, char) in truth),
+                               lost=int((mode, old_key, char) in truth), abstained=int(not new_key))
+    if (sum(r["gained"] for r in reasons.values()) != estimates["completed"]["new_hits"] or
+            sum(r["lost"] for r in reasons.values()) != estimates["completed"]["lost_hits"]):
+        raise ValueError("unaccounted primary change")
+    write(output / "completion-deltas.json", reasons)
     # Separate gains over the three-path control from gains beyond the entire
     # independent B20 union. Never infer a rule from a reference spelling.
     all_four = {p for p in truth if len(p[1]) == 4 and han.fullmatch(p[2])}

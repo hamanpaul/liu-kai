@@ -120,6 +120,17 @@ def known_tail(last, parts, endings):
     return last if last in ENDINGS else "?"
 
 
+def turning_hook(path):
+    """A low rightward turn ending in a rising hook, in upward-positive coordinates."""
+    if len(path) < 4:
+        return False
+    x, y = min(path, key=lambda point: point[1])
+    height = max(v for _, v in path) - y
+    end, tip = path[-1]
+    return (height > 0 and end - x > height / 3 and tip - y > height / 8
+            and path[0][1] - y > height / 2)
+
+
 def unique_alternative(forms, token, original):
     """Keep one distinct alternative, not a regional majority vote."""
     options = {table[token] for table in forms.values()
@@ -191,7 +202,7 @@ def stroke_model(geo, strokes, optics, medians, roots):
     return analyze, endings, widths, recover
 
 
-def features(geo, strokes, optics, structure, crossing, embedded, data, extra):
+def features(geo, strokes, optics, structure, crossing, embedded, data, extra, direct):
     visual, ends, shapes = defaultdict(dict), defaultdict(dict), {}
     splits = defaultdict(dict)
     fallback = defaultdict(dict)
@@ -230,6 +241,7 @@ def features(geo, strokes, optics, structure, crossing, embedded, data, extra):
             if choices:
                 local[region][ch] = choices
     readers = {r: structure.analyzer(expressions[r], keys[r], fallback[r]) for r in keys}
+    special = {r: structure.special_enclosure(local[r], visual[r], fallback[r]) for r in keys}
     brief = {r: structure.short_reader(local[r], keys[r], fallback[r],
              {c: t for c, t in ends[r].items() if t in ENDINGS}) for r in keys}
     abbreviations = defaultdict(dict)
@@ -296,6 +308,23 @@ def features(geo, strokes, optics, structure, crossing, embedded, data, extra):
 
     for index, (mode, char, region, form, _) in enumerate(rows("scope.tsv")):
         number, last, parts = shapes.get((region, form), ("0", "?", "?"))
+        # Keep B4's original roots. Only a locally attested whole glyph can
+        # override a known ending; a foreign stroke order is not evidence.
+        traces = endings if region == "G" else models[region][1]
+        local_paths = medians if region == "G" else native[region]
+        stroke = traces.get(form) if form in local_paths else None
+        framed = stroke == "o" or (parts.startswith("囗") and any(
+            expr.startswith("⿴囗") for expr in local[region].get(form, ())))
+        for sequence in (parts, special[region](form) or parts):
+            letters_b4 = "".join(visual[region].get(p, "?") for p in sequence)
+            root_tail = ends[region].get(sequence[-1], "?")
+            evidence = stroke
+            if len(sequence) < 3 and last not in ENDINGS and root_tail not in ENDINGS:
+                # Only inspect the terminal stroke. A dot after a hook is a dot.
+                target = form if form in local_paths else sequence[-1]
+                if target in local_paths:
+                    evidence = "l" if turning_hook(local_paths[target][-1]) else traces.get(target)
+            print(ord(form), letters_b4, last, root_tail, evidence or "?", int(framed), file=direct)
         mapping = keys[region]
         if form in mapping and form not in visual[region] and "?" in parts:
             parts = form
@@ -486,6 +515,7 @@ if __name__ == "__main__":
     assert sound_key("刀", "dāo") == "d" and sound_key("雨", "yǔ") == "u"
     assert sound_key("又", "yòu") == sound_key("又", "yo\u0300u") == "u"
     assert not sound_key("林", "lin") and MEANING["車"][0] == "c"
-    with Path("contexts.tsv").open("w", encoding="utf-8") as extra:
+    with Path("contexts.tsv").open("w", encoding="utf-8") as extra, \
+            Path("primary.txt").open("w", encoding="ascii") as direct:
         features(geo, strokes, visual, load("structure"), load("crossing"), load("embedded"),
-                 load("stroke_data"), extra)
+                 load("stroke_data"), extra, direct)
