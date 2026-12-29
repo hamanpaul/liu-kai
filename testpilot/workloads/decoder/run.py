@@ -601,6 +601,7 @@ def product_windows_profile(tmp, output, table, image, expected):
         for key in fields.split(","):
             profile[name + "_" + key] = statistics.median(float(r[key]) for r in rows)
     write(output / "windows-profile.json", profile)
+
     def old_host_matches(label):
         legacy = tmp / label / "upgrade-fixture"
         shutil.copytree(tmp / "tsv", legacy)
@@ -651,6 +652,40 @@ def primary_source(job):
     return "".join(rows).encode()
 
 
+def han_coverage(scope, primary, table):
+    # Unicode 17.0 PropList.txt, Unified_Ideograph. Do not count punctuation,
+    # kana or multiple readings as separate Han characters.
+    han = re.compile(r"[\u3400-\u4DBF\u4E00-\u9FFF\uFA0E-\uFA0F\uFA11\uFA13-\uFA14\uFA1F\uFA21"
+                     r"\uFA23-\uFA24\uFA27-\uFA29\U00020000-\U0002A6DF\U0002A700-\U0002B81D"
+                     r"\U0002B820-\U0002CEAD\U0002CEB0-\U0002EBE0\U0002EBF0-\U0002EE5D"
+                     r"\U00030000-\U0003134A\U00031350-\U00033479]")
+
+    def pairs(path):
+        with path.open(encoding="utf-8") as f:
+            return {(r["section"], r["text"], r["code"])
+                    for r in csv.DictReader(f, delimiter="\t", quoting=csv.QUOTE_NONE) if han.fullmatch(r["text"])}
+
+    with scope.open(encoding="utf-8") as f:
+        targets = {(s, ch) for s, ch, *_ in csv.reader(f, delimiter="\t", quoting=csv.QUOTE_NONE)
+                   if han.fullmatch(ch)}
+    derived, shipped = pairs(primary), pairs(table)
+    # Intersect on mode, character AND code before taking the union of characters.
+    matches = derived & shipped
+    result = {}
+    for mode in [None, *sorted({s for s, _ in targets})]:
+        def characters(rows):
+            return {ch for s, ch, *_ in rows if mode is None or s == mode}
+
+        attempted, generated = characters(targets), characters(derived)
+        present, matched = characters(shipped), characters(matches)
+        result[mode or "all"] = {
+            "in_scope": len(attempted), "generated": len(generated), "shipped": len(present),
+            "matched": len(matched), "exception_only": len(present - matched),
+            "shipped_outside_scope": len(present - attempted),
+        }
+    return result
+
+
 def compatibility(tmp, output, rebuild=False):
     raw = primary_source(tmp / "b4/first")
     check(raw == primary_source(tmp / "b4/repeat"), "unstable primary readings")
@@ -668,6 +703,8 @@ def compatibility(tmp, output, rebuild=False):
         table = control_table(tmp)
         report = json.loads(subprocess.check_output([*compiler, "split", primary, table, patch]))
         write(output / "sources.json", report)
+        coverage = han_coverage(tmp / "b4/first/scope.tsv", primary, table)
+        write(output / "han-coverage.json", coverage)
     # Link with no path to the reference or user data.
     image = tmp / "lookup.a2"
     run(*compiler, "link", primary, patch, image)
@@ -682,6 +719,8 @@ def compatibility(tmp, output, rebuild=False):
         metrics = verify_image(tmp, output, table, image, replay_windows=True)
         for name in ("formula", "exceptions", "excluded"):
             metrics[name] = sum(section[name] for section in report.values())
+        metrics.update({"han_" + name: value for name, value in coverage["all"].items()})
+        metrics.update({"tw_han_" + name: value for name, value in coverage["TRADITIONAL"].items()})
     metrics["exceptions_bytes"] = (patch / "exceptions.a2").stat().st_size
     metrics["ranks_bytes"] = (patch / "ranks.bin").stat().st_size
     metrics["byte_identical"] = 1
