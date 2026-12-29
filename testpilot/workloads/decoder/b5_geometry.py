@@ -90,7 +90,7 @@ def full_frame(geo, paths):
     return bool(paths) and len(paths) > 3 and _frame(geo, paths) == (0, 1)
 
 
-def split(geo, segmenter, paths, enclosed=False):
+def split(geo, segmenter, paths, enclosed=False, fallback=None):
     """Cover every stroke once. Only a verified enclosure may span its contents."""
     if not 3 <= len(paths) <= 24:
         return None
@@ -122,10 +122,14 @@ def split(geo, segmenter, paths, enclosed=False):
                 cost = 1.6
             else:
                 fit = segmenter.best(span)
-                if not fit:
+                if fit:
+                    error, root = fit
+                    cost = .7 + 5 * len(span) * error
+                elif fallback and len(span) == 3 and (root := fallback(geo, span)):
+                    # Price an inferred family above a matched template.
+                    cost = 1.6
+                else:
                     continue
-                error, root = fit
-                cost = .7 + 5 * len(span) * error
             for prev, (score, roots) in routes[start].items():
                 if prev and single:
                     continue

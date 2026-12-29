@@ -218,6 +218,17 @@ pass_criteria:
   - {metric: strokes_T_glyphs, equals: 2184}
   - {metric: strokes_T_new, equals: 33}
   - {metric: substitution_changed, equals: 403}
+  - {metric: bars_novel, equals: 3}
+  - {metric: bars_hit, equals: 0}
+  - {metric: strokes_G_bars_conflict, equals: 0}
+  - {metric: strokes_G_bars_detected, equals: 1}
+  - {metric: strokes_G_bars_unknown, equals: 0}
+  - {metric: strokes_J_bars_conflict, equals: 0}
+  - {metric: strokes_J_bars_detected, equals: 1}
+  - {metric: strokes_J_bars_unknown, equals: 0}
+  - {metric: strokes_T_bars_conflict, equals: 0}
+  - {metric: strokes_T_bars_detected, equals: 1}
+  - {metric: strokes_T_bars_unknown, equals: 0}
   - {metric: localized_ranked_lost_hits, equals: 0}
   - {metric: localized_ranked_top_loss, equals: 0}
   - {metric: localized_ranked_full_loss, equals: 0}

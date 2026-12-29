@@ -1,14 +1,55 @@
 """Synthetic IDS checks. No words, codes, ranks or source tables are read."""
+import json
 from pathlib import Path
 import runpy
 import shutil
 import subprocess
 import sys
+from types import SimpleNamespace
 from unittest.mock import Mock
 from zipfile import ZipFile
 
 
+def check_bars(decoder):
+    geo = SimpleNamespace(**runpy.run_path(str(Path(__file__).parent / "b3/geometry.py")))
+    crossing = SimpleNamespace(**runpy.run_path(str(decoder / "crossing.py")))
+    classify = crossing.classify_bars
+
+    def detect(*strokes, scale=1, dx=0, dy=0):
+        paths = tuple(geo.resample([(x * scale + dx, y * scale + dy) for x, y in stroke])
+                      for stroke in strokes)
+        return classify(geo, paths)
+
+    # Y increases upwards. Touching the upper bar at the start is not crossing it.
+    top, bottom = ((150, 650), (850, 650)), ((100, 350), (900, 350))
+    through = ((500, 850), (500, 100))
+    assert detect(top, bottom, through) == "q"
+    assert detect(top, bottom, through, scale=.5, dx=140, dy=-60) == "q"
+    assert detect(top, bottom, ((500, 650), (500, 100))) == "g"
+    assert detect(top, bottom, ((500, 640), (500, 100))) == "g"
+    sloped = (((100, 600), (900, 680)), ((100, 300), (900, 380)))
+    assert detect(*sloped, ((600, 650), (280, 100))) == "g"
+    assert detect(*sloped, ((680, 850), (240, 100))) == "q"
+    for other in (((500, 850), (500, 500)), ((960, 850), (960, 100)),
+                  ((500, 400), (500, 100)), ((500, 685), (500, 100)),
+                  ((500, 350),), ((500, 850), (500, 100), (290, 240))):
+        assert detect(top, bottom, other) == ""
+    assert detect(top, bottom) == detect(top, bottom, through, through) == ""
+    split = runpy.run_path(str(Path(__file__).with_name("b5_geometry.py")))["split"]
+    group = tuple(map(geo.resample, (top, bottom, through)))
+    free = geo.resample([(1000, 700), (1100, 300)])
+    template = Mock()
+    template.best.return_value = None
+    assert not split(geo, template, group + (free,))
+    assert split(geo, template, group + (free,), fallback=classify).startswith("q")
+    intersect = geo.resample([(800, 850), (150, 100)])
+    assert not split(geo, template, group + (intersect,), fallback=classify)
+    template.best.return_value = (0, "大")
+    assert split(geo, template, group, fallback=classify) == "大"
+
+
 def check(decoder, job):
+    check_bars(decoder)
     structure = runpy.run_path(str(decoder / "structure.py"))
     parse = structure["parse"]
     assert parse("⿲牛羊馬") == ("⿲", "牛", "羊", "馬")
@@ -82,7 +123,7 @@ def check(decoder, job):
     # elsewhere (or inherit another region's split on a later lookup).
     strokes = Mock()
     strokes.split.return_value = "一土"
-    analyze, _, _ = rules["stroke_model"](Mock(), strokes, Mock(), {"王": (1,)}, set())
+    analyze, _, _, _ = rules["stroke_model"](Mock(), strokes, Mock(), {"王": (1,)}, set())
     for mapping, expected in (({"王": "k"}, None), ({}, "一土"), ({"王": "k"}, None)):
         assert analyze("王", "王", mapping, False, "", [], "")[0] == expected
     known = rules["known_tail"]
@@ -179,3 +220,19 @@ def check(decoder, job):
     assert [row for row in context if "\tnative_tail\t" in row] == [
         "0\tnative_tail\tto\te", "5\tnative_tail\ttc\ti", "6\tnative_tail\tto\te"]
     assert stream[controls["COLUMNS"].index("ending")].split()[:2] == [b"to", b"o"]
+
+    # A named three-stroke component can contribute a single key. A known
+    # root of the same shape, or a larger root containing it, takes priority.
+    traces = [[[150, 650], [850, 650]], [[100, 350], [900, 350]], [[500, 850], [500, 100]]]
+    with (job / "graphicsZhHant.txt").open("a", encoding="utf-8") as out:
+        for form in ("戊", "木"):
+            print(json.dumps({"character": form, "medians": traces}), file=out)
+    with (job / "ids.txt").open("a", encoding="utf-8") as out:
+        out.write("U+5DF1\t己\t⿰木戊\nU+6728\t木\t⿰口戊\n")
+    with (job / "scope.tsv").open("a", encoding="utf-8") as out:
+        out.write("TRADITIONAL\t己\tT\t己\t1\nTRADITIONAL\t木\tT\t木\t1\n")
+    with (job / "shapes.tsv").open("a", encoding="utf-8") as out:
+        out.write("G\tT\t己\t0\tj\t木?\n")
+    subprocess.check_output([sys.executable, "-I", "-S", "-X", "utf8", decoder / "root_rules.py"], cwd=job)
+    rows = (job / "contexts.tsv").read_text(encoding="utf-8").splitlines()
+    assert [r for r in rows if "\tbars\t" in r] == ["8\tbars\ttq\tj"]

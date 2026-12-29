@@ -79,6 +79,53 @@ def classify(geo, paths, i, j):
     return "j" if below else "x"
 
 
+def classify_bars(geo, paths):
+    """Distinguish two bars by how far the descending stroke penetrates.
+
+    https://boshiamy.com/tutorial_beginner.php?page=2
+    """
+    if not paths or len(paths) != 3:
+        return ""
+    bars, stems = [], []
+    for path in paths:
+        if not path or len(path) < 2:
+            return ""
+        dx, dy = geo.delta(path[0], path[-1])
+        if dx > 0 and abs(dy) <= .2 * dx:
+            bars.append(path)
+        elif dy < 0 and 1.5 * dy <= dx <= -.06 * dy:
+            stems.append(path)
+        else:
+            return ""
+    if len(bars) != 2 or any(not _straight(geo, p) for p in paths):
+        return ""
+    top, bottom = sorted(bars, key=lambda p: p[0][1], reverse=True)
+    if min(y for _, y in top) <= max(y for _, y in bottom):
+        return ""
+
+    stem = stems[0]
+    fall = geo.delta(stem[0], stem[-1])
+    # Measure contact along the stem in fractions of its own length.
+    hits = []
+    for bar in bars:
+        edge = geo.delta(bar[0], bar[-1])
+        angle = -geo.cross(edge, fall)
+        if (angle < .55 * geo.length(edge) * geo.length(fall)
+                or not .2 * edge[0] <= -fall[1] <= 5 * edge[0]):
+            return ""
+        t = geo.cross(edge, geo.delta(bar[0], stem[0])) / angle
+        x = stem[0][0] + max(0, t) * fall[0]
+        if not .09 <= (x - bar[0][0]) / edge[0] <= .91:
+            return ""
+        hits.append(t)
+    upper, lower = sorted(hits)
+    if not .1 <= lower <= .9 or lower - upper < .12:
+        return ""
+    if upper >= .1:
+        return "q"
+    return "g" if -.08 <= upper <= .02 else ""
+
+
 def tests(geo):
     def line(*points):
         return geo.resample(points)

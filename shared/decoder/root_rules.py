@@ -120,6 +120,16 @@ def stroke_model(geo, strokes, optics, medians, roots):
     def segment(form, boxed):
         return strokes.split(geo, segmenter, medians[form], boxed)
 
+    @lru_cache(None)
+    def recover(form, boxed, classify):
+        paths = medians.get(form)
+        if not paths or not 4 <= len(paths) <= 24 or segment(form, boxed):
+            return ""
+        # Do not recompute every segmentation if no three-stroke span qualifies.
+        if not any(classify(geo, paths[i:i+3]) for i in range(len(paths) - 2)):
+            return ""
+        return strokes.split(geo, segmenter, paths, boxed, fallback=classify) or ""
+
     def analyze(form, parts, mapping, boxed, expression, other, boundary):
         paths = medians.get(form)
         split = segment(form, boxed) if paths and form not in mapping else None
@@ -133,7 +143,7 @@ def stroke_model(geo, strokes, optics, medians, roots):
             primary = optics.sections(primary, paths, widths, grids, strokes.dots, enclosed)
         return split, ordered, primary, enclosed
 
-    return analyze, endings, widths
+    return analyze, endings, widths, recover
 
 
 def features(geo, strokes, optics, structure, crossing, embedded, data, extra):
@@ -201,12 +211,24 @@ def features(geo, strokes, optics, structure, crossing, embedded, data, extra):
                 print(m, c, successful[m, c][0], sep="\t", file=out)
     medians = data.read("graphics.txt", geo)
     roots = set().union(*keys.values())
-    analyze, endings, widths = stroke_model(geo, strokes, optics, medians, roots)
+    analyze, endings, widths, recover = stroke_model(geo, strokes, optics, medians, roots)
     native, models, coverage = {}, {}, {}
+    by_region = {"G": medians}
     for region, filename in (("T", "graphicsZhHant.txt"), ("J", "graphicsJa.txt")):
         traces = native[region] = data.read(filename, geo)
-        models[region] = stroke_model(geo, strokes, optics, data.overlay(medians, traces), roots)
+        by_region[region] = data.overlay(medians, traces)
+        models[region] = stroke_model(geo, strokes, optics, by_region[region], roots)
         coverage[region] = {"glyphs": len(traces), "available": 0, "new": 0, "different": 0}
+    bars, component = {}, {}
+    for r, mapping in keys.items():
+        # Require one whole glyph or named IDS subtree. Consecutive strokes
+        # from neighboring roots can resemble a penetrated pair of bars.
+        detected = {c: key for c, paths in by_region[r].items()
+                    if len(paths) == 3 and (key := crossing.classify_bars(geo, paths))}
+        bars[r] = {c: key for c, key in detected.items() if c not in mapping}
+        coverage.setdefault(r, {}).update(bars_detected=len(detected), bars_unknown=len(bars[r]),
+            bars_conflict=sum(c in mapping and mapping[c] != key for c, key in detected.items()))
+        component[r] = structure.shortcut_reader(expressions[r], mapping, fallback[r], bars[r])
     sections = defaultdict(dict)
 
     def offer(index, family, code, tail):
@@ -258,6 +280,18 @@ def features(geo, strokes, optics, structure, crossing, embedded, data, extra):
         if number == "1":
             continue
 
+        if bars[region]:
+            own = bars[region].get(form)
+            offer(index, "bars", own or component[region](form), final)
+        if form not in mapping:
+            regional = models.get(region) if form in native.get(region, {}) else None
+            retry = regional[3] if regional else recover
+            seq = retry(form, form in boxes, crossing.classify_bars)
+            if seq:
+                keys_used = "".join(r if r in "gq" else mapping.get(r, "?") for r in seq)
+                ending = closing or (regional[1].get(form) if regional else None) or final
+                offer(index, "bars", keys_used, ending)
+
         def letters(sequence):
             return "".join(mapping.get(r, "?") for r in sequence)
 
@@ -288,7 +322,7 @@ def features(geo, strokes, optics, structure, crossing, embedded, data, extra):
         coverage[region]["available"] += 1
         coverage[region]["new"] += int(not paths)
         coverage[region]["different"] += int(bool(paths) and paths != local_paths)
-        read, tails, sizes = models[region]
+        read, tails, sizes, _ = models[region]
         local_split, order, section, frame = read(*shape)
         tail = closing or tails.get(form) or last
         # Retain even an abstention for the one-reading replacement control.

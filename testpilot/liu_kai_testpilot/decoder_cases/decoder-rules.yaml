@@ -57,6 +57,16 @@ pass_criteria:
   - {metric: strokes_T_glyphs, equals: 2184}
   - {metric: strokes_T_new, equals: 33}
   - {metric: substitution_changed, equals: 403}
+  - {metric: bars_novel, equals: 3}
+  - {metric: strokes_G_bars_conflict, equals: 0}
+  - {metric: strokes_G_bars_detected, equals: 1}
+  - {metric: strokes_G_bars_unknown, equals: 0}
+  - {metric: strokes_J_bars_conflict, equals: 0}
+  - {metric: strokes_J_bars_detected, equals: 1}
+  - {metric: strokes_J_bars_unknown, equals: 0}
+  - {metric: strokes_T_bars_conflict, equals: 0}
+  - {metric: strokes_T_bars_detected, equals: 1}
+  - {metric: strokes_T_bars_unknown, equals: 0}
   - {metric: contextual_new_keys, equals: 7}
   - {metric: contextual_new_prefixes, equals: 0}
   - {metric: contextual_proposed, equals: 160899}

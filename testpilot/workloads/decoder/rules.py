@@ -36,6 +36,7 @@ REGIONAL_ORDER = "58b50d8dde36a8397e79aec1068cba3ec4dd46a5866922f52d0d3fd040d4b5
 REGIONAL_FREEZE = "a2142bb312616c0939808ee67143287848385dd0df4d1aea7bb0725d45486181"
 FILLED_ORDER = "693ead70f44e455d11e3ee1eba97e7a591e9224a6e912812b48f0b1f53a936d5"
 TRANSFER_FREEZE = {
+    "bars_order": "1c1b61ef9e1dd020334370a9b3cc772283d05bc502af7bb78aa87fb09c5beb21",
     "localized": "9b7d1e5a3b1297c4ba6d6d6cfe27449e2f9653d5464f7170e10e8b16dae3f5b4",
     "localized_order": "93d1a3d92725a5a57a682fb0396c6d7d6e4747dbcbbcb6993299ae4ac7f8c1e0",
     "substitution_order": "360f55c1557645e2529c7a11fd7eb105b454715f5647a2636a814b3134462e93",
@@ -173,7 +174,7 @@ def generate(tmp, job, here, decoder, compiler, python, previous):
     extra = list(rows(work / "contexts.tsv"))
     payload = "".join(f"{code} {tail} ? 0{' -' * len(code)}\n" for _, _, code, tail in extra)
     stream = subprocess.check_output([compiler], input=payload.encode("ascii"), env=clean, cwd=work)
-    contextual = {name: [] for name in (*CONTEXT, *LOCAL)}
+    contextual = {name: [] for name in (*CONTEXT, *LOCAL, "bars")}
     for (index, name, _, _), line in zip(extra, stream.decode("ascii").splitlines(), strict=True):
         m, c, *_ = inputs[int(index)]
         contextual[name].append((m, line.partition("\t")[0], c))
@@ -347,6 +348,7 @@ def freeze(tmp, output, here, decoder, build, write, python, *, stages=False, bl
 
         safe, context_counts = extend("contextual", CONTEXT, additions(CONTEXT), "spelling", safe)
         _, local_counts = extend("localized", LOCAL, additions(LOCAL), "contextual", safe)
+        pin_order("bars", tmp / "bars" / attempt, next(additions(("bars",))))
         # Separate control without any protection for prior readings. This
         # makes regressions visible even if the cumulative union gains hits.
         sectioned = read(tmp / "sectioned" / attempt / "dictionary.tsv")
@@ -515,6 +517,10 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     final, spellings_added = check_family("spelling", SPELLINGS, combined, converted, spelling)
     resolved, contexts = check_family("contextual", CONTEXT, final, spelling, contextual)
     local, locales = check_family("localized", LOCAL, resolved, contextual, localized)
+    bars = evaluation["pairs"](evaluation["read"](tmp / "bars/first/dictionary.tsv"))
+    if bars & local:
+        raise ValueError("bar readings duplicate an earlier proposal")
+    result["bars_novel"] = len(bars)
     changed = evaluation["pairs"](sectioned) ^ evaluation["pairs"](substitution)
     if any(m == "SIMPLIFIED" for m, _, _ in changed | (local - resolved)):
         raise ValueError("regional strokes leaked to simplified mode")
@@ -560,6 +566,7 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
 
     reference = evaluation["read"](reader(tmp))
     truth = evaluation["pairs"](reference)
+    result["bars_hit"] = len(bars & truth)
     first_choice = {key: seq[0] for key, seq in reference.items()}
     result["integrated_matches"] = len(integrated & truth)
     additions = projected_pairs - integrated
