@@ -639,26 +639,6 @@ def product_index(tmp, output):
     return {**metrics, "product_identical": 1, "reference_rejected": 1}
 
 
-def structural_source(job, *, expand):
-    # The second column is an alternate tail guess. Only take the principal
-    # reading and complete component expansions, never that tail or B3 shortcuts.
-    scope = (job / "scope.tsv").read_text(encoding="utf-8").splitlines()
-    codes = (job / "codes.tsv").read_text(encoding="ascii").splitlines()
-    counts = {}
-    rows = ["section\tcode\ttext\tfreq\torder\n"]
-    for source, choices in zip(scope, codes, strict=True):
-        name, char, *_ = source.split("\t")
-        primary, _, *alternatives = choices.split("\t")
-        for code in dict.fromkeys([primary, *alternatives] if expand else [primary]):
-            if not code:
-                continue
-            pos = counts.get(name, 0)
-            check(pos < 65535, "A2 structural section exceeds 65535 rows")
-            rows.append(f"{name}\t{code}\t{char}\t0\t{pos}\n")
-            counts[name] = pos + 1
-    return "".join(rows).encode()
-
-
 def han_coverage(scope, primary, table):
     han = runpy.run_path(str(HERE / "han.py"))["HAN"]
 
@@ -689,14 +669,27 @@ def han_coverage(scope, primary, table):
 
 
 def compatibility(tmp, output, rebuild=False):
-    def generate(name, expand):
-        raw = structural_source(tmp / "b4/first", expand=expand)
-        check(raw == structural_source(tmp / "b4/repeat", expand=expand), "unstable structural readings")
-        path = tmp / name
-        path.write_bytes(raw)
-        return path
-
-    structural = generate("structural.tsv", True)
+    shortcuts = runpy.run_path(str(HERE / "shortcuts.py"))
+    binary = tmp / ("hierarchy" + EXE)
+    build(DECODER / "hierarchy.cpp", binary)
+    stages = ("derived",) if rebuild else ("primary", "structural", "ids", "derived")
+    sources = {name: tmp / (name + ".tsv") for name in stages}
+    frozen = {}
+    for attempt in ("first", "repeat"):
+        job = tmp / "b4" / attempt
+        tree = shortcuts["hierarchy"](tmp, job, binary, PYTHON)
+        for name, path in sources.items():
+            raw = shortcuts["structural_source"](job, expand=name != "primary",
+                                                 tree=tree if name in ("ids", "derived") else None,
+                                                 abbreviate=name == "derived")
+            if attempt == "first":
+                path.write_bytes(raw)
+                frozen[name] = hashlib.sha256(raw).hexdigest()
+            else:
+                check(raw == path.read_bytes(), "unstable structural readings")
+    write(output / "derived-freeze.json", frozen)
+    check(frozen["derived"] == "135cd3479ca9b8601d2c65fea6dcb640efffe3c34935a64ecc7e2cf0a7180246",
+          "changed shortcut proposal set")
     compiler = [*PYTHON, DECODER / "compile_index.py"]
     patch = tmp / "exceptions"
     if rebuild:
@@ -706,23 +699,32 @@ def compatibility(tmp, output, rebuild=False):
         for name in ("exceptions.a2", "ranks.bin"):
             shutil.copyfile(source / name, patch / name)
     else:
-        primary = generate("primary.tsv", False)
         table = control_table(tmp)
-        baseline = json.loads(subprocess.check_output([*compiler, "split", primary, table, tmp / "control-patch"]))
-        report = json.loads(subprocess.check_output([*compiler, "split", structural, table, patch]))
-        check(all(row["exceptions"] <= baseline[mode]["exceptions"] for mode, row in report.items()),
-              "structural expansion lost a primary reading")
-        write(output / "primary-sources.json", baseline)
-        write(output / "sources.json", report)
-        coverage = han_coverage(tmp / "b4/first/scope.tsv", primary, table)
-        write(output / "han-coverage.json", coverage)
-        expanded = han_coverage(tmp / "b4/first/scope.tsv", structural, table)
-        write(output / "structural-coverage.json", expanded)
+        measurements = {}
+        previous = None
+        for name, path in sources.items():
+            destination = patch if name == "derived" else tmp / (name + "-patch")
+            report = json.loads(subprocess.check_output([*compiler, "split", path, table, destination]))
+            if previous:
+                check(all(row["exceptions"] <= previous[m]["exceptions"] for m, row in report.items()),
+                      "lost a structural reading")
+            previous = report
+            write(output / ("sources.json" if name == "structural" else name + "-sources.json"), report)
+            coverage = han_coverage(tmp / "b4/first/scope.tsv", path, table)
+            write(output / ("han-coverage.json" if name == "primary" else name + "-coverage.json"), coverage)
+            prefix = "" if name == "primary" else name + "_"
+            for field in ("formula", "exceptions", "excluded"):
+                measurements[prefix + field] = sum(section[field] for section in report.values())
+            if name == "primary":
+                measurements.update({"han_" + k: v for k, v in coverage["all"].items()})
+                measurements.update({"tw_han_" + k: v for k, v in coverage["TRADITIONAL"].items()})
+            else:
+                measurements[prefix + "han_matched"] = coverage["all"]["matched"]
+                measurements[prefix + "tw_matched"] = coverage["TRADITIONAL"]["matched"]
     # Link with no path to the reference or user data.
     image = tmp / "lookup.a2"
-    run(*compiler, "link", structural, patch, image)
-    check(hashlib.sha256(image.read_bytes()).hexdigest() ==
-          "3f1de18e3e25524d14e71602272f21d95a039af905664f571647283415b07e6a", "wrong A2 version")
+    run(*compiler, "link", sources["derived"], patch, image)
+    check(hashlib.sha256(image.read_bytes()).hexdigest() == PRODUCT_SHA256, "wrong A2 version")
     if rebuild:
         metrics = {"reference_free": 1, "control_bytes": image.stat().st_size}
     else:
@@ -730,13 +732,9 @@ def compatibility(tmp, output, rebuild=False):
         compile_index(table, direct)
         check(image.read_bytes() == direct.read_bytes(), "different A2 bytes")
         metrics = verify_image(tmp, output, table, image, replay_windows=True)
-        metrics["structural_han_matched"] = expanded["all"]["matched"]
-        metrics["structural_tw_matched"] = expanded["TRADITIONAL"]["matched"]
-        for name in ("formula", "exceptions", "excluded"):
-            metrics[name] = sum(section[name] for section in baseline.values())
-            metrics["structural_" + name] = sum(section[name] for section in report.values())
-        metrics.update({"han_" + name: value for name, value in coverage["all"].items()})
-        metrics.update({"tw_han_" + name: value for name, value in coverage["TRADITIONAL"].items()})
+        metrics.update(measurements)
+        metrics["ids_added"] = metrics["ids_formula"] - metrics["structural_formula"]
+        metrics["b3_added"] = metrics["derived_formula"] - metrics["ids_formula"]
     metrics["exceptions_bytes"] = (patch / "exceptions.a2").stat().st_size
     metrics["ranks_bytes"] = (patch / "ranks.bin").stat().st_size
     metrics["byte_identical"] = 1
@@ -944,7 +942,7 @@ def main(action, output):
                     metrics.update(compatibility(tmp, output, rebuild=action == "a2-rebuild"))
                 elif action == "shortcuts":
                     measure = runpy.run_path(str(HERE / "shortcuts.py"))["measure"]
-                    metrics.update(measure(tmp, output, HERE, build, control_table, write, PYTHON))
+                    metrics.update(measure(tmp, output, HERE, DECODER, build, control_table, write, PYTHON))
                 elif action == "b4":
                     metrics.update(benchmark(tmp, output, ("b3", "b4")))
                 else:

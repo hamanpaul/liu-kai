@@ -1,4 +1,4 @@
-// stdin: final stroke and two or three immediate IDS subtrees, or "-" to abstain.
+// Build-time shortcuts. stdin: final stroke and two or three immediate IDS subtrees, or "-" to abstain.
 // stdout: three independent TSV columns, with spaces between alternatives.
 #include "formula.hpp"
 #include <algorithm>

@@ -14,6 +14,18 @@ pass_criteria:
   - {metric: structural_excluded, equals: 51139}
   - {metric: structural_han_matched, equals: 14041}
   - {metric: structural_tw_matched, equals: 12202}
+  - {metric: ids_added, equals: 2212}
+  - {metric: ids_formula, equals: 28562}
+  - {metric: ids_exceptions, equals: 43335}
+  - {metric: ids_excluded, equals: 92759}
+  - {metric: ids_han_matched, equals: 14309}
+  - {metric: ids_tw_matched, equals: 12457}
+  - {metric: b3_added, equals: 301}
+  - {metric: derived_formula, equals: 28863}
+  - {metric: derived_exceptions, equals: 43034}
+  - {metric: derived_excluded, equals: 94484}
+  - {metric: derived_han_matched, equals: 14334}
+  - {metric: derived_tw_matched, equals: 12473}
   - {metric: han_in_scope, equals: 20026}
   - {metric: han_generated, equals: 19828}
   - {metric: han_shipped, equals: 19191}

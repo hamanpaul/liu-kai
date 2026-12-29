@@ -1,5 +1,6 @@
 """Synthetic split/link checks. Executed by the TestPilot decoder plugin."""
 from pathlib import Path
+import runpy
 import subprocess
 import sys
 
@@ -23,6 +24,25 @@ def execute(*args, ok=True):
 
 
 t, s, j = "TRADITIONAL", "SIMPLIFIED", "JAPANESE"
+structural = runpy.run_path(str(Path(__file__).with_name("shortcuts.py")))["structural_source"]
+# Overlapping IDS variants must not steal positions, duplicate a full code or
+# leak an unassigned abbreviation into the output. Column two is a tail guess.
+(root / "scope.tsv").write_text(f"{t}\t星\n{t}\t河\n{s}\t雪\n", encoding="utf-8")
+(root / "codes.tsv").write_text("abcd\ttrap\tmist\nabcd\t\nqq\t\n", encoding="ascii")
+generated = structural(root, expand=True, tree=["ab mist\tab\tab", "ab\t\t", "\t\t"])
+(root / "changes.tsv").write_text(f"{t}\tab\t星\tshort\tprefix\n{t}\tax\t河\torder\tother\n",
+                                  encoding="utf-8")
+assert structural(root, expand=True, tree=["\t\t", "ab\t\t", "\t\t"], abbreviate=True) == generated
+assert generated == fixture("structural.tsv", [
+    (t, "abcd", "星", 0, 0), (t, "mist", "星", 0, 1), (t, "ab", "星", 0, 2),
+    (t, "abcd", "河", 0, 3), (t, "ab", "河", 0, 4), (s, "qq", "雪", 0, 0),
+]).read_text(encoding="utf-8").encode()
+try:
+    structural(root, expand=True, tree=["ab\t\t"])
+except ValueError:
+    pass
+else:
+    raise AssertionError("misaligned hierarchy accepted")
 formula = fixture("primary.tsv", [(t, "abcd", "星", 2, 0), (t, "abcd", "河", 3, 1),
                                   (t, "mist", "霧", 4, 2), (s, "qq", "雪", 5, 0)])
 reference = fixture("target.tsv", [(t, "abcd", "河", 120, 0), (t, "ab", "星", 12, 1),
@@ -35,6 +55,10 @@ linked = root / "linked.a2"
 expected = root / "expected.a2"
 parts = root / "patch"
 execute(reference, expected)
+execute("split", root / "structural.tsv", reference, root / "structural-patch")
+execute("link", root / "structural.tsv", root / "structural-patch", linked)
+assert linked.read_bytes() == expected.read_bytes()
+linked.unlink()
 execute(extra, root / "extra.a2")
 execute("split", formula, reference, parts)
 assert (parts / "exceptions.a2").read_bytes() == (root / "extra.a2").read_bytes()
