@@ -482,6 +482,73 @@ def check_frames(decoder, primary):
 DOTS = {"獄": "qiad", "魷": "ufak", "玉": "kaa", "叉": "uaa"}
 
 
+GROUPED = {"亦": "lfa", "業": "febl", "述": "atw", "兆": "rbb", "燕": "rfof"}
+
+
+def check_grouped_sections(decoder, primary):
+    inventory = runpy.run_path(str(decoder / "roots.py"))
+    optics = SimpleNamespace(**runpy.run_path(str(decoder / "visual_order.py")))
+    structure = runpy.run_path(str(decoder / "structure.py"))
+    roots = inventory["family"]
+    shapes = {"亦": "⿱亠④", "赤": "⿱土④", "业": "⿱④一", "業": "⿱业𦍎", "𦍎": "⿱䒑未",
+              "兆": "兆", "朮": "⿺𣎳丶", "术": "⿺木丶", "北": "⿰③匕", "燕": "⿳廿⿴北口灬",
+              "述": "⿺辶朮", "彎": "⿱䜌弓", "變": "⿱䜌攵", "䜌": "⿲糸言糸", "樂": "⿱⿲幺白幺朩",
+              "白": "白", "非": "非",
+              "\ue230": "⿰亦赤", "\ue231": "⿰木業", "\ue232": "⿺辶朮", "\ue233": "⿺辶术",
+              "\ue234": "⿱兆冫", "\ue235": "⿰口燕", "\ue236": "⿴北日", "\ue237": "⿰北日",
+              "\ue238": "⿴北⿰口日", "\ue239": "⿱亠④", "\ue23a": "⿰木亦", "\ue23b": "⿺土丶"}
+    local = {c: (expr,) for c, expr in shapes.items()}
+    _, derive = inventory["reader"]({c: [(expr, "T")] for c, expr in shapes.items()}, "T")
+    base = {c: derive(c)[0][1] for c in shapes}
+    base.update({"\ue239": "亠丿丨八", "\ue23a": "木土丿丨八"})
+
+    def build(forms=local, raw=base, family=roots, previous=None):
+        read = structure["primary_reader"](forms, family, raw, {}, {}, None, optics)
+        groups = structure["grouped_sections"](forms, family, raw, read, previous or {})
+        return read, groups
+
+    read, groups = build()
+    assert read("业", groups) == "灬一" and read("業", groups) == "灬一丷耒"
+    assert read("\ue230", groups) == "亠灬土灬" and read("\ue231", groups) == "木灬一丷耒"
+    assert read("\ue232", groups) == "丶𣎳辶" and read("\ue233", groups) == "丶木辶"
+    assert read("\ue234", groups) == "儿丷丷冫"
+    assert read("\ue235", groups) == "口廿匕口匕灬" and read("\ue236", groups) == "匕日匕"
+    for c in "北\ue237\ue238\ue239\ue23a\ue23b":
+        assert read(c, groups) == base[c]
+    assert "業" not in build(local | {"𦍎": ("⿰䒑未",)})[1]
+    assert "亦" not in build(local | {"亦": ("⿱亠④", "⿱亠灬")})[1]
+    assert "兆" not in build(raw=base | {"兆": "冫儿冫"})[1]
+    assert "赤" not in build(family=set(roots) - {"灬"})[1]
+    assert "术" not in build(previous={"术": "木丶"})[1]
+    assert ("⿴", "北", "口") not in build(raw=base | {"北": "匕爿"})[1]
+    # The T output scope includes 業 but not its simplified upper component.
+    # Removing a standalone target must not change decomposition of a parent.
+    limited = base.copy()
+    del limited["业"]
+    def reader(raw):
+        return structure["primary_reader"](local, roots, raw, {}, {}, None, optics)
+    resolve = structure["regional_reader"](local, roots, limited, reader, {}, None, optics, {}, inventory["rewrites"])
+    assert resolve("業")[0] == read("業", groups) and "业" not in limited
+    assert resolve("業", "marks")[0] == limited["業"]
+    supplement = structure["component_shapes"]
+    assert supplement(local, roots, limited, {"业": "〢丷一"})["业"] == "〢丷一"
+    assert supplement(local, roots, limited, {"业": "〢?一"}) == limited
+    assert supplement(local, roots, base, {"业": "木"}) == base
+    ambiguous = local | {"业": ("⿱④一", "⿰④一")}
+    assert supplement(ambiguous, roots, limited, {"业": "〢丷一"}) == limited
+    records = []
+    for c, key in BOUNDARY.items():
+        if c in ENCLOSED:
+            continue
+        parts, keys, final = resolve(c)
+        ending = inventory["ending"]
+        records.append(f"{ord(c)} {''.join(keys[p] for p in parts)} "
+                       f"{ending.get(final or c, '?')} {ending.get(parts[-1], '?')} ? 0\n")
+    output = subprocess.check_output([primary], input="".join(records).encode("ascii")).decode("ascii")
+    for c, line in zip((c for c in BOUNDARY if c not in ENCLOSED), output.splitlines(), strict=True):
+        assert line.split("\t")[-1] == BOUNDARY[c], (c, resolve(c)[0], line)
+
+
 def check_dot_position(decoder):
     optics = SimpleNamespace(**runpy.run_path(str(decoder / "visual_order.py")))
     structure = runpy.run_path(str(decoder / "structure.py"))
@@ -540,11 +607,81 @@ def check_dot_position(decoder):
     assert not structure["fish_sections"](forms, set(roots) - {"月"}, base, read, {})
 
 
+# Public examples in 分節取碼 ③, https://boshiamy.com/tutorial_beginner.php?page=4
+ENCLOSED = {"城": "yaqn", "栽": "jaqt", "戒": "aqr", "威": "aqpg", "職": "rlad"}
+BOUNDARY = GROUPED | ENCLOSED | {"彎": "sisq", "變": "sisp", "樂": "wpdt", "非": "rss"}
+
+
+def check_enclosed_sections(decoder, primary):
+    inventory = runpy.run_path(str(decoder / "roots.py"))
+    roots = inventory["family"]
+    build = runpy.run_path(str(decoder / "structure.py"))["special_enclosure"]
+    local = {
+        "城": ("⿰土成",), "成": ("⿵戊𠃌",), "戊": ("戊",),
+        "栽": ("⿹𢦏木",), "𢦏": ("⿶戈十",), "戈": ("⿻弋丿", "⿺𭠍丶"),
+        "戒": ("⿹戈廾",), "廾": ("⿻一⿰丿丨",), "威": ("⿵戌女",), "戌": ("⿵戊一",),
+        "職": ("⿰耳戠",), "戠": ("⿰音戈",), "音": ("⿱立日",), "識": ("⿰言戠",),
+        "戍": ("⿵戊丶", "⿹戈人"), "戎": ("⿹戈𠂇", "⿹戈十"),
+        "\ue240": ("⿵戊口",), "\ue241": ("⿰戈廾",), "\ue242": ("⿰木戈",),
+        "\ue243": ("⿹𭠍口",), "\ue244": ("⿹戈己",), "\ue245": ("⿰木戒",),
+    }
+
+    def fallback(shapes, region):
+        _, derive = inventory["reader"]({c: [(expr, region) for expr in forms]
+                                         for c, forms in shapes.items()}, region)
+        return {c: derive(c)[0][1] for c in shapes}
+
+    base = fallback(local, "T")
+    legacy = build(local, roots, base)
+    assert legacy("戒") == "丶𭠍廾" and legacy("栽") == "十丶𭠍木"
+    assert not any(map(legacy, "城威職"))
+
+    read = build(local, roots, base, sections={})
+    assert read("成") == "丶𭠍勹" and read("\ue240") == "丶𭠍丿口"
+    assert read("戌") == "丶𭠍丿一" and read("威") == "丶𭠍丿一女"
+    assert read("\ue245") == "木丶𭠍廿" and read("\ue243") == "𭠍口"
+    assert not any(map(read, "戍戎\ue241\ue242"))
+    assert read("\ue244") == "丶𭠍己"
+    assert build(local, roots, base, sections={"己": "匚乚"})("\ue244") == "丶𭠍匚乚"
+    # The local 音 subtree matters even when a stale fallback has the same leaves.
+    assert not build(local | {"音": ("⿰立日",)}, roots, base, sections={})("職")
+    assert not build(local, roots | {"音": "a"}, base, sections={})("職")
+    assert not build(local, roots, base, sections={"音": "立口"})("職")
+    simplified = local | {"戠": ("⿹⿶戈⿱亠丷日",)}
+    mainland = build(simplified, roots, fallback(simplified, "G"), sections={})
+    for reader in (read, mainland):
+        assert reader("職") == "耳立丶𭠍日" and reader("識") == "言立丶𭠍日"
+    # Send the full root streams so the production encoder performs truncation.
+    stream = "".join(f"{ord(c)} {''.join(roots[p] for p in read(c))} ? ? ? 0\n" for c in ENCLOSED)
+    output = subprocess.check_output([primary], input=stream.encode("ascii")).decode("ascii")
+    actual = dict(zip(ENCLOSED, (row.split("\t")[-1] for row in output.splitlines()), strict=True))
+    assert actual == ENCLOSED, {c: (v, actual[c]) for c, v in ENCLOSED.items() if actual[c] != v}
+
+    # The default regional reader must compose the earlier sections and
+    # the enclosed corner, even with no region-specific stroke medians.
+    structure = runpy.run_path(str(decoder / "structure.py"))
+    optics = SimpleNamespace(**runpy.run_path(str(decoder / "visual_order.py")))
+    combined = local | {"己": ("己",), "疋": ("疋",), "兆": ("兆",),
+                        "\ue250": ("⿹戈兆",), "\ue251": ("⿰木成",)}
+    raw = fallback(combined, "T")
+    def reader(shapes):
+        return structure["primary_reader"](combined, roots, shapes, {}, {}, None, optics)
+    resolve = structure["regional_reader"](combined, roots, raw, reader, {}, None, optics, {}, inventory["rewrites"])
+    assert resolve("城")[0] == "土丶𭠍勹" and resolve("\ue251")[0] == "木丶𭠍勹"
+    assert resolve("\ue244")[0] == "丶𭠍匚乚" and resolve("\ue250")[0] == "丶𭠍儿丷丷"
+    assert resolve("疋")[2] == "龰" and resolve("尢")[1]["尢"] == roots["九"]
+    assert resolve("\ue244", "marks")[0] == "丶𭠍己"
+    assert resolve("城", "marks")[0] == reader(raw)("城")
+    assert resolve("疋", "engine")[2] is None and resolve("尢", "engine")[1]["尢"] == roots["尢"]
+
+
 def check_sections(decoder, primary):
     """Exercise published structures and invented forms with the same reader."""
     check_frames(decoder, primary)
     check_independent_sections(decoder, primary)
     check_dot_position(decoder)
+    check_grouped_sections(decoder, primary)
+    check_enclosed_sections(decoder, primary)
     shapes = {"乘": "⿻禾北", "北": "⿰③匕", "爽": "⿻大㸚", "㸚": "⿰爻爻",
               "爻": "⿱㐅乂", "喪": "⿱⿻土吅⿰𠄌⿺乀丿", "吅": "⿰口口",
               "\ue000": "⿻禾北", "\ue001": "⿻大⿰口口", "\ue002": "⿰口爽",
@@ -1015,6 +1152,7 @@ def check(decoder, job):
     assert [row.split()[1:4] for row in (job / "marks.txt").read_text().splitlines()[-3:]] == [
         ["ak", "a", "l"], ["tak", "?", "l"], ["ka", "x", "a"]]
     assert [row.split()[1] for row in (job / "walls.txt").read_text().splitlines()[-3:]] == ["ra", "tra", "ra"]
+    assert (job / "boundary.txt").read_bytes() == (job / "marks.txt").read_bytes()
 
 
 def check_sibling_order(decoder, parse):

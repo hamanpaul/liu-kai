@@ -35,7 +35,8 @@ GLYPHS = ("kana_forms", "compat_forms", "phonetic_forms", "drawn_forms")
 MAXIMUM = ("maximal", "maximal_tail", "maximal_inner", "regional_inner")
 RADICALS = ("radical_shape", "radical_sound", "radical_meaning")
 ROOT_TRIALS = ("unified", "proven", "qualified")
-READERS = ("engine", "grid", "walls", "marks")
+LESSONS = {"engine": "SECTIONS", "grid": "FRAMES", "walls": "WALLS", "marks": "DOTS", "boundary": "BOUNDARY"}
+READERS = tuple(LESSONS)
 PRIMARY_TRIALS = (*ROOT_TRIALS, "traced", "confirmed", *READERS)
 DIRECT = ("initial", "completed", "angled", "sealed", "canonical", *PRIMARY_TRIALS)
 SINGLE_KEY_STAGES = ("components", "propagation", "glyphs", "largest")
@@ -48,6 +49,8 @@ REGIONAL_ORDER = "58b50d8dde36a8397e79aec1068cba3ec4dd46a5866922f52d0d3fd040d4b5
 REGIONAL_FREEZE = "a2142bb312616c0939808ee67143287848385dd0df4d1aea7bb0725d45486181"
 FILLED_ORDER = "693ead70f44e455d11e3ee1eba97e7a591e9224a6e912812b48f0b1f53a936d5"
 TRANSFER_FREEZE = {
+    "boundary_direct": "420515075d709f05042f39c2def80706cf54de7b3073004ec274fe1985b5decd",
+    "boundary_order": "3da0e52101cbe736d7dbdf9c29680b4c57cdac40123bb31ab82aa2056984af1d",
     "marks_direct": "a526ac18231fb023e48b0cf4a2cd9275b903ba162e213b810eb751d59ed781ba",
     "marks_order": "8aa299352a888219cd7bb0e0c8c2af2ccbbf134bc5f7e86e5cb384f335bd1167",
     "walls_direct": "93860e5bca0e816add81070cc54fcfb07c7c6547c19bc59c8804764dbd78c8d2",
@@ -730,14 +733,18 @@ def direct_pairs(tmp, name, scope):
     return {(m, key, c) for (m, c, *_), key in zip(scope, raw, strict=True) if key}
 
 
-def lesson_checks(here, direct):
+def lesson_checks(here, direct, output, write):
     """Check public examples only after freezing. No lookup or backup readings."""
     lesson = runpy.run_path(str(here / "structure_contract.py"))
     examples, checks = {}, {}
-    for name, group in zip(READERS, ("SECTIONS", "FRAMES", "WALLS", "DOTS"), strict=True):
+    for name, group in LESSONS.items():
         examples.update(lesson[group])
         label = "section" if name == "engine" else name
-        checks[label + "_examples"] = sum(("TRADITIONAL", key, c) in direct[name] for c, key in examples.items())
+        missed = [c for c, key in examples.items() if ("TRADITIONAL", key, c) not in direct[name]]
+        checks[label + "_examples"] = len(examples) - len(missed)
+    # Only public lesson characters, before opening a reference. Never
+    # expose a code or an arbitrary production row from the comparison.
+    write(output / "lesson-checks.json", {"tested": len(examples), "missed": missed})
     return checks
 
 
@@ -776,7 +783,7 @@ def audit(tmp, output, here, decoder, build, reader, write, python):
                 raise ValueError("unaligned engine input")
             changes[name][m, c] = stream_change(keys, new_keys)
         previous = streams
-    checks = lesson_checks(here, direct)
+    checks = lesson_checks(here, direct, output, write)
     novel = shape - proposed
     # Attribute each change from the generated features before reading the old table.
     baseline, current, confirmed = ({(m, c): k for m, k, c in pairs(tables[name])}
@@ -844,7 +851,7 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     result = {"repeatable": 1, "reference_free": int(reader is None), "tail_classes": classified,
               "integrated_rows": sum(counts.values()), "largest_mode": max(counts.values())}
     result.update(primary_stats(output))
-    result.update(lesson_checks(here, {name: direct_pairs(tmp, name, scope) for name in READERS}))
+    result.update(lesson_checks(here, {name: direct_pairs(tmp, name, scope) for name in READERS}, output, write))
     evaluation = runpy.run_path(str(here / "b3/evaluate.py"))
     old = evaluation["read"](first / "dictionary.tsv")
     new = evaluation["read"](tmp / "b5/first/dictionary.tsv")

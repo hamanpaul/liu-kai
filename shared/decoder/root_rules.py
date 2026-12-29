@@ -214,7 +214,7 @@ def stroke_model(geo, strokes, optics, medians, roots):
     return analyze, endings, widths, recover
 
 
-def features(geo, strokes, optics, structure, crossing, embedded, data, extra, direct, origins, outputs, clusters):
+def features(geo, strokes, optics, structure, crossing, embedded, data, extra, direct, origins, outputs, inventory):
     visual, ends, shapes = defaultdict(dict), defaultdict(dict), {}
     splits = defaultdict(dict)
     fallback = defaultdict(dict)
@@ -306,7 +306,7 @@ def features(geo, strokes, optics, structure, crossing, embedded, data, extra, d
     sections = defaultdict(dict)
     region_sections = defaultdict(dict)
     largest, selected, radicals, root_widths = {}, {}, {}, {}
-    eligible, primary_roots, layers, dotted, dot_keys = {}, {}, {}, {}, {}
+    eligible, primary_roots, extended_keys = {}, {}, {}
     matched = defaultdict(dict)
     for r, mapping in keys.items():
         traces = medians if r == "G" else native[r]
@@ -316,18 +316,12 @@ def features(geo, strokes, optics, structure, crossing, embedded, data, extra, d
         sizes = root_widths[r] = regional_widths(totals, traces)
         largest[r] = structure.maximal_reader(local[r], mapping, fallback[r], sizes)
         eligible[r] = structure.maximal_reader(local[r], visual[r], fallback[r], sizes, unique_roots=True)
-        primary_roots[r] = structure.primary_reader(local[r], visual[r], fallback[r], sizes,
-                                                    traces, geo.signature, optics, clusters)
-        walls = structure.independent_sections(local[r], visual[r], grids)
-        dotted[r] = structure.dot_sections(local[r], visual[r], fallback[r], originals[r],
-                                            geo.signature, optics, primary_roots[r], walls)
-        grouped = structure.fish_sections(local[r], visual[r], fallback[r], primary_roots[r], walls)
-        layers[r] = {"engine": None, "grid": grids, "walls": walls, "marks": walls | grouped | dotted[r]}
-        # The undotted curved leg belongs to the 九 family (K/k3_3).
-        # Preserve the component itself for stroke and terminal comparisons.
-        dot_keys[r] = visual[r].copy()
-        if "尢" in visual[r] and "九" in visual[r]:
-            dot_keys[r]["尢"] = visual[r]["九"]
+        def build(shapes):
+            return structure.primary_reader(local[r], visual[r], shapes, sizes,
+                                            traces, geo.signature, optics, inventory.clusters)
+        primary_roots[r] = structure.regional_reader(local[r], visual[r], fallback[r], build,
+                                                     originals[r], geo.signature, optics, grids, inventory.rewrites)
+        extended_keys[r] = mapping | visual[r]
         selected[r] = {token: expressions[r][token] if expressions[r][token] in forms else forms[0]
                        for token, forms in local[r].items()}
         radicals[r] = {name: embedded.radical_reader(structure, selected[r], mapping, fallback[r], choices)
@@ -395,17 +389,17 @@ def features(geo, strokes, optics, structure, crossing, embedded, data, extra, d
             if qualified == before_boundaries and all(r in direct_roots for r in resolved):
                 qualified = resolved
         labels = [root_source(seq, direct_roots) for seq in (resolved, proven, qualified)]
-        streams = [(parts, parts, False, direct), (angled or parts, parts, False, direct),
-                   (resolved, resolved, True, direct), (proven, proven, True, direct),
-                   (qualified, qualified, False, origins)]
-        for name, boundaries in layers[region].items():
-            sequence = primary_roots[region](form, boundaries)
-            streams.append((sequence, sequence, False, outputs[name]))
-        for column, (sequence, base, extended, output) in enumerate(streams):
+        streams = [(parts, parts, direct_roots, None, direct), (angled or parts, parts, direct_roots, None, direct),
+                   (resolved, resolved, extended_keys[region], None, direct),
+                   (proven, proven, extended_keys[region], None, direct),
+                   (qualified, qualified, direct_roots, None, origins)]
+        for name, output in outputs.items():
+            sequence, keymap, final_part = primary_roots[region](form, name)
+            streams.append((sequence, sequence, keymap, final_part, output))
+        for column, (sequence, base, keymap, final_part, output) in enumerate(streams):
             frames = [expr.startswith("⿴囗") for expr in expressions_here] if base.startswith("囗") else ()
             framed = 2 if frames and all(frames) else int(stroke == "o" or any(frames))
-            keys_here = dot_keys[region] if output is outputs["marks"] else direct_roots
-            letters_b4 = "".join(keys_here.get(p, mapping.get(p, "?") if extended else "?") for p in sequence)
+            letters_b4 = "".join(keymap.get(p, "?") for p in sequence)
             root_tail = ends[region].get(sequence[-1], "?")
             evidence = stroke
             terminal = ()
@@ -420,13 +414,7 @@ def features(geo, strokes, optics, structure, crossing, embedded, data, extra, d
                         terminal = originals[region][target][-1]
                         if column == 1:
                             coverage[region]["terminal_glyph" if target == form else "terminal_root"] += 1
-            # A resegmented primitive no longer owns its old terminal class.
-            declared = last
-            if output in (outputs["walls"], outputs["marks"]) and form in direct_roots and sequence != form:
-                declared = root_tail
-            # Read an upper dot first, but it is still the final written stroke.
-            if output is outputs["marks"] and form in dotted[region]:
-                declared = ends[region]["丶"]
+            declared = ends[region].get(final_part, "?") if final_part else last
             record = f"{ord(form)} {letters_b4} {declared} {root_tail} {evidence or '?'} {framed}"
             if terminal:
                 # The older hook heuristic can hide a crossing. Carry the
@@ -621,11 +609,12 @@ if __name__ == "__main__":
     assert sound_key("刀", "dāo") == "d" and sound_key("雨", "yǔ") == "u"
     assert sound_key("又", "yòu") == sound_key("又", "yo\u0300u") == "u"
     assert not sound_key("林", "lin") and MEANING["車"][0] == "c"
+    structure = load("structure")
     with Path("contexts.tsv").open("w", encoding="utf-8") as extra, \
             Path("primary.txt").open("w", encoding="ascii") as direct, \
             Path("root-origin.tsv").open("w", encoding="ascii") as origins, \
             ExitStack() as stack:
         outputs = {name: stack.enter_context(Path(name + ".txt").open("w", encoding="ascii"))
-                   for name in ("engine", "grid", "walls", "marks")}
-        features(geo, strokes, visual, load("structure"), load("crossing"), load("embedded"),
-                 load("stroke_data"), extra, direct, origins, outputs, load("roots").clusters)
+                   for name in structure.PRIMARY_STAGES}
+        features(geo, strokes, visual, structure, load("crossing"), load("embedded"),
+                 load("stroke_data"), extra, direct, origins, outputs, load("roots"))

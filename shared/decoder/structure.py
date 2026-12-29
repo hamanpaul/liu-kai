@@ -414,7 +414,7 @@ def choose_largest(parts, candidates, widths):
     return winners[0] if len(winners) == 1 else parts
 
 
-def special_enclosure(local, roots, fallback):
+def special_enclosure(local, roots, fallback, *, sections=None):
     """Read above a 戈-like enclosure first, then its wall and lower corner."""
     @lru_cache(None)
     def forms(char):
@@ -426,6 +426,8 @@ def special_enclosure(local, roots, fallback):
     def visit(item, path):
         if item is None:
             return None
+        if sections and item in sections:
+            return sections[item], False, False
         if isinstance(item, str):
             if item in path or len(path) >= 12 or "①" <= item <= "⑳":
                 return None
@@ -433,6 +435,9 @@ def special_enclosure(local, roots, fallback):
                 return item, False, item == "𭠍"
             if item == "戈":
                 return "丶𭠍", False, True
+            if sections is not None and item == "戊" and local.get(item) == (item,):
+                # The descending stroke is on the inside of the wall.
+                return "丶𭠍丿", True, False
             options = forms(item)
             if not options:
                 raw = fallback.get(item)
@@ -447,9 +452,22 @@ def special_enclosure(local, roots, fallback):
 
         if item == ("⿺", "𭠍", "丶"):
             return "丶𭠍", False, True
+        if sections is not None:
+            # Local descriptions of the same interlocked shape. Neither
+            # an arbitrary neighbor of 戈 nor a free 亠丷 represents 立.
+            interlocked = (item == ("⿰", "音", "戈") and local.get("音") == ("⿱立日",)
+                           and "音" not in roots and "音" not in sections)
+            if interlocked or item == ("⿹", ("⿶", "戈", ("⿱", "亠", "丷")), "日"):
+                item = ("⿹", ("⿶", "戈", "立"), "日")
+            if item == ("⿹", "戈", "廾") and "廿" in roots:
+                item = ("⿹", "戈", "廿")
         parts = [visit(child, path) for child in children(item)]
         if None in parts:
             return None
+        if (sections is not None and item == ("⿵", "戊", "𠃌")
+                and parts[0][:2] == ("丶𭠍丿", True) and "勹" in roots):
+            # The descending stroke and the inner hook make one larger root.
+            return parts[0][0][:-1] + "勹", True, False
         if parts[0][2] and item[0] == "⿶":
             return parts[1][0] + parts[0][0], True, True
         if parts[0][2] and item[0] == "⿹":
@@ -519,6 +537,58 @@ def dot_sections(local, roots, fallback, paths, signature, optics, read, section
         if order and read(c, sections) == raw:
             orders[c] = order
     return orders
+
+
+def component_shapes(local, roots, fallback, rewrites):
+    """Keep standalone output scope separate from nested shape recognition.
+
+    Only a unique local form with an explicit expansion into known primitives
+    can supply a missing shape. Never replace an existing or ambiguous entry.
+    """
+    extra = {c: parts for c, parts in rewrites.items()
+             if c not in roots and c not in fallback and len(local.get(c, ())) == 1
+             and parts and all(p in roots for p in parts)}
+    return fallback | extra if extra else fallback
+
+
+def grouped_sections(local, roots, fallback, read, sections):
+    """Recognize complete dot groups and level flanks in the local structure."""
+    groups = {}
+
+    def matches(c, expr, raw):
+        return (c not in roots and c not in sections and local.get(c) == (expr,)
+                and fallback.get(c) == raw and all(r in roots for r in raw)
+                and read(c, sections) == raw)
+
+    # The count marker by itself identifies no strokes. Check both the
+    # named component and its independent expansion on the indicated side.
+    if "灬" in roots:
+        for c, top in (("亦", "亠"), ("赤", "土")):
+            if matches(c, "⿱" + top + "④", top + "丿丨八"):
+                groups[c] = top + "灬"
+        if matches("业", "⿱④一", "〢丷一"):
+            groups["业"] = "灬一"
+            # The lower section has an extra bar above 未, represented by 耒.
+            if ("耒" in roots and "𦍎" not in roots and "𦍎" not in sections
+                    and local.get("𦍎") == ("⿱䒑未",)
+                    and matches("業", "⿱业𦍎", "〢丷一丷木")):
+                groups["業"] = groups["业"] + "丷耒"
+
+    # The high legs precede two lateral pairs. An ordinary 冫 is unchanged.
+    if "丷" in roots and matches("兆", "兆", "儿冫冫"):
+        groups["兆"] = "儿丷丷"
+    for c, stem in (("朮", "𣎳"), ("术", "木")):
+        if matches(c, "⿺" + stem + "丶", stem + "丶"):
+            groups[c] = "丶" + stem
+
+    # Only the mirrored flanks of 北 are separated by the middle root.
+    # section_reader verifies the original stream of the enclosing subtree.
+    if matches("北", "⿰③匕", "爿匕"):
+        for middle in roots:
+            node = ("⿴", "北", middle)
+            if middle not in sections and node not in sections and not "①" <= middle <= "⑳":
+                groups[node] = "匕" + middle + "匕"
+    return groups
 
 
 def fish_sections(local, roots, fallback, read, sections):
@@ -606,12 +676,12 @@ def primary_reader(local, roots, fallback, widths, paths, signature, optics, clu
 
     split_sections = section_reader(single, roots, flatten, optics.STEM_CUTS, clusters or {})
 
-    def read(form, sections=None):
+    def read(form, sections=None, *, enclosure=special):
         if sections and form in sections and all(c in roots for c in sections[form]):
             return sections[form]
         if form in roots:
             return form
-        angled = special(form)
+        angled = enclosure(form)
         if angled:
             return angled
         parts = flatten(form) or "?"
@@ -635,6 +705,45 @@ def primary_reader(local, roots, fallback, widths, paths, signature, optics, clu
         return parts
 
     return read
+
+
+PRIMARY_STAGES = ("engine", "grid", "walls", "marks", "boundary")
+
+
+def regional_reader(local, roots, fallback, build, paths, signature, optics, grids, rewrites):
+    """Compose section rules once per region. Earlier stages are blind controls."""
+    read = build(fallback)
+    walls = independent_sections(local, roots, grids)
+    dotted = dot_sections(local, roots, fallback, paths, signature, optics, read, walls)
+    marks = walls | fish_sections(local, roots, fallback, read, walls) | dotted
+    shapes = component_shapes(local, roots, fallback, rewrites)
+    current = read if shapes is fallback else build(shapes)
+    boundary = marks | grouped_sections(local, roots, shapes, current, marks)
+    enclosure = special_enclosure(local, roots, shapes, sections=boundary)
+    stages = dict(zip(PRIMARY_STAGES, (None, grids, walls, marks, boundary), strict=True))
+    # The undotted curved leg uses the 九 family (K/k3_3). Preserve its
+    # shape identity for subsequent stroke and terminal comparisons.
+    corrected = roots.copy()
+    if "尢" in roots and "九" in roots:
+        corrected["尢"] = roots["九"]
+
+    def resolve(form, stage=PRIMARY_STAGES[-1]):
+        sections = stages[stage]
+        if sections is boundary:
+            sequence = current(form, sections, enclosure=enclosure)
+        else:
+            sequence = read(form, sections)
+        keys = corrected if sections is marks or sections is boundary else roots
+        # Recut primitives no longer own their old terminal. A dot read
+        # first can still be the last written stroke.
+        terminal = None
+        if sections is not None and sections is not grids and form in roots and sequence != form:
+            terminal = sequence[-1]
+        if keys is corrected and form in dotted:
+            terminal = "丶"
+        return sequence, keys, terminal
+
+    return resolve
 
 
 def special_tests():
