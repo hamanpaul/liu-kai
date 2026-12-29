@@ -285,16 +285,18 @@ def features(geo, strokes, optics, structure, crossing, embedded, data, extra, d
         detected = {c: key for c, paths in by_region[r].items()
                     if len(paths) == 3 and (key := crossing.classify_bars(geo, paths))}
         bars[r] = {c: key for c, key in detected.items() if c not in mapping}
-        coverage.setdefault(r, {}).update(bars_detected=len(detected), bars_unknown=len(bars[r]),
+        coverage.setdefault(r, {}).update(larger=0, recovered=0, boundary=0, eye=0, eye_checked=0,
+            eye_attempts=0, special=0, proven_merge=0,
+            bars_detected=len(detected), bars_unknown=len(bars[r]),
             bars_conflict=sum(c in mapping and mapping[c] != key for c, key in detected.items()))
         component[r] = structure.shortcut_reader(expressions[r], mapping, fallback[r], bars[r])
     sections = defaultdict(dict)
     region_sections = defaultdict(dict)
-    largest, selected, radicals = {}, {}, {}
+    largest, selected, radicals, root_widths = {}, {}, {}, {}
     matched = defaultdict(dict)
     for r, mapping in keys.items():
         traces = medians if r == "G" else native[r]
-        sizes = regional_widths(totals, traces)
+        sizes = root_widths[r] = regional_widths(totals, traces)
         largest[r] = structure.maximal_reader(local[r], mapping, fallback[r], sizes)
         selected[r] = {token: expressions[r][token] if expressions[r][token] in forms else forms[0]
                        for token, forms in local[r].items()}
@@ -315,11 +317,47 @@ def features(geo, strokes, optics, structure, crossing, embedded, data, extra, d
         stroke = traces.get(form) if form in local_paths else None
         # Only an unambiguous local enclosure outranks the declared ending.
         # A box seen in stroke data alone remains ordinary stroke evidence.
-        expressions_here = local[region].get(form, ()) if parts.startswith("囗") else ()
-        frames = [expr.startswith("⿴囗") for expr in expressions_here]
-        framed = 2 if frames and all(frames) else int(stroke == "o" or any(frames))
-        for sequence in (parts, special[region](form) or parts):
-            letters_b4 = "".join(visual[region].get(p, "?") for p in sequence)
+        expressions_here = local[region].get(form, ())
+        mapping = keys[region]
+        def flatten(token):
+            return token if token in mapping else fallback[region].get(token, "")
+
+        # Decide the complete root stream before truncation or completion.
+        # Only use a local expression for positional rules when unambiguous.
+        angled = special[region](form)
+        candidates = largest[region](form) if form not in mapping else ()
+        resolved = angled or structure.choose_largest(parts, candidates, root_widths[region])
+        if form in mapping and "?" in resolved:
+            resolved = form
+        if resolved != parts:
+            coverage[region]["special" if angled else "recovered" if "?" in parts else "larger"] += 1
+        # Equal total strokes do not prove containment. Keep the width-only
+        # result separately to quantify this decision without old codes.
+        covered = angled or resolved == parts or structure.covers_roots(parts, resolved, local[region])
+        if covered and not angled and resolved != parts:
+            coverage[region]["proven_merge"] += 1
+        if not angled and form not in mapping and len(expressions_here) == 1:
+            expr = expressions_here[0]
+            split = optics.interleaved(selected[region], expr, resolved, flatten)
+            if not split and "?" in resolved:
+                split = optics.enclosure(expr, flatten)
+            if split and all(r in mapping for r in split):
+                coverage[region]["boundary"] += int(split != resolved)
+                resolved = split
+            elif form in local_paths and ("丶" in resolved or "⿲" in expr):
+                coverage[region]["eye_attempts"] += 1
+                ordered = optics.sibling_order(structure.parse(expr), resolved, local_paths[form],
+                                               local_paths, geo.signature)
+                if ordered:
+                    coverage[region]["eye_checked"] += 1
+                    coverage[region]["eye"] += int(ordered != resolved)
+                    resolved = ordered
+        proven = resolved if covered else parts
+        for sequence, base, extended in ((parts, parts, False), (angled or parts, parts, False),
+                                         (resolved, resolved, True), (proven, proven, True)):
+            frames = [expr.startswith("⿴囗") for expr in expressions_here] if base.startswith("囗") else ()
+            framed = 2 if frames and all(frames) else int(stroke == "o" or any(frames))
+            letters_b4 = "".join(visual[region].get(p, mapping.get(p, "?") if extended else "?") for p in sequence)
             root_tail = ends[region].get(sequence[-1], "?")
             evidence = stroke
             if len(sequence) < 3 and last not in ENDINGS and root_tail not in ENDINGS:
@@ -328,7 +366,6 @@ def features(geo, strokes, optics, structure, crossing, embedded, data, extra, d
                 if target in local_paths:
                     evidence = "l" if turning_hook(local_paths[target][-1]) else traces.get(target)
             print(ord(form), letters_b4, last, root_tail, evidence or "?", framed, file=direct)
-        mapping = keys[region]
         if form in mapping and form not in visual[region] and "?" in parts:
             parts = form
         # The visual chain supplies the main form. Only use geometry for the
@@ -338,8 +375,6 @@ def features(geo, strokes, optics, structure, crossing, embedded, data, extra, d
         closing = independent_sections(parts, boxes, form)
         final = closing or endings.get(form) or last
         ids = expressions[region]
-        def flatten(token):
-            return token if token in mapping else shapes.get((region, token), ("", "", ""))[2]
         crossed = optics.interleaved(ids, ids.get(form, ""), parts, flatten) if form not in mapping else ""
         other = [r for r in alternatives[mode, char, form] if r != parts]
         # Single-reading control. Start with the shape, never an output code.
@@ -391,7 +426,6 @@ def features(geo, strokes, optics, structure, crossing, embedded, data, extra, d
             for name, read in radicals[region].items():
                 for code in read(form):
                     offer(index, name, code, closing or local_tail or last)
-            candidates = largest[region](form)
             if len(candidates) == 1 and candidates[0] != parts:
                 matched[region][form] = candidates[0]
             for seq in candidates:

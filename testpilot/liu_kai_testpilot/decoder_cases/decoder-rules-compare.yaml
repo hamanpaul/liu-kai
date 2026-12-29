@@ -237,6 +237,74 @@ pass_criteria:
   - {metric: initial_readings, equals: 39655}
   - {metric: canonical_readings, equals: 40066}
   - {metric: priority_source_proposed, equals: 214410}
+  - {metric: unified_readings, equals: 40066}
+  - {metric: proven_beyond_source, equals: 0}
+  - {metric: proven_canonical_bytes, equals: 376910}
+  - {metric: proven_probes_per_index, equals: 3817216}
+  - {metric: proven_proven_bytes, equals: 376910}
+  - {metric: proven_ranked_full, equals: 17117}
+  - {metric: proven_ranked_full_gain, equals: 19}
+  - {metric: proven_ranked_full_loss, equals: 577}
+  - {metric: proven_ranked_hit, equals: 25378}
+  - {metric: proven_ranked_lost_hits, equals: 631}
+  - {metric: proven_ranked_new_hits, equals: 13}
+  - {metric: proven_ranked_top, equals: 19650}
+  - {metric: proven_replaced_abstained, equals: 0}
+  - {metric: proven_replaced_both, equals: 9}
+  - {metric: proven_replaced_lost, equals: 631}
+  - {metric: proven_replaced_missed, equals: 622}
+  - {metric: proven_replaced_preserved, equals: 631}
+  - {metric: proven_rounds, equals: 9}
+  - {metric: proven_stroke_queries, equals: 28464}
+  - {metric: proven_tw_primary_match, equals: 11796}
+  - {metric: proven_tw_single_primary, equals: 7585}
+  - {metric: unified_beyond_source, equals: 0}
+  - {metric: unified_canonical_bytes, equals: 376910}
+  - {metric: unified_probes_per_index, equals: 3817216}
+  - {metric: unified_ranked_full, equals: 16632}
+  - {metric: unified_ranked_full_gain, equals: 62}
+  - {metric: unified_ranked_full_loss, equals: 1105}
+  - {metric: unified_ranked_hit, equals: 24895}
+  - {metric: unified_ranked_lost_hits, equals: 1146}
+  - {metric: unified_ranked_new_hits, equals: 45}
+  - {metric: unified_ranked_top, equals: 19221}
+  - {metric: unified_replaced_abstained, equals: 0}
+  - {metric: unified_replaced_both, equals: 10}
+  - {metric: unified_replaced_lost, equals: 1146}
+  - {metric: unified_replaced_missed, equals: 1136}
+  - {metric: unified_replaced_preserved, equals: 1146}
+  - {metric: unified_rounds, equals: 9}
+  - {metric: unified_stroke_queries, equals: 27704}
+  - {metric: unified_tw_primary_match, equals: 11549}
+  - {metric: unified_tw_single_primary, equals: 7494}
+  - {metric: unified_unified_bytes, equals: 376910}
+  - {metric: unified_source_proposed, equals: 214415}
+  - {metric: proven_readings, equals: 40066}
+  - {metric: proven_source_proposed, equals: 214410}
+  - {metric: strokes_G_proven_merge, equals: 2}
+  - {metric: strokes_J_proven_merge, equals: 155}
+  - {metric: strokes_T_proven_merge, equals: 654}
+  - {metric: strokes_G_boundary, equals: 2}
+  - {metric: strokes_G_eye, equals: 0}
+  - {metric: strokes_G_eye_attempts, equals: 439}
+  - {metric: strokes_G_eye_checked, equals: 5}
+  - {metric: strokes_G_larger, equals: 162}
+  - {metric: strokes_G_recovered, equals: 0}
+  - {metric: strokes_G_special, equals: 2}
+  - {metric: strokes_J_boundary, equals: 2}
+  - {metric: strokes_J_eye, equals: 0}
+  - {metric: strokes_J_eye_attempts, equals: 370}
+  - {metric: strokes_J_eye_checked, equals: 5}
+  - {metric: strokes_J_larger, equals: 372}
+  - {metric: strokes_J_recovered, equals: 0}
+  - {metric: strokes_J_special, equals: 6}
+  - {metric: strokes_T_boundary, equals: 7}
+  - {metric: strokes_T_eye, equals: 0}
+  - {metric: strokes_T_eye_attempts, equals: 216}
+  - {metric: strokes_T_eye_checked, equals: 0}
+  - {metric: strokes_T_larger, equals: 1544}
+  - {metric: strokes_T_recovered, equals: 0}
+  - {metric: strokes_T_special, equals: 17}
   - {metric: canonical_canonical_bytes, equals: 376910}
   - {metric: canonical_initial_bytes, equals: 373116}
   - {metric: canonical_probes_per_index, equals: 3817216}

@@ -113,6 +113,45 @@ def sections(parts, paths, widths, grids, dots, enclosed=False):
     return visual_order(grouped, original, widths) or grouped
 
 
+def sibling_order(tree, parts, paths, models, signature):
+    """Return the checked order, or empty when no sibling span can be verified."""
+    if not paths or "?" in parts or len(parts) < 2:
+        return ""
+    # Elementary strokes need no separate standalone glyph in a regional font.
+    basic = {"一": ("h",), "丨": ("v",), "丿": ("p",), "丶": ("n",), "乀": ("n",)}
+    expected = {r: signature(models[r]) if r in models else basic.get(r, ()) for r in parts}
+    widths = {r: len(pattern) for r, pattern in expected.items()}
+    if not all(widths.values()) or sum(widths[r] for r in parts) != len(paths):
+        return ""
+
+    offset = 0
+    checked = False
+
+    def visit(node):
+        nonlocal offset, checked
+        if isinstance(node, str):
+            end = offset + widths.get(node, 0)
+            if end == offset or signature(paths[offset:end]) != expected[node]:
+                return None
+            offset = end
+            return node, node
+        if not node or node[0] not in "⿰⿱⿲⿳⿻":
+            return None
+        start = offset
+        children = [visit(c) for c in node[1:]]
+        if None in children:
+            return None
+        raw, ordered = ("".join(group) for group in zip(*children))
+        # Never compare a dot with the last root of a neighboring compound.
+        if (node[0] == "⿲" or "丶" in node[1:]) and all(isinstance(c, str) for c in node[1:]):
+            checked = True
+            ordered = visual_order(raw, paths[start:offset], widths, levels=True) or raw
+        return raw, ordered
+
+    result = visit(tree)
+    return result[1] if checked and result and result[0] == parts else ""
+
+
 def visual_order(parts, paths, widths, enclosed=False, levels=False):
     """Return a changed order only when every stroke can be accounted for."""
     if not paths or len(parts) < 2 or "?" in parts:

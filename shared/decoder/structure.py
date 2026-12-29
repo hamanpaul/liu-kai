@@ -308,6 +308,54 @@ def maximal_reader(local, roots, fallback, widths):
     return lambda char: visit(char, ())
 
 
+def covers_roots(parts, proposed, expansions):
+    """Each merged root must expand to the very next whole input roots."""
+    if not parts or not proposed or "?" in parts + proposed or len(proposed) >= len(parts):
+        return False
+    offset = 0
+
+    def consume(item, path):
+        nonlocal offset
+        if isinstance(item, str):
+            if item in path or len(path) >= 12 or "①" <= item <= "⑳" or offset >= len(parts):
+                return False
+            if item == parts[offset]:
+                offset += 1
+                return True
+            forms = set(expansions.get(item, ()))
+            if len(forms) != 1:
+                return False
+            tree = parse(forms.pop())
+            return tree is not None and consume(tree, path + (item,))
+        return all(consume(child, path) for child in children(item))
+
+    return all(consume(r, ()) for r in proposed) and offset == len(parts)
+
+
+def choose_largest(parts, candidates, widths):
+    """Choose a uniquely larger root stream without changing its stroke total."""
+    options = set(candidates)
+
+    def known(sequence):
+        return bool(sequence) and "?" not in sequence and all(widths.get(r, 0) > 0 for r in sequence)
+
+    if "?" in parts:
+        complete = {sequence for sequence in options if known(sequence)}
+        return next(iter(complete)) if len(complete) == 1 else parts
+    if not known(parts) or any(not known(sequence) for sequence in options):
+        return parts
+    total = sum(widths[r] for r in parts)
+    options = {sequence for sequence in options if sum(widths[r] for r in sequence) == total} | {parts}
+
+    def larger(left, right):
+        # Equal-width but differently named roots are a tie at this boundary.
+        return next((widths[a] > widths[b] for a, b in zip(left, right) if a != b), False)
+
+    winners = [sequence for sequence in options
+               if all(sequence == other or larger(sequence, other) for other in options)]
+    return winners[0] if len(winners) == 1 else parts
+
+
 def special_enclosure(local, roots, fallback):
     """Read above a 戈-like enclosure first, then its wall and lower corner."""
     @lru_cache(None)

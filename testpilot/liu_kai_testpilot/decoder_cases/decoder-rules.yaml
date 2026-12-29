@@ -76,6 +76,34 @@ pass_criteria:
   - {metric: initial_readings, equals: 39655}
   - {metric: canonical_readings, equals: 40066}
   - {metric: priority_source_proposed, equals: 214410}
+  - {metric: unified_readings, equals: 40066}
+  - {metric: unified_source_proposed, equals: 214415}
+  - {metric: proven_readings, equals: 40066}
+  - {metric: proven_source_proposed, equals: 214410}
+  - {metric: strokes_G_proven_merge, equals: 2}
+  - {metric: strokes_J_proven_merge, equals: 155}
+  - {metric: strokes_T_proven_merge, equals: 654}
+  - {metric: strokes_G_boundary, equals: 2}
+  - {metric: strokes_G_eye, equals: 0}
+  - {metric: strokes_G_eye_attempts, equals: 439}
+  - {metric: strokes_G_eye_checked, equals: 5}
+  - {metric: strokes_G_larger, equals: 162}
+  - {metric: strokes_G_recovered, equals: 0}
+  - {metric: strokes_G_special, equals: 2}
+  - {metric: strokes_J_boundary, equals: 2}
+  - {metric: strokes_J_eye, equals: 0}
+  - {metric: strokes_J_eye_attempts, equals: 370}
+  - {metric: strokes_J_eye_checked, equals: 5}
+  - {metric: strokes_J_larger, equals: 372}
+  - {metric: strokes_J_recovered, equals: 0}
+  - {metric: strokes_J_special, equals: 6}
+  - {metric: strokes_T_boundary, equals: 7}
+  - {metric: strokes_T_eye, equals: 0}
+  - {metric: strokes_T_eye_attempts, equals: 216}
+  - {metric: strokes_T_eye_checked, equals: 0}
+  - {metric: strokes_T_larger, equals: 1544}
+  - {metric: strokes_T_recovered, equals: 0}
+  - {metric: strokes_T_special, equals: 17}
   - {metric: sealed_readings, equals: 39995}
   - {metric: radical_paths_changed_prefixes, equals: 0}
   - {metric: radical_paths_extendable_leaves, equals: 0}

@@ -1096,7 +1096,9 @@ def main(action, output):
                                                        ("menus", "propagation", "menus"),
                                                        ("substitution", "sectioned", "substitution"),
                                                        ("primary", "initial", "angled"),
-                                                       ("canonical", "initial", "canonical")):
+                                                       ("canonical", "initial", "canonical"),
+                                                       ("unified", "canonical", "unified"),
+                                                       ("proven", "canonical", "proven")):
                             (output / folder).mkdir()
                             timings = benchmark(tmp, output / folder, (start, profile))
                             metrics.update({folder + "_" + key: value for key, value in timings.items()})

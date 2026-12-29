@@ -137,6 +137,40 @@ def check_maximal_reader(structure):
     assert all(read(char) == () for char in "丙丁戊己庚癸子丑寅")
 
 
+def check_choose_largest(structure):
+    choose = structure["choose_largest"]
+    widths = {"木": 4, "水": 4, "口": 3, "土": 3, "林": 8, "果": 8, "森": 12, "一": 1, "二": 2}
+    assert choose("木木口", ("林口",), widths) == "林口"
+    assert choose("木口土", ("木水二",), widths) == "木水二"
+    assert choose("林口", ("木木口",), widths) == "林口"
+    # More strokes overall are a wrong boundary, not evidence of a larger root.
+    assert choose("木木口", ("森口",), widths) == "木木口"
+    assert choose("木木口", ("林口", "果土"), widths) == "木木口"
+    # At the first different root, equal widths cannot be broken by later roots.
+    assert choose("木口林", ("水林口",), widths) == "木口林"
+    assert choose("木未", ("林口",), widths) == "木未"
+    assert choose("木木口", ("林口", "未口"), widths) == "木木口"
+    assert choose("木?", ("林口", "林口"), widths) == "林口"
+    assert choose("木?", ("林口", "果土"), widths) == "木?"
+    assert choose("木?", ("未口",), widths) == "木?"
+    assert choose("木木口", (), widths) == "木木口"
+    assert choose("", ("林口",), widths) == ""
+    covers = structure["covers_roots"]
+    expansions = {"林": ("⿰木木",), "森": ("⿱木林",), "果": ("⿰口木",)}
+    for parts, proposed in (("木木口", "林口"), ("口木木", "口林"),
+                            ("口木木土", "口林土"), ("木木木", "森"), ("口木", "果")):
+        assert covers(parts, proposed, expansions)
+    for parts, proposed in (("木口土", "木水二"), ("木口", "果"),
+                            ("木?", "林"), ("木木", "?"), ("木木", "未")):
+        assert not covers(parts, proposed, expansions)
+    assert not covers("木木", "林", {})
+    # Equal flattened leaves do not make two local structures unambiguous.
+    assert not covers("木木", "林", expansions | {"林": ("⿰木木", "⿱木木")})
+    assert not covers("木木", "林", {"林": ("⿰森木",), "森": ("⿱林木",)})
+    for invalid in ("⿰木?", "⿰木①", "⿰木"):
+        assert not covers("木木", "林", {"林": (invalid,)})
+
+
 def check_radical_reader(decoder, structure):
     read_radicals = runpy.run_path(str(decoder / "embedded.py"))["radical_reader"]
 
@@ -222,7 +256,9 @@ def check(decoder, job):
     structure = runpy.run_path(str(decoder / "structure.py"))
     check_variants(decoder, SimpleNamespace(**structure))
     check_maximal_reader(structure)
+    check_choose_largest(structure)
     structure["special_tests"]()
+    check_sibling_order(decoder, structure["parse"])
     rules = runpy.run_path(str(decoder / "root_rules.py"))
     hook = rules["turning_hook"]
     assert hook([(0, 8), (5, 9), (1, 4), (2, 0), (8, 2)])
@@ -386,9 +422,9 @@ def check(decoder, job):
     stride = controls["STRIDE"]
     assert len(stream) == 5 * stride and controls["COLUMNS"][-1] == "contracted"
     direct = (job / "primary.txt").read_text(encoding="ascii").splitlines()
-    assert len(direct) == 10 and direct[::2] == direct[1::2]
-    assert direct[4] == direct[6] == f"{ord('丙')} ott n n ? 2"
-    assert direct[8] == f"{ord('丙')} c?? e ? ? 0"
+    assert len(direct) == 20 and direct[::4] == direct[1::4]
+    assert direct[8] == direct[12] == f"{ord('丙')} ott n n ? 2"
+    assert direct[16] == f"{ord('丙')} c?? e ? ? 0"
     # Two modes share a T glyph but have different shortcuts. The enclosure's
     # closing stroke takes priority over the initial fallback ending.
     assert stream[stride - 1::stride] == [b"? ? ? 0 -", b"? e ? 0 -", b"os o ? 0 - -",
@@ -416,7 +452,7 @@ def check(decoder, job):
                                      cwd=job).splitlines()
     context = (job / "contexts.tsv").read_text(encoding="utf-8").splitlines()
     assert "0\town_tail\td\te" in context and "0\town_tail\td\to" not in context
-    direct = (job / "primary.txt").read_text(encoding="ascii").splitlines()[::2]
+    direct = (job / "primary.txt").read_text(encoding="ascii").splitlines()[::4]
     assert direct[0] == direct[6] == f"{ord('甲')} to ? o e 0"
     assert direct[5] == f"{ord('甲')} tc ? o i 0"
     assert direct[7] == f"{ord('甲')} to ? o ? 0"
@@ -465,5 +501,59 @@ def check(decoder, job):
         out.write("U+5E9A\t庚\t⿹⿶戈口口[T]\t⿰口戈[J]\n")
     subprocess.check_output([sys.executable, "-I", "-S", "-X", "utf8", decoder / "root_rules.py"], cwd=job)
     direct = (job / "primary.txt").read_text(encoding="ascii").splitlines()
-    assert [row.split()[1] for row in direct[-4:]] == ["tt", "oaqo", "tt", "tt"]
-    assert all(row.startswith(str(ord("庚")) + " ") for row in direct[-4:])
+    assert [row.split()[1] for row in direct[-8:]] == ["tt", "oaqo", "oaqo", "oaqo"] + ["tt"] * 4
+    assert all(row.startswith(str(ord("庚")) + " ") for row in direct[-8:])
+
+    # The component 土 covers the first two roots. Verify that the winning
+    # sequence reaches the actual C++ input, before truncation or completion.
+    with (job / "graphicsZhHant.txt").open("a", encoding="utf-8") as out:
+        for form, paths in (("一", traces[:1]), ("十", traces[1:]), ("土", traces), ("口", traces)):
+            print(json.dumps({"character": form, "medians": paths}), file=out)
+    with (job / "ids.txt").open("a", encoding="utf-8") as out:
+        out.write("U+571F\t土\t⿱十一\nU+58EC\t壬\t⿱⿱十一口\n")
+    with (job / "scope.tsv").open("a", encoding="utf-8") as out:
+        out.write("TRADITIONAL\t壬\tT\t壬\t0\n")
+    with (job / "shapes.tsv").open("a", encoding="utf-8") as out:
+        out.write("R\tT\t一\te\te\t-\nR\tT\t十\tj\tj\t-\nR\tT\t土\ty\te\t-\nG\tT\t壬\t0\t?\t十一口\n")
+    subprocess.check_output([sys.executable, "-I", "-S", "-X", "utf8", decoder / "root_rules.py"], cwd=job)
+    direct = (job / "primary.txt").read_text(encoding="ascii").splitlines()
+    assert direct[-4].split()[1] == "jeo" and direct[-2] == direct[-1] == f"{ord('壬')} yo ? o ? 0"
+    with (job / "shapes.tsv").open("a", encoding="utf-8") as out:
+        out.write("G\tT\t壬\t0\t?\t一十口\n")
+    subprocess.check_output([sys.executable, "-I", "-S", "-X", "utf8", decoder / "root_rules.py"], cwd=job)
+    direct = (job / "primary.txt").read_text(encoding="ascii").splitlines()
+    assert direct[-2].split()[1] == "yo" and direct[-1].split()[1] == "ejo"
+
+
+def check_sibling_order(decoder, parse):
+    visual = runpy.run_path(str(decoder / "visual_order.py"))
+    geo = runpy.run_path(str(Path(__file__).parent / "b3/geometry.py"))
+    order = visual["sibling_order"]
+    dot = [(50, 90), (55, 85)]
+    low = [(0, 25), (25, 20)]
+    mid = [(30, 60), (70, 60)]
+    upright = [(50, 80), (50, 0)]
+    roots = {"一": [mid], "十": [mid, upright], "丶": [dot]}
+    def read(expr, parts, paths):
+        return order(parse(expr), parts, paths, roots, geo["signature"])
+
+    # A matching total is insufficient. The right dot cannot cross the left subtree.
+    paths = [low, mid, upright, dot]
+    assert visual["visual_order"]("一丶十", paths, {"一": 1, "丶": 1, "十": 2}) == "丶一十"
+    assert not read("⿰一⿱丶十", "一丶十", paths)
+    assert read("⿰一⿱十丶", "一十丶", paths) == "一丶十"
+    assert read("⿱十丶", "十丶", [mid, upright, dot]) == "丶十"
+    assert read("⿱丶十", "丶十", [[(50, 45), (55, 40)], mid, upright]) == "十丶"
+    assert not read("⿱十丶", "十丶", [upright, mid, dot])
+    assert not read("⿱十丶", "十丶", [mid, upright])
+    assert not read("⿰十丶", "十?", [mid, upright, dot])
+    del roots["丶"]
+    assert read("⿱丶十", "丶十", [dot, mid, upright]) == "丶十"
+    assert read("⿱十丶", "十丶", [mid, upright, dot]) == "丶十"
+    assert not read("⿱十丶", "十丶", [mid, upright, low])
+    # Only an intact three-root sibling group can be reordered by its heights.
+    roots.update({"甲": [upright], "乙": [upright], "丙": [upright]})
+    for heights, expected in (((80, 80, 80), "甲乙丙"), ((35, 60, 90), "丙乙甲")):
+        row = [[(i, h), (i, 0)] for i, h in enumerate(heights)]
+        assert read("⿲甲乙丙", "甲乙丙", row) == expected
+        assert not read("⿰甲⿰乙丙", "甲乙丙", row)

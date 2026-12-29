@@ -34,7 +34,7 @@ PROPAGATION = (*BOUNDED, "shared_form", "directed_form")
 GLYPHS = ("kana_forms", "compat_forms", "phonetic_forms", "drawn_forms")
 MAXIMUM = ("maximal", "maximal_tail", "maximal_inner", "regional_inner")
 RADICALS = ("radical_shape", "radical_sound", "radical_meaning")
-DIRECT = ("initial", "completed", "angled", "sealed", "canonical")
+DIRECT = ("initial", "completed", "angled", "sealed", "canonical", "unified", "proven")
 SINGLE_KEY_STAGES = ("components", "propagation", "glyphs", "largest")
 COLUMNS = (*RULES, "sectioned", *TREES, "alternate", "fire", "inside", "contracted")
 STRIDE = len(COLUMNS)
@@ -45,6 +45,8 @@ REGIONAL_ORDER = "58b50d8dde36a8397e79aec1068cba3ec4dd46a5866922f52d0d3fd040d4b5
 REGIONAL_FREEZE = "a2142bb312616c0939808ee67143287848385dd0df4d1aea7bb0725d45486181"
 FILLED_ORDER = "693ead70f44e455d11e3ee1eba97e7a591e9224a6e912812b48f0b1f53a936d5"
 TRANSFER_FREEZE = {
+    "proven_order": "4ac2b4cd95af8d181063633b9c79cd944b747c246eda898e80c5672a1f87f30e",
+    "unified_order": "9e4c95015cdbcad66c857fee998f1774df7c5969c157eb16592b611327d6a176",
     "sealed_order": "76d7734b29a9b5687db2f47e80efdc149f6967d9bbdd58411ac55889339e0cf7",
     "canonical_order": "c3cabfc2fe349f0b0fdc58ba2ee24e4d899280328be52f3fac45bf4de393bfbf",
     "priority_source": "0d731d2e08cbf52aa75ac54416d5e4d3c89e86689e91dbdb8fad451c8d82a434",
@@ -207,12 +209,14 @@ def primary_controls(tmp, job, compiler, inputs, weights, rows, regional):
                                      env=clean, cwd=folder).decode("ascii").splitlines()
     old, revised = zip(*(line.split("\t") for line in output), strict=True)
     original = (codes[0] for codes in rows(job / "codes.tsv"))
-    sealed = revised[1::2]
+    sealed = revised[1::4]
     # The regional reader already resolves a single primary from public
     # roots. It may fill an abstention but never displace a direct answer.
     backup = {(m, c): k for (m, k), group in regional.items() for c in group}
-    canonical = (key or backup.get((m, c), "") for (m, c, *_), key in zip(inputs, sealed, strict=True))
-    for column in (original, old[::2], old[1::2], sealed, canonical):
+    canonical = [key or backup.get((m, c), "") for (m, c, *_), key in zip(inputs, sealed, strict=True)]
+    def selected(column):
+        return (key or prior for key, prior in zip(revised[column::4], canonical, strict=True))
+    for column in (original, old[::4], old[1::4], sealed, canonical, selected(2), selected(3)):
         pairs = ((m, k, c) for (m, c, *_), k in zip(inputs, column, strict=True))
         yield next(novel_groups((pairs,), weights, set()))
 
@@ -764,6 +768,13 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     if priority_source != with_four | main:
         raise ValueError("canonical reading displaced a prior derivation")
     result["priority_source_proposed"] = len(priority_source)
+    # Compare each single-reading decision to B24, without adding its guesses
+    # to the A2 source. A gain in a union cannot compensate for a lost primary.
+    for name in ("unified", "proven"):
+        decision = evaluation["pairs"](singles[name])
+        if not evaluation["chars"](main) <= evaluation["chars"](decision):
+            raise ValueError("missing prior primary reading")
+        result[name + "_source_proposed"] = len(priority_source | decision)
     variants = {name: evaluation["pairs"](evaluation["read"](tmp / name / "first/dictionary.tsv"))
                 for name in RADICALS}
     extra = set().union(*variants.values())
@@ -908,11 +919,9 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
                                         ("substitution", substitution, sectioned),
                                         ("basic", basic, basic), ("sectioned", sectioned, basic),
                                         ("supplement", supplement, basic), *tree_steps,
-                                        ("initial", singles["initial"], singles["initial"]),
-                                        ("completed", singles["completed"], singles["initial"]),
-                                        ("angled", singles["angled"], singles["completed"]),
-                                        ("sealed", singles["sealed"], singles["angled"]),
-                                        ("canonical", singles["canonical"], singles["sealed"])):
+                                        *((name, singles[name], singles[prior]) for name, prior
+                                          in zip(DIRECT, ("initial", "initial", "completed", "angled",
+                                                              "sealed", "canonical", "canonical"), strict=True))):
         scores = evaluation["stat"](reference, baseline, predictions)
         scores["extra_keys"] = len(predictions.keys() - reference.keys())
         estimates[name] = scores
@@ -986,7 +995,7 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
                      for name in ("initial", "completed"))
     reasons = defaultdict(Counter)
     prior_by_source = defaultdict(dict)
-    direct = (tmp / "rules-first/primary.txt").read_text(encoding="ascii").splitlines()[::2]
+    direct = (tmp / "rules-first/primary.txt").read_text(encoding="ascii").splitlines()[::4]
     for (mode, char, _, form, _), features_row in zip(scope, direct, strict=True):
         old_key, new_key = before.get((mode, char)), after.get((mode, char))
         if old_key == new_key:
@@ -1004,10 +1013,12 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
         raise ValueError("unaccounted primary change")
     write(output / "completion-deltas.json", reasons)
     replacements = {}
-    for name in ("completed", "canonical"):
+    for name in ("completed", "canonical", "unified", "proven"):
         revised = {(m, c): k for m, k, c in evaluation["pairs"](singles[name])}
         by_source = replacements[name] = {}
-        for group, former in {**prior_by_source, "total": before}.items():
+        baselines = ({"total": {(m, c): k for m, k, c in main}} if name in ("unified", "proven")
+                     else {**prior_by_source, "total": before})
+        for group, former in baselines.items():
             counts = gap["replacement_status"](former, revised, truth, priority_source)
             if counts["lost"] != counts["preserved"]:
                 raise ValueError("primary change lost a prior compatibility reading")
@@ -1047,6 +1058,8 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     if reachability["assists"](largest) != reachability["assists"](paths_control):
         raise ValueError("protected radical paths changed a selection")
     write(output / "radical-recovery.json", report)
+    for name in ("unified", "proven"):
+        result[name + "_beyond_source"] = len((evaluation["pairs"](singles[name]) - priority_source) & truth)
     for stage, all_pairs in (("spelling", final), ("contextual", resolved), ("localized", local),
                              ("components", reused), ("propagation", propagated), ("glyphs", with_glyphs),
                              ("largest", with_largest), ("four_key", with_four), ("priority_source", priority_source)):
