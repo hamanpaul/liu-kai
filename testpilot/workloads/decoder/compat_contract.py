@@ -36,6 +36,14 @@ merge = proposals["union"]
 project = proposals["project"]
 runpy.run_path(str(compiler.with_name("kana.py")))["tests"]()
 tw = "TW_SIMPLIFIED"
+fill = proposals["fill"]
+reserved = {(t, "ab"): ["甲", "乙"], (t, "z"): ["水"]}
+offered = {(t, "ab"): ["丁"], (t, "abv"): ["人"], (t, "cyv"): ["口"],
+           (t, "cy"): ["木", "火"], (s, "abv"): ["土"], (t, "zi"): ["水"]}
+assert fill(reserved, offered) == reserved | {(t, "cy"): ["木", "火"], (s, "abv"): ["土"], (t, "zi"): ["水"]}
+assert reserved == {(t, "ab"): ["甲", "乙"], (t, "z"): ["水"]}
+assert fill(reserved, dict(reversed(offered.items()))) == fill(reserved, offered)
+assert fill(fill(reserved, offered), offered) == fill(reserved, offered)
 # Two forms merge, a third one has several outputs. The existing position
 # remains the first, and both the main and assist of a shorter code survive.
 groups = {(t, "ab"): ["髮", "發", "甲", "後", "書"], (tw, "ab"): ["乙"],

@@ -3,6 +3,16 @@ from collections import Counter
 from itertools import combinations
 
 
+def fill(reserved, offers):
+    """Preserve every existing list and reserve its assist keys before extension."""
+    result = dict(reserved)
+    for mode, key in sorted(offers, key=lambda pair: len(pair[1])):
+        if (mode, key) in result or (key[-1] in "vrsfwlcb" and (mode, key[:-1]) in result):
+            continue
+        result[mode, key] = offers[mode, key][:64]
+    return result
+
+
 def project(ranked, simplified, targets, kana):
     """Carry the code of the input form through output conversion, in order."""
     groups = {key: list(chars) for key, chars in ranked.items()}

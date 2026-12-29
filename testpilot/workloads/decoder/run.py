@@ -697,7 +697,7 @@ def compatibility(tmp, output, rebuild=False):
         measurements = {}
         previous = None
         for name, path in sources.items():
-            destination = patch if name == "nested" else tmp / (name + "-patch")
+            destination = patch if name == "regional" else tmp / (name + "-patch")
             report = json.loads(subprocess.check_output([*compiler, "split", path, table, destination, "--audit"]))
             if previous:
                 check(all(row["exceptions"] <= previous[m]["exceptions"] for m, row in report.items()),
@@ -717,7 +717,7 @@ def compatibility(tmp, output, rebuild=False):
                 measurements[prefix + "tw_matched"] = coverage["TRADITIONAL"]["matched"]
     # Link with no path to the reference or user data.
     image = tmp / "lookup.a2"
-    run(*compiler, "link", sources["nested"], patch, image, "--audit")
+    run(*compiler, "link", sources["regional"], patch, image, "--audit")
     check(hashlib.sha256(image.read_bytes()).hexdigest() == PRODUCT_SHA256, "wrong A2 version")
     if rebuild:
         metrics = {"reference_free": 1, "control_bytes": image.stat().st_size}
@@ -732,6 +732,7 @@ def compatibility(tmp, output, rebuild=False):
         metrics["integrated_added"] = metrics["integrated_formula"] - metrics["derived_formula"]
         metrics["projected_added"] = metrics["projected_formula"] - metrics["integrated_formula"]
         metrics["nested_added"] = metrics["nested_formula"] - metrics["projected_formula"]
+        metrics["regional_added"] = metrics["regional_formula"] - metrics["nested_formula"]
     metrics["exceptions_bytes"] = (patch / "unresolved.a2").stat().st_size
     metrics["ranks_bytes"] = (patch / "ranks.bin").stat().st_size
     metrics["byte_identical"] = 1
@@ -1020,7 +1021,9 @@ def main(action, output):
                         for folder, start, profile in (("single", "basic", "sectioned"), ("reserve", "basic", "supplement"),
                                                        ("conversion", "b5", "b6"), ("vacant", "b5", "vacant"),
                                                        ("subtree", "literal", "folded"),
-                                                       ("nested", "folded", "recursive")):
+                                                       ("nested", "folded", "recursive"),
+                                                       ("regional", "basic", "inside"),
+                                                       ("filled", "vacant", "filled")):
                             (output / folder).mkdir()
                             timings = benchmark(tmp, output / folder, (start, profile))
                             metrics.update({folder + "_" + key: value for key, value in timings.items()})

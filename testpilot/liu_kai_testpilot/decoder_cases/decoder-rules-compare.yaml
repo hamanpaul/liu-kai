@@ -64,6 +64,36 @@ pass_criteria:
   - {metric: nested_rounds, equals: 9}
   - {metric: nested_probes_per_index, equals: 3817216}
   - {metric: nested_stroke_queries, equals: 23312}
+  - {metric: regional_proposed, equals: 152053}
+  - {metric: recovered_ranked_new_hits, equals: 222}
+  - {metric: recovered_ranked_lost_hits, equals: 0}
+  - {metric: fire_novel, equals: 275}
+  - {metric: fire_hit, equals: 145}
+  - {metric: fire_ranked_lost_hits, equals: 0}
+  - {metric: inside_novel, equals: 54}
+  - {metric: inside_hit, equals: 38}
+  - {metric: inside_ranked_hit, equals: 26107}
+  - {metric: inside_ranked_top, equals: 20326}
+  - {metric: inside_ranked_full, equals: 17825}
+  - {metric: priority_ranked_new_hits, equals: 413}
+  - {metric: priority_ranked_lost_hits, equals: 0}
+  - {metric: priority_ranked_top_loss, equals: 12}
+  - {metric: priority_ranked_full_loss, equals: 13}
+  - {metric: regional_only_code_misses, equals: 3369}
+  - {metric: regional_multi_code_misses, equals: 4864}
+  - {metric: regional_rounds, equals: 9}
+  - {metric: regional_probes_per_index, equals: 3817216}
+  - {metric: regional_stroke_queries, equals: 28353}
+  - {metric: filled_ranked_top_loss, equals: 0}
+  - {metric: filled_ranked_new_hits, equals: 101}
+  - {metric: filled_ranked_top, equals: 23964}
+  - {metric: filled_ranked_full, equals: 19247}
+  - {metric: filled_ranked_full_gain, equals: 85}
+  - {metric: filled_ranked_full_loss, equals: 0}
+  - {metric: filled_ranked_lost_hits, equals: 0}
+  - {metric: filled_rounds, equals: 9}
+  - {metric: filled_probes_per_index, equals: 3817216}
+  - {metric: filled_stroke_queries, equals: 109123}
   - {metric: b6_ranked_hit, equals: 30697}
   - {metric: b6_ranked_top, equals: 23867}
   - {metric: b6_ranked_full, equals: 19139}

@@ -75,12 +75,18 @@ def independent_sections(parts, boxes, root):
     return ""
 
 
+def known_tail(last, parts, endings):
+    if last == "?":
+        last = endings.get(parts[-1], "?")
+    return last if last in ENDINGS else "?"
+
+
 def features(geo, strokes, optics, structure):
-    visual, ends, shapes = defaultdict(dict), {}, {}
+    visual, ends, shapes = defaultdict(dict), defaultdict(dict), {}
     for kind, region, ch, flag, last, parts in rows("shapes.tsv"):
         if kind == "R":
             visual[region][ch] = flag
-            ends[region, ch] = last
+            ends[region][ch] = last
         else:
             shapes[region, ch] = (flag, last, parts)
     sounds, aliases, simplified = lexical_data("Unihan.zip")
@@ -107,9 +113,11 @@ def features(geo, strokes, optics, structure):
     # Existing B2 alternatives carry their original primitive sequence. Read
     # only the shape fields, never reuse an earlier code as an answer.
     alternatives = defaultdict(list)
+    successful = {}
     for m, c, f, _, _, roots, origin, _ in rows("decompositions.tsv"):
         if origin == "B2":
             alternatives[m, c, f].append(roots)
+            successful.setdefault((m, c), (f, roots))
     medians = {}
     for line in Path("graphics.txt").read_bytes().splitlines():
         glyph = json.loads(line)
@@ -125,12 +133,9 @@ def features(geo, strokes, optics, structure):
         mapping = keys[region]
         if form in mapping and form not in visual[region] and "?" in parts:
             parts = form
-        if last == "?":
-            last = ends.get((region, parts[-1]), "?")
         # The visual chain supplies the main form. Only use geometry for the
         # entire final stroke, never a stroke imported from a shortened key.
-        if last not in ENDINGS:
-            last = "?"
+        last = known_tail(last, parts, ends[region])
         closing = independent_sections(parts, boxes, form)
         final = closing or endings.get(form) or last
         if form not in segmented:
@@ -153,11 +158,19 @@ def features(geo, strokes, optics, structure):
                 primary = segmented[form]
             enclosed = ids.get(form, "").startswith("⿴囗") and strokes.full_frame(geo, paths)
             primary = optics.sections(primary, paths, widths, grids, strokes.dots, enclosed)
+        # Recompose the first viable shape with its own ending. A converted
+        # output can have more than one possible traditional source form.
+        alternate, sequence = successful.get((mode, char), (form, "?"))
+        alternate_tail = shapes.get((region, alternate), ("", "?", ""))[1]
+        alternate_tail = known_tail(alternate_tail, sequence, ends[region])
+        fire, ordered_frame = structure.regional(form, parts, ids, flatten, region == "G")
         other = (other + ["?", "?"])[:2]
         for roots, tail in ((parts, last), (parts, final), (segmented[form] or "?", final),
                             (ordered or "?", final), (crossed or "?", final),
                             (other[0], final), (other[1], final), (primary, final),
-                            *((r, last) for r in readers[region](form))):
+                            *((r, last) for r in readers[region](form)), (sequence, alternate_tail),
+                            *((r, structure.completion(parts, r, last, ends[region]))
+                              for r in (fire, ordered_frame))):
             if tail != "?" and tail not in ENDINGS:
                 raise ValueError("unrecognized final stroke")
             spelling = "".join(mapping.get(r, "?") for r in roots)

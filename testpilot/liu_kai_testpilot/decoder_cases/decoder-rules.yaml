@@ -17,6 +17,11 @@ pass_criteria:
   - {metric: projected_new_keys, equals: 1239}
   - {metric: single_reading, equals: 1}
   - {metric: nested_proposed, equals: 151724}
+  - {metric: regional_proposed, equals: 152053}
+  - {metric: filled_changed_prefixes, equals: 54}
+  - {metric: filled_new_keys, equals: 164}
+  - {metric: filled_new_prefixes, equals: 61}
+  - {metric: filled_extendable_leaves, equals: 14}
   - {metric: basic_preserved, equals: 1}
   - {metric: integrated_rows, equals: 147419}
   - {metric: largest_mode, equals: 63976}

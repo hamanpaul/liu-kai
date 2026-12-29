@@ -1,4 +1,5 @@
 """Synthetic IDS checks. No words, codes, ranks or source tables are read."""
+from pathlib import Path
 import runpy
 
 
@@ -31,3 +32,50 @@ def check(decoder):
     assert hidden("甲") == ("艹?土",) * 3
     loop = build({"甲": "⿰乙木", "乙": "⿱甲水"}, "木水", {})
     assert loop("甲")[-1] == "?水木"
+
+    # A shortened fire stroke must belong to a complete identified component.
+    repair = structure["regional"]
+    shapes = {"甲": "⿰马木", "乙": "⿰木鸟", "丙": "⿱⿰鱼马木", "丁": "⿰木乌",
+              "戊": "⿰马火", "己": "⿱木一", "庚": "⿰木甲", "辛": "⿰木⿶凵土"}
+    parts = {"乌": "勹一", "甲": "马木", "木": "木", "土": "土", "火": "火", "一": "一",
+             "凵": "凵", "马": "马", "鸟": "鸟", "鱼": "鱼"}
+    def read(char, before, mainland=True):
+        return repair(char, before, shapes, parts.get, mainland)
+    assert read("马", "马") == ("马灬", "马灬")
+    assert read("甲", "马木") == ("马灬木",) * 2
+    assert read("乙", "木鸟") == ("木鸟灬",) * 2
+    assert read("丙", "鱼马木") == ("鱼灬马灬木",) * 2
+    assert read("丁", "木勹一") == ("木勹灬",) * 2
+    assert read("戊", "马木") == ("马木",) * 2  # Conflicting decomposition.
+    assert read("己", "木一") == ("木一",) * 2
+    assert read("甲", "马木", False) == ("马木",) * 2
+    assert read("庚", "木马木") == ("木马灬木",) * 2
+    assert read("辛", "木凵土", False) == ("木凵土", "木土凵")
+    assert read("辛", "木土凵", False) == ("木土凵",) * 2
+    # Preserve the last stroke when a change is internal.
+    assert structure["completion"]("马木", "马灬木", "n", {}) == "n"
+    assert structure["completion"]("木马", "木马灬", "e", {"灬": "a"}) == "a"
+    assert structure["completion"]("凵土", "土凵", "e", {"凵": "l"}) == "l"
+    assert structure["completion"]("凵土", "土凵", "e", {}) == "?"
+    assert structure["completion"]("土土", "土土", "x", {"土": "e"}) == "x"
+    known = runpy.run_path(str(decoder / "root_rules.py"))["known_tail"]
+    assert known("p", "土", {"土": "e"}) == "p"
+    assert known("?", "土", {"土": "e"}) == "e"
+    assert known("?", "乙", {"乙": "z"}) == "?"
+    assert known("?", "木", {}) == "?"
+
+    # The primary spellings are the first C++ field. An optional adjacent
+    # expansion after a tab must never stand in for a missing primary.
+    controls = runpy.run_path(str(Path(__file__).with_name("rules.py")))
+    choose = controls["preferred"]
+    def emitted(**codes):
+        return [(codes.get(name, "") + "\tother\n").encode() for name in controls["COLUMNS"]]
+    rows = emitted(roots="r", ending="e", alternate="a", sectioned="s", recursive="t", fire="f", inside="i")
+    assert choose("recovered", rows) == "r"
+    assert choose("fire", rows) == "f"
+    assert choose("inside", rows) == "i"
+    assert choose("recovered", emitted(ending="e", alternate="a")) == "e"
+    assert choose("inside", emitted(alternate="a", sectioned="s")) == "a"
+    assert choose("recovered", emitted(sectioned="s", recursive="t")) == "s"
+    assert choose("recovered", emitted(recursive="t")) == "t"
+    assert choose("recovered", emitted()) == ""

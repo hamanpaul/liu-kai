@@ -44,8 +44,14 @@ pass_criteria:
   - {metric: nested_excluded, equals: 118841}
   - {metric: nested_han_matched, equals: 15303}
   - {metric: nested_tw_matched, equals: 13309}
-  - {metric: exceptions_bytes, equals: 322794}
-  - {metric: ranks_bytes, equals: 164527}
+  - {metric: regional_formula, equals: 33066}
+  - {metric: regional_added, equals: 183}
+  - {metric: regional_exceptions, equals: 38831}
+  - {metric: regional_excluded, equals: 118987}
+  - {metric: regional_han_matched, equals: 15337}
+  - {metric: regional_tw_matched, equals: 13327}
+  - {metric: exceptions_bytes, equals: 321318}
+  - {metric: ranks_bytes, equals: 165442}
   - {metric: han_in_scope, equals: 20026}
   - {metric: han_generated, equals: 19828}
   - {metric: han_shipped, equals: 19191}

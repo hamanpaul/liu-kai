@@ -21,7 +21,15 @@ VACANT_FREEZE = "5deeaeb48a72e916f80540598b2a31b26df4557a0ef29966123b92e48fa58c4
 SHORT_FREEZE = "6da022585dd4b40e79333b120713515ff60b3c87c9994523d2dcf3235028fc84"
 RULES = ("roots", "ending", "segments", "visual", "interleaved", "alternative1", "alternative2")
 TREES = ("literal", "folded", "recursive")
-STRIDE = len(RULES) + 1 + len(TREES)
+REGIONAL = ("recovered", "fire", "inside")
+COLUMNS = (*RULES, "sectioned", *TREES, "alternate", "fire", "inside")
+STRIDE = len(COLUMNS)
+RECOVERY = ("roots", "ending", "alternate", "sectioned", "recursive")
+PRIORITIES = {"basic": ("roots",), "recovered": RECOVERY,
+              "fire": ("fire", *RECOVERY), "inside": ("inside", "fire", *RECOVERY)}
+REGIONAL_ORDER = "58b50d8dde36a8397e79aec1068cba3ec4dd46a5866922f52d0d3fd040d4b5c7"
+REGIONAL_FREEZE = "a2142bb312616c0939808ee67143287848385dd0df4d1aea7bb0725d45486181"
+FILLED_ORDER = "693ead70f44e455d11e3ee1eba97e7a591e9224a6e912812b48f0b1f53a936d5"
 TREE_ORDER = "530784929f9494c7ca27e22072607903542d8a5008f21e00e6ef5186c71a8334"
 NESTED_FREEZE = "49947fb4513f5d7f481b9c7c46208c4e86dde70faf62fbd4c645a6601d55677d"
 
@@ -45,23 +53,35 @@ def continuations(groups):
     return by_prefix
 
 
+def preferred(name, rows):
+    """Choose the first valid primary spelling emitted by C++17."""
+    for source in PRIORITIES.get(name, (name,)):
+        key, _, _ = rows[COLUMNS.index(source)].partition(b"\t")
+        if key:
+            return key.decode("ascii")
+    return ""
+
+
 def one_per_character(tmp, job, lines):
     # No alternative readings or short codes. All controls get the same
     # public frequency weight, then scalar order for a deterministic tie.
     scope = (job / "scope.tsv").read_text(encoding="utf-8").splitlines()
     digest = hashlib.sha256()
     trees = hashlib.sha256()
+    regional = hashlib.sha256()
     controls = {}
-    for column, name in enumerate(("basic", "sectioned", *TREES)):
-        offset = 0 if column == 0 else len(RULES) + column - 1
+    if len(lines) != len(scope) * STRIDE:
+        raise ValueError("incomplete spelling stream")
+    for name in ("basic", "sectioned", *TREES, *REGIONAL):
         groups = defaultdict(list)
-        for record, row in zip(scope, lines[offset::STRIDE], strict=True):
+        for offset, record in enumerate(scope):
             mode, char, _, _, weight = record.split("\t")
-            key = row.partition(b"\t")[0].decode("ascii")
+            key = preferred(name, lines[offset * STRIDE:(offset + 1) * STRIDE])
             if key:
                 groups[mode, key].append((-int(weight), char))
         controls[name] = {k: [c for _, c in sorted(values)] for k, values in groups.items()}
-        (trees if name in TREES else digest).update(save_candidates(tmp / name / job.name, controls[name]))
+        sink = regional if name in REGIONAL else trees if name in TREES else digest
+        sink.update(save_candidates(tmp / name / job.name, controls[name]))
     # Reserve basic candidate lists and their assisted selections. These
     # assignments come solely from the public control, never the reference.
     basic = controls["basic"]
@@ -73,7 +93,8 @@ def one_per_character(tmp, job, lines):
         missing = [c for c in chars if (mode, c) not in assigned]
         if missing:
             supplement[mode, key] = missing
-    return digest.hexdigest(), save_candidates(tmp / "supplement" / job.name, supplement).hex(), trees.hexdigest()
+    return (digest.hexdigest(), save_candidates(tmp / "supplement" / job.name, supplement).hex(),
+            trees.hexdigest(), regional.hexdigest())
 
 
 def generate(tmp, job, here, decoder, compiler, python):
@@ -122,7 +143,7 @@ def freeze(tmp, output, here, decoder, build, write, python, *, stages=False, bl
     compiler = tmp / ("rules" + (".exe" if os.name == "nt" else ""))
     build(here / "b4/compose.cpp", compiler)
     names = ("primary", "structural", "ids", "derived") if stages else ("derived",)
-    sources = {name: tmp / (name + ".tsv") for name in (*names, "integrated", "projected", "nested")}
+    sources = {name: tmp / (name + ".tsv") for name in (*names, "integrated", "projected", "nested", "regional")}
     frozen = {}
     for attempt in ("first", "repeat"):
         job = tmp / "b4" / attempt
@@ -144,16 +165,21 @@ def freeze(tmp, output, here, decoder, build, write, python, *, stages=False, bl
         base_groups = read(layer / "dictionary.tsv")
         groups = proposals["project"](base_groups, variants, targets, kana["pairs"]())
         projected = tmp / "b6" / attempt
+        vacant = groups | base_groups
+        filled = proposals["fill"](vacant, read(tmp / "inside" / attempt / "dictionary.tsv"))
         # Fill only unoccupied keys in the second control. Neither run has
         # access to the reference, including which groups were correct.
         for label, path, candidates in (("projection_order", projected, groups),
-                                        ("vacant_order", tmp / "vacant" / attempt, groups | base_groups)):
+                                        ("vacant_order", tmp / "vacant" / attempt, vacant),
+                                        ("filled_order", tmp / "filled" / attempt, filled)):
             digest = save_candidates(path, candidates).hex()
             if frozen.setdefault(label, digest) != digest:
                 raise ValueError("unstable output conversion")
         content["projected"], counts = merge(content["integrated"], (), (), rows(projected / "dictionary.tsv"))
         content["nested"], nested_counts = merge(content["projected"], (), (),
             *(rows(tmp / name / attempt / "dictionary.tsv") for name in TREES))
+        content["regional"], regional_counts = merge(content["nested"], (), (),
+            *(rows(tmp / name / attempt / "dictionary.tsv") for name in REGIONAL))
         for name, path in sources.items():
             if attempt == "first":
                 path.write_bytes(content[name])
@@ -161,8 +187,10 @@ def freeze(tmp, output, here, decoder, build, write, python, *, stages=False, bl
             elif content[name] != path.read_bytes():
                 raise ValueError("unstable " + name + " readings")
     frozen["tree_order"] = single[2]
+    frozen["regional_order"] = single[3]
     write(output / "derived-freeze.json", frozen)
     write(output / "nested.json", nested_counts)
+    write(output / "regional.json", regional_counts)
     write(output / "proposals.json", base_counts)
     write(output / "projected.json", counts)
     if frozen["derived"] != BASE:
@@ -180,7 +208,8 @@ def freeze(tmp, output, here, decoder, build, write, python, *, stages=False, bl
     if len(features) != len(scope) * len(RULES):
         raise ValueError("incomplete root hypotheses")
     if not blind and (sha != ORDER_FREEZE or ordered_sha != RANK_FREEZE or
-                      single != (SINGLE_FREEZE, SUPPLEMENT_FREEZE, TREE_ORDER) or
+                      single != (SINGLE_FREEZE, SUPPLEMENT_FREEZE, TREE_ORDER, REGIONAL_ORDER) or
+                      frozen["regional"] != REGIONAL_FREEZE or frozen["filled_order"] != FILLED_ORDER or
                       frozen["nested"] != NESTED_FREEZE or frozen["integrated"] != INTEGRATED_FREEZE or
                       frozen["projected"] != PROJECTED_FREEZE or frozen["projection_order"] != PROJECTION_FREEZE or
                       frozen["vacant_order"] != VACANT_FREEZE):
@@ -231,6 +260,17 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     vacant = evaluation["read"](tmp / "vacant/first/dictionary.tsv")
     if vacant != projected | new:
         raise ValueError("vacant-key control changed an existing list")
+    filled = evaluation["read"](tmp / "filled/first/dictionary.tsv")
+    extra = filled.keys() - vacant.keys()
+    if any(filled.get(k) != v for k, v in vacant.items()):
+        raise ValueError("replaced an existing candidate")
+    if any(k[-1] in "vrsfwlcb" and (m, k[:-1]) in filled for m, k in extra):
+        raise ValueError("shadowed a selection key")
+    result["filled_new_keys"] = len(extra)
+    before, after = continuations(vacant), continuations(filled)
+    result["filled_changed_prefixes"] = sum(after[k] != v for k, v in before.items())
+    result["filled_new_prefixes"] = len(after.keys() - before.keys())
+    result["filled_extendable_leaves"] = len((after.keys() - before.keys()) & vacant.keys())
     result["existing_preserved"] = 1
     if not all(projected.get(key, [])[:len(seq)] == seq for key, seq in new.items()):
         raise ValueError("output conversion changed earlier positions")
@@ -243,7 +283,7 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     result["projected_new_keys"] = len(projected.keys() - new.keys())
     basic, sectioned, supplement = (evaluation["read"](tmp / name / "first/dictionary.tsv")
                                     for name in ("basic", "sectioned", "supplement"))
-    trees = {name: evaluation["read"](tmp / name / "first/dictionary.tsv") for name in TREES}
+    trees = {name: evaluation["read"](tmp / name / "first/dictionary.tsv") for name in (*TREES, *REGIONAL)}
     for table in (basic, sectioned, supplement, *trees.values()):
         pairs = evaluation["pairs"](table)
         if len(pairs) != len(evaluation["chars"](pairs)):
@@ -252,8 +292,14 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     projected_pairs = evaluation["pairs"](evaluation["read"](sources["projected"]))
     nested = evaluation["pairs"](evaluation["read"](sources["nested"]))
     result["nested_proposed"] = len(nested)
-    if nested != projected_pairs.union(*(evaluation["pairs"](t) for t in trees.values())):
+    regional = evaluation["pairs"](evaluation["read"](sources["regional"]))
+    result["regional_proposed"] = len(regional)
+    if not evaluation["pairs"](basic) <= evaluation["pairs"](trees["recovered"]):
+        raise ValueError("recovery discarded a usable primary")
+    if nested != projected_pairs.union(*(evaluation["pairs"](trees[name]) for name in TREES)):
         raise ValueError("inconsistent structural proposals")
+    if regional != nested.union(*(evaluation["pairs"](trees[name]) for name in REGIONAL)):
+        raise ValueError("inconsistent regional proposals")
     if not all(supplement.get(key) == seq for key, seq in basic.items()):
         raise ValueError("reserved basic group changed")
     result["basic_preserved"] = 1
@@ -299,11 +345,17 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     if additions != added - integrated:
         raise ValueError("inconsistent projected proposals")
     seen = projected_pairs.copy()
+    by_mode = {}
     for name, predictions in trees.items():
         novel = evaluation["pairs"](predictions) - seen
         result[name + "_novel"] = len(novel)
         result[name + "_hit"] = len(novel & truth)
+        if name in REGIONAL:
+            by_mode[name] = {key: dict(Counter(m for m, _, _ in group))
+                             for key, group in (("proposed", novel), ("matched", novel & truth))}
         seen.update(novel)
+    by_mode["remaining"] = dict(Counter(m for m, _, _ in truth - seen))
+    write(output / "regional-steps.json", by_mode)
     for family, pairs in (("kana", {p for p in additions if p[1].endswith((",", "."))}),
                           ("conversion", {p for p in additions if p[1].isalpha()})):
         result[family + "_novel"] = len(pairs)
@@ -330,12 +382,14 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     write(output / "single-steps.json", steps)
     estimates = {}
     tree_steps = []
-    prior = basic
-    for name, predictions in trees.items():
-        tree_steps.append((name, predictions, prior))
-        prior = predictions
+    for family in (TREES, REGIONAL):
+        prior = basic
+        for name in family:
+            tree_steps.append((name, trees[name], prior))
+            prior = trees[name]
     for name, predictions, baseline in (("b4", old, old), ("b5", new, old), ("b6", projected, new),
                                         ("vacant", vacant, new),
+                                        ("filled", filled, vacant), ("priority", trees["inside"], basic),
                                         ("basic", basic, basic), ("sectioned", sectioned, basic),
                                         ("supplement", supplement, basic), *tree_steps):
         scores = evaluation["stat"](reference, baseline, predictions)
@@ -361,7 +415,7 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     result["recovered_mode_chars"] = len(unmatched & {(m, c) for m, _, c in current & truth})
     han = runpy.run_path(str(here / "han.py"))["HAN"]
     for label, pairs in (("rules", current), ("integrated", integrated), ("projected", projected_pairs),
-                         ("nested", nested)):
+                         ("nested", nested), ("regional", regional)):
         gaps = previous["gap_counts"](first / "scope.tsv", pairs, truth, han)
         if sum(gaps.values()) + len(pairs & truth) != len(truth):
             raise ValueError("unaccounted reference pairs")
@@ -373,7 +427,8 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     multi = expected.keys() - only
     result["only_code_targets"] = len(only)
     result["multi_code_targets"] = len(multi)
-    for prefix, proposals in (("", integrated), ("projected_", projected_pairs), ("nested_", nested)):
+    for prefix, proposals in (("", integrated), ("projected_", projected_pairs), ("nested_", nested),
+                              ("regional_", regional)):
         found = evaluation["chars"](proposals & truth)
         result[prefix + "only_code_misses"] = len(only - found)
         result[prefix + "multi_code_misses"] = len(multi - found)
