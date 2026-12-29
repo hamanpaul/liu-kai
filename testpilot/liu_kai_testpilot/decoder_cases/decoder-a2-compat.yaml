@@ -9,6 +9,11 @@ pass_criteria:
   - {metric: formula, equals: 25750}
   - {metric: exceptions, equals: 46147}
   - {metric: excluded, equals: 13905}
+  - {metric: structural_formula, equals: 26350}
+  - {metric: structural_exceptions, equals: 45547}
+  - {metric: structural_excluded, equals: 51139}
+  - {metric: structural_han_matched, equals: 14041}
+  - {metric: structural_tw_matched, equals: 12202}
   - {metric: han_in_scope, equals: 20026}
   - {metric: han_generated, equals: 19828}
   - {metric: han_shipped, equals: 19191}

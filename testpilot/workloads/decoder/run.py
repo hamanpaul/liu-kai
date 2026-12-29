@@ -639,19 +639,22 @@ def product_index(tmp, output):
     return {**metrics, "product_identical": 1, "reference_rejected": 1}
 
 
-def primary_source(job):
-    # Only the first unshortened root reading for each regional character is
-    # structural. No B3 guesses for short codes, no candidate ordering input.
+def structural_source(job, *, expand):
+    # The second column is an alternate tail guess. Only take the principal
+    # reading and complete component expansions, never that tail or B3 shortcuts.
     scope = (job / "scope.tsv").read_text(encoding="utf-8").splitlines()
     codes = (job / "codes.tsv").read_text(encoding="ascii").splitlines()
     counts = {}
     rows = ["section\tcode\ttext\tfreq\torder\n"]
     for source, choices in zip(scope, codes, strict=True):
         name, char, *_ = source.split("\t")
-        primary = choices.partition("\t")[0]
-        if primary:
+        primary, _, *alternatives = choices.split("\t")
+        for code in dict.fromkeys([primary, *alternatives] if expand else [primary]):
+            if not code:
+                continue
             pos = counts.get(name, 0)
-            rows.append(f"{name}\t{primary}\t{char}\t0\t{pos}\n")
+            check(pos < 65535, "A2 structural section exceeds 65535 rows")
+            rows.append(f"{name}\t{code}\t{char}\t0\t{pos}\n")
             counts[name] = pos + 1
     return "".join(rows).encode()
 
@@ -686,10 +689,14 @@ def han_coverage(scope, primary, table):
 
 
 def compatibility(tmp, output, rebuild=False):
-    raw = primary_source(tmp / "b4/first")
-    check(raw == primary_source(tmp / "b4/repeat"), "unstable primary readings")
-    primary = tmp / "primary.tsv"
-    primary.write_bytes(raw)
+    def generate(name, expand):
+        raw = structural_source(tmp / "b4/first", expand=expand)
+        check(raw == structural_source(tmp / "b4/repeat", expand=expand), "unstable structural readings")
+        path = tmp / name
+        path.write_bytes(raw)
+        return path
+
+    structural = generate("structural.tsv", True)
     compiler = [*PYTHON, DECODER / "compile_index.py"]
     patch = tmp / "exceptions"
     if rebuild:
@@ -699,14 +706,21 @@ def compatibility(tmp, output, rebuild=False):
         for name in ("exceptions.a2", "ranks.bin"):
             shutil.copyfile(source / name, patch / name)
     else:
+        primary = generate("primary.tsv", False)
         table = control_table(tmp)
-        report = json.loads(subprocess.check_output([*compiler, "split", primary, table, patch]))
+        baseline = json.loads(subprocess.check_output([*compiler, "split", primary, table, tmp / "control-patch"]))
+        report = json.loads(subprocess.check_output([*compiler, "split", structural, table, patch]))
+        check(all(row["exceptions"] <= baseline[mode]["exceptions"] for mode, row in report.items()),
+              "structural expansion lost a primary reading")
+        write(output / "primary-sources.json", baseline)
         write(output / "sources.json", report)
         coverage = han_coverage(tmp / "b4/first/scope.tsv", primary, table)
         write(output / "han-coverage.json", coverage)
+        expanded = han_coverage(tmp / "b4/first/scope.tsv", structural, table)
+        write(output / "structural-coverage.json", expanded)
     # Link with no path to the reference or user data.
     image = tmp / "lookup.a2"
-    run(*compiler, "link", primary, patch, image)
+    run(*compiler, "link", structural, patch, image)
     check(hashlib.sha256(image.read_bytes()).hexdigest() ==
           "3f1de18e3e25524d14e71602272f21d95a039af905664f571647283415b07e6a", "wrong A2 version")
     if rebuild:
@@ -716,8 +730,11 @@ def compatibility(tmp, output, rebuild=False):
         compile_index(table, direct)
         check(image.read_bytes() == direct.read_bytes(), "different A2 bytes")
         metrics = verify_image(tmp, output, table, image, replay_windows=True)
+        metrics["structural_han_matched"] = expanded["all"]["matched"]
+        metrics["structural_tw_matched"] = expanded["TRADITIONAL"]["matched"]
         for name in ("formula", "exceptions", "excluded"):
-            metrics[name] = sum(section[name] for section in report.values())
+            metrics[name] = sum(section[name] for section in baseline.values())
+            metrics["structural_" + name] = sum(section[name] for section in report.values())
         metrics.update({"han_" + name: value for name, value in coverage["all"].items()})
         metrics.update({"tw_han_" + name: value for name, value in coverage["TRADITIONAL"].items()})
     metrics["exceptions_bytes"] = (patch / "exceptions.a2").stat().st_size
@@ -728,7 +745,9 @@ def compatibility(tmp, output, rebuild=False):
     write(output / "a2-sha256.json", sums)
     if os.environ.get("LIUKAI_A2_EXPORT") == "1":
         # Never include real tables in the TestPilot report or in version control.
-        dest = ROOT / "build/decoder" / ("rebuild" if rebuild else "compat") / sums["lookup.a2"][:16]
+        dest = ROOT / "build/decoder" / ("rebuild" if rebuild else "compat")
+        # Different recipes may reproduce the same index with different patches.
+        dest /= sums["exceptions/ranks.bin"][:16]
         dest.mkdir(parents=True, exist_ok=True)
         for name, expected in sums.items():
             if rebuild and name != "lookup.a2":
@@ -909,7 +928,7 @@ def main(action, output):
                     metrics.update(compatibility(tmp, output, rebuild=action == "a2-rebuild"))
                 elif action == "shortcuts":
                     measure = runpy.run_path(str(HERE / "shortcuts.py"))["measure"]
-                    metrics.update(measure(tmp, output, HERE, build, control_table, write))
+                    metrics.update(measure(tmp, output, HERE, build, control_table, write, PYTHON))
                 elif action == "b4":
                     metrics.update(benchmark(tmp, output, ("b3", "b4")))
                 else:

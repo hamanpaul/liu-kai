@@ -15,7 +15,8 @@ def require(condition,message):
     if not condition:raise ValueError(message)
 require(sys.flags.isolated and sys.flags.no_site,"python -I -S -X utf8 generate.py <new-folder>")
 shapes_only=sys.argv[2:]==['--han']
-require((len(sys.argv)==2 or shapes_only) and re.fullmatch('[a-z0-9_-]+',sys.argv[1]),"use a fresh subdirectory")
+hierarchy_only=sys.argv[2:]==['--hierarchy']
+require((len(sys.argv)==2 or shapes_only or hierarchy_only) and re.fullmatch('[a-z0-9_-]+',sys.argv[1]),"use a fresh subdirectory")
 OUT=D/sys.argv[1]
 OUT.mkdir()
 # Enforce an input allowlist before any application data is read. This is an
@@ -261,7 +262,7 @@ def ordered(proposals,bonus=32):
     return rows
 def serialize(rows):
     return ('section\tcode\ttext\tposition\tvariant\n'+''.join('\t'.join(row)+'\n' for row in rows)).encode()
-if not shapes_only:
+if not (shapes_only or hierarchy_only):
     control=generate(formula)
     layered=serialize(ordered(control))
     control_digest=digest(layered)
@@ -373,16 +374,17 @@ UNKNOWN='?'
 structural=[]
 def refined(region):
     @functools.lru_cache(None)
-    def splits(t):
+    def splits(t,ids_only=False):
         if type(t)==tuple:return [t]
         records=[]
-        if t in rewrites:records.append(tuple(rewrites[t]))
+        if not ids_only and t in rewrites:records.append(tuple(rewrites[t]))
         # Try unnamed substructures and local glyph forms first, then other IDS.
         for expr,tag in sorted(ids.get(t,()),key=lambda p:0 if region in p[1] else 1 if not p[1] else 2):
+            if ids_only and expr in clusters:continue  # whole-node rewrite loses the IDS boundary
             try:tree,i=parse_shape(expr)
             except IndexError:continue
             if i==len(expr) and tree!=t:records.append(tree if type(tree)==tuple else (tree,))
-        if t in pieces and t not in pieces[t]:records.append(tuple(pieces[t]))
+        if not ids_only and t in pieces and t not in pieces[t]:records.append(tuple(pieces[t]))
         return list(dict.fromkeys(records))
 
     @functools.lru_cache(None)
@@ -406,6 +408,25 @@ def refined(region):
             unique.setdefault(key,(cost,parts))
             if len(unique)==3:break
         return tuple(unique.values())
+
+    if hierarchy_only:
+        def hierarchy(ch):
+            choices=derive(ch,10)
+            if ch in digits or not choices:return '-'
+            primary=choices[0][1]
+            if len(primary)<3 or UNKNOWN in primary:return '-'
+            # Derive each immediate IDS child at the same depth as in its parent.
+            # Compare root identities before converting to keys shared by allographs.
+            for children in splits(ch,ids_only=True):
+                if len(children)<2:continue
+                groups=[derive(child,9) for child in children]
+                if not all(groups):continue
+                parts=[group[0][1] for group in groups]
+                if ''.join(parts)!=primary:continue
+                last=ending.get(ch,ending.get(primary[-1],UNKNOWN))
+                return ' '.join([last]+[''.join(family[p] for p in part) for part in parts])
+            return '-'
+        return hierarchy
 
     # Export shapes, never reference codes, for the native component experiment.
     # Each reusable root gets at most one alternative decomposition per region.
@@ -435,6 +456,12 @@ def refined(region):
         return out.items()
     return predict
 
+if hierarchy_only:
+    # Same form and row order as scope.tsv, generated solely from the public inputs.
+    predictors={region:refined(region) for region in dict.fromkeys(regions)}
+    write('hierarchy.txt',''.join(predictors[r](scopes[s,c][0])+'\n'
+                                  for s,scope,r in modes for c in sorted(scope)))
+    sys.exit(0)
 if shapes_only:
     # A sorted stream of Unicode scalars only. Native compose owns all coding.
     predict=refined('T')

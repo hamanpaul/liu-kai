@@ -18,3 +18,10 @@ pass_criteria:
   - {metric: all_whole_extra_matches, equals: 1300}
   - {metric: combined_extra_matches, equals: 1301}
   - {metric: combined_unsupported, equals: 120877}
+  - {metric: subtree_extra_matches, equals: 1399}
+  - {metric: initials_extra_matches, equals: 1207}
+  - {metric: endpoints_extra_matches, equals: 1422}
+  - {metric: tree_novel_proposed, equals: 43829}
+  - {metric: tree_novel_matched, equals: 2212}
+  - {metric: tree_novel_contains_first, equals: 1650}
+  - {metric: tree_novel_unsupported, equals: 41617}

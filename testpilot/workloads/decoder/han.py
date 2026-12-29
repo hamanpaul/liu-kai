@@ -20,7 +20,7 @@ def counts(chars, features, codes):
                    han_unknown_root=0, han_missing_tail=0)
     for _, row, proposals in zip(chars, features.splitlines(), codes.splitlines(), strict=True):
         roots, last, _, numeral, *_ = row.split()
-        # Match primary_source exactly. Never substitute an expansion or another tail.
+        # Only measure the primary reading, never an expansion or another tail.
         primary = proposals.partition(b"\t")[0]
         if primary:
             if not re.fullmatch(rb"[a-z]{1,4}", primary):
