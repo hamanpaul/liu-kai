@@ -30,6 +30,7 @@ REQUIREMENTS = {
     "han-extensions": (DATA,),
     "shortcuts": (DATA, REFERENCE),
     "rules": (DATA,),
+    "rules-audit": (DATA, REFERENCE),
     "rules-compare": (DATA, REFERENCE),
     "a2-product": (BASE, REFERENCE, "JAVA_HOME"),
     "android-package": (BASE, "ANDROID_HOME", "JAVA_HOME"),
@@ -97,7 +98,7 @@ class Plugin(PluginBase):
                 return fail(case, "FailEnv", f"Missing {name}")
         if DATA in REQUIREMENTS[action]:
             files = INPUT_FILES + EXTENSION_FILES if action == "han-extensions" else INPUT_FILES
-            if action in ("rules", "rules-compare", "a2-compat", "a2-rebuild"):
+            if action in ("rules", "rules-audit", "rules-compare", "a2-compat", "a2-rebuild"):
                 files += STROKE_FILES
             for filename in files:
                 if not (Path(os.environ[DATA]) / filename).is_file():
@@ -108,7 +109,7 @@ class Plugin(PluginBase):
         if action in ("contract", "benchmark", "ranking", "demand", "b4", "b4-compare",
                       "a2-compat", "a2-rebuild", "a2-product", "han-scope", "han-extensions", "jni", "windows", "events",
                       "windows-events", "windows-package", "windows-sandbox", "windows-upgrade",
-                      "control", "layouts", "shortcuts", "rules", "rules-compare") and not shutil.which(os.environ.get("CXX", "g++")):
+                      "control", "layouts", "shortcuts", "rules", "rules-audit", "rules-compare") and not shutil.which(os.environ.get("CXX", "g++")):
             return fail(case, "FailEnv", "C++17 compiler not found. Set CXX.")
         if action in ("android", "android-storage", "android-upgrade", "android-profile") and not re.fullmatch(
                 r"emulator-\d+", os.getenv("LIUKAI_EMULATOR", "")):

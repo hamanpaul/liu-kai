@@ -207,7 +207,7 @@ def analyzer(expressions, roots, fallback):
     return read
 
 
-def maximal_reader(local, roots, fallback, widths):
+def maximal_reader(local, roots, fallback, widths, *, unique_roots=False):
     """Prefer intact roots, then larger roots at the first differing position."""
     axes = {"⿰": "⿰", "⿲": "⿰", "⿱": "⿱", "⿳": "⿱"}
 
@@ -246,6 +246,18 @@ def maximal_reader(local, roots, fallback, widths):
                 index[shape] = None
 
     def prefer(options):
+        if unique_roots:
+            choices = tuple(dict.fromkeys(options))
+            if not choices:
+                return ()
+            if any(parts is None or not parts or any(widths.get(r, 0) <= 0 for r in parts)
+                   for parts in choices):
+                return None
+            best = choose_largest(choices[0], choices[1:], widths)
+            # A tie returns the caller's original stream. Every other base
+            # must independently select the same winner before it is unique.
+            return (best,) if all(choose_largest(other, (best,), widths) == best
+                                 for other in choices) else None
         best, kept, unranked = (), {}, {}
         for parts in options:
             keys = "".join(roots[r] for r in parts)
@@ -269,8 +281,10 @@ def maximal_reader(local, roots, fallback, widths):
         for child in items:
             suffixes = visit(child, path)
             if not suffixes:
-                return ()
+                return suffixes
             options = prefer(a + b for a in options for b in suffixes)
+            if options is None:
+                return None
         return options
 
     @lru_cache(8192)
@@ -288,27 +302,37 @@ def maximal_reader(local, roots, fallback, widths):
                 if any(expr != item for expr in local.get(item, ())):
                     return ()
                 return (parts,) if parts and all(r in roots for r in parts) else ()
-            return prefer(seq for tree in forms for seq in visit(tree, path + (item,)))
+            results = (visit(tree, path + (item,)) for tree in forms)
+            return prefer(seq for result in results for seq in ((None,) if result is None else result))
 
         root = index.get(signature(item))
         if root:
             return (root,)
         items = children(item)
         options = join(items, path)
+        if options is None:
+            return None
         if item[0] in "⿲⿳":
             # Only the two adjacent pairs are legal in a three-part row or stack.
             for i in (0, 1):
                 pair = (axes[item[0]], *items[i:i + 2])
                 root = index.get(signature(pair))
                 if root:
-                    options += join([*items[:i], root, *items[i + 2:]], path)
+                    joined = join([*items[:i], root, *items[i + 2:]], path)
+                    if joined is None:
+                        return None
+                    options += joined
             return prefer(options)
         return options
 
-    return lambda char: visit(char, ())
+    def read(char):
+        result = visit(char, ())
+        return (prefer(result) if unique_roots and result else result) or ()
+
+    return read
 
 
-def covers_roots(parts, proposed, expansions):
+def covers_roots(parts, proposed, expansions, *, widths=None):
     """Each merged root must expand to the very next whole input roots."""
     if not parts or not proposed or "?" in parts + proposed or len(proposed) >= len(parts):
         return False
@@ -329,7 +353,16 @@ def covers_roots(parts, proposed, expansions):
             return tree is not None and consume(tree, path + (item,))
         return all(consume(child, path) for child in children(item))
 
-    return all(consume(r, ()) for r in proposed) and offset == len(parts)
+    for root in proposed:
+        start = offset
+        if not consume(root, ()):
+            return False
+        if widths is not None:
+            # Equal totals for the glyph can hide two opposite boundary errors.
+            span = [widths.get(r, 0) for r in parts[start:offset]]
+            if any(n <= 0 for n in span) or sum(span) != widths.get(root):
+                return False
+    return offset == len(parts)
 
 
 def choose_largest(parts, candidates, widths):

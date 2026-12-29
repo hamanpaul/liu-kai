@@ -281,6 +281,28 @@ pass_criteria:
   - {metric: unified_source_proposed, equals: 214415}
   - {metric: proven_readings, equals: 40066}
   - {metric: proven_source_proposed, equals: 214410}
+  - {metric: qualified_readings, equals: 40066}
+  - {metric: qualified_beyond_source, equals: 0}
+  - {metric: qualified_canonical_bytes, equals: 376910}
+  - {metric: qualified_probes_per_index, equals: 3817216}
+  - {metric: qualified_qualified_bytes, equals: 376910}
+  - {metric: qualified_ranked_full, equals: 17674}
+  - {metric: qualified_ranked_full_gain, equals: 4}
+  - {metric: qualified_ranked_full_loss, equals: 5}
+  - {metric: qualified_ranked_hit, equals: 25994}
+  - {metric: qualified_ranked_lost_hits, equals: 6}
+  - {metric: qualified_ranked_new_hits, equals: 4}
+  - {metric: qualified_ranked_top, equals: 20193}
+  - {metric: qualified_replaced_abstained, equals: 0}
+  - {metric: qualified_replaced_both, equals: 0}
+  - {metric: qualified_replaced_lost, equals: 6}
+  - {metric: qualified_replaced_missed, equals: 6}
+  - {metric: qualified_replaced_preserved, equals: 6}
+  - {metric: qualified_rounds, equals: 9}
+  - {metric: qualified_stroke_queries, equals: 29140}
+  - {metric: qualified_tw_primary_match, equals: 12154}
+  - {metric: qualified_tw_single_primary, equals: 7782}
+  - {metric: qualified_source_proposed, equals: 214410}
   - {metric: strokes_G_proven_merge, equals: 2}
   - {metric: strokes_J_proven_merge, equals: 155}
   - {metric: strokes_T_proven_merge, equals: 654}

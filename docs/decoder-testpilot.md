@@ -2,6 +2,8 @@
 
 [議題 #46](https://github.com/hamanpaul/liu-kai/issues/46) 的 C++17 核心位於 [shared/decoder](../shared/decoder)。測試從 [YAML 案例](../testpilot/liu_kai_testpilot/decoder_cases) 進入，透過 [plugin](../testpilot/liu_kai_testpilot/decoder.py) 呼叫 [repo 內的工作程式](../testpilot/workloads/decoder)。Windows 建置會封裝產品 A2。實驗字碼、測量程式及建置用例外表不進入輸入法。
 
+目前優先完成[純引擎規則與相容性核對](#引擎開發期間的驗證)。本階段只執行該節的案例。以下其餘指令保留供後續效能及平台驗證使用。
+
 ## 環境
 
 從 repo 根目錄執行。以下使用 PowerShell、CPython 3.11.9、JDK 17 與 MinGW-w64 的 g++。Linux 的執行檔位於 `testpilot/.venv/bin`。用 `CXX` 指定支援 GCC 旗標的單一編譯器路徑，並將其工具目錄加入 PATH。CI 使用合成資料。
@@ -40,8 +42,9 @@ New-Item -ItemType Directory -Force build/testpilot | Out-Null
 | `decoder-han-scope` | 不載入原表或例外表，依繁中字形逐一推導 Unicode 17.0 統一漢字主碼，核對兩次生成雜湊及無法取碼的原因 |
 | `decoder-han-extensions` | 在不讀原表的情況下用擴充 G 至 J 的公開字形補查缺失主碼，核對 C++17 補充平面正反查及輔選 |
 | `decoder-shortcuts` | 先凍結整字和部件縮碼，再分別量測提案命中、字頻首選和既有 B3 分配的差異 |
-| `decoder-rules` | 只給公開輸入，獨立驗證 B5 取碼、分節和視覺順序，另驗證 B6 打繁出簡和假名、B7 整字和子樹的結構辨識、B8 主碼選擇和地區部件、B9 跨模式取碼、B10 依繁簡對應方向轉換輸出、B12 簡速部件、兩鍵簡碼與符號、B13 分節與補碼、B14 地區筆順、B15 交形、B16 共用部件變體、B17 局部邊界與字形轉換、B18 拆法交叉核對、B19 假名與符號、B20 結構與大根優先、B21 部首形音義、B22 四鍵拆法、B23 到 B25 的單一主碼及取碼優先順序。分別凍結兩次相同的字碼與候選清單 |
-| `decoder-rules-compare` | 重現 B5 到 B10、B12 到 B25 的凍結值後才讀取原表，量測新增命中、剩餘缺口、候選順序與 A2 查詢速度 |
+| `decoder-rules` | 只給公開輸入，獨立驗證 B5 取碼、分節和視覺順序，另驗證 B6 打繁出簡和假名、B7 整字和子樹的結構辨識、B8 主碼選擇和地區部件、B9 跨模式取碼、B10 依繁簡對應方向轉換輸出、B12 簡速部件、兩鍵簡碼與符號、B13 分節與補碼、B14 地區筆順、B15 交形、B16 共用部件變體、B17 局部邊界與字形轉換、B18 拆法交叉核對、B19 假名與符號、B20 結構與大根優先、B21 部首形音義、B22 四鍵拆法、B23 到 B26 的單一主碼及取碼優先順序。分別凍結兩次相同的字碼與候選清單 |
+| `decoder-rules-compare` | 重現 B5 到 B10、B12 到 B26 的凍結值後才讀取原表，量測新增命中、剩餘缺口、候選順序與 A2 查詢速度 |
+| `decoder-rules-audit` | 輕量比對凍結後的規則提案與各主碼，分開列出缺少、多出、首選及整列順序 |
 | `decoder-jni-host` | JDK 17 載入同一個 C++17 核心，核對 Unicode、順序、反查、輸入邊界、重複關閉與 JNI 查詢時間 |
 | `decoder-ndk` | 以 CMake 3.22.1、NDK 27.0.12077973、API 30 建置四種 ABI，記錄連結前引用的外部符號與移除偵錯符號前後的大小，兩者都檢查 ELF 架構及 JNI 入口。實際 APK 大小以 `decoder-android-release` 為準 |
 | `decoder-android` | 只在指定且已開機的模擬器用 ART 載入合成資料、DEX 及共享程式庫，執行與桌面相同的 Java 與 Kotlin 逐鍵測試。結束清除暫存檔 |
@@ -88,7 +91,7 @@ Gradle 以隔離的 `decoderProbe` source set 封裝 [Kotlin 測例](../testpilo
 | `inputs/animcjk-5bcfade/graphicsZhHant.txt` | [AnimCJK 5bcfade 繁中](https://github.com/parsimonhi/animCJK/blob/5bcfadee2ecdea8f87bea22fef6985017b116191/graphicsZhHant.txt) |
 | `inputs/animcjk-5bcfade/graphicsJa.txt` | [AnimCJK 5bcfade 日文](https://github.com/parsimonhi/animCJK/blob/5bcfadee2ecdea8f87bea22fef6985017b116191/graphicsJa.txt) |
 
-最後兩份檔案僅供 `decoder-rules`、`decoder-rules-compare`、`decoder-a2-compat`、`decoder-a2-rebuild` 使用。請一併保留 [AnimCJK 授權說明](https://github.com/parsimonhi/animCJK/blob/5bcfadee2ecdea8f87bea22fef6985017b116191/licenses/COPYING.txt) 及 [Arphic Public License](https://github.com/parsimonhi/animCJK/blob/5bcfadee2ecdea8f87bea22fef6985017b116191/licenses/APL/english/ARPHICPL.TXT)。本實驗只在本機讀取筆畫中線，未將這些資料放進安裝檔。
+最後兩份檔案僅供 `decoder-rules`、`decoder-rules-audit`、`decoder-rules-compare`、`decoder-a2-compat`、`decoder-a2-rebuild` 使用。請一併保留 [AnimCJK 授權說明](https://github.com/parsimonhi/animCJK/blob/5bcfadee2ecdea8f87bea22fef6985017b116191/licenses/COPYING.txt) 及 [Arphic Public License](https://github.com/parsimonhi/animCJK/blob/5bcfadee2ecdea8f87bea22fef6985017b116191/licenses/APL/english/ARPHICPL.TXT)。本實驗只在本機讀取筆畫中線，未將這些資料放進安裝檔。
 
 ```powershell
 $env:LIUKAI_BENCH_DATA = (Resolve-Path '<研究資料夾>').Path
@@ -193,6 +196,8 @@ B9、B10、B12、B13、B14、B16、B17、B19、B20、B22 和 B24 的繁中研究
 | `priority_source` | `0d731d2e08cbf52aa75ac54416d5e4d3c89e86689e91dbdb8fad451c8d82a434` |
 | `unified_order` | `9e4c95015cdbcad66c857fee998f1774df7c5969c157eb16592b611327d6a176` |
 | `proven_order` | `4ac2b4cd95af8d181063633b9c79cd944b747c246eda898e80c5672a1f87f30e` |
+| `qualified_order` | `7aed3913f367bef75830ee226ece2bd37c7b0eb4410749222b965c3523163099` |
+| `root_origins` | `f5051233202ae6e9ea7765ace3bcc79ddb67705f3824fe6529f7ceb351f36c2b` |
 
 吻合的 37,713 筆在順位檔留下索引與權重。未命中的 34,184 筆既有配對放入待查索引。原表沒有標示用途，因此不以碼長猜測分類。176,697 筆未採用的推導不會占用空碼或影響合法前綴。順位檔仍決定哪些提案可用及其位置，這項量測只代表公式能產生既有配對的比例。
 
@@ -274,13 +279,13 @@ Android 發行建置需要 `LIUKAI_A2_BASE`、NDK 27.0.12077973 和 CMake 3.22.1
 
 ## 拆字規則實作盤點
 
-依行易[入門篇的規則說明](https://boshiamy.com/tutorial_beginner.php?page=4)核對 B25。教材分大根、截長補短、取碼順序三大類。這裡把截長和補短分開，取碼順序再分一般順序、眼順三項和分節六項，共 13 個驗收項。這是本專案的計數方式。[形、音、義](https://boshiamy.com/tutorial_beginner.php?page=2)用來理解基本根與鍵位的關係。簡碼、容錯、輔選及人工順序另驗，不計入 13 項。
+依行易[入門篇的規則說明](https://boshiamy.com/tutorial_beginner.php?page=4)核對 B26。教材分大根、截長補短、取碼順序三大類。這裡把截長和補短分開，取碼順序再分一般順序、眼順三項和分節六項，共 13 個驗收項。這是本專案的計數方式。[形、音、義](https://boshiamy.com/tutorial_beginner.php?page=2)用來理解基本根與鍵位的關係。簡碼、容錯、輔選及人工順序另驗，不計入 13 項。
 
 完成表示在該項輸入已知時有明確決策和邊界測試，不靠事後挑中舊碼。部分表示有通用實作但適用條件受限，或只在某條實驗路徑產生備選。**共 1 項完成、12 項部分。三大類都還沒有整類通過。**
 
 | 項目 | 進度 | 已有行為及限制 |
 |---|---|---|
-| 1 大根優先 | 部分 | `maximal_reader` 找出結構候選，`choose_largest` 比較同總筆數的首個相異根，`covers_roots` 檢查連續覆蓋。受部件結構、筆數及每節點三解上限限制。 |
+| 1 大根優先 | 部分 | `maximal_reader` 可按根序排除歧義，`choose_largest` 比較首個相異根，`covers_roots` 驗證連續覆蓋。仍受字根資格、結構與筆數資料限制。 |
 | 2 截長 | 完成 | 根序給定後，`formula::compose` 取前三根和末根。中間省略處可未知，必取位置不可未知。 |
 | 3 補短 | 部分 | `formula::primary` 限定十一類補根，整字數字豁免，部件不豁免。部分筆形仍無法從當地筆跡或結構分類。 |
 | 4 一般取碼順序 | 部分 | `structure.children` 沿地區字形的部件樹取序，對部分走之類後取。部件樹無法完整表達穿插筆順。 |
@@ -469,6 +474,38 @@ testpilot --root build/testpilot liu_kai_decoder --case decoder-han-extensions
 | 第一與最後子樹各取首尾根，單根只取一次 | 18,083 | 1,422 | 1,125 |
 
 三組取聯集，扣除主碼、完整展開、所有整字縮碼及上一輪單部件縮碼後，剩下 43,829 筆新提案。其中 2,212 筆與原版相符，41,617 筆不符。建表時只扣除已啟用的主碼與完整展開，剩下 43,832 筆，其中同樣有 2,212 筆相符，另外 41,620 筆不採用。建表只保留舊版原已收錄的配對。
+
+## B26 大根的資格與來源
+
+大根比較只讓已獨立定義的基本根參加。辨認根序期間保留每個根的身分，最後才轉成鍵位。同一鍵位可能代表兩個不同的形狀。筆數不明、循環或首個相異根無法分出大小時，嚴格模式不做替換。每個合併根都必須恰好覆蓋原根的連續筆畫。合成測例中兩段原有 7、8 畫，改成 8、7 畫時，總筆數相同仍須拒絕。借用其他字形的讀法只用於轉換，拆字來源仍按原始輸入字形核對。
+
+先獨立產生兩次相同的結果，固定來源與根序。下表統計四種模式相對 B24 的單一主碼變化。「兩者皆中」同時計入新增與失去配對。來源分類依整個新根序是否全由明列基本根組成。
+
+| 規則 | 來源 | 改動 | 新增配對 | 失去配對 | 兩者皆中 |
+|---|---|---:|---:|---:|---:|
+| B25 連續覆蓋 | 含衍生根 | 777 | 9 | 625 | 9 |
+| B25 連續覆蓋 | 全為明列根 | 16 | 4 | 6 | 0 |
+| B26 限定基本根 | 全為明列根 | 16 | 4 | 6 | 0 |
+
+B26 比 B25 恢復 616 筆淨命中。與 B24 相比，單一主碼命中由 25,996 降至 25,994，首選相同仍為 20,193 組，候選及順序完全相同由 17,675 降至 17,674 組。繁中漢字命中仍是 12,154／16,879，僅有一個舊碼的繁中漢字從 7,781 增至 7,782／9,911。沒有新增規則聯集以外的命中。保留 B24 作基準，未替換產品索引。
+
+### 引擎開發期間的驗證
+
+1. 以 `decoder-a2-contract` 驗合成字形。規則改動後用 `decoder-rules` 在無舊表的環境獨立生成，確認兩次輸出一致後固定雜湊。
+2. 以 `decoder-rules-audit` 重建並核對雜湊，通過後才開啟指定的舊表。只輸出統計，不回填任何答案。此路徑只編譯引擎測例，不執行測速、平台模擬、平台建置或安裝。
+3. 規則主體與必要例外定案並達成完整相容後才做加速。確認輸出不變後，最後做 Windows、Android 整合驗證。
+
+```powershell
+$env:LIUKAI_BENCH_DATA = (Resolve-Path '<研究資料夾>').Path
+& $tp --root build/testpilot liu_kai_decoder --case decoder-contract --case decoder-a2-contract
+& $tp --root build/testpilot liu_kai_decoder --case decoder-rules
+$env:LIUKAI_REFERENCE_TSV = (Resolve-Path '<本機 0.1.6 的 dictionary.tsv>').Path
+& $tp --root build/testpilot liu_kai_decoder --case decoder-rules-audit
+```
+
+`source` 計入全部已凍結的規則提案，含互斥拆法，依首次產生順序比較。四模式共 214,410 筆，命中 37,713／71,897，缺 34,184，多出 176,697。共 56,620 組模式與字碼，首選相同 26,821 組，整列相同 17,328 組。這是提案集合能找回的配對，不能直接用來出字。
+
+測例通過只代表重現本次基線。完整相容須在實際選用的輸出核對 `missing = 0`、`extra = 0`，並且 `identical = 1`，包括每一組候選的順序。對照表自動補回的配對不算公式命中。
 
 ## B25 先決定根序再組碼
 

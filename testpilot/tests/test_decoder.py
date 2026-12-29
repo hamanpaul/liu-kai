@@ -104,7 +104,7 @@ def test_regional_stroke_requirements(subject, monkeypatch, tmp_path, missing):
         for name in decoder.REQUIREMENTS[action]:
             monkeypatch.setenv(name, str(tmp_path))
     blocked = {action for action, case in workloads.items() if not p.verify_env(case, None)}
-    assert blocked == {"rules", "rules-compare", "a2-compat", "a2-rebuild"}
+    assert blocked == {"rules", "rules-audit", "rules-compare", "a2-compat", "a2-rebuild"}
     (tmp_path / missing).touch()
     assert all(p.verify_env(case, None) for case in workloads.values())
 
@@ -114,7 +114,7 @@ def test_reference_boundaries(subject, monkeypatch, tmp_path):
     for name in (decoder.DATA, decoder.REFERENCE, decoder.APK, decoder.RELEASE_APK, decoder.PATCH, decoder.BASE,
                  decoder.SETUP):
         monkeypatch.setenv(name, str(tmp_path / name))
-    readers = {"b1-ranking", "b3-compare", "release-parity", "offline-control", "shortcuts", "rules-compare",
+    readers = {"b1-ranking", "b3-compare", "release-parity", "offline-control", "shortcuts", "rules-audit", "rules-compare",
                "bundle-identity", "windows-layouts", "b4-compare", "b4-release-parity", "a2-compat", "a2-product"}
     assert {key for key, case in cases.items()
             if decoder.REFERENCE in decoder.REQUIREMENTS[case["steps"][0]["action"]]} == readers

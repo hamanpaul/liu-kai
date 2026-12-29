@@ -1,0 +1,21 @@
+id: decoder-rules-audit
+name: 核對獨立生成的主碼與規則聯集，分列缺碼、多出配對及候選順序
+steps:
+  - id: run
+    action: rules-audit
+    timeout: 420
+pass_criteria:
+  - {metric: repeatable, equals: 1}
+  - {metric: source_ref_pairs, equals: 71897}
+  - {metric: source_hit, equals: 37713}
+  - {metric: source_missing, equals: 34184}
+  - {metric: source_extra, equals: 176697}
+  - {metric: source_ref_keys, equals: 56620}
+  - {metric: source_top, equals: 26821}
+  - {metric: source_full, equals: 17328}
+  - {metric: canonical_hit, equals: 25996}
+  - {metric: canonical_top, equals: 20193}
+  - {metric: canonical_full, equals: 17675}
+  - {metric: qualified_hit, equals: 25994}
+  - {metric: qualified_top, equals: 20193}
+  - {metric: qualified_full, equals: 17674}

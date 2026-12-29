@@ -1024,6 +1024,7 @@ def android(tmp, output):
 
 
 def main(action, output):
+    rules = ("rules", "rules-audit", "rules-compare")
     folder = ROOT / "build"
     folder.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=folder, prefix="decoder-") as scratch:
@@ -1061,17 +1062,17 @@ def main(action, output):
             metrics = {"verified": 1}
         elif action in ("reproduce", "compare", "benchmark", "windows", "control", "ranking",
                         "bundle", "layouts", "demand", "b4", "b4-compare", "a2-compat", "a2-rebuild", "shortcuts",
-                        "rules", "rules-compare"):
+                        *rules):
             metrics = reproduce(tmp, output)
-            if action in ("b4", "b4-compare", "a2-compat", "a2-rebuild", "shortcuts", "rules", "rules-compare"):
+            if action in ("b4", "b4-compare", "a2-compat", "a2-rebuild", "shortcuts", *rules):
                 metrics.update(component_rules(tmp, output))
-                if action in ("rules", "rules-compare", "a2-compat", "a2-rebuild"):
+                if action in (*rules, "a2-compat", "a2-rebuild"):
                     stage_strokes(tmp)
-                if action in ("rules", "rules-compare"):
-                    measure = runpy.run_path(str(HERE / "rules.py"))["measure"]
-                    reader = control_table if action == "rules-compare" else None
+                if action in rules:
+                    measure = runpy.run_path(str(HERE / "rules.py"))["audit" if action == "rules-audit" else "measure"]
+                    reader = None if action == "rules" else control_table
                     metrics.update(measure(tmp, output, HERE, DECODER, build, reader, write, PYTHON))
-                    if reader is not None:
+                    if action == "rules-compare":
                         metrics.update(benchmark(tmp, output, ("b4", "b5")))
                         for folder, start, profile in (("single", "basic", "sectioned"), ("reserve", "basic", "supplement"),
                                                        ("conversion", "b5", "b6"), ("vacant", "b5", "vacant"),
@@ -1098,7 +1099,8 @@ def main(action, output):
                                                        ("primary", "initial", "angled"),
                                                        ("canonical", "initial", "canonical"),
                                                        ("unified", "canonical", "unified"),
-                                                       ("proven", "canonical", "proven")):
+                                                       ("proven", "canonical", "proven"),
+                                                       ("qualified", "canonical", "qualified")):
                             (output / folder).mkdir()
                             timings = benchmark(tmp, output / folder, (start, profile))
                             metrics.update({folder + "_" + key: value for key, value in timings.items()})

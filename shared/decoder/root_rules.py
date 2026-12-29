@@ -107,6 +107,17 @@ def primitives(visual, sounds, aliases):
         yield region, keys | inherited
 
 
+def root_source(sequence, explicit):
+    """Classify the evidence for keys absent from the direct root inventory."""
+    if "?" in sequence:
+        return "unresolved"
+    sources = {"numeral" if r in NUMBERS else "meaning" if r in MEANING else
+               "sound" if r in SOUND else "alias" for r in sequence if r not in explicit}
+    if not sources:
+        return "explicit"
+    return sources.pop() if len(sources) == 1 else "mixed"
+
+
 def independent_sections(parts, boxes, root):
     # Count the frame only once. Its last stroke is written after the interior.
     if root in boxes and parts.startswith("囗"):
@@ -202,7 +213,7 @@ def stroke_model(geo, strokes, optics, medians, roots):
     return analyze, endings, widths, recover
 
 
-def features(geo, strokes, optics, structure, crossing, embedded, data, extra, direct):
+def features(geo, strokes, optics, structure, crossing, embedded, data, extra, direct, origins):
     visual, ends, shapes = defaultdict(dict), defaultdict(dict), {}
     splits = defaultdict(dict)
     fallback = defaultdict(dict)
@@ -293,11 +304,13 @@ def features(geo, strokes, optics, structure, crossing, embedded, data, extra, d
     sections = defaultdict(dict)
     region_sections = defaultdict(dict)
     largest, selected, radicals, root_widths = {}, {}, {}, {}
+    eligible = {}
     matched = defaultdict(dict)
     for r, mapping in keys.items():
         traces = medians if r == "G" else native[r]
         sizes = root_widths[r] = regional_widths(totals, traces)
         largest[r] = structure.maximal_reader(local[r], mapping, fallback[r], sizes)
+        eligible[r] = structure.maximal_reader(local[r], visual[r], fallback[r], sizes, unique_roots=True)
         selected[r] = {token: expressions[r][token] if expressions[r][token] in forms else forms[0]
                        for token, forms in local[r].items()}
         radicals[r] = {name: embedded.radical_reader(structure, selected[r], mapping, fallback[r], choices)
@@ -336,6 +349,7 @@ def features(geo, strokes, optics, structure, crossing, embedded, data, extra, d
         covered = angled or resolved == parts or structure.covers_roots(parts, resolved, local[region])
         if covered and not angled and resolved != parts:
             coverage[region]["proven_merge"] += 1
+        before_boundaries = resolved
         if not angled and form not in mapping and len(expressions_here) == 1:
             expr = expressions_here[0]
             split = optics.interleaved(selected[region], expr, resolved, flatten)
@@ -353,11 +367,23 @@ def features(geo, strokes, optics, structure, crossing, embedded, data, extra, d
                     coverage[region]["eye"] += int(ordered != resolved)
                     resolved = ordered
         proven = resolved if covered else parts
-        for sequence, base, extended in ((parts, parts, False), (angled or parts, parts, False),
-                                         (resolved, resolved, True), (proven, proven, True)):
+        # Decide which roots may compete *before* ranking them. In particular,
+        # a spelling variant is not evidence of an interchangeable shape.
+        direct_roots = visual[region]
+        qualified = angled or parts
+        if not angled and form not in direct_roots:
+            choice = structure.choose_largest(parts, eligible[region](form), root_widths[region])
+            if choice != parts and structure.covers_roots(parts, choice, local[region], widths=root_widths[region]):
+                qualified = choice
+            if qualified == before_boundaries and all(r in direct_roots for r in resolved):
+                qualified = resolved
+        labels = [root_source(seq, direct_roots) for seq in (resolved, proven, qualified)]
+        for sequence, base, extended, output in ((parts, parts, False, direct), (angled or parts, parts, False, direct),
+                                                 (resolved, resolved, True, direct), (proven, proven, True, direct),
+                                                 (qualified, qualified, False, origins)):
             frames = [expr.startswith("⿴囗") for expr in expressions_here] if base.startswith("囗") else ()
             framed = 2 if frames and all(frames) else int(stroke == "o" or any(frames))
-            letters_b4 = "".join(visual[region].get(p, mapping.get(p, "?") if extended else "?") for p in sequence)
+            letters_b4 = "".join(direct_roots.get(p, mapping.get(p, "?") if extended else "?") for p in sequence)
             root_tail = ends[region].get(sequence[-1], "?")
             evidence = stroke
             if len(sequence) < 3 and last not in ENDINGS and root_tail not in ENDINGS:
@@ -365,7 +391,8 @@ def features(geo, strokes, optics, structure, crossing, embedded, data, extra, d
                 target = form if form in local_paths else sequence[-1]
                 if target in local_paths:
                     evidence = "l" if turning_hook(local_paths[target][-1]) else traces.get(target)
-            print(ord(form), letters_b4, last, root_tail, evidence or "?", framed, file=direct)
+            record = f"{ord(form)} {letters_b4} {last} {root_tail} {evidence or '?'} {framed}"
+            print("\t".join([*labels, record]) if output is origins else record, file=output)
         if form in mapping and form not in visual[region] and "?" in parts:
             parts = form
         # The visual chain supplies the main form. Only use geometry for the
@@ -553,6 +580,7 @@ if __name__ == "__main__":
     assert sound_key("又", "yòu") == sound_key("又", "yo\u0300u") == "u"
     assert not sound_key("林", "lin") and MEANING["車"][0] == "c"
     with Path("contexts.tsv").open("w", encoding="utf-8") as extra, \
-            Path("primary.txt").open("w", encoding="ascii") as direct:
+            Path("primary.txt").open("w", encoding="ascii") as direct, \
+            Path("root-origin.tsv").open("w", encoding="ascii") as origins:
         features(geo, strokes, visual, load("structure"), load("crossing"), load("embedded"),
-                 load("stroke_data"), extra, direct)
+                 load("stroke_data"), extra, direct, origins)

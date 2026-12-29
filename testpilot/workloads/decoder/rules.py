@@ -34,7 +34,8 @@ PROPAGATION = (*BOUNDED, "shared_form", "directed_form")
 GLYPHS = ("kana_forms", "compat_forms", "phonetic_forms", "drawn_forms")
 MAXIMUM = ("maximal", "maximal_tail", "maximal_inner", "regional_inner")
 RADICALS = ("radical_shape", "radical_sound", "radical_meaning")
-DIRECT = ("initial", "completed", "angled", "sealed", "canonical", "unified", "proven")
+ROOT_TRIALS = ("unified", "proven", "qualified")
+DIRECT = ("initial", "completed", "angled", "sealed", "canonical", *ROOT_TRIALS)
 SINGLE_KEY_STAGES = ("components", "propagation", "glyphs", "largest")
 COLUMNS = (*RULES, "sectioned", *TREES, "alternate", "fire", "inside", "contracted")
 STRIDE = len(COLUMNS)
@@ -45,6 +46,8 @@ REGIONAL_ORDER = "58b50d8dde36a8397e79aec1068cba3ec4dd46a5866922f52d0d3fd040d4b5
 REGIONAL_FREEZE = "a2142bb312616c0939808ee67143287848385dd0df4d1aea7bb0725d45486181"
 FILLED_ORDER = "693ead70f44e455d11e3ee1eba97e7a591e9224a6e912812b48f0b1f53a936d5"
 TRANSFER_FREEZE = {
+    "qualified_order": "7aed3913f367bef75830ee226ece2bd37c7b0eb4410749222b965c3523163099",
+    "root_origins": "f5051233202ae6e9ea7765ace3bcc79ddb67705f3824fe6529f7ceb351f36c2b",
     "proven_order": "4ac2b4cd95af8d181063633b9c79cd944b747c246eda898e80c5672a1f87f30e",
     "unified_order": "9e4c95015cdbcad66c857fee998f1774df7c5969c157eb16592b611327d6a176",
     "sealed_order": "76d7734b29a9b5687db2f47e80efdc149f6967d9bbdd58411ac55889339e0cf7",
@@ -200,14 +203,33 @@ def compose_streams(compiler, streams, work):
     return (line.partition("\t")[0] for line in result.decode("ascii").splitlines())
 
 
-def primary_controls(tmp, job, compiler, inputs, weights, rows, regional):
+def origin_payload(evidence, scope, inputs):
+    """The regional fallback may borrow a spelling, never the shape being verified."""
+    payload = []
+    for row, original, selected in zip(evidence.splitlines(), scope, inputs, strict=True):
+        *labels, record = row.split("\t")
+        if (tuple(original[:3]) != tuple(selected[:3]) or len(labels) != len(ROOT_TRIALS)
+                or record.partition(" ")[0] != str(ord(original[3]))):
+            raise ValueError("unaligned root origins")
+        payload.append(record + "\n")
+    return "".join(payload).encode("ascii")
+
+
+def primary_controls(tmp, job, compiler, inputs, weights, rows, regional, frozen):
     # Same public weights and original glyph in all stages. Never substitute
     # the converted text for the written form when deciding numeral status.
     folder = tmp / ("rules-" + job.name)
     clean = {k: v for k, v in os.environ.items() if not k.startswith("LIUKAI_")}
-    output = subprocess.check_output([compiler], input=(folder / "primary.txt").read_bytes(),
+    evidence = (folder / "root-origin.tsv").read_text(encoding="ascii")
+    digest = hashlib.sha256(evidence.encode("ascii")).hexdigest()
+    if frozen.setdefault("root_origins", digest) != digest:
+        raise ValueError("unstable root origins")
+    batch = (folder / "primary.txt").read_bytes() + origin_payload(evidence, rows(job / "scope.tsv"), inputs)
+    output = subprocess.check_output([compiler], input=batch,
                                      env=clean, cwd=folder).decode("ascii").splitlines()
     old, revised = zip(*(line.split("\t") for line in output), strict=True)
+    end = 4 * len(inputs)
+    old, revised, qualified = old[:end], revised[:end], revised[end:]
     original = (codes[0] for codes in rows(job / "codes.tsv"))
     sealed = revised[1::4]
     # The regional reader already resolves a single primary from public
@@ -215,8 +237,9 @@ def primary_controls(tmp, job, compiler, inputs, weights, rows, regional):
     backup = {(m, c): k for (m, k), group in regional.items() for c in group}
     canonical = [key or backup.get((m, c), "") for (m, c, *_), key in zip(inputs, sealed, strict=True)]
     def selected(column):
-        return (key or prior for key, prior in zip(revised[column::4], canonical, strict=True))
-    for column in (original, old[::4], old[1::4], sealed, canonical, selected(2), selected(3)):
+        return (key or prior for key, prior in zip(column, canonical, strict=True))
+    for column in (original, old[::4], old[1::4], sealed, canonical,
+                   selected(revised[2::4]), selected(revised[3::4]), selected(qualified)):
         pairs = ((m, k, c) for (m, c, *_), k in zip(inputs, column, strict=True))
         yield next(novel_groups((pairs,), weights, set()))
 
@@ -435,7 +458,7 @@ def freeze(tmp, output, here, decoder, build, write, python, *, stages=False, bl
         native = native_spellings(inputs, rows(layer / "codes.tsv"),
             (rows(tmp / n / attempt / "dictionary.tsv") for n in (*TREES, *REGIONAL)))
         weights = {(m, c): int(weight) for m, c, _, _, weight in inputs}
-        controls = primary_controls(tmp, job, direct, inputs, weights, rows, primary)
+        controls = primary_controls(tmp, job, direct, inputs, weights, rows, primary, frozen)
         for name, control in zip(DIRECT, controls, strict=True):
             pin_order(name, tmp / name / attempt, control)
         raw_four, visible = four_key_controls(tmp, job, compiler, inputs, weights, rows)
@@ -621,6 +644,23 @@ def shortcut_controls(tmp, attempt, decoder, previous, evaluation, known, ranked
     return out
 
 
+def audit(tmp, output, here, decoder, build, reader, write, python):
+    """Only frozen engine outputs. No compatibility patch, host simulation or timings."""
+    sources, *_ = freeze(tmp, output, here, decoder, build, write, python)
+    evaluation = runpy.run_path(str(here / "b3/evaluate.py"))
+    fidelity = runpy.run_path(str(here / "gap_audit.py"))["fidelity"]
+    read = evaluation["read"]
+    canonical = read(tmp / "canonical/first/dictionary.tsv")
+    tables = {"source": read(sources["priority_source"]), "canonical": canonical}
+    tables.update((name, read(tmp / name / "first/dictionary.tsv")) for name in ROOT_TRIALS)
+    reference = read(reader(tmp))
+    result = {"repeatable": 1}
+    for name, table in tables.items():
+        stats = fidelity(evaluation["stat"], reference, canonical, table)
+        result.update({name + "_" + k: v for k, v in stats.items()})
+    return result
+
+
 def measure(tmp, output, here, decoder, build, reader, write, python):
     sources, features, scope, classified, counts = freeze(
         tmp, output, here, decoder, build, write, python, blind=reader is None)
@@ -770,7 +810,7 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     result["priority_source_proposed"] = len(priority_source)
     # Compare each single-reading decision to B24, without adding its guesses
     # to the A2 source. A gain in a union cannot compensate for a lost primary.
-    for name in ("unified", "proven"):
+    for name in ROOT_TRIALS:
         decision = evaluation["pairs"](singles[name])
         if not evaluation["chars"](main) <= evaluation["chars"](decision):
             raise ValueError("missing prior primary reading")
@@ -921,7 +961,7 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
                                         ("supplement", supplement, basic), *tree_steps,
                                         *((name, singles[name], singles[prior]) for name, prior
                                           in zip(DIRECT, ("initial", "initial", "completed", "angled",
-                                                              "sealed", "canonical", "canonical"), strict=True))):
+                                                         "sealed", *("canonical" for _ in ROOT_TRIALS)), strict=True))):
         scores = evaluation["stat"](reference, baseline, predictions)
         scores["extra_keys"] = len(predictions.keys() - reference.keys())
         estimates[name] = scores
@@ -1012,12 +1052,22 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
             sum(r["lost"] for r in reasons.values()) != estimates["completed"]["lost_hits"]):
         raise ValueError("unaccounted primary change")
     write(output / "completion-deltas.json", reasons)
-    replacements = {}
-    for name in ("completed", "canonical", "unified", "proven"):
+    replacements, attributed = {}, {}
+    origins = (tmp / "rules-first/root-origin.tsv").read_text(encoding="ascii").splitlines()
+    rows_by_form = {(m, c): row.split("\t")[:-1] for (m, c, *_), row in zip(scope, origins, strict=True)}
+    baseline_keys = {(m, c): k for m, k, c in main}
+    for name in ("completed", "canonical", *ROOT_TRIALS):
         revised = {(m, c): k for m, k, c in evaluation["pairs"](singles[name])}
         by_source = replacements[name] = {}
-        baselines = ({"total": {(m, c): k for m, k, c in main}} if name in ("unified", "proven")
-                     else {**prior_by_source, "total": before})
+        baselines = {**prior_by_source, "total": before}
+        if name in ROOT_TRIALS:
+            baselines = {"total": baseline_keys}
+            column = ROOT_TRIALS.index(name)
+            labels = {item: row[column] for item, row in rows_by_form.items()}
+            groups = attributed[name] = gap["by_origin"](baseline_keys, revised, truth, labels)
+            for field, total in (("gained", "new_hits"), ("lost", "lost_hits")):
+                if sum(row[field] for row in groups.values()) != estimates[name][total]:
+                    raise ValueError("unaccounted root decision")
         for group, former in baselines.items():
             counts = gap["replacement_status"](former, revised, truth, priority_source)
             if counts["lost"] != counts["preserved"]:
@@ -1025,6 +1075,7 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
             by_source[group] = counts
         result.update({name + "_replaced_" + k: v for k, v in by_source["total"].items()})
     write(output / "primary-replacements.json", replacements)
+    write(output / "root-origins.json", attributed)
     # Separate gains over the three-path control from gains beyond the entire
     # independent B20 union. Never infer a rule from a reference spelling.
     all_four = {p for p in truth if len(p[1]) == 4 and han.fullmatch(p[2])}
@@ -1058,7 +1109,7 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     if reachability["assists"](largest) != reachability["assists"](paths_control):
         raise ValueError("protected radical paths changed a selection")
     write(output / "radical-recovery.json", report)
-    for name in ("unified", "proven"):
+    for name in ROOT_TRIALS:
         result[name + "_beyond_source"] = len((evaluation["pairs"](singles[name]) - priority_source) & truth)
     for stage, all_pairs in (("spelling", final), ("contextual", resolved), ("localized", local),
                              ("components", reused), ("propagation", propagated), ("glyphs", with_glyphs),

@@ -80,6 +80,8 @@ pass_criteria:
   - {metric: unified_source_proposed, equals: 214415}
   - {metric: proven_readings, equals: 40066}
   - {metric: proven_source_proposed, equals: 214410}
+  - {metric: qualified_readings, equals: 40066}
+  - {metric: qualified_source_proposed, equals: 214410}
   - {metric: strokes_G_proven_merge, equals: 2}
   - {metric: strokes_J_proven_merge, equals: 155}
   - {metric: strokes_T_proven_merge, equals: 654}

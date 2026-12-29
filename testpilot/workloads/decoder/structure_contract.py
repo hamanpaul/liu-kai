@@ -123,6 +123,20 @@ def check_maximal_reader(structure):
     assert read("丙") == ("水土", "火土")
     unknown_widths = {root: count for root, count in widths.items() if root != "森"}
     assert build(alternatives, roots, {}, unknown_widths)("甲") == ("林土", "木森")
+    # Same keys do not identify the same root or the same local structure.
+    same_keys = roots | {"果": roots["林"], "梁": "b"}
+    sizes = widths | {"果": 8, "梁": 11}
+    forms = {"林": ("⿰木木",), "果": ("⿱木木",),
+             "甲": ("⿰林口", "⿰果口"), "乙": ("⿲木口林", "⿲水果口"),
+             "丙": ("⿰林口", "⿰果口", "梁"), "丁": ("⿰甲口",),
+             "戊": ("⿰林口", "⿰林口")}
+    assert build(forms, same_keys, {}, sizes)("甲") == ("林口",)
+    strict = build(forms, same_keys, {}, sizes, unique_roots=True)
+    assert all(strict(char) == () for char in "甲乙丁")
+    assert strict("丙") == ("梁",) and strict("戊") == ("林口",)
+    assert build(forms, same_keys, {}, sizes | {"果": 0}, unique_roots=True)("甲") == ()
+    reversed_forms = forms | {"甲": tuple(reversed(forms["甲"]))}
+    assert build(reversed_forms, same_keys, {}, sizes, unique_roots=True)("甲") == ()
 
     # Only an IDS-less leaf (or a self spelling) may use its complete known
     # fallback. Unknown strokes, malformed IDS and cycles reject that branch.
@@ -164,6 +178,18 @@ def check_choose_largest(structure):
                             ("木?", "林"), ("木木", "?"), ("木木", "未")):
         assert not covers(parts, proposed, expansions)
     assert not covers("木木", "林", {})
+    # Both readings have 15 strokes. A proposed split at 8 borrows the first
+    # stroke of the second root and compensates with a short final root.
+    spans = expansions | {"末": ("⿱木木",)}
+    balanced = widths | {"果": 7, "末": 8}
+    shifted = widths | {"果": 8, "末": 7}
+    assert choose("口木木木", ("果末",), shifted) == "果末"
+    assert covers("口木木木", "果末", spans)
+    assert covers("口木木木", "果末", spans, widths=balanced)
+    assert not covers("口木木木", "果末", spans, widths=shifted)
+    assert not covers("口木木木", "果末", spans, widths=widths)
+    assert not covers("口木木木", "果末", spans, widths=balanced | {"木": 0})
+    assert covers("口木木木土", "口森土", expansions, widths=widths)
     # Equal flattened leaves do not make two local structures unambiguous.
     assert not covers("木木", "林", expansions | {"林": ("⿰木木", "⿱木木")})
     assert not covers("木木", "林", {"林": ("⿰森木",), "森": ("⿱林木",)})
@@ -260,6 +286,15 @@ def check(decoder, job):
     structure["special_tests"]()
     check_sibling_order(decoder, structure["parse"])
     rules = runpy.run_path(str(decoder / "root_rules.py"))
+    source = rules["root_source"]
+    explicit = {"木": "t", "林": "l", "口": "o"}
+    assert source("木口", explicit) == "explicit"
+    assert source("木月", explicit) == "sound"
+    assert source("木車", explicit) == "meaning"
+    assert source("木二", explicit) == "numeral"
+    assert source("木果", explicit) == "alias"
+    assert source("木月果", explicit) == "mixed"
+    assert source("木?", explicit) == "unresolved"
     hook = rules["turning_hook"]
     assert hook([(0, 8), (5, 9), (1, 4), (2, 0), (8, 2)])
     assert not hook([(0, 8), (5, 9), (1, 4), (2, 0), (8, 0)])
@@ -388,6 +423,20 @@ def check(decoder, job):
     assert choose("recovered", emitted(sectioned="s", recursive="t"), "甲", "乙") == ("s", "甲")
     assert choose("recovered", emitted(recursive="t"), "甲", "乙") == ("t", "甲")
     assert choose("recovered", emitted(), "甲", "乙") == ("", "甲")
+    # Borrowed readings retain the alternate form for conversion, but
+    # provenance belongs to the original input glyph, even in that case.
+    original = [["T", "丙", "T", "甲", "0"]]
+    borrowed = [["T", "丙", "T", "乙", "0"]]
+    record = f"{ord('甲')} a o o o 0"
+    source = "\t".join(["explicit"] * len(controls["ROOT_TRIALS"]) + [record])
+    payload = controls["origin_payload"]
+    assert payload(source, original, borrowed) == (record + "\n").encode("ascii")
+    for bad in (borrowed, [["S", "丙", "T", "甲", "0"]]):
+        try:
+            payload(source, bad, borrowed)
+        except ValueError:
+            continue
+        raise AssertionError("misaligned origin accepted")
 
     # Verify the real IDS columns, including their fallback on an unresolved
     # final component. A known whole-glyph ending must still win.
@@ -518,11 +567,28 @@ def check(decoder, job):
     subprocess.check_output([sys.executable, "-I", "-S", "-X", "utf8", decoder / "root_rules.py"], cwd=job)
     direct = (job / "primary.txt").read_text(encoding="ascii").splitlines()
     assert direct[-4].split()[1] == "jeo" and direct[-2] == direct[-1] == f"{ord('壬')} yo ? o ? 0"
+    def decision():
+        row = (job / "root-origin.tsv").read_text(encoding="ascii").splitlines()[-1]
+        return row.split("\t")
+    assert decision() == ["explicit", "explicit", "explicit", direct[-1]]
     with (job / "shapes.tsv").open("a", encoding="utf-8") as out:
         out.write("G\tT\t壬\t0\t?\t一十口\n")
     subprocess.check_output([sys.executable, "-I", "-S", "-X", "utf8", decoder / "root_rules.py"], cwd=job)
     direct = (job / "primary.txt").read_text(encoding="ascii").splitlines()
     assert direct[-2].split()[1] == "yo" and direct[-1].split()[1] == "ejo"
+    assert decision()[-1] == direct[-1]
+    # A reversible spelling variant may supply a key for comparison but
+    # cannot by itself licence a component as an independent primary root.
+    with ZipFile(job / "Unihan.zip", "w") as archive:
+        archive.writestr("Unihan_Readings.txt", "")
+        archive.writestr("Unihan_IRGSources.txt", "U+679C\tkTotalStrokes\t3\n")
+        archive.writestr("Unihan_Variants.txt", "U+679C\tkSimplifiedVariant\tU+571F\n"
+                         "U+571F\tkTraditionalVariant\tU+679C\n")
+    (job / "ids.txt").write_text("U+679C\t果\t⿱一十\nU+58EC\t壬\t⿰果口\n", encoding="utf-8")
+    subprocess.check_output([sys.executable, "-I", "-S", "-X", "utf8", decoder / "root_rules.py"], cwd=job)
+    direct = (job / "primary.txt").read_text(encoding="ascii").splitlines()
+    assert direct[-1].split()[1] == "yo"
+    assert decision() == ["alias", "alias", "explicit", direct[-4]]
 
 
 def check_sibling_order(decoder, parse):

@@ -1,5 +1,7 @@
 """Count unmatched pairs after comparison. Never return individual rows."""
 from collections import Counter, defaultdict
+from pathlib import Path
+import runpy
 import unicodedata
 
 
@@ -126,7 +128,43 @@ def replacement_status(former, current, truth, available):
     return counts
 
 
+def by_origin(former, current, truth, origins):
+    """Count changed readings by source. A valid replacement counts on both sides."""
+    counts = defaultdict(Counter)
+    for item in former.keys() | current.keys():
+        old, new = former.get(item, ""), current.get(item, "")
+        if old == new:
+            continue
+        label = origins.get(item)
+        if not label:
+            raise ValueError("missing origin for changed primary")
+        mode, char = item
+        lost = (mode, old, char) in truth
+        gained = (mode, new, char) in truth
+        counts[label].update(changed=1, gained=int(gained), lost=int(lost),
+                             both=int(lost and gained), neither=int(not (lost or gained)))
+    return {label: dict(counts[label]) for label in sorted(counts)}
+
+
+def fidelity(stat, reference, baseline, table):
+    counts = stat(reference, baseline, table)
+    return dict(counts, missing=counts["ref_pairs"] - counts["hit"],
+                extra=counts["generated"] - counts["hit"], identical=int(table == reference))
+
+
 def tests():
+    # Full pair coverage alone must not hide order or extra-key changes.
+    base = {("T", "a"): ["甲", "乙"], ("S", "a"): ["甲"]}
+    stat = runpy.run_path(str(Path(__file__).parent / "b3/evaluate.py"))["stat"]
+    for table, expected in (
+        (base, (0, 0, 1)),
+        (base | {("T", "a"): ["乙", "甲"]}, (0, 0, 0)),
+        (base | {("T", "a"): ["甲", "乙", "丙"]}, (0, 1, 0)),
+        (base | {("T", "b"): ["乙"]}, (0, 1, 0)),
+        ({("T", "a"): ["甲", "乙"]}, (1, 0, 0)),
+    ):
+        result = fidelity(stat, base, base, table)
+        assert (result["missing"], result["extra"], result["identical"]) == expected
     proposals = {(0, key, "字") for key in ("abcd", "xbcz", "ab")}
     missing = {(0, key, "字") for key in ("qbcd", "axcd", "abcf", "abcz", "acd", "abv", "aaa")}
     missing.add((1, "abcd", "字"))
@@ -159,3 +197,15 @@ def tests():
         lost=5, both=1, missed=2, abstained=2, preserved=2)
     assert replacement_status({}, current, truth, available) == dict(
         lost=0, both=0, missed=0, abstained=0, preserved=0)
+    origins = {(0, "甲"): "shape", (1, "甲"): "shape", (0, "丙"): "shape",
+               (0, "丁"): "tail", (0, "戊"): "tail", (0, "庚"): "tail", (0, "己"): "tail"}
+    assert by_origin(former, current, truth | {(0, "z", "己")}, origins) == {
+        "shape": dict(changed=3, gained=1, lost=3, both=1, neither=0),
+        "tail": dict(changed=4, gained=1, lost=2, both=0, neither=1)}
+    del origins[1, "甲"]
+    try:
+        by_origin(former, current, truth, origins)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("accepted a changed primary without an origin")
