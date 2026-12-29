@@ -33,9 +33,32 @@ Assert-Hash "$runtime\dictionary.a2" $expected.image
 if ($upgrade) {
     if (Test-Path $oldTable) { throw 'Old runtime was not retired.' }
     Assert-Hash "$runtime\dictionary.tsv" $oldHash
-    $manager = 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager'
-    $pending = Get-ItemPropertyValue -Path $manager -Name PendingFileRenameOperations
-    if ($pending -notcontains "\??\$runtime\dictionary.tsv" -or $pending -contains "\??\$oldTable") {
+    # REG_MULTI_SZ can include empty destinations (deletes). Read both
+    # queues without PowerShell's registry-provider array conversion.
+    $manager = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey('SYSTEM\CurrentControlSet\Control\Session Manager')
+    $scheduled = @()
+    try {
+        foreach ($name in 'PendingFileRenameOperations','PendingFileRenameOperations2') {
+            $pairs = $manager.GetValue($name)
+            if ($null -eq $pairs) { continue }
+            if ($pairs -isnot [string[]] -or $pairs.Count % 2) { throw "Malformed $name" }
+            for ($i = 0; $i -lt $pairs.Count; $i += 2) {
+                $source = $pairs[$i]
+                if ($source -notlike '*\dictionary.tsv') { continue }
+                "$name $source -> $($pairs[$i + 1])" | Add-Content C:\Results\table-queue.log
+                if ($pairs[$i + 1]) { throw 'Unexpected table rename.' }
+                # The sandbox also reports the native delete form *1\??\C:\...
+                foreach ($prefix in @('*1\??\', '\??\', '\\?\')) {
+                    if ($source.StartsWith($prefix, [StringComparison]::Ordinal)) {
+                        $source = $source.Substring($prefix.Length)
+                        break
+                    }
+                }
+                $scheduled += [IO.Path]::GetFullPath($source)
+            }
+        }
+    } finally { $manager.Close() }
+    if ($scheduled -notcontains "$runtime\dictionary.tsv" -or $scheduled -contains $oldTable) {
         throw 'Unexpected reboot cleanup for the legacy table.'
     }
 } elseif (Test-Path "$runtime\dictionary.tsv") { throw 'Unexpected second dictionary.' }
