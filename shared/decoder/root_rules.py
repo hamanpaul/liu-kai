@@ -34,7 +34,7 @@ def sound_key(root, reading):
 
 
 def lexical_data(archive):
-    sounds, variants, simplified = {}, defaultdict(set), {}
+    sounds, variants, simplified, traditional = {}, defaultdict(set), {}, {}
     with zipfile.ZipFile(archive) as z:
         for name in ("Readings", "Variants"):
             for line in z.read("Unihan_" + name + ".txt").decode().splitlines():
@@ -47,11 +47,11 @@ def lexical_data(archive):
                     char = chr(int(cp[2:], 16))
                     forms = tuple(chr(int(n, 16)) for n in re.findall(r"U\+([0-9A-F]+)", value))
                     variants[char].update(forms)
-                    if field == "kSimplifiedVariant":
-                        simplified[char] = forms
+                    direction = simplified if field == "kSimplifiedVariant" else traditional
+                    direction[char] = forms
     unique = {c: other for c, choices in variants.items() if len(choices) == 1
               for other in choices if c != other and variants.get(other) == {c}}
-    return sounds, unique, simplified
+    return sounds, unique, simplified, traditional
 
 
 def primitives(visual, sounds, aliases):
@@ -89,13 +89,16 @@ def features(geo, strokes, optics, structure):
             ends[region][ch] = last
         else:
             shapes[region, ch] = (flag, last, parts)
-    sounds, aliases, simplified = lexical_data("Unihan.zip")
+    sounds, aliases, simplified, traditional = lexical_data("Unihan.zip")
     keys = dict(primitives(visual, sounds, aliases))
     with Path("simplified.tsv").open("w", encoding="utf-8") as single, \
             Path("conversion.tsv").open("w", encoding="utf-8") as directed:
         for char, variants in sorted(simplified.items()):
             if char in aliases:
                 print(char, aliases[char], sep="\t", file=single)
+            print(char, *variants, sep="\t", file=directed)
+    with Path("traditional.tsv").open("w", encoding="utf-8") as directed:
+        for char, variants in sorted(traditional.items()):
             print(char, *variants, sep="\t", file=directed)
     boxes, expressions = set(), {r: {} for r in visual}
     for row in rows("ids.txt"):
@@ -174,7 +177,8 @@ def features(geo, strokes, optics, structure):
         for roots, tail in ((parts, last), (parts, final), (segmented[form] or "?", final),
                             (ordered or "?", final), (crossed or "?", final),
                             (other[0], final), (other[1], final), (primary, final),
-                            *((r, last) for r in readers[region](form)), (sequence, alternate_tail),
+                            *((r, known_tail(last, r, ends[region])) for r in readers[region](form)),
+                            (sequence, alternate_tail),
                             *((r, structure.completion(parts, r, last, ends[region]))
                               for r in (fire, ordered_frame))):
             if tail != "?" and tail not in ENDINGS:

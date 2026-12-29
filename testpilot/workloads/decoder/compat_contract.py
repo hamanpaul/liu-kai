@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 root, compiler = map(Path, sys.argv[1:])
 workload = Path(__file__).parent
-runpy.run_path(str(workload / "structure_contract.py"))["check"](compiler.parent)
+runpy.run_path(str(workload / "structure_contract.py"))["check"](compiler.parent, root / "forms")
 geometry = SimpleNamespace(**runpy.run_path(str(workload / "b3/geometry.py")))
 visual = SimpleNamespace(**runpy.run_path(str(compiler.with_name("visual_order.py"))))
 runpy.run_path(str(workload / "b5_geometry.py"))["tests"](geometry, visual)
@@ -77,6 +77,24 @@ for inputs, aliases in ((source, {"馬": "马", "乙": "马"}), (source | {(t, "
 assert transfer(scope, source | {(s, "abc"): ["甲"]}, {})[0].get((s, "abc")) is None
 assert not any(k[0] == tw for k in variant)
 assert source[tw, "xyz"] == ["马"]
+convert = proposals["convert"]
+# Two traditional inputs, one simplified output. Do not infer the inverse,
+# chain a generated spelling or copy punctuation / a missing target.
+weights = {(t, "甲"): 3, (t, "乙"): 9, (t, "丙"): 5, (s, "丁"): 1,
+           (tw, "丁"): 2, (tw, "丙"): 4, (j, "丁"): 2}
+native = [(t, "aa", "甲"), (t, "ab", "乙"), (s, "ac", "丁"), (j, "bb", "丁"),
+          (t, "az", "甲"), (t, "az", "乙")]
+typed = native + [(t, "cd", "丙"), (t, "x.", "甲"), (tw, "ce", "丁")]
+forward = {"甲": ["丁", "戊"], "乙": ["丁"]}
+backward = {"丁": ["丙", "甲"]}
+tw_keys, alternate = convert(weights, typed, native, forward, backward, set())
+assert tw_keys == {(tw, "aa"): ["丁"], (tw, "ab"): ["丁"], (tw, "az"): ["丁"], (tw, "cd"): ["丙"]}
+assert alternate == {(s, "aa"): ["丁"], (s, "ab"): ["丁"], (s, "az"): ["丁"], (t, "ac"): ["丙", "甲"]}
+assert convert(weights, reversed(typed), reversed(native), forward, backward, set()) == (tw_keys, alternate)
+assert convert(weights, typed, native, forward, {}, set())[1].get((t, "ac")) is None
+old = {(tw, "aa", "丁"), (t, "ac", "丙")}
+fresh_tw, fresh_alt = convert(weights, typed, native, forward, backward, old)
+assert (tw, "aa") not in fresh_tw and fresh_alt[t, "ac"] == ["甲"]
 fill = proposals["fill"]
 reserved = {(t, "ab"): ["甲", "乙"], (t, "z"): ["水"]}
 offered = {(t, "ab"): ["丁"], (t, "abv"): ["人"], (t, "cyv"): ["口"],

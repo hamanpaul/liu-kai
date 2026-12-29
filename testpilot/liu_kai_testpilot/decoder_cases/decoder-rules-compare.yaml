@@ -123,6 +123,29 @@ pass_criteria:
   - {metric: paths_ranked_lost_hits, equals: 0}
   - {metric: paths_rounds, equals: 9}
   - {metric: paths_probes_per_index, equals: 3817216}
+  - {metric: converted_proposed, equals: 157599}
+  - {metric: converted_new_keys, equals: 182}
+  - {metric: converted_changed_prefixes, equals: 0}
+  - {metric: converted_new_prefixes, equals: 0}
+  - {metric: converted_extendable_leaves, equals: 0}
+  - {metric: converted_ranked_lost_hits, equals: 0}
+  - {metric: converted_ranked_top_loss, equals: 0}
+  - {metric: converted_ranked_full_loss, equals: 0}
+  - {metric: windows_converted_lost, equals: 0}
+  - {metric: android_converted_lost, equals: 0}
+  - {metric: converted_rounds, equals: 9}
+  - {metric: converted_probes_per_index, equals: 3817216}
+  - {metric: converted_stroke_queries, equals: 109573}
+  - {metric: traditional_input_novel, equals: 720}
+  - {metric: traditional_input_hit, equals: 39}
+  - {metric: other_form_novel, equals: 2481}
+  - {metric: other_form_hit, equals: 631}
+  - {metric: converted_only_code_misses, equals: 3262}
+  - {metric: converted_multi_code_misses, equals: 4414}
+  - {metric: converted_ranked_hit, equals: 30805}
+  - {metric: converted_ranked_top, equals: 24021}
+  - {metric: converted_ranked_full, equals: 19297}
+  - {metric: converted_ranked_extra_keys, equals: 49266}
   - {metric: b6_ranked_hit, equals: 30697}
   - {metric: b6_ranked_top, equals: 23867}
   - {metric: b6_ranked_full, equals: 19139}

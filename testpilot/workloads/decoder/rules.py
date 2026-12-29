@@ -22,6 +22,7 @@ SHORT_FREEZE = "6da022585dd4b40e79333b120713515ff60b3c87c9994523d2dcf3235028fc84
 RULES = ("roots", "ending", "segments", "visual", "interleaved", "alternative1", "alternative2")
 TREES = ("literal", "folded", "recursive")
 REGIONAL = ("recovered", "fire", "inside")
+CONVERSIONS = ("traditional_input", "other_form")
 COLUMNS = (*RULES, "sectioned", *TREES, "alternate", "fire", "inside")
 STRIDE = len(COLUMNS)
 RECOVERY = ("roots", "ending", "alternate", "sectioned", "recursive")
@@ -31,6 +32,10 @@ REGIONAL_ORDER = "58b50d8dde36a8397e79aec1068cba3ec4dd46a5866922f52d0d3fd040d4b5
 REGIONAL_FREEZE = "a2142bb312616c0939808ee67143287848385dd0df4d1aea7bb0725d45486181"
 FILLED_ORDER = "693ead70f44e455d11e3ee1eba97e7a591e9224a6e912812b48f0b1f53a936d5"
 TRANSFER_FREEZE = {
+    "converted": "68f9f7741e6824031d64c56e36a833158ba261eb56a307f294072fd544a30710",
+    "converted_order": "9c33bb671225549425d428ada7444d786f9d14c5aa70096ac6837b723b6392bc",
+    "traditional_input_order": "4b1b7494ae8552fb63f814b2d7062e4318528a1e1a6b81ef5400cd75a20cb0d1",
+    "other_form_order": "b6e48c248f7ff6813956c719fe5fc58742fc721344939f603016eeea18f01e21",
     "paths_order": "94959ff8b1e93f28a5e02bc3a4c76abacf93261bd0305f16086cd2e72f91ec73",
     "common_order": "e3c91de52380c7882e70da0d12087741228961cabbf4ad95e0164ed38ee1f7e5",
     "variant_order": "588ca80d042faf3d885b1420141fe9754ffba1df12fabdd83961089f3abf31eb",
@@ -141,6 +146,24 @@ def generate(tmp, job, here, decoder, compiler, python, rows):
     return raw, int((work / "tested.txt").read_text(encoding="ascii")), ranked, single, inputs
 
 
+def generated_pairs(content):
+    for line in content.decode().splitlines()[1:]:
+        mode, key, char, *_ = line.split("\t")
+        yield mode, key, char
+
+
+def native_spellings(scope, codes, tables):
+    """B5 direct readings and the one-per-glyph B7/B8 controls, before transfers."""
+    for (mode, char, *_), choices in zip(scope, codes, strict=True):
+        for key in choices:
+            if key:
+                yield mode, key, char
+    for table in tables:
+        next(table)
+        for mode, key, char, *_ in table:
+            yield mode, key, char
+
+
 def freeze(tmp, output, here, decoder, build, write, python, *, stages=False, blind=False):
     """Run both derivations without a reference reader, including the A2 source."""
     previous = runpy.run_path(str(here / "shortcuts.py"))
@@ -156,8 +179,14 @@ def freeze(tmp, output, here, decoder, build, write, python, *, stages=False, bl
     build(here / "b4/compose.cpp", compiler)
     names = ("primary", "structural", "ids", "derived") if stages else ("derived",)
     sources = {name: tmp / (name + ".tsv") for name in
-               (*names, "integrated", "projected", "nested", "regional", "transfer")}
+               (*names, "integrated", "projected", "nested", "regional", "transfer", "converted")}
     frozen = {}
+
+    def pin_order(name, folder, candidates):
+        digest = save_candidates(folder, candidates).hex()
+        if frozen.setdefault(name + "_order", digest) != digest:
+            raise ValueError("unstable output conversion: " + name)
+
     for attempt in ("first", "repeat"):
         job = tmp / "b4" / attempt
         generated = generate(tmp, job, here, decoder, compiler, python, rows)
@@ -188,16 +217,10 @@ def freeze(tmp, output, here, decoder, build, write, python, *, stages=False, bl
         paths = proposals["on_existing_paths"](filled, transferred)
         # Fill only unoccupied keys in the second control. Neither run has
         # access to the reference, including which groups were correct.
-        for label, path, candidates in (("projection_order", projected, groups),
-                                        ("vacant_order", tmp / "vacant" / attempt, vacant),
-                                        ("filled_order", tmp / "filled" / attempt, filled),
-                                        ("common_order", tmp / "common" / attempt, common),
-                                        ("variant_order", tmp / "variant" / attempt, variant),
-                                        ("transferred_order", tmp / "transferred" / attempt, transferred),
-                                        ("paths_order", tmp / "paths" / attempt, paths)):
-            digest = save_candidates(path, candidates).hex()
-            if frozen.setdefault(label, digest) != digest:
-                raise ValueError("unstable output conversion")
+        pin_order("projection", projected, groups)
+        for name, candidates in (("vacant", vacant), ("filled", filled), ("common", common),
+                                 ("variant", variant), ("transferred", transferred), ("paths", paths)):
+            pin_order(name, tmp / name / attempt, candidates)
         content["projected"], counts = merge(content["integrated"], (), (), rows(projected / "dictionary.tsv"))
         content["nested"], nested_counts = merge(content["projected"], (), (),
             *(rows(tmp / name / attempt / "dictionary.tsv") for name in TREES))
@@ -205,6 +228,22 @@ def freeze(tmp, output, here, decoder, build, write, python, *, stages=False, bl
             *(rows(tmp / name / attempt / "dictionary.tsv") for name in REGIONAL))
         content["transfer"], transfer_counts = merge(content["regional"], (), (),
             *(rows(tmp / name / attempt / "dictionary.tsv") for name in ("common", "variant")))
+        # Never feed a borrowed code back into conversion. Only B8 and earlier
+        # traditional rows (before B9) can supply a traditional input spelling.
+        reverse = {c: forms for c, *forms in rows(tmp / ("rules-" + attempt) / "traditional.tsv")}
+        native = native_spellings(inputs, rows(layer / "codes.tsv"),
+            (rows(tmp / n / attempt / "dictionary.tsv") for n in (*TREES, *REGIONAL)))
+        weights = {(m, c): int(weight) for m, c, _, _, weight in inputs}
+        converted = proposals["convert"](weights, generated_pairs(content["regional"]), native,
+                                         variants, reverse, set(generated_pairs(content["transfer"])))
+        extended = paths
+        for offers in converted:
+            extended = proposals["fill"](extended, offers)
+        safe = proposals["on_existing_paths"](paths, extended)
+        for name, candidates in zip((*CONVERSIONS, "converted"), (*converted, safe), strict=True):
+            pin_order(name, tmp / name / attempt, candidates)
+        content["converted"], converted_counts = merge(content["transfer"], (), (),
+            *(rows(tmp / name / attempt / "dictionary.tsv") for name in CONVERSIONS))
         for name, path in sources.items():
             if attempt == "first":
                 path.write_bytes(content[name])
@@ -217,6 +256,7 @@ def freeze(tmp, output, here, decoder, build, write, python, *, stages=False, bl
     write(output / "nested.json", nested_counts)
     write(output / "regional.json", regional_counts)
     write(output / "transfer.json", transfer_counts)
+    write(output / "converted.json", converted_counts)
     write(output / "proposals.json", base_counts)
     write(output / "projected.json", counts)
     if frozen["derived"] != BASE:
@@ -290,8 +330,9 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     filled = evaluation["read"](tmp / "filled/first/dictionary.tsv")
     transferred = evaluation["read"](tmp / "transferred/first/dictionary.tsv")
     paths = evaluation["read"](tmp / "paths/first/dictionary.tsv")
+    converted = evaluation["read"](tmp / "converted/first/dictionary.tsv")
     for label, base, candidate in (("filled", vacant, filled), ("transferred", filled, transferred),
-                                    ("paths", filled, paths)):
+                                    ("paths", filled, paths), ("converted", paths, converted)):
         extra = candidate.keys() - base.keys()
         if any(candidate.get(k) != v for k, v in base.items()):
             raise ValueError("replaced an existing candidate")
@@ -299,7 +340,7 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
             raise ValueError("shadowed a selection key")
         result[label + "_new_keys"] = len(extra)
         before, after = continuations(base), continuations(candidate)
-        if label == "paths" and before != after:
+        if label in ("paths", "converted") and before != after:
             raise ValueError("continuation changed")
         result[label + "_changed_prefixes"] = sum(after[k] != v for k, v in before.items())
         result[label + "_new_prefixes"] = len(after.keys() - before.keys())
@@ -339,6 +380,17 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     if transfer != regional.union(*transfers.values()):
         raise ValueError("inconsistent shape transfers")
     result["transfer_proposed"] = len(transfer)
+    conversions = {name: evaluation["pairs"](evaluation["read"](tmp / name / "first/dictionary.tsv"))
+                   for name in CONVERSIONS}
+    combined = evaluation["pairs"](evaluation["read"](sources["converted"]))
+    if combined != transfer.union(*conversions.values()):
+        raise ValueError("inconsistent converted readings")
+    novel = combined - transfer
+    if sum(map(len, conversions.values())) != len(novel):
+        raise ValueError("repeated conversion")
+    if not (evaluation["pairs"](converted) - evaluation["pairs"](paths)) <= novel:
+        raise ValueError("conversion control promoted an earlier proposal")
+    result["converted_proposed"] = len(combined)
     if not all(supplement.get(key) == seq for key, seq in basic.items()):
         raise ValueError("reserved basic group changed")
     result["basic_preserved"] = 1
@@ -385,7 +437,7 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
         raise ValueError("inconsistent projected proposals")
     seen = projected_pairs.copy()
     tree_pairs = {name: evaluation["pairs"](group) for name, group in trees.items()}
-    for stage, family in (("regional", tree_pairs), ("transfer", transfers)):
+    for stage, family in (("regional", tree_pairs), ("transfer", transfers), ("converted", conversions)):
         by_mode = {}
         for name, pairs in family.items():
             novel = pairs - seen
@@ -433,6 +485,7 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
                                         ("filled", filled, vacant), ("priority", trees["inside"], basic),
                                         ("transferred", transferred, filled),
                                         ("paths", paths, filled),
+                                        ("converted", converted, paths),
                                         ("basic", basic, basic), ("sectioned", sectioned, basic),
                                         ("supplement", supplement, basic), *tree_steps):
         scores = evaluation["stat"](reference, baseline, predictions)
@@ -459,17 +512,22 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     han = runpy.run_path(str(here / "han.py"))["HAN"]
     reachability = runpy.run_path(str(here / "reachability.py"))
     audit = reachability["compare"](filled, transferred, reference, truth - transfer, han.fullmatch)
-    for key, old_keys, new_keys in zip(("windows", "android"), reachability["assists"](filled),
-                                        reachability["assists"](paths), strict=True):
-        audit[key]["paths_lost"] = len(old_keys - new_keys)
-        audit[key]["paths_added"] = len(new_keys - old_keys)
-        result[key + "_paths_lost"] = len(old_keys - new_keys)
-        if not old_keys <= new_keys:
-            raise ValueError("lost a prior selection")
+    audit["converted_unresolved"] = reachability["partition"](reference, truth - combined, han.fullmatch)
+    prior = reachability["assists"](filled)
+    for stage, groups in (("paths", paths), ("converted", converted)):
+        following = reachability["assists"](groups)
+        for key, old_keys, new_keys in zip(("windows", "android"), prior, following, strict=True):
+            audit[key][stage + "_lost"] = len(old_keys - new_keys)
+            audit[key][stage + "_added"] = len(new_keys - old_keys)
+            result[key + "_" + stage + "_lost"] = len(old_keys - new_keys)
+            if not old_keys <= new_keys:
+                raise ValueError("lost a prior selection")
+        prior = following
     write(output / "reachability.json", audit)
     result.update({key + "_assists_lost": audit[key]["lost"] for key in ("windows", "android")})
     for label, pairs in (("rules", current), ("integrated", integrated), ("projected", projected_pairs),
-                         ("nested", nested), ("regional", regional), ("transfer", transfer)):
+                         ("nested", nested), ("regional", regional), ("transfer", transfer),
+                         ("converted", combined)):
         gaps = previous["gap_counts"](first / "scope.tsv", pairs, truth, han)
         if sum(gaps.values()) + len(pairs & truth) != len(truth):
             raise ValueError("unaccounted reference pairs")
@@ -482,7 +540,7 @@ def measure(tmp, output, here, decoder, build, reader, write, python):
     result["only_code_targets"] = len(only)
     result["multi_code_targets"] = len(multi)
     for prefix, proposals in (("", integrated), ("projected_", projected_pairs), ("nested_", nested),
-                              ("regional_", regional), ("transfer_", transfer)):
+                              ("regional_", regional), ("transfer_", transfer), ("converted_", combined)):
         found = evaluation["chars"](proposals & truth)
         result[prefix + "only_code_misses"] = len(only - found)
         result[prefix + "multi_code_misses"] = len(multi - found)

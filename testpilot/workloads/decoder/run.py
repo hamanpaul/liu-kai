@@ -700,16 +700,21 @@ def compatibility(tmp, output, rebuild=False):
         measurements = {}
         previous = None
         for name, path in sources.items():
-            destination = patch if name == "transfer" else tmp / (name + "-patch")
+            destination = patch if name == "converted" else tmp / (name + "-patch")
             report = json.loads(subprocess.check_output([*compiler, "split", path, table, destination, "--audit"]))
             if previous:
                 check(all(row["exceptions"] <= previous[m]["exceptions"] for m, row in report.items()),
                       "lost a structural reading")
+                label = "b3" if name == "derived" else name
+                measurements[label + "_added"] = sum(row["formula"] - previous[m]["formula"]
+                                                     for m, row in report.items())
             previous = report
             write(output / ("sources.json" if name == "structural" else name + "-sources.json"), report)
             coverage = han_coverage(tmp / "b4/first/scope.tsv", path, table)
             write(output / ("han-coverage.json" if name == "primary" else name + "-coverage.json"), coverage)
             prefix = "" if name == "primary" else name + "_"
+            measurements[prefix + "unresolved_bytes"] = (destination / "unresolved.a2").stat().st_size
+            measurements[prefix + "rank_bytes"] = (destination / "ranks.bin").stat().st_size
             for field in ("formula", "exceptions", "excluded"):
                 measurements[prefix + field] = sum(section[field] for section in report.values())
             if name == "primary":
@@ -720,7 +725,7 @@ def compatibility(tmp, output, rebuild=False):
                 measurements[prefix + "tw_matched"] = coverage["TRADITIONAL"]["matched"]
     # Link with no path to the reference or user data.
     image = tmp / "lookup.a2"
-    run(*compiler, "link", sources["transfer"], patch, image, "--audit")
+    run(*compiler, "link", sources["converted"], patch, image, "--audit")
     check(hashlib.sha256(image.read_bytes()).hexdigest() == PRODUCT_SHA256, "wrong A2 version")
     if rebuild:
         metrics = {"reference_free": 1, "control_bytes": image.stat().st_size}
@@ -730,13 +735,6 @@ def compatibility(tmp, output, rebuild=False):
         check(image.read_bytes() == direct.read_bytes(), "different A2 bytes")
         metrics = verify_image(tmp, output, table, image, replay_windows=True)
         metrics.update(measurements)
-        metrics["ids_added"] = metrics["ids_formula"] - metrics["structural_formula"]
-        metrics["b3_added"] = metrics["derived_formula"] - metrics["ids_formula"]
-        metrics["integrated_added"] = metrics["integrated_formula"] - metrics["derived_formula"]
-        metrics["projected_added"] = metrics["projected_formula"] - metrics["integrated_formula"]
-        metrics["nested_added"] = metrics["nested_formula"] - metrics["projected_formula"]
-        metrics["regional_added"] = metrics["regional_formula"] - metrics["nested_formula"]
-        metrics["transfer_added"] = metrics["transfer_formula"] - metrics["regional_formula"]
     metrics["exceptions_bytes"] = (patch / "unresolved.a2").stat().st_size
     metrics["ranks_bytes"] = (patch / "ranks.bin").stat().st_size
     metrics["byte_identical"] = 1
@@ -1029,7 +1027,8 @@ def main(action, output):
                                                        ("regional", "basic", "inside"),
                                                        ("filled", "vacant", "filled"),
                                                        ("transfer", "filled", "transferred"),
-                                                       ("paths", "filled", "paths")):
+                                                       ("paths", "filled", "paths"),
+                                                       ("converted", "paths", "converted")):
                             (output / folder).mkdir()
                             timings = benchmark(tmp, output / folder, (start, profile))
                             metrics.update({folder + "_" + key: value for key, value in timings.items()})

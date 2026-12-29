@@ -1,9 +1,13 @@
 """Synthetic IDS checks. No words, codes, ranks or source tables are read."""
 from pathlib import Path
 import runpy
+import shutil
+import subprocess
+import sys
+from zipfile import ZipFile
 
 
-def check(decoder):
+def check(decoder, job):
     structure = runpy.run_path(str(decoder / "structure.py"))
     parse = structure["parse"]
     assert parse("⿲牛羊馬") == ("⿲", "牛", "羊", "馬")
@@ -79,3 +83,29 @@ def check(decoder):
     assert choose("recovered", emitted(sectioned="s", recursive="t"), "甲", "乙") == ("s", "甲")
     assert choose("recovered", emitted(recursive="t"), "甲", "乙") == ("t", "甲")
     assert choose("recovered", emitted(), "甲", "乙") == ("", "甲")
+
+    # Verify the real IDS columns, including their fallback on an unresolved
+    # final component. A known whole-glyph ending must still win.
+    here = Path(__file__).parent
+    job.mkdir()
+    for path in (decoder / "structure.py", decoder / "visual_order.py",
+                 here / "b3/geometry.py", here / "b5_geometry.py"):
+        shutil.copyfile(path, job / path.name)
+    with ZipFile(job / "Unihan.zip", "w") as archive:
+        archive.writestr("Unihan_Readings.txt", "")
+        archive.writestr("Unihan_Variants.txt", "U+7532\tkSimplifiedVariant\tU+4E59\n")
+    (job / "scope.tsv").write_text("TRADITIONAL\t甲\tT\t甲\t1\nTRADITIONAL\t乙\tT\t乙\t2\n", encoding="utf-8")
+    (job / "shapes.tsv").write_text("R\tT\t木\tt\tn\t-\nR\tT\t口\to\to\t-\n"
+                                  "G\tT\t甲\t0\t?\t木?\nG\tT\t乙\t0\te\t木?\n", encoding="utf-8")
+    (job / "ids.txt").write_text("U+7532\t甲\t⿰木口\nU+4E59\t乙\t⿰木口\n", encoding="utf-8")
+    for name in ("graphics.txt", "decompositions.tsv"):
+        (job / name).touch()
+    stream = subprocess.check_output([sys.executable, "-I", "-S", "-X", "utf8", decoder / "root_rules.py"],
+                                     cwd=job).splitlines()
+    assert len(stream) == 2 * controls["STRIDE"]
+    for column in controls["TREES"]:
+        pos = controls["COLUMNS"].index(column)
+        assert stream[pos].split()[:2] == [b"to", b"o"]
+        assert stream[pos + controls["STRIDE"]].split()[:2] == [b"to", b"e"]
+    assert (job / "conversion.tsv").read_text(encoding="utf-8") == "甲\t乙\n"
+    assert not (job / "traditional.tsv").read_bytes()

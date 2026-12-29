@@ -37,6 +37,31 @@ def transfer(scope, primary, simplified):
                  for choices in (common, variant))
 
 
+def convert(weights, spellings, native, simplified, traditional, known):
+    """Convert output once. Only the directed Unicode field authorizes each mapping."""
+    tw, alternate = defaultdict(set), defaultdict(set)
+
+    def add(groups, mode, key, targets):
+        for char in targets:
+            if (mode, char) in weights and (mode, key, char) not in known:
+                groups[mode, key].add((-weights[mode, char], char))
+
+    # Typing traditional forms keeps the input code, including short codes.
+    for mode, key, char in spellings:
+        if mode == "TRADITIONAL" and key.isalpha():
+            add(tw, "TW_SIMPLIFIED", key, simplified.get(char, (char,)))
+    # Alternative written forms use independent full decompositions only.
+    for mode, key, char in native:
+        if not key.isalpha():
+            continue
+        if mode == "TRADITIONAL":
+            add(alternate, "SIMPLIFIED", key, simplified.get(char, ()))
+        elif mode == "SIMPLIFIED":
+            add(alternate, "TRADITIONAL", key, traditional.get(char, ()))
+    return tuple({k: [c for _, c in sorted(xs)] for k, xs in groups.items()}
+                 for groups in (tw, alternate))
+
+
 def on_existing_paths(reserved, expanded):
     """Allow a new complete code only at an existing interior prefix."""
     reachable = {(mode, code[:n]) for mode, code in reserved for n in range(1, len(code))}

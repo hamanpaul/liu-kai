@@ -56,8 +56,17 @@ pass_criteria:
   - {metric: transfer_added, equals: 1024}
   - {metric: transfer_exceptions, equals: 37807}
   - {metric: transfer_excluded, equals: 120308}
-  - {metric: exceptions_bytes, equals: 313062}
-  - {metric: ranks_bytes, equals: 170562}
+  - {metric: transfer_unresolved_bytes, equals: 313062}
+  - {metric: transfer_rank_bytes, equals: 170562}
+  - {metric: converted_formula, equals: 34760}
+  - {metric: converted_added, equals: 670}
+  - {metric: converted_han_matched, equals: 15493}
+  - {metric: converted_tw_matched, equals: 13486}
+  - {metric: converted_exceptions, equals: 37137}
+  - {metric: converted_excluded, equals: 122839}
+  - {metric: exceptions_bytes, equals: 307660}
+  - {metric: ranks_bytes, equals: 173912}
+  - {metric: control_bytes, equals: 587912}
   - {metric: han_in_scope, equals: 20026}
   - {metric: han_generated, equals: 19828}
   - {metric: han_shipped, equals: 19191}
