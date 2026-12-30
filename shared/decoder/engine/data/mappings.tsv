@@ -321,13 +321,11 @@ fast.b1.011	艹罒丶𭠍人	rfa	-	inner
 fast.b1.012	艹罒丶𭠍人	rfv	-	inner
 fast.b1.013	十㐅乂㐅乂人	dxx	-	inner
 fast.b1.014	丶丶丶丶	f	-	any
-alt.b1.015	與	e	a	any
 fast.b1.016	十目	j	-	inner
 alt.b1.017	丬	g	-	any
 alt.b1.018	丬	bi	-	any
 fast.b1.019	丿厶	w	-	any
 fast.b1.020	人亻人	q	-	any
-alt.b1.021	毌力	qd	-	any
 fast.b1.022	一止丿	tz	-	any
 alt.b1.023	臣𠂉一	rva	-	any
 fast.b1.024	山一	e	-	inner
@@ -410,3 +408,10 @@ alt.b5.035	亼𠕁	bf	-	common.any
 alt.b5.036	宀[⿱一𣥂]	np	-	common.inner
 fast.b5.037	士罒目八	jyd	-	common.second
 alt.b5.038	䖝	x	-	common.any
+style.b7.001	土丷[㇐㇐㇐㇑]	style.124	-	second
+style.b7.002	亠口冖	style.htv	-	start
+style.b7.003	儿木	style.12b	-	end
+style.b7.004	丽[⿸广⿻コ⿰丨丨]比	style.1tb	-	penultimate
+style.b7.005	屮	style.124	-	common.before
+style.b7.006	[⿻丨⿱丷八]罒	style.ht	-	common.any
+style.b7.007	工卂	style.ht	-	common.before

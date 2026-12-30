@@ -104,6 +104,15 @@ void test() {
     invalid([&] { style_code("style.12b","abcd","abcd",'?'); });
     invalid([&] { style_code("style.ht","ab","abe",'e'); });
     invalid([&] { style_code("style.rank","abc","abc",'e'); });
+    invalid([&] { load("style.1\t木人\tstyle.rank\t-\tany\n"); });
+    invalid([&] { load("style.1\t木人\tstyle.ht\ta\tany\n"); });
+    rules = load("style.1\t木人\tstyle.12b\t-\tend\nstyle.2\t木人\tstyle.ht\t-\tpenultimate\n");
+    check(apply(U"木人", "tbn", 'n').empty(), "short reading cannot supply four-key style");
+    auto conditional = apply(U"口八木人", "obtb", 'n');
+    check(conditional.size() == 1 && conditional.front().code == "obn" &&
+          conditional.front().rule_id == "shortcut.style.1", "whole-reading conditional style");
+    auto middle = apply(U"八木人口", "btbo", 'o');
+    check(middle.size() == 1 && middle.front().code == "bo", "penultimate span licenses first and last");
     std::ofstream(directory / "shortcuts.tsv") << "section\ttext\tstyle\nTRADITIONAL\t例\tstyle.ht\n";
     rules = load(rule);
     auto listed = apply(U"口木八", "otb", 'n');

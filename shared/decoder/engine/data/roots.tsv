@@ -62,7 +62,7 @@ root	key	ending	role
 乃	r	p	-
 乇	g	l	-
 乎	h	j	-
-乙	z	?	-
+乙	z	l	fixed-tail
 乚	l	l	-
 乛	y	y	-
 九	k	l	numeral
@@ -160,7 +160,7 @@ root	key	ending	role
 巜	r	?	-
 川	s	i	-
 工	i	e	-
-巫	w	?	-
+巫	w	e	fixed-tail
 已	l	l	-
 巴	c	l	-
 巾	n	i	-
@@ -205,7 +205,7 @@ root	key	ending	role
 比	b	l	-
 毛	m	l	-
 氏	x	x	-
-气	k	?	-
+气	k	l	fixed-tail
 水	w	n	-
 氵	w	a	-
 氶	w	?	-
@@ -251,7 +251,7 @@ root	key	ending	role
 臣	r	e	-
 至	p	?	-
 臼	g	e	-
-與	e	?	-
+與	e	a	fixed-tail
 舟	z	a	fixed-tail
 艸	r	?	-
 艹	r	?	-
@@ -316,7 +316,7 @@ root	key	ending	role
 𠂋	f	?	-
 𠂎	d	?	-
 𠂒	s	?	-
-𠂔	j	?	-
+𠂔	j	p	fixed-tail
 𠃊	l	?	-
 𠃋	u	a	-
 𠃌	y	y	-

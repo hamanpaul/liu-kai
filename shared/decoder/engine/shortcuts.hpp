@@ -25,6 +25,7 @@ struct RootMapping {
         if (position == "inner-end") return start > 0 && after == 0;
         if (position == "inner") return start > 0;
         if (position == "before") return after > 0;
+        if (position == "penultimate") return after == 1;
         if (position == "second") return start == 1;
         if (position == "visible") return start < 3;
         if (position == "near-end") return after < 3;
@@ -46,11 +47,17 @@ inline ShortcutRules load_shortcuts(const fs::path& dir, const RuleData& data, c
         const auto& id = row[0];
         const auto roots = root_sequence(data, row[1]);
         const auto& keys = row[2];
-        const bool fast = keys.size() < roots.size();
-        require(identifier(id) && id.rfind(fast ? "fast." : "alt.", 0) == 0 &&
+        const bool style = keys.rfind("style.", 0) == 0;
+        const bool fast = style || keys.size() < roots.size();
+        require(identifier(id) && id.rfind(style ? "style." : fast ? "fast." : "alt.", 0) == 0 &&
                 ids.insert(id).second, "invalid or duplicate mapping ID");
-        require(!keys.empty() && keys.size() <= 3 &&
-                keys.find_first_not_of("abcdefghijklmnopqrstuvwxyz") == keys.npos, "invalid replacement");
+        if (style) {
+            require(row[3] == "-" && (keys == "style.124" || keys == "style.ht" || keys == "style.htv" ||
+                    keys == "style.12b" || keys == "style.1tb"), "invalid automatic style");
+        } else {
+            require(!keys.empty() && keys.size() <= 3 &&
+                    keys.find_first_not_of("abcdefghijklmnopqrstuvwxyz") == keys.npos, "invalid replacement");
+        }
         require(row[3] == "-" || (row[3].size() == 1 && row[3][0] >= 'a' && row[3][0] <= 'z'),
                 "invalid completion key");
         const auto split = row[4].find('!');
@@ -61,7 +68,7 @@ inline ShortcutRules load_shortcuts(const fs::path& dir, const RuleData& data, c
         require(position == "any" || position == "inner" || position == "before" ||
                 position == "start" || position == "end" || position == "inner-end" ||
                 position == "second" || position == "visible" || position == "near-end" ||
-                position == "short", "invalid position");
+                position == "penultimate" || (position == "short" && !style), "invalid position");
         std::u32string skip;
         if (split != row[4].npos) {
             skip = root_sequence(data, row[4].substr(split + 1));
@@ -88,7 +95,7 @@ inline ShortcutRules load_shortcuts(const fs::path& dir, const RuleData& data, c
 }
 
 inline std::string style_code(std::string_view style, const std::string& keys,
-                              const std::string& full, char tail) {
+                              const std::string& full, char tail, bool optional = false) {
     require(!keys.empty(), "empty shortcut input");
     const std::string ends{keys.front(), keys.back()};
     if (style == "style.ht" && keys.size() >= 3) return ends;
@@ -101,6 +108,7 @@ inline std::string style_code(std::string_view style, const std::string& keys,
         if (style == "style.12b" && tail != '?') return full.substr(0, 2) + tail;
         if (style == "style.1tb" && tail != '?') return ends + tail;
     }
+    if (optional) return {};
     throw std::invalid_argument("unknown or inapplicable shortcut style");
 }
 
@@ -122,6 +130,13 @@ inline void append_shortcuts(Derivations& rows, const ShortcutRules& rules, cons
         for (const auto& rule : group->second) {
             const auto end = i + rule.roots.size();
             if ((rule.common_only && !common) || !rule.applies(parts, i)) continue;
+            if (rule.keys.rfind("style.", 0) == 0) {
+                // The span licenses a whole-reading shortcut, never an
+                // intermediate replacement or an operand of a pair.
+                const auto code = style_code(rule.keys, keys, primary, tail, true);
+                if (valid_code(code) && code != primary) emit(code, rule.kind, rule.id);
+                continue;
+            }
             const auto suffix = rule.keys + keys.substr(end);
             const auto ending = end == parts.size() && rule.tail ? rule.tail : tail;
             const auto code = formula::compose(keys.substr(0, i) + suffix, ending);
