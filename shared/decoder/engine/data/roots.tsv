@@ -22,7 +22,7 @@ root	key	ending	role
 ㇉	k	k	-
 ㇏	n	n	-
 ㇓	p	?	-
-㐄	s	i	-
+㐄	s	j	-
 㐅	x	x	-
 㔾	p	l	-
 㠯	b	o	-
@@ -34,6 +34,7 @@ root	key	ending	role
 七	c	l	numeral
 丅	t	i	-
 丆	l	?	-
+万	v	y	-
 丈	q	x	-
 三	s	e	numeral
 上	f	e	-
@@ -113,7 +114,7 @@ root	key	ending	role
 十	j	j	numeral
 卂	z	?	-
 千	g	j	-
-卅	j	j	-
+卅	s	j	-
 卆	j	?	-
 升	x	j	-
 午	w	j	-
@@ -147,7 +148,7 @@ root	key	ending	role
 寸	a	a	-
 小	s	a	-
 少	s	p	-
-尢	r	l	-
+尢	k	l	-
 尣	r	?	-
 尸	c	y	-
 尹	e	l	-
@@ -160,7 +161,6 @@ root	key	ending	role
 川	s	i	-
 工	i	e	-
 巫	w	?	-
-己	l	l	-
 已	l	l	-
 巳	l	l	-
 巴	c	l	-
@@ -176,7 +176,6 @@ root	key	ending	role
 弓	q	k	-
 弗	v	i	-
 彐	e	e	-
-彑	e	e	-
 彡	m	p	-
 心	h	a	-
 忄	h	a	-
@@ -192,9 +191,9 @@ root	key	ending	role
 斗	d	j	-
 斤	k	i	-
 方	f	y	-
-日	d	e	-
+日	d	o	-
 曰	d	o	-
-曲	q	o	-
+曲	f	o	-
 月	u	e	-
 木	t	n	-
 朩	t	n	-
@@ -231,7 +230,6 @@ root	key	ending	role
 田	q	o	-
 由	q	o	-
 甲	q	i	-
-疋	z	l	-
 癶	j	a	-
 皮	p	x	-
 皿	f	o	-
@@ -328,6 +326,7 @@ root	key	ending	role
 𠃜	c	?	-
 𠄌	i	?	-
 𠄎	k	?	-
+𠅃	j	?	-
 𠕁	m	?	-
 𠘧	r	?	-
 𠘨	r	?	-
@@ -345,6 +344,7 @@ root	key	ending	role
 𧰨	q	n	-
 𩙿	x	?	-
 𫜹	e	?	-
+𫠠	x	?	-
 𫩏	c	?	-
 𭠍	q	?	wall
 𰀁	q	j	-

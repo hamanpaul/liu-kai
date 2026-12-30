@@ -1,4 +1,5 @@
 #include "baseline.hpp"
+#include "full_rules.hpp"
 #include "nonhan.hpp"
 #include "scope.hpp"
 
@@ -21,15 +22,21 @@ void generate(int argc, char** argv) {
     }
     require(options.count("--target") && options.count("--data") && options.count("--out"), "missing option");
     const auto& target = options.at("--target");
-    require(target == "pipeline" || target == "nonhan", "target not implemented");
+    require(target == "pipeline" || target == "nonhan" || target == "full-rules", "target not implemented");
     require(target == "nonhan" || options.count("--inputs"), "missing --inputs");
     const fs::path data = fs::u8path(options.at("--data"));
     const auto scope = load_scope(data / "scope.tsv");
+    if (target == "full-rules")
+        return generate_full(scope, data, fs::u8path(options.at("--inputs")), fs::u8path(options.at("--out")));
     auto rows = target == "nonhan" ? generate_nonhan(scope)
                                    : baseline(scope, data, fs::u8path(options.at("--inputs")));
-    finalize(rows, scope, read_exceptions(data / "exclude.tsv", scope),
-             read_exceptions(data / "literal.tsv", scope));
+    const auto exclusions = read_exceptions(data / "exclude.tsv", scope);
+    const auto literals = read_exceptions(data / "literal.tsv", scope);
+    finalize(rows, scope, exclusions, literals);
     write_tables(fs::u8path(options.at("--out")), rows);
+    std::map<std::string, std::size_t> counts;
+    for (const auto& item : exclusions) ++counts[item.second];
+    for (const auto& [reason, count] : counts) std::clog << "excluded\t" << reason << '\t' << count << '\n';
 }
 } // namespace
 
