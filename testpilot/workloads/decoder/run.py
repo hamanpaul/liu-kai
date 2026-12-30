@@ -307,6 +307,10 @@ def windows_dist():
     image = runtime / "dictionary.a2"
     check(not (runtime / "dictionary.tsv").exists(), "duplicate dictionary")
     check(hashlib.sha256(image.read_bytes()).hexdigest() == PRODUCT_SHA256, "packaged A2 differs")
+    expected = runpy.run_path(str(DECODER / "compile_index.py"))["OVERFLOW_SHA256"]
+    check(hashlib.sha256((runtime / "overflow.a2").read_bytes()).hexdigest() == expected,
+          "packaged overflow index differs")
+    check((runtime / "THIRD_PARTY_NOTICES.md").is_file(), "missing licensing information")
     installer = dist / "release" / f"liu-kai-windows-{version}-x64-setup.exe"
     return version, dist, runtime, installer
 
@@ -377,7 +381,8 @@ def windows_package(tmp, output):
                     "-TestExe", exe, "-ReleaseRoot", dist / "source")
             else:
                 run(exe, package, tmp / "inventory")
-    files = (image, runtime / "BoshiamyTsf.dll", dist / "wix/LiuKai.msi", installer)
+    files = (image, runtime / "overflow.a2", runtime / "THIRD_PARTY_NOTICES.md",
+             runtime / "BoshiamyTsf.dll", dist / "wix/LiuKai.msi", installer)
     write(output / "payload.json", {f.name: {"bytes": f.stat().st_size,
           "sha256": hashlib.sha256(f.read_bytes()).hexdigest()} for f in files})
     return {"image_verified": 1, "tsf_verified": 1, "inventory_verified": 1}
@@ -504,13 +509,16 @@ def event_jar():
 
 def events(tmp, source=SYNTHETIC, compiled=None):
     java = host_library(tmp)
-    contract = runpy.run_path(str(HERE / "layers.py"))["fixture"](tmp)
+    fixture = tmp / "layered-fixture"
+    fixture.mkdir()
+    contract = runpy.run_path(str(HERE / "layers.py"))["fixture"](fixture)
     image = compiled or tmp / "synthetic.bin"
     if not compiled:
         compile_index(source, image)
     jar = event_jar()
+    pair = [image, image.with_name("overflow.a2")] if image.with_name("overflow.a2").is_file() else []
     run(java, "-Djava.library.path=" + str(tmp), "-cp", jar, "ProductLayersKt",
-        tmp / "dictionary.a2", tmp / "overflow.a2", contract)
+        fixture / "dictionary.a2", fixture / "overflow.a2", contract, *pair)
     run(java, "-Djava.library.path=" + str(tmp), "-cp", jar, "DecoderEventsKt",
         source, image, tmp / "events.json")
     return json.loads((tmp / "events.json").read_bytes())
@@ -692,7 +700,7 @@ def product_index(tmp, output):
     check(base.suffix == ".a2", "use the rebuilt A2 image")
     image = tmp / "dictionary.a2"
     compiler = [*PYTHON, DECODER / "compile_index.py", "product"]
-    run(*compiler, base, image)
+    run(*compiler, base, image, "--overflow", base.with_name("overflow.a2"))
     table = control_table(tmp)
     clean_build = tmp / "bootstrap.a2"
     rejected = subprocess.run([*compiler, table, clean_build], capture_output=True)
@@ -703,7 +711,8 @@ def product_index(tmp, output):
     check(hashlib.sha256(image.read_bytes()).hexdigest() == PRODUCT_SHA256, "unexpected product A2")
     if os.name == "nt":
         product_windows_profile(tmp, output, table, image, metrics)
-    write(output / "a2-sha256.json", {"dictionary.a2": PRODUCT_SHA256})
+    write(output / "a2-sha256.json", {"dictionary.a2": PRODUCT_SHA256,
+                                      "overflow.a2": hashlib.sha256((tmp / "overflow.a2").read_bytes()).hexdigest()})
     return {**metrics, "product_identical": 1, "reference_rejected": 1}
 
 
@@ -851,7 +860,7 @@ def apk_footprint(path):
     with zipfile.ZipFile(path) as apk:
         for info in apk.infolist():
             name = info.filename
-            if name in ("assets/bundled.liutable", "assets/dictionary.a2"):
+            if name in ("assets/bundled.liutable", "assets/dictionary.a2", "assets/overflow.a2"):
                 group = "dictionary"
             elif name.startswith("lib/") and name.endswith(".so"):
                 group = "native"

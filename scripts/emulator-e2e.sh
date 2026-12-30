@@ -36,11 +36,11 @@ if [ -n "${LINUX_SDK:-}" ]; then
   AVD_DIR="${ANDROID_AVD_HOME:-$HOME/.android/avd}"
   PATH_MAPPER=identity
 else
-  WIN_HOME=$(wslpath "$(cmd.exe /c 'echo %USERPROFILE%' 2>/dev/null | tr -d '\r')")
+  WIN_HOME=${WIN_HOME:-$(wslpath "$(cmd.exe /c 'echo %USERPROFILE%' 2>/dev/null | tr -d '\r')")}
   WIN_SDK=${WIN_SDK:-$WIN_HOME/AppData/Local/Android/Sdk}
   ADB_EXE="$WIN_SDK/platform-tools/adb.exe"
   EMU_EXE="$WIN_SDK/emulator/emulator.exe"
-  AVD_DIR="$WIN_HOME/.android/avd"
+  AVD_DIR="${ANDROID_AVD_HOME:-$WIN_HOME/.android/avd}"
   PATH_MAPPER=wslpath
 fi
 VENV="$ROOT/testpilot/.venv"
@@ -141,7 +141,7 @@ EOF
 install_apk() {
   local install_path=$1
   if [ -z "${LINUX_SDK:-}" ]; then
-    local stage="$WIN_HOME/AppData/Local/Temp/liu-kai-e2e"
+    local stage="${LIUKAI_E2E_STAGE:-$WIN_HOME/AppData/Local/Temp/liu-kai-e2e}"
     mkdir -p "$stage"
     cp "$1" "$stage/"
     install_path=$(wslpath -w "$stage/$(basename "$1")")
