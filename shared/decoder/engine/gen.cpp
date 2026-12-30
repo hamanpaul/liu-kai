@@ -30,6 +30,16 @@ void generate(int argc, char** argv) {
         return generate_full(scope, data, fs::u8path(options.at("--inputs")), fs::u8path(options.at("--out")));
     auto rows = target == "nonhan" ? generate_nonhan(scope)
                                    : baseline(scope, data, fs::u8path(options.at("--inputs")));
+    if (target == "nonhan") {
+        // The CJK Symbols and Punctuation block also contains a numeral.
+        // Reuse the standalone numeral inventory without loading Han data.
+        for (const auto& [section, form] : scope) {
+            if (form < 0x3000 || form > 0x303f) continue;
+            const auto code = liukai::formula::primary(form, {}, '?', '?', '?', false);
+            if (!code.empty())
+                rows.push_back({section, code, form, section, form, Kind::primary, Origin::native, "baseline.root"});
+        }
+    }
     const auto exclusions = read_exceptions(data / "exclude.tsv", scope);
     const auto literals = read_exceptions(data / "literal.tsv", scope);
     finalize(rows, scope, exclusions, literals);

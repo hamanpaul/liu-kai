@@ -1372,7 +1372,6 @@ TRADITIONAL	c.	！	symbol
 TRADITIONAL	kaa	々	symbol
 TRADITIONAL	naa	々	symbol
 TRADITIONAL	o	○	symbol
-TRADITIONAL	o	〇	symbol
 TRADITIONAL	oo	□	symbol
 TRADITIONAL	s.	？	symbol
 TRADITIONAL	v.	！	symbol
@@ -2727,7 +2726,6 @@ SIMPLIFIED	]v	）	symbol
 SIMPLIFIED	c.	！	symbol
 SIMPLIFIED	kaa	々	symbol
 SIMPLIFIED	naa	々	symbol
-SIMPLIFIED	o	〇	symbol
 SIMPLIFIED	s.	？	symbol
 SIMPLIFIED	v.	！	symbol
 SIMPLIFIED	v[	ⅸ	symbol
@@ -4082,7 +4080,6 @@ TW_SIMPLIFIED	]v	）	symbol
 TW_SIMPLIFIED	c.	！	symbol
 TW_SIMPLIFIED	kaa	々	symbol
 TW_SIMPLIFIED	naa	々	symbol
-TW_SIMPLIFIED	o	〇	symbol
 TW_SIMPLIFIED	s.	？	symbol
 TW_SIMPLIFIED	v.	！	symbol
 TW_SIMPLIFIED	v[	ⅸ	symbol
@@ -5389,7 +5386,6 @@ JAPANESE	ii,	｜	symbol
 JAPANESE	ii.	｜	symbol
 JAPANESE	kaa	々	symbol
 JAPANESE	naa	々	symbol
-JAPANESE	o	〇	symbol
 JAPANESE	s.	？	symbol
 JAPANESE	v.	！	symbol
 JAPANESE	v[	﹁	symbol
