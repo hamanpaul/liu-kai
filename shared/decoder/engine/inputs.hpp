@@ -6,7 +6,7 @@
 
 namespace liukai::engine {
 
-inline void load_inventory(RuleData& data, const fs::path& directory, bool components) {
+inline void load_inventory(RuleData& data, const fs::path& directory, bool components, char region = 'T') {
     read_tsv(directory / "roots.tsv", "root\tkey\tending\trole", [&](const auto& row) {
         char32_t form;
         if (row[3] == "fragment") {
@@ -32,7 +32,7 @@ inline void load_inventory(RuleData& data, const fs::path& directory, bool compo
     });
     require(!data.roots.empty(), "empty inventory");
     if (components) {
-        read_tsv(directory / "components.tsv", "component\tparts", [&](const auto& row) {
+        auto cut = [&](const auto& row) {
             const auto shape = scalar(row[0]);
             const auto text = decode_utf8(row[1]);
             std::u32string parts;
@@ -52,7 +52,26 @@ inline void load_inventory(RuleData& data, const fs::path& directory, bool compo
             require(parts.size() > 1 && parts.find(shape) == parts.npos, "invalid component cut");
             for (auto part : parts) require(data.roots.count(part), "component contains unknown root");
             require(data.components.emplace(shape, std::move(parts)).second, "duplicate component");
+        };
+        read_tsv(directory / "components.tsv", "component\tparts", cut);
+        if (region == 'T') return;
+        // 簡化形有時沿用原部件的多根讀法，優先於共用表的單根。
+        const auto local = directory / (std::string("components-") + region + ".tsv");
+        if (!fs::exists(local)) return;
+        std::set<char32_t> replaced;
+        read_tsv(local, "component\tparts", [&](const auto& row) {
+            const auto shape = scalar(row[0]);
+            require(replaced.insert(shape).second, "duplicate regional component");
+            require(!data.numerals.count(shape) && !data.late.count(shape) &&
+                    !data.dots.count(shape) && !data.walls.count(shape), "cannot replace special root");
+            data.components.erase(shape);
+            data.roots.erase(shape);
+            data.endings.erase(shape);
+            cut(row);
         });
+        for (const auto& entry : data.components)
+            for (auto part : entry.second)
+                require(data.roots.count(part), "regional cut shadows a required root");
     }
 }
 

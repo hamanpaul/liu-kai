@@ -29,7 +29,7 @@ inline Derivations full_rules(const Scope& scope, const fs::path& directory, con
     const auto graphics = region == 'T' ? "animcjk-5bcfade/graphicsZhHant.txt"
                         : region == 'G' ? "graphics-bddc96d.txt" : "animcjk-5bcfade/graphicsJa.txt";
     RuleData data;
-    load_inventory(data, directory, true);
+    load_inventory(data, directory, true, region);
     load_ids(data, inputs / "ids.txt", region);
     load_widths(data, inputs / "Unihan_IRGSources.txt", region);
     const auto strokes = geo::load_strokes(inputs / graphics);

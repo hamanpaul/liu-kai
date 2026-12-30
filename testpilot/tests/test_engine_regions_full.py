@@ -40,3 +40,12 @@ def test_region(generator, tmp_path, target, graphics, code):
     assert rows.read_text(encoding="utf-8").splitlines()[1:] == [key]
     assert sources.read_text(encoding="utf-8").splitlines()[1:] == [
         f"{key}\t{target.upper()}\t林\tprimary\tnative\tfull.structure"]
+
+    # 同一個共用單根，在兩地可由各自的部件取代。
+    (data / "components-G.tsv").write_bytes("component\tparts\n木\t月日\n".encode())
+    (data / "components-J.tsv").write_bytes("component\tparts\n木\t日月\n".encode())
+    subprocess.run([*generator, "--target", target, "--inputs", inputs, "--data", data,
+                    "--out", "out"], cwd=tmp_path, env=PIPELINE["clean_environment"](), check=True)
+    code = "uddd" if target == "simplified" else "dduu"
+    assert rows.read_text(encoding="utf-8").splitlines()[1:] == [f"{target.upper()}\t{code}\t林"]
+    assert f"component.{ord('木')}" in sources.read_text(encoding="utf-8")
