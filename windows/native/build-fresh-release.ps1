@@ -10,6 +10,7 @@ $ErrorActionPreference = 'Stop'
 $repo = Resolve-Existing "$PSScriptRoot\.."
 Assert-Build (-not [string]::IsNullOrWhiteSpace($env:LIUKAI_A2_BASE)) 'Set LIUKAI_A2_BASE to the verified A2 index.'
 $base = Resolve-Existing $env:LIUKAI_A2_BASE
+$overflow = Resolve-Existing (Join-Path (Split-Path -Parent $base) 'overflow.a2')
 $bin = Resolve-Existing $ToolchainBin
 $compiler = Resolve-Existing "$bin\g++.exe"
 $windres = Resolve-Existing "$bin\windres.exe"
@@ -56,10 +57,10 @@ try {
     & "$PSScriptRoot\build-branding.ps1" -Architecture x64 -Compiler $compiler -ResourceCompiler $windres `
         -OutputDll $branding
     Invoke-Native 'A2 compilation failed.' {
-        & python -I -S -B -X utf8 "$repo\..\shared\decoder\compile_index.py" product $base "$x64\dictionary.a2"
+        & python -I -S -B -X utf8 "$repo\..\shared\decoder\compile_index.py" product $base "$x64\dictionary.a2" --overflow $overflow
     }
     foreach ($name in $packageAssets) {
-        if ($name -ne 'dictionary.a2') { Copy-Item -LiteralPath "$repo\assets\$name" -Destination $x64 }
+        if ($name -notin 'dictionary.a2', 'overflow.a2') { Copy-Item -LiteralPath "$repo\assets\$name" -Destination $x64 }
     }
     & "$PSScriptRoot\package-windows.ps1" -X64Only -X64BuildDir $x64 -CLI64Path $cli -BrandingDLLPath $branding `
         -AssetDir $x64 -Version $Version -OutputDir "$seed\package"

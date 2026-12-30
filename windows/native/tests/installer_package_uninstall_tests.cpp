@@ -90,6 +90,7 @@ static bool scenario(const fs::path& package,const fs::path& sandbox) {
     CHECK(plan.inventory.size()>=16&&plan.inventory_fingerprint.size()==64);
     CHECK(std::any_of(plan.inventory.begin(),plan.inventory.end(),[](const p::File& x){return x.relative_path==".liukai-owner";}));
     CHECK(std::any_of(plan.inventory.begin(),plan.inventory.end(),[](const p::File& x){return x.relative_path.find("/package-manifest.json")!=std::string::npos;}));
+    CHECK(std::any_of(plan.inventory.begin(),plan.inventory.end(),[](const p::File& x){return x.relative_path.find("/x64/overflow.a2")!=std::string::npos;}));
 
     // Ownership and read failures refuse both planning and mutation.
     for(const int variant:{0,1,2,3,4}) {
@@ -129,6 +130,25 @@ static bool scenario(const fs::path& package,const fs::path& sandbox) {
     std::string manifest=f::detail::read_text(older/L"package-manifest.json");
     size_t at=0;
     while((at=manifest.find(plan.installed.version,at))!=std::string::npos){manifest.replace(at,plan.installed.version.size(),"older-fixture");at+=13;}
+    // Before the second layer, an installed package had only dictionary.a2.
+    // Neither that layout nor its TSV predecessor may be staged as a new package.
+    for(const auto& arch:{"x64","x86"}) {
+        if (!fs::exists(older/arch)) continue;
+        const auto pos=manifest.find(std::string(arch)+"/overflow.a2");
+        CHECK(pos!=std::string::npos);
+        const auto begin=manifest.rfind('{',pos);
+        const auto end=manifest.find('}',pos);
+        CHECK(begin!=std::string::npos&&end!=std::string::npos);
+        const auto comma=manifest.rfind(',',begin);
+        CHECK(comma!=std::string::npos);
+        manifest.erase(comma,end-comma+1);
+        CHECK(fs::remove(older/arch/L"overflow.a2"));
+    }
+    f::detail::Package old_package;
+    CHECK(!f::detail::parse_manifest(manifest,false,&old_package));
+    {std::ofstream out(older/L"package-manifest.json",std::ios::binary|std::ios::trunc);out<<manifest;}
+    {std::ofstream out(older/L".liukai-version-owner",std::ios::binary|std::ios::trunc);out<<f::detail::version_owner_contents("LiuKai-TSF-v1","older-fixture");}
+    CHECK(p::run(backend,root,false,&plan,&categories).operation==S_OK);
     for(const auto& arch:{"x64","x86"}) {
         if (!fs::exists(older/arch)) continue;
         const auto name=std::string(arch)+"/dictionary.a2";
@@ -137,10 +157,8 @@ static bool scenario(const fs::path& package,const fs::path& sandbox) {
         manifest.replace(pos,name.size(),std::string(arch)+"/dictionary.tsv");
         fs::rename(older/arch/L"dictionary.a2",older/arch/L"dictionary.tsv");
     }
-    f::detail::Package text_package;
-    CHECK(!f::detail::parse_manifest(manifest,false,&text_package));
+    CHECK(!f::detail::parse_manifest(manifest,false,&old_package));
     {std::ofstream out(older/L"package-manifest.json",std::ios::binary|std::ios::trunc);out<<manifest;}
-    {std::ofstream out(older/L".liukai-version-owner",std::ios::binary|std::ios::trunc);out<<f::detail::version_owner_contents("LiuKai-TSF-v1","older-fixture");}
     CHECK(p::run(backend,root,false,&plan,&categories).operation==S_OK);
     CHECK(std::any_of(plan.inventory.begin(),plan.inventory.end(),[](const p::File& x){return x.relative_path=="versions/older-fixture/package-manifest.json";}));
     {std::ofstream out(older/L"x64"/L"dictionary.tsv",std::ios::binary|std::ios::app);out<<"drift";}

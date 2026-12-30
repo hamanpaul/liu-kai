@@ -9,7 +9,7 @@ New-Item -ItemType Directory -Path $package | Out-Null
 $utf8 = New-Object System.Text.UTF8Encoding($false)
 $version = '0.0.0-dev.wrapper-fixture'
 $names = @('BoshiamyTsf.dll','LiuKaiLookup.exe','LiuKaiSettings.exe',
-    'dictionary.a2','readings.tsv','recommended-codes.tsv','recommended-codes-source.json',
+    'dictionary.a2','overflow.a2','readings.tsv','recommended-codes.tsv','recommended-codes-source.json',
     'phonetic-candidates.tsv','phonetic-candidates-source.json','THIRD_PARTY_NOTICES.md')
 $paths = @('LiuKaiInstaller.exe','shared/branding.dll')
 foreach($name in $names){$paths += "versions/$version/x64/$name"}
@@ -42,6 +42,15 @@ $freshJson = $fresh.text | ConvertFrom-Json
 Require ($freshJson.mode -eq 'fresh' -and $freshJson.command_arguments[3] -eq '-' -and
     $freshJson.command_arguments[4] -eq '-' -and $freshJson.command_arguments[5] -eq '-') 'fresh old tokens not absent'
 Require (-not (Test-Path -LiteralPath $install)) 'planning created install root'
+$overflow = "versions/$version/x64/overflow.a2"
+$manifest.files = @($rows | Where-Object { $_.path -cne $overflow })
+[IO.File]::WriteAllText((Join-Path $package 'manifest.json'),($manifest | ConvertTo-Json -Depth 6),$utf8)
+Require ((Run-Plan @()).exit -ne 0) 'new package accepted a first-layer-only manifest'
+$manifest.files = $rows
+[IO.File]::WriteAllText((Join-Path $package 'manifest.json'),($manifest | ConvertTo-Json -Depth 6),$utf8)
+[IO.File]::WriteAllText((Join-Path $package $overflow),'changed',$utf8)
+Require ((Run-Plan @()).exit -ne 0) 'tampered overflow index accepted'
+[IO.File]::WriteAllText((Join-Path $package $overflow), "fixture:$overflow`n", $utf8)
 $machineFresh = Run-Plan @('-MachineComX64')
 Require ($machineFresh.exit -eq 0) 'machine policy fresh plan failed'
 $machineJson = $machineFresh.text | ConvertFrom-Json

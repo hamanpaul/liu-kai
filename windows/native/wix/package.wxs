@@ -170,6 +170,7 @@
                 <File Source="$(var.RuntimeRoot)\dictionary.a2" />
                 <RemoveFile Id="RemoveUpgradeView" Name="dictionary.tsv" On="uninstall" />
               </Component>
+              <Component Id="OverflowA2"><File Source="$(var.RuntimeRoot)\overflow.a2" /></Component>
               <Component Id="Readings"><File Source="$(var.RuntimeRoot)\readings.tsv" /></Component>
               <Component Id="RecommendedCodes"><File Source="$(var.RuntimeRoot)\recommended-codes.tsv" /></Component>
               <Component Id="RecommendedSource">
