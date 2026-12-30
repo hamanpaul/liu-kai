@@ -22,7 +22,7 @@
 |---|---|---|
 | `Unihan_IRGSources.txt` | 繁中全碼讀取 `kTotalStrokes`。 | `d1c817dd7db84295dab0643c277d97c2fa742c245f8824e6736c2a0935095325` |
 | `Unihan_OtherMappings.txt` | `order` 讀取 `kBigFive` 判斷候選類別。 | `4fabda168d04a5ac360809a8bfa377fe54e04fbc069ba67cacad4df03d691fa0` |
-| `Unihan_Readings.txt` | `order` 將 `kHanyuPinlu` 次數加總作為排序依據。 | `575e69c9ad85a4737a889a4f94cbd987042a90a1a6cc16dd3f4ed995c715b17c` |
+| `Unihan_Readings.txt` | `order` 將 `kHanyuPinlu` 次數加總作為排序依據。正式及地區產表以 `kMandarin` 驗證核准的音縮鍵。 | `575e69c9ad85a4737a889a4f94cbd987042a90a1a6cc16dd3f4ed995c715b17c` |
 | `Unihan_Variants.txt` | S1 解壓但未交給規則解析。S6 轉換模組讀取 `kSimplifiedVariant`，目前以合成資料驗收，另驗過正式檔可解析。 | `3f23cd71872633f3350875d25bd388e83b60fa71807634c9a600ec26f38a68ab` |
 
 ## 生成字表的義務

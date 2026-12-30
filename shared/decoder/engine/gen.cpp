@@ -49,9 +49,12 @@ void generate(int argc, char** argv) {
     }
     const fs::path data = fs::u8path(options.at("--data"));
     const auto scope = load_scope(data / "scope.tsv");
+    const auto recoveries = complete || release
+        ? recovery::load(data / "recoveries.tsv", fs::u8path(options.at("--inputs")), scope) : recovery::Plan{};
     // Linked readings need the same snapshot of all three native inventories
     // for an individual section as for a release. Filter only after conversion.
-    const bool linked = complete && fs::exists(data / "variant-links.tsv");
+    const bool linked = complete && (fs::exists(data / "variant-links.tsv") ||
+                                    !recoveries.local.empty() || !recoveries.cuts.empty() || !recoveries.donors.empty());
     if (target == "full-rules")
         return generate_full(scope, data, fs::u8path(options.at("--inputs")), fs::u8path(options.at("--out")));
     const auto mode = converted ? Section::tw_simplified : target == "simplified" ? Section::simplified :
@@ -119,7 +122,8 @@ void generate(int argc, char** argv) {
     }
     Derivations overflow;
     if (release || linked)
-        overflow = append_release(rows, scope, data, fs::u8path(options.at("--inputs")), exclusions, literals, release);
+        overflow = append_release(rows, scope, data, fs::u8path(options.at("--inputs")), exclusions, literals,
+                                  recoveries, release);
     else
         finalize(rows, output_scope, exclusions, literals);
     if (linked)

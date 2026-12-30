@@ -68,21 +68,29 @@ inline Derivations limit_overflow(Derivations& overflow, const Derivations& rows
 
 inline Derivations append_release(Derivations& rows, const Scope& scope, const fs::path& data,
                                   const fs::path& inputs, const Exceptions& exclusions,
-                                  const Exceptions& literals, bool emit_overflow) {
-    Derivations extra_traditional, extra_simplified, overflow;
+                                  const Exceptions& literals, const recovery::Plan& recoveries, bool emit_overflow) {
+    Derivations extra_traditional, extra_simplified, converted, overflow;
     const auto native_han = [&](Section section, Derivations& extra) {
         return full_rules(scope, data, inputs, section,
                           section == Section::traditional || fs::exists(data / "mappings.tsv"),
-                          emit_overflow ? &extra : nullptr);
+                          emit_overflow ? &extra : nullptr, &recoveries);
     };
     auto traditional = native_han(Section::traditional, extra_traditional);
     auto simplified = native_han(Section::simplified, extra_simplified);
     auto japanese = native_han(Section::japanese, overflow);
-    Derivations converted;
+    // Explicit TW self readings only apply in TW. They must not affect the native merge inputs.
+    const auto tw = std::stable_partition(simplified.begin(), simplified.end(), [](const auto& row) {
+        return row.section == Section::simplified;
+    });
+    converted.insert(converted.end(), std::make_move_iterator(tw), std::make_move_iterator(simplified.end()));
+    simplified.erase(tw, simplified.end());
     // Link the direct readings once, before splitting the two layers.
     // Neither unlisted alternatives nor literals may enter the donor snapshot.
     append_linked_readings(data / "variant-links.tsv", inputs, scope,
                            {&traditional, &simplified, &converted, &japanese});
+    const std::array groups{&traditional, &simplified, &converted, &japanese};
+    recovery::append_readings(recoveries.cuts, groups, exclusions);
+    recovery::append_readings(recoveries.donors, groups, exclusions);
     const auto finish = [&](Section section, Derivations& result, Derivations& extra) {
         const auto han_only = [section](const Exceptions& entries) {
             Exceptions filtered;

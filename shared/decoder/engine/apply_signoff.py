@@ -13,6 +13,7 @@ HEADERS = {
     "exclude.tsv": EXCEPTION_HEADER,
     "shortcuts.tsv": "section\ttext\tstyle",
     "readings.tsv": "section\ttext\trule_id",
+    "recoveries.tsv": "section\ttext\tmethod",
 }
 LITERAL_REASONS = {
     "unclassified": "no-rule-found-for-approved-code",
@@ -79,6 +80,11 @@ def apply_signoff(approved, data):
         elif disposition == "適用清單" and reason.startswith(("style.", "alt.opt.", "fast.opt.")):
             name = "shortcuts.tsv" if reason.startswith("style.") else "readings.tsv"
             tables[name].add((section, text, reason))
+        elif disposition == "適用清單" and reason.startswith("recover."):
+            recovery = (section, text, reason)
+            if recovery in tables["recoveries.tsv"]:
+                raise ValueError(f"{context}: duplicate recovery assignment")
+            tables["recoveries.tsv"].add(recovery)
         else:
             raise ValueError(f"{context}: unsupported disposition or reason: {disposition}/{reason}")
 
