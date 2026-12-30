@@ -166,6 +166,13 @@ def compare(reference, generated, sources, target, ordered=None):
               "sections": section_counts}
     if ordered is not None:
         report["row_mismatch"] = sum(a != b for a, b in zip_longest(reference, ordered))
+        if target == "release":
+            for section in SECTIONS:
+                reference_section = (row for row in reference if row[0] == section)
+                ordered_section = (row for row in ordered if row[0] == section)
+                section_counts[section]["row_mismatch"] = sum(
+                    a != b for a, b in zip_longest(reference_section, ordered_section)
+                )
     if target == "full-rules":
         report["full_rules"] = full_rules_metrics(expected, matched, sources)
     if target == "nonhan":

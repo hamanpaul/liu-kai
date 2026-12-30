@@ -2,6 +2,7 @@
 #include "conversion.hpp"
 #include "full_rules.hpp"
 #include "nonhan.hpp"
+#include "release.hpp"
 #include "scope.hpp"
 
 #include <iostream>
@@ -25,8 +26,9 @@ void generate(int argc, char** argv) {
     const auto& target = options.at("--target");
     const bool native = target == "traditional" || target == "simplified" || target == "japanese";
     const bool converted = target == "tw-simplified";
+    const bool release = target == "release";
     const bool complete = native || converted;
-    require(complete || target == "pipeline" || target == "nonhan" || target == "full-rules",
+    require(complete || release || target == "pipeline" || target == "nonhan" || target == "full-rules",
             "target not implemented");
     require(target == "nonhan" || options.count("--inputs"), "missing --inputs");
     const fs::path data = fs::u8path(options.at("--data"));
@@ -66,8 +68,8 @@ void generate(int argc, char** argv) {
         // the complete mode can validate exceptions against S4 Han rules.
         for (auto it = entries.begin(); it != entries.end();) {
             const auto& key = it->first;
-            const bool applies = complete ? std::get<0>(key) == mode
-                                             : !han_form(std::get<2>(key));
+            const bool applies = release || (complete ? std::get<0>(key) == mode
+                                             : !han_form(std::get<2>(key)));
             if (applies) ++it;
             else it = entries.erase(it);
         }
@@ -96,7 +98,10 @@ void generate(int argc, char** argv) {
                                                 scope, inputs / "Unihan_Variants.txt");
         rows.insert(rows.end(), han.begin(), han.end());
     }
-    finalize(rows, output_scope, exclusions, literals);
+    if (release)
+        append_release(rows, scope, data, fs::u8path(options.at("--inputs")), exclusions, literals);
+    else
+        finalize(rows, output_scope, exclusions, literals);
     write_tables(fs::u8path(options.at("--out")), rows);
     std::map<std::string, std::size_t> counts;
     for (const auto& item : exclusions) ++counts[item.second];
