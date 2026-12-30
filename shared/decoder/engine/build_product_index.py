@@ -1,4 +1,4 @@
-"""Generate the approved first-layer product index from pinned public inputs."""
+"""Generate both approved product indexes from pinned public inputs."""
 import argparse
 from hashlib import sha256
 from http.client import HTTPException
@@ -102,8 +102,11 @@ def cached_input(cache, name, pin):
 
 
 def build_product(cache, output):
-    cache.mkdir(parents=True, exist_ok=True)
     output = output.absolute()
+    overflow = output.with_name("overflow.a2")
+    if output == overflow:
+        raise ValueError("base output must differ from overflow.a2")
+    cache.mkdir(parents=True, exist_ok=True)
     output.parent.mkdir(parents=True, exist_ok=True)
     env = clean_environment()
     with TemporaryDirectory(prefix="product-index-", dir=output.parent) as temporary:
@@ -119,10 +122,17 @@ def build_product(cache, output):
         subprocess.run([*gen, "--target", "product", "--data", "data", "--inputs", "inputs", "--out", "out"],
                        cwd=work, env=env, check=True)
         subprocess.run([*order, "--rows", "out/rows.tsv", "--rules", "data/order.tsv",
-                        "--inputs", "inputs", "--out", "out/ordered.tsv"], cwd=work, env=env, check=True)
+                        "--inputs", "inputs", "--out", "out/ordered.tsv",
+                        "--overflow-rows", "out/overflow-rows.tsv", "--overflow-out", "out/overflow.tsv"],
+                       cwd=work, env=env, check=True)
         compiler = [sys.executable, "-I", "-S", "-B", "-X", "utf8", ENGINE.parent / "compile_index.py"]
         subprocess.run([*compiler, "out/ordered.tsv", "out/generated.a2"], cwd=work, env=env, check=True)
-        subprocess.run([*compiler, "product", "out/generated.a2", "out/approved.a2"], cwd=work, env=env, check=True)
+        subprocess.run([*compiler, "overflow", "out/overflow.tsv", "out/generated-overflow.a2"],
+                       cwd=work, env=env, check=True)
+        # Verify both digests before replacing either published image.
+        subprocess.run([*compiler, "product", "out/generated.a2", "out/approved.a2",
+                        "--overflow", "out/generated-overflow.a2"], cwd=work, env=env, check=True)
+        (work / "out/overflow.a2").replace(overflow)
         (work / "out/approved.a2").replace(output)
     return sha256(output.read_bytes()).hexdigest()
 
@@ -130,13 +140,15 @@ def build_product(cache, output):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cache", type=Path, required=True, help="directory for verified public inputs")
-    parser.add_argument("--output", type=Path, required=True, help="path to the generated A2 index")
+    parser.add_argument("--output", type=Path, required=True, help="base A2 path; also writes overflow.a2 beside it")
     args = parser.parse_args()
     try:
         digest = build_product(args.cache, args.output)
     except (ValueError, OSError, BadZipFile, subprocess.CalledProcessError) as error:
         parser.exit(1, f"{parser.prog}: {error}\n")
     print(f"{digest}  {args.output}")
+    overflow = args.output.with_name("overflow.a2")
+    print(f"{sha256(overflow.read_bytes()).hexdigest()}  {overflow}")
 
 
 if __name__ == "__main__":

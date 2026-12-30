@@ -2,6 +2,8 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
+import struct
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -64,6 +66,70 @@ class ProductIndexTests(unittest.TestCase):
             self.assertEqual(self.builder.cached_input(self.cache, "ids.txt", pin), self.payload)
         download.assert_called_once_with(pin["url"])
         self.assertEqual(list(self.cache.iterdir()), [self.cache / "ids.txt"])
+
+    def test_base_cannot_replace_the_overflow_image(self):
+        with self.assertRaisesRegex(ValueError, "overflow.a2"):
+            self.builder.build_product(self.cache, self.work / "overflow.a2")
+
+
+class ProductCompilerTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.work = Path(temporary.name)
+        spec = importlib.util.spec_from_file_location("compile_index", ENGINE.parent / "compile_index.py")
+        self.compiler = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.compiler)
+
+    def compile(self, *arguments):
+        with patch.object(sys, "argv", ["compile_index.py", *map(str, arguments)]):
+            self.compiler.main()
+
+    def test_overflow_wide_order_and_offsets(self):
+        sections = {name: [] for name in self.compiler.MODES}
+        count = 131071
+        rows = sections["TRADITIONAL"]
+        rows.extend((self.compiler.key("xy"), 0x30000 - i, 0, i, 2) for i in range(count))
+        image = self.compiler.encode_overflow(sections)
+        self.assertEqual(struct.unpack_from("<8s4I", image), (b"LKAI0002", 0x80000000 | count, 0, 0, 0))
+        reverse = 32 + 8 * count
+        buckets = reverse + 4 * count
+        self.assertEqual(struct.unpack_from("<I", image, reverse)[0], count - 1)
+        self.assertEqual(struct.unpack_from("<I", image, buckets + 4 * 1024)[0], count)
+        self.assertEqual(len(image), buckets + 4 * 1025 + 2 * ((count + 31) // 32 + 1))
+        self.assertEqual(self.compiler.source_rows(image, overflow=True), sections)
+        with self.assertRaisesRegex(ValueError, "too many rows"):
+            self.compiler.encode(sections)
+        rows.append((self.compiler.key("z"), ord("字"), 0, count, 1))
+        with self.assertRaisesRegex(ValueError, "too many rows"):
+            self.compiler.encode_overflow(sections)
+
+    def test_package_verified_pair_and_reject_corrupt_overflow(self):
+        tsv = self.work / "table.tsv"
+        base = self.work / "base.a2"
+        extra = self.work / "extra.a2"
+        output = self.work / "dictionary.a2"
+        overflow = self.work / "overflow.a2"
+        report = self.work / "report.txt"
+        header = "section\tcode\ttext\tfreq\torder\n"
+        tsv.write_text(header + "TRADITIONAL\ta\t甲\t5\t0\n", encoding="utf-8")
+        self.compile(tsv, base)
+        tsv.write_text(header + "TRADITIONAL\ta\t乙\t0\t0\n", encoding="utf-8")
+        self.compile("overflow", tsv, extra)
+        self.assertEqual(struct.unpack_from("<8sI", base.read_bytes()), (b"LKAI0001", 1))
+        self.assertEqual(struct.unpack_from("<8sI", extra.read_bytes()), (b"LKAI0002", 0x80000001))
+        self.compiler.BASE_SHA256 = hashlib.sha256(base.read_bytes()).hexdigest()
+        self.compiler.OVERFLOW_SHA256 = hashlib.sha256(extra.read_bytes()).hexdigest()
+        self.compile("product", base, self.work / "standalone.a2")
+        self.assertFalse(overflow.exists())
+        with self.assertRaisesRegex(ValueError, "unapproved overflow"):
+            self.compile("product", base, output, "--overflow", base, "--report", report)
+        self.assertFalse(any(path.exists() for path in (output, overflow, report)))
+        self.compile("product", base, output, "--overflow", extra, "--report", report)
+        self.assertEqual(output.read_bytes(), base.read_bytes())
+        self.assertEqual(overflow.read_bytes(), extra.read_bytes())
+        for pin in (self.compiler.BASE_SHA256, self.compiler.OVERFLOW_SHA256):
+            self.assertIn(pin[:16], report.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

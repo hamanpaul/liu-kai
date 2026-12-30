@@ -352,10 +352,13 @@ public:
 #ifdef __cpp_exceptions
 // Stable storage for adapters that own a loaded image rather than a mapping.
 class Image {
-    const std::string bytes_;
+    const std::string bytes_,extra_bytes_;
 public:
     const Index index;
-    explicit Image(std::string bytes): bytes_(std::move(bytes)), index(bytes_) {}
+    const std::optional<Index> overflow;
+    explicit Image(std::string bytes,std::string extra={}):
+        bytes_(std::move(bytes)), extra_bytes_(std::move(extra)), index(bytes_),
+        overflow(Index::parse_overflow(extra_bytes_)) {}
     Image(const Image&)=delete;
     Image& operator=(const Image&)=delete;
 };
