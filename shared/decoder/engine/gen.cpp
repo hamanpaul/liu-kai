@@ -22,12 +22,30 @@ void generate(int argc, char** argv) {
     }
     require(options.count("--target") && options.count("--data") && options.count("--out"), "missing option");
     const auto& target = options.at("--target");
-    require(target == "pipeline" || target == "nonhan" || target == "full-rules", "target not implemented");
+    const bool regional = target == "simplified" || target == "japanese";
+    require(regional || target == "pipeline" || target == "nonhan" || target == "full-rules", "target not implemented");
     require(target == "nonhan" || options.count("--inputs"), "missing --inputs");
     const fs::path data = fs::u8path(options.at("--data"));
     const auto scope = load_scope(data / "scope.tsv");
     if (target == "full-rules")
         return generate_full(scope, data, fs::u8path(options.at("--inputs")), fs::u8path(options.at("--out")));
+    if (regional) {
+        const auto section = target == "simplified" ? Section::simplified : Section::japanese;
+        Scope local;
+        for (const auto& entry : scope)
+            if (entry.first == section) local.insert(entry);
+        auto rows = full_rules(local, data, fs::u8path(options.at("--inputs")), section);
+        const auto nonhan = generate_nonhan(local);
+        rows.insert(rows.end(), nonhan.begin(), nonhan.end());
+        auto exceptions = [&](const char* name) {
+            Exceptions selected;
+            for (const auto& entry : read_exceptions(data / name, scope))
+                if (std::get<0>(entry.first) == section) selected.insert(entry);
+            return selected;
+        };
+        finalize(rows, local, exceptions("exclude.tsv"), exceptions("literal.tsv"));
+        return write_tables(fs::u8path(options.at("--out")), rows);
+    }
     auto rows = target == "nonhan" ? generate_nonhan(scope)
                                    : baseline(scope, data, fs::u8path(options.at("--inputs")));
     if (target == "nonhan") {

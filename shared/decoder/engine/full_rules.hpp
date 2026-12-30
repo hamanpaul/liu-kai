@@ -22,12 +22,17 @@ inline void refine_endings(RuleData& data, const geo::Strokes& strokes) {
     }
 }
 
-inline Derivations full_rules(const Scope& scope, const fs::path& directory, const fs::path& inputs) {
+inline Derivations full_rules(const Scope& scope, const fs::path& directory, const fs::path& inputs,
+                              Section target = Section::traditional) {
+    require(target != Section::tw_simplified, "expected native section");
+    const char region = target == Section::traditional ? 'T' : target == Section::simplified ? 'G' : 'J';
+    const auto graphics = region == 'T' ? "animcjk-5bcfade/graphicsZhHant.txt"
+                        : region == 'G' ? "graphics-bddc96d.txt" : "animcjk-5bcfade/graphicsJa.txt";
     RuleData data;
     load_inventory(data, directory, true);
-    load_ids(data, inputs / "ids.txt", 'T');
-    load_widths(data, inputs / "Unihan_IRGSources.txt", 'T');
-    const auto strokes = geo::load_strokes(inputs / "animcjk-5bcfade/graphicsZhHant.txt");
+    load_ids(data, inputs / "ids.txt", region);
+    load_widths(data, inputs / "Unihan_IRGSources.txt", region);
+    const auto strokes = geo::load_strokes(inputs / graphics);
     refine_endings(data, strokes);
     std::u32string roots;
     for (const auto& entry : data.roots) roots += entry.first;
@@ -42,7 +47,9 @@ inline Derivations full_rules(const Scope& scope, const fs::path& directory, con
     }
     Derivations rows;
     for (const auto& [section, form] : scope) {
-        if (section != Section::traditional) continue;
+        if (section != target) continue;
+        // 假名等符號也可能是部件。地區模式交回非漢字產生器，保留獨立數字。
+        if (target != Section::traditional && form < 0x3400 && !data.numerals.count(form)) continue;
         const auto reading = reader.read(form);
         const auto found = strokes.find(form);
         const auto code = found == strokes.end()
