@@ -1,10 +1,10 @@
 # Third-party notices
 
-## Unicode Unihan Database（`core/src/main/resources/readings.tsv`）
+## Unicode Unihan Database
 
 `readings.tsv` 由 `liu-kai-cli gen-readings` 自 Unicode Unihan Database 18.0.0（`Unihan_Readings.txt` 的 `kMandarin` 欄位）轉換產生。
 
-`shared/decoder/engine/data/variant-links.tsv` 中 `source` 為 `unihan` 的字對，取自同一資料庫的異體字與繁簡字欄位，適用下列同一授權。
+`shared/decoder/engine/data/variant-links.tsv` 中 `source` 為 `unihan` 的字對，取自 Unicode Unihan Database 17.0.0 的異體字與繁簡字欄位。兩份資料均適用下列授權。
 
 ```text
 UNICODE LICENSE V3

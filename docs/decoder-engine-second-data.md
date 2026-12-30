@@ -1,10 +1,20 @@
 # 共用拆字引擎外部資料授權查核
 
-查核以 [`decoder.py` 的 `ENGINE_INPUTS`](../testpilot/liu_kai_testpilot/decoder.py) 與 [雙線介面契約](decoder-engine-interfaces.md) 為範圍。下列 SHA-256 皆以本機快取的原始位元組重算。公開散布欄記錄上游條款允許的範圍，本專案的第三方整份資料仍放在 repo 外。
+查核以 [`decoder.py` 的 `ENGINE_INPUTS`](../testpilot/liu_kai_testpilot/decoder.py)、[雙線介面契約](decoder-engine-interfaces.md) 與[產品的固定公開輸入清單](../shared/decoder/engine/public-inputs.json) 為範圍。下列 SHA-256 皆以本機快取的原始位元組重算。公開散布欄記錄上游條款允許的範圍。
+
+## 產品散布裁決（2026-12-31）
+
+- 上游整份資料與生成字表均不提交至 Git。發行建置取得固定版本的公開原檔並核對 SHA-256，快取命中時也重驗雜湊。
+- 第一層與 repo 已公開的字表相同。改由引擎生成第一層不增加新的散布內容。
+- 第二層保守視為含上游衍生內容。產品開始內含第二層時，Windows 安裝檔與 Android APK 均須隨附 CHISE／CJKVI（GPL-2.0-or-later）、Arphic Public License、Unicode License 的聲明與全文，並指明對應來源，包括發行 commit 與固定輸入。聲明檔於接入第二層的下一批製作。
+- 擴充字檔不進產品。
+- 專案程式碼授權（根目錄 `LICENSE`）在本次裁決範圍之外，待使用者決定。
+
+以上是專案決策，以下各項未查核事項仍保留。本文件不提供法律意見。
 
 ## 公開輸入與原檔散布
 
-路徑相對於 `LIUKAI_BENCH_DATA/inputs/`。
+TestPilot 的路徑相對於 `LIUKAI_BENCH_DATA/inputs/`。產品建置把 U、I、T、G、J 放入指令指定的公開快取。X 用於擴充字驗收。
 
 | 代號 | 檔案與來源版本 | SHA-256 | 原檔隨公開 repo 散布 |
 |---|---|---|---|
@@ -29,7 +39,7 @@
 
 - **Unihan** 的檔頭連向 Unicode 使用條款，Unicode 17.0.0 的 UCD 說明確認該目錄是正式資料。Unicode License v3 允許使用、修改、合併和散布。若字表保留或改編 Unicode 資料，須將著作權及許可聲明隨字表或配套文件散布。僅在計算時使用筆畫數、類別與字頻，最終字表對這些欄位的保留程度須在正式產物確認。打繁出簡使用的對應關係應在發行聲明標示。 [UCD 17.0.0 說明](https://www.unicode.org/Public/17.0.0/ucd/ReadMe.txt) · [Unicode 使用條款](https://www.unicode.org/copyright.html) · [Unicode License v3](https://www.unicode.org/license.txt)
 - **CJKVI／CHISE** 的 IDS 拆解受上游條款約束。CJKVI 固定版 README 對 `ids.txt` 指向 CHISE。CHISE 固定版的套件聲明是 GPL 第 2 版或更新版，並說明部分 `IDS-UCS*` 資料源自 CDP。CDP 的逐筆來源與額外權利屬未查核。GPL 第 2 版第 0 節以輸出內容是否構成基於原作品的作品為準。單純執行建表不會觸發 GPL。若散布的字表重製或改編 IDS 中受保護的內容，依選用的 GPL 版本提供對應來源及授權。僅含字、輸入碼與權重的成品是否仍構成衍生資料，未查核。 [CJKVI 固定版 README](https://github.com/cjkvi/cjkvi-ids/tree/86b4d16159f0079437870408f0ca186e529015db#licenses) · [CHISE 固定版 README](https://github.com/chise/ids/blob/705448fa48702f98de8a23bd69349028270c9814/README.md#license) · [GPL 第 2 版](https://spdx.org/licenses/GPL-2.0-or-later.html)
-- **AnimCJK／Make Me a Hanzi** 的三份筆畫檔皆由各自固定版的 `COPYING` 指定 Arphic Public License。Arphic 條款將字形修改及格式轉換納入衍生字型。散布受其約束的修改版須保留授權、在每份修改檔顯著標明修改內容與時間，並提供適用同條款的完整修改版。繁中全碼以筆畫中線和幾何產碼，字表欄位沒有筆畫路徑。僅包含由筆跡推得的字碼是否仍構成該條款所稱的衍生字型，未查核。G、J 尚無實際生成案例可核對輸出。 [AnimCJK 固定版 COPYING](https://github.com/parsimonhi/animCJK/blob/5bcfadee2ecdea8f87bea22fef6985017b116191/licenses/COPYING.txt) · [Arphic Public License](https://github.com/parsimonhi/animCJK/blob/5bcfadee2ecdea8f87bea22fef6985017b116191/licenses/APL/english/ARPHICPL.TXT) · [Make Me a Hanzi 固定版 COPYING](https://github.com/skishore/makemeahanzi/blob/bddc96d41bef78427ed0e034e9f7e31d71fd1b92/COPYING)
+- **AnimCJK／Make Me a Hanzi** 的三份筆畫檔皆由各自固定版的 `COPYING` 指定 Arphic Public License。Arphic 條款將字形修改及格式轉換納入衍生字型。散布受其約束的修改版須保留授權、在每份修改檔顯著標明修改內容與時間，並提供適用同條款的完整修改版。繁中全碼以筆畫中線和幾何產碼，字表欄位沒有筆畫路徑。僅包含由筆跡推得的字碼是否仍構成該條款所稱的衍生字型，未查核。G、J 的輸出仍待就授權逐項核對。 [AnimCJK 固定版 COPYING](https://github.com/parsimonhi/animCJK/blob/5bcfadee2ecdea8f87bea22fef6985017b116191/licenses/COPYING.txt) · [Arphic Public License](https://github.com/parsimonhi/animCJK/blob/5bcfadee2ecdea8f87bea22fef6985017b116191/licenses/APL/english/ARPHICPL.TXT) · [Make Me a Hanzi 固定版 COPYING](https://github.com/skishore/makemeahanzi/blob/bddc96d41bef78427ed0e034e9f7e31d71fd1b92/COPYING)
 
 ## 工作程式讀取的資料
 
@@ -39,11 +49,9 @@
 | `engine-compile` | 無 | MinGW GCC 和 Android NDK clang 各自編譯並連結合成探針、`gen.cpp` 和 `order.cpp`。`compile-report.json` 依平台與檔名記錄結束碼及編譯器診斷。 |
 | `engine-nonhan` | 無 | 產表讀本庫 `scope.tsv`、`literal.tsv`、`exclude.tsv`。比對讀固定基準與生成列及來源。 |
 | `engine-full-rules` | U、I、T | 讀 U 的 IRGSources、I 的 IDS、T 的筆畫中線，以及本庫 `scope.tsv`、`roots.tsv` 和 `components.tsv`。比對讀 147 個固定例字及生成列與來源，並讀 `components.tsv` 核計共用次數。工作程式另外暫存 `roots_numerals.inc`。 |
-| `engine-traditional` | U、I、T | 工作程式仍為骨架。外掛僅檢查宣告檔案與固定基準是否存在。 |
-| `engine-simplified` | U、I、G | 同上。 |
-| `engine-tw-simplified` | U、I、T、G | 同上。獨立的 C++ 轉換模組可解析 U 的 Variants，工作程式尚未呼叫。 |
-| `engine-japanese` | U、I、J | 工作程式仍為骨架。外掛僅檢查宣告檔案與固定基準是否存在。 |
-| `engine-release` | U、I、T、G、J、X | 工作程式仍為骨架。X 尚未由這批引擎工作程式讀取。 |
+| `engine-traditional`、`engine-simplified`、`engine-tw-simplified`、`engine-japanese` | 各案例的 `ENGINE_INPUTS` | 產表使用對應地區的筆畫輸入。涉及對應字讀法與復原規則時，另載入三區共用的讀法來源。各案例再與固定基準比對。 |
+| `engine-release` | U、I、T、G、J、X | 產出第一層、第二層與擴充字驗收用字表。固定基準供後續比較，X 只用於擴充字。 |
+| 產品索引 | U、I、T、G、J | 讀取核對過的公開輸入與 repo 規則，生成並排序四模式第一層，再編成 A2。 |
 
 本庫規則資料以 [`shared/decoder/engine/data/`](../shared/decoder/engine/data) 的 Git 版本為準。根與共用部件承接既有規則，收字範圍、順位覆寫及本批符號例外取自固定基準。外部資料的授權與這些基準衍生檔的散布權須各自查核。
 

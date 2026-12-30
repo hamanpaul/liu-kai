@@ -130,11 +130,19 @@ jobs:
           name: windows-doctor-test-diagnostics-${{ github.sha }}
           path: windows/build/release-tests/doctor/**/*.log
           if-no-files-found: warn
-      - name: Prepare equivalent test index from the public Windows baseline
+      - name: Cache pinned public dictionary inputs
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/liukai-public-inputs
+          key: liukai-product-inputs-v1-${{ hashFiles('shared/decoder/engine/public-inputs.json') }}
+      - name: Generate first-layer product index
         shell: pwsh
         run: |
-          $base = Join-Path $env:RUNNER_TEMP 'ci-baseline.a2'
-          python -I -S -B -X utf8 ..\shared\decoder\compile_index.py .\assets\dictionary.tsv $base
+          $base = Join-Path $env:RUNNER_TEMP 'liukai-product.a2'
+          $cache = Join-Path $env:RUNNER_TEMP 'liukai-public-inputs'
+          $toolchain = Join-Path '${{ steps.msys.outputs.msys2-location }}' 'mingw64\bin'
+          $env:PATH = $toolchain + ';' + $env:PATH
+          python -I -S -B -X utf8 ..\shared\decoder\engine\build_product_index.py --cache $cache --output $base
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           "LIUKAI_A2_BASE=$base" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
       - name: Build installer from Windows version and source commit
