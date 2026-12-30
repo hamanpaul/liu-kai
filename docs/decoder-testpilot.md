@@ -12,6 +12,12 @@
 
 `decoder-engine-traditional` 先隔離產表並驗證上述兩個雜湊，再由 `compare --target full-rules` 讀取基準。`report.json` 的 `full_rules` 同時列出主碼及任一全碼命中率。此階段不生成簡碼，測例仍保留後續階段的零欠帳條件。
 
+`debt-reasons.tsv` 逐列標記排查方向，`debt-reasons.json` 列出筆數及代表例。分類只讀 `compare` 的缺列和多產清單，不更動 `report.json` 的未分類欠帳，也不由碼長猜測用途。
+
+- 已產碼但缺該列，暫列「缺規則」，包含尚未判明用途的其他碼。
+- 未產碼時，沿繁中 IDS 尋找未解的具名末端，排除整字本身、已知字根與部件、圈號筆數。依整個繁中範圍內不同母字數最多的末端分流，兩字以上列「缺部件」，一字列「單字專用部件」。
+- 找不到上述線索的未產碼字列「資料缺或異體」，仍需人工區分缺資料、異體或未實作的結構規則。多產列直接沿用 `extra.tsv`。
+
 ## 環境
 
 從 repo 根目錄執行。以下使用 PowerShell、CPython 3.11.9、JDK 17 與 MinGW-w64 的 g++。Linux 的執行檔位於 `testpilot/.venv/bin`。用 `CXX` 指定支援 GCC 旗標的單一編譯器路徑，並將其工具目錄加入 PATH。CI 使用合成資料。
