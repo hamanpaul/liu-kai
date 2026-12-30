@@ -42,9 +42,10 @@ def stage(tmp):
     engine = DECODER / "engine"
     for name in ("formula.hpp", "terminal.hpp", "primary.hpp"):
         shutil.copyfile(DECODER / name, tmp / name)
-    for path in [engine / "gen.cpp", *engine.glob("*.hpp"), *engine.glob("tests/*.hpp"),
-                 engine / "tests/main_modules.cpp", *engine.glob("data/roots*.tsv"),
-                 *engine.glob("data/roots*.inc"), *engine.glob("data/components*.tsv"),
+    for path in [engine / "gen.cpp", *engine.glob("*.hpp"), engine / "tests/structure_tests.hpp",
+                 engine / "tests/tail_tests.hpp", engine / "tests/main_modules.cpp", engine / "tests/lesson_gen.cpp",
+                 engine / "tests/geometry.cpp",
+                 engine / "data/roots.tsv", engine / "data/roots_numerals.inc", engine / "data/components.tsv",
                  *engine.glob("data/scope.tsv")]:
         dest = tmp / path.relative_to(DECODER)
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -58,44 +59,76 @@ def run(tmp, output):
     flags = [env.get("CXX", "g++"), "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror"]
     passed_modules = set()
     passed, failures = [], []
-    report = {"lessons_sha256": LESSON_SHA}
+    product_scope = (tmp / "engine/data/scope.tsv").is_file()
+    report = {"lessons_sha256": LESSON_SHA, "scope": "product" if product_scope else "public-ids"}
 
     def measure():
-        for source, binary in (("engine/tests/main_modules.cpp", "modules"), ("engine/gen.cpp", "gen")):
+        source_gen = "engine/gen.cpp" if product_scope else "engine/tests/lesson_gen.cpp"
+        for source, binary in (("engine/tests/main_modules.cpp", "modules"), ("engine/tests/geometry.cpp", "geometry"),
+                               (source_gen, "gen")):
             result = subprocess.run([*flags, source, "-o", binary], cwd=tmp, env=env, capture_output=True)
             if result.returncode:
                 report["compiler_error"] = result.stderr.decode("utf-8", "replace")[:3000]
                 report["failed_source"] = source
                 return
         suffix = ".exe" if os.name == "nt" else ""
+        subprocess.run([tmp / ("geometry" + suffix)], cwd=tmp, env=env, check=True, capture_output=True)
         probe = subprocess.run([tmp / ("modules" + suffix)], cwd=tmp, env=env, check=True, capture_output=True)
         ids = [int(line) for line in probe.stdout.splitlines()]
         if len(ids) != len(set(ids)) or not set(ids) <= set(range(1, 14)):
             raise ValueError("invalid module probe")
         passed_modules.update(ids)
-        subprocess.run([tmp / ("gen" + suffix), "--target", "full-rules", "--inputs", "inputs",
-                        "--data", "engine/data", "--out", "result"], cwd=tmp, env=env, check=True)
+        command = [tmp / ("gen" + suffix)]
+        glyphs = None
+        if product_scope:
+            command.extend(["--target", "full-rules", "--inputs", "inputs", "--data", "engine/data", "--out", "result"])
+        else:
+            # Exercise the same C++ core before the tools line delivers the scope.
+            lines = (tmp / "inputs/ids.txt").read_text(encoding="utf-8").splitlines()
+            forms = {line.split("\t")[1] for line in lines if line and not line.startswith("#")}
+            glyphs = "".join(sorted(forms | examples.keys())).encode()
+        subprocess.run(command, input=glyphs, cwd=tmp, env=env, check=True)
         rows = (tmp / "result/rows.tsv").read_bytes()
         sources = (tmp / "result/sources.tsv").read_bytes()
         report["rows_sha256"] = hashlib.sha256(rows).hexdigest()
         report["sources_sha256"] = hashlib.sha256(sources).hexdigest()
-        keys = set(rows.decode().splitlines()[1:])
-        verified = set()
-        for row in sources.decode().splitlines()[1:]:
+        raw_keys = rows.decode().splitlines()
+        if raw_keys[0] != "section\tcode\ttext" or raw_keys[1:] != sorted(set(raw_keys[1:])):
+            raise ValueError("invalid full-rules rows")
+        keys = set(raw_keys[1:])
+        verified, generated = set(), {}
+        usage = {}
+        raw_sources = sources.decode().splitlines()
+        if raw_sources[0] != "section\tcode\ttext\tinput_section\tinput_form\tkind\torigin\trule_id":
+            raise ValueError("invalid source header")
+        for row in raw_sources[1:]:
             section, code, text, mode, form, kind, origin, rule = row.split("\t")
             key = "\t".join((section, code, text))
             if (section != "TRADITIONAL" or section != mode or text != form or not rule or
                     origin != "native" or kind not in ("primary", "alternate") or key not in keys):
                 raise ValueError("invalid lesson provenance")
             verified.add(key)
+            if form in examples:
+                generated.setdefault(form, set()).add(code)
+            if rule.startswith("component."):
+                component = chr(int(rule.split(".")[1]))
+                if component != form:
+                    usage.setdefault(component, set()).add(form)
+        cuts = (tmp / "engine/data/components.tsv").read_text(encoding="utf-8").splitlines()[1:]
+        report["component_users"] = {line[0]: len(usage.get(line[0], ())) for line in cuts}
+        report["unshared_components"] = [part for part, count in report["component_users"].items() if count < 2]
         if keys != verified:
             raise ValueError("missing lesson provenance")
         for form, code in examples.items():
             (passed if f"TRADITIONAL\t{code}\t{form}" in keys else failures).append(form)
+        report["differences"] = {form: {"expected": examples[form], "generated": sorted(generated.get(form, ()))}
+                                 for form in failures}
 
     measure()
     report.update(modules=sorted(passed_modules), failed_examples=failures)
     (output / "lessons.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    if report.get("unshared_components"):
+        raise ValueError("unshared component cut, see lessons.json")
     return {"rule_modules": len(passed_modules), "examples_tested": len(passed) + len(failures),
             "examples_passed": len(passed), "examples_failed": len(failures),
             "reference_free": int("LIUKAI_REFERENCE_TSV" not in env and "rows_sha256" in report)}
