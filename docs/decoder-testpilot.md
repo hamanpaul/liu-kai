@@ -1512,6 +1512,8 @@ S4-B 沿用主碼命中字的原分組，另對 421 個主碼未命中的字依�
 | 游、遊 | [OpenCC 繁轉簡對照](https://github.com/BYVoid/OpenCC/blob/master/data/dictionary/TSCharacters.txt) |
 | 演、縯 | [縯的簡轉用例](https://shyyp.net/w/%E7%B8%AF)，只用於查字。Unihan 簡化形為𬙂，繁簡轉換表不變 |
 
+`region` 只允許借用另一原生模式中同一個 Unicode 字的直接讀法。三區共用相同的快照，既有的 `alt.region.*`、`alt.variant.*` 和新加的 `alt.link.*` 均不得再供其他字借用。這保留當區的原始筆跡與主碼。例外清單的適用列只統計 `shortcuts.tsv` 和 `readings.tsv`，字對適用數另計。
+
 ## 量測解讀
 
 - 共用索引使用 `LKAI0001` 格式，由 [編譯器](../shared/decoder/compile_index.py) 建立。實驗中四個模式均以合成順位權重編譯。每份索引核對 3,817,216 組一至四鍵的完整輸入空間，並另測輔助鍵。B3 沒有取代產品匯入、長碼、詞組或個人權重的處理。

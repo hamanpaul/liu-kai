@@ -84,23 +84,28 @@ inline void append_linked_readings(const fs::path& file, const fs::path& inputs,
         for (const auto& row : *group)
             if (row.origin == Origin::native && row.section != Section::tw_simplified &&
                 (row.kind == Kind::primary || row.kind == Kind::alternate || row.kind == Kind::shortcut) &&
-                row.rule_id.rfind("alt.variant.", 0) != 0 && row.rule_id.rfind("alt.link.", 0) != 0)
+                row.rule_id.rfind("alt.variant.", 0) != 0 && row.rule_id.rfind("alt.link.", 0) != 0 &&
+                row.rule_id.rfind("alt.region.", 0) != 0)
                 snapshot[row.text].emplace(row.section, row.code);
     std::set<std::tuple<Section, char32_t, char32_t>> seen;
     read_tsv(file, "section\ttext\tdonor\tsource", [&](const auto& row) {
         const auto target = section_of(row[0]);
         const auto form = scalar(row[1]), donor = scalar(row[2]);
-        require(form != donor && scope.count({target, form}) && snapshot.count(donor),
+        const bool regional = row[3] == "region";
+        require((form == donor) == regional && scope.count({target, form}) && snapshot.count(donor),
                 "invalid variant link");
-        require(row[3] == "reviewed" || (row[3] == "unihan" && edges.count(std::minmax(form, donor))),
+        require(regional || row[3] == "reviewed" || (row[3] == "unihan" && edges.count(std::minmax(form, donor))),
                 "unverified variant link");
         require(seen.emplace(target, form, donor).second, "duplicate variant link");
+        auto& output = *sections_out.at(static_cast<unsigned>(target));
+        const auto start = output.size();
         for (const auto& [region, code] : snapshot.at(donor)) {
+            if (regional && region == target) continue;
             const auto id = "alt.link." + std::string(sections.at(static_cast<unsigned>(region))) + "." +
                             std::to_string(static_cast<unsigned>(donor));
-            sections_out.at(static_cast<unsigned>(target))->push_back(
-                {target, code, form, target, form, Kind::alternate, Origin::native, id});
+            output.push_back({target, code, form, target, form, Kind::alternate, Origin::native, id});
         }
+        require(output.size() != start, "no independent donor reading");
     });
 }
 

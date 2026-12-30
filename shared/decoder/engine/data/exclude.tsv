@@ -60,6 +60,7 @@ TRADITIONAL	befw	甉	generated-alternate-absent-from-reference
 TRADITIONAL	beqf	鯗	generated-primary-absent-from-reference
 TRADITIONAL	beqr	養	generated-alternate-absent-from-reference
 TRADITIONAL	bfe	仺	generated-primary-absent-from-reference
+TRADITIONAL	bfj	侖	generated-alternate-absent-from-reference
 TRADITIONAL	bfnn	湊	generated-alternate-absent-from-reference
 TRADITIONAL	bgg	並	generated-alternate-absent-from-reference
 TRADITIONAL	bgx	妆	generated-primary-absent-from-reference
@@ -82,6 +83,7 @@ TRADITIONAL	bnld	勌	generated-alternate-absent-from-reference
 TRADITIONAL	bor	況	generated-alternate-absent-from-reference
 TRADITIONAL	bprf	凞	generated-primary-absent-from-reference
 TRADITIONAL	bqe	朆	generated-shortcut-absent-from-reference
+TRADITIONAL	bqj	単	generated-alternate-absent-from-reference
 TRADITIONAL	bra	阠	generated-alternate-absent-from-reference
 TRADITIONAL	bta	顊	generated-shortcut-absent-from-reference
 TRADITIONAL	btmb	顊	generated-primary-absent-from-reference
@@ -92,8 +94,12 @@ TRADITIONAL	bxkb	釜	generated-primary-absent-from-reference
 TRADITIONAL	bye	壮	generated-primary-absent-from-reference
 TRADITIONAL	bye	壯	generated-alternate-absent-from-reference
 TRADITIONAL	byob	館	generated-alternate-absent-from-reference
+TRADITIONAL	cdfw	遷	generated-alternate-absent-from-reference
 TRADITIONAL	ce	襾	generated-primary-absent-from-reference
+TRADITIONAL	cea	蟳	generated-shortcut-absent-from-reference
 TRADITIONAL	cer	輲	generated-shortcut-absent-from-reference
+TRADITIONAL	cgn	蛌	generated-alternate-absent-from-reference
+TRADITIONAL	cgn	軱	generated-alternate-absent-from-reference
 TRADITIONAL	chd	蜊	generated-alternate-absent-from-reference
 TRADITIONAL	chdt	蟍	generated-alternate-absent-from-reference
 TRADITIONAL	chox	蝳	generated-primary-absent-from-reference
@@ -111,11 +117,12 @@ TRADITIONAL	crut	檕	generated-shortcut-absent-from-reference
 TRADITIONAL	csa	柬	generated-shortcut-absent-from-reference
 TRADITIONAL	csia	鑋	generated-shortcut-absent-from-reference
 TRADITIONAL	csmb	屭	generated-shortcut-absent-from-reference
+TRADITIONAL	cuh	恵	generated-alternate-absent-from-reference
 TRADITIONAL	cuia	鑋	generated-shortcut-absent-from-reference
 TRADITIONAL	cuya	鑋	generated-shortcut-absent-from-reference
 TRADITIONAL	cwbu	蜬	generated-primary-absent-from-reference
 TRADITIONAL	cwf	蟡	generated-primary-absent-from-reference
-TRADITIONAL	cy	尸	generated-primary-absent-from-reference
+TRADITIONAL	cy	尸	generated-alternate-and-primary-absent-from-reference
 TRADITIONAL	da	奪	generated-alternate-absent-from-reference
 TRADITIONAL	daa	刅	generated-primary-absent-from-reference
 TRADITIONAL	daqr	残	generated-primary-absent-from-reference
@@ -125,17 +132,18 @@ TRADITIONAL	dbn	辦	generated-alternate-absent-from-reference
 TRADITIONAL	dcn	曎	generated-shortcut-absent-from-reference
 TRADITIONAL	ddcr	晩	generated-alternate-absent-from-reference
 TRADITIONAL	deu	最	generated-alternate-absent-from-reference
-TRADITIONAL	dg	殲	generated-alternate-absent-from-reference
 TRADITIONAL	di	峏	generated-shortcut-absent-from-reference
 TRADITIONAL	dil	奄	generated-alternate-absent-from-reference
 TRADITIONAL	dilf	鵪	generated-alternate-absent-from-reference
 TRADITIONAL	dnmh	惖	generated-primary-absent-from-reference
 TRADITIONAL	dnn	刄	generated-primary-absent-from-reference
+TRADITIONAL	dnql	鬮	generated-alternate-absent-from-reference
 TRADITIONAL	drrq	曅	generated-shortcut-absent-from-reference
 TRADITIONAL	dui	殌	generated-shortcut-absent-from-reference
 TRADITIONAL	dunf	鵖	generated-shortcut-absent-from-reference
 TRADITIONAL	dv	莫	generated-shortcut-absent-from-reference
 TRADITIONAL	dvmw	逿	generated-shortcut-absent-from-reference
+TRADITIONAL	eab	鄩	generated-shortcut-absent-from-reference
 TRADITIONAL	eaqy	峸	generated-alternate-absent-from-reference
 TRADITIONAL	eat	酴	generated-alternate-absent-from-reference
 TRADITIONAL	ebf	崙	generated-alternate-absent-from-reference
@@ -156,7 +164,7 @@ TRADITIONAL	eed	晋	generated-alternate-absent-from-reference
 TRADITIONAL	eepx	飁	generated-alternate-absent-from-reference
 TRADITIONAL	eeq	翯	generated-shortcut-absent-from-reference
 TRADITIONAL	eeqq	豳	generated-primary-absent-from-reference
-TRADITIONAL	eey	羽	generated-primary-absent-from-reference
+TRADITIONAL	eey	羽	generated-alternate-and-primary-absent-from-reference
 TRADITIONAL	efds	爒	generated-alternate-absent-from-reference
 TRADITIONAL	efl	爒	generated-shortcut-absent-from-reference
 TRADITIONAL	efn	炙	generated-alternate-absent-from-reference
@@ -176,9 +184,11 @@ TRADITIONAL	eti	亍	generated-primary-absent-from-reference
 TRADITIONAL	eubs	镽	generated-shortcut-absent-from-reference
 TRADITIONAL	ewn	隸	generated-alternate-absent-from-reference
 TRADITIONAL	eww	幽	generated-primary-absent-from-reference
+TRADITIONAL	ex	与	generated-alternate-absent-from-reference
 TRADITIONAL	ezj	孠	generated-shortcut-absent-from-reference
 TRADITIONAL	ezpp	夒	generated-primary-absent-from-reference
 TRADITIONAL	fae	匳	generated-shortcut-absent-from-reference
+TRADITIONAL	faee	翿	generated-shortcut-absent-from-reference
 TRADITIONAL	fbn	典	generated-primary-absent-from-reference
 TRADITIONAL	fbuf	鶺	generated-shortcut-absent-from-reference
 TRADITIONAL	fc	艷	generated-alternate-absent-from-reference
@@ -189,7 +199,9 @@ TRADITIONAL	fddl	豔	generated-alternate-absent-from-reference
 TRADITIONAL	fdnc	豔	generated-alternate-absent-from-reference
 TRADITIONAL	fdnl	豔	generated-alternate-absent-from-reference
 TRADITIONAL	fe	匸	generated-primary-absent-from-reference
+TRADITIONAL	fea	燖	generated-shortcut-absent-from-reference
 TRADITIONAL	fesa	黻	generated-shortcut-absent-from-reference
+TRADITIONAL	ffa	燽	generated-shortcut-absent-from-reference
 TRADITIONAL	fffx	飊	generated-alternate-absent-from-reference
 TRADITIONAL	ffpr	兠	generated-primary-absent-from-reference
 TRADITIONAL	ffx	熰	generated-shortcut-absent-from-reference
@@ -223,6 +235,7 @@ TRADITIONAL	gebc	輿	generated-primary-absent-from-reference
 TRADITIONAL	gedf	婖	generated-alternate-absent-from-reference
 TRADITIONAL	gedh	婖	generated-alternate-absent-from-reference
 TRADITIONAL	gek	嫵	generated-shortcut-absent-from-reference
+TRADITIONAL	gfa	嬦	generated-shortcut-absent-from-reference
 TRADITIONAL	ghd	娳	generated-alternate-absent-from-reference
 TRADITIONAL	gj	爿	generated-primary-absent-from-reference
 TRADITIONAL	gjm	嬻	generated-shortcut-absent-from-reference
@@ -234,7 +247,7 @@ TRADITIONAL	gn	關	generated-alternate-absent-from-reference
 TRADITIONAL	gnbd	獎	generated-alternate-absent-from-reference
 TRADITIONAL	gnec	蝅	generated-alternate-absent-from-reference
 TRADITIONAL	gnna	璺	generated-primary-absent-from-reference
-TRADITIONAL	gnnd	釁	generated-primary-absent-from-reference
+TRADITIONAL	gnnd	釁	generated-alternate-and-primary-absent-from-reference
 TRADITIONAL	gnnf	爂	generated-primary-absent-from-reference
 TRADITIONAL	gnnf	爨	generated-primary-absent-from-reference
 TRADITIONAL	gnnm	舋	generated-primary-absent-from-reference
@@ -259,12 +272,14 @@ TRADITIONAL	hda	鋫	generated-alternate-absent-from-reference
 TRADITIONAL	hdbf	馦	generated-alternate-absent-from-reference
 TRADITIONAL	hdh	悡	generated-alternate-absent-from-reference
 TRADITIONAL	he	恒	generated-alternate-absent-from-reference
+TRADITIONAL	hea	憳	generated-shortcut-absent-from-reference
 TRADITIONAL	hedf	悿	generated-alternate-absent-from-reference
 TRADITIONAL	hedh	悿	generated-alternate-absent-from-reference
 TRADITIONAL	hee	秉	generated-primary-absent-from-reference
 TRADITIONAL	hef	拜	generated-primary-absent-from-reference
 TRADITIONAL	heih	穂	generated-primary-absent-from-reference
 TRADITIONAL	hev	恒	generated-alternate-absent-from-reference
+TRADITIONAL	hfa	懤	generated-shortcut-absent-from-reference
 TRADITIONAL	hfp	墽	generated-shortcut-absent-from-reference
 TRADITIONAL	hfx	慪	generated-shortcut-absent-from-reference
 TRADITIONAL	hgj	稈	generated-alternate-absent-from-reference
@@ -272,6 +287,7 @@ TRADITIONAL	hhd	悧	generated-alternate-absent-from-reference
 TRADITIONAL	hke	堭	generated-shortcut-absent-from-reference
 TRADITIONAL	hmeb	惧	generated-primary-absent-from-reference
 TRADITIONAL	hnk	憹	generated-shortcut-absent-from-reference
+TRADITIONAL	hnql	龝	generated-alternate-absent-from-reference
 TRADITIONAL	hoed	悞	generated-alternate-absent-from-reference
 TRADITIONAL	hogn	悞	generated-alternate-absent-from-reference
 TRADITIONAL	hp	麥	generated-alternate-absent-from-reference
@@ -288,6 +304,7 @@ TRADITIONAL	ib	郵	generated-alternate-absent-from-reference
 TRADITIONAL	idcb	讒	generated-alternate-absent-from-reference
 TRADITIONAL	iee	丄	generated-primary-absent-from-reference
 TRADITIONAL	ier	諯	generated-shortcut-absent-from-reference
+TRADITIONAL	ii	甲	generated-alternate-absent-from-reference
 TRADITIONAL	ilbf	譧	generated-alternate-absent-from-reference
 TRADITIONAL	ilhz	諄	generated-alternate-absent-from-reference
 TRADITIONAL	inf	鴨	generated-alternate-absent-from-reference
@@ -296,6 +313,7 @@ TRADITIONAL	ipe	歸	generated-alternate-absent-from-reference
 TRADITIONAL	ipen	帰	generated-primary-absent-from-reference
 TRADITIONAL	ipn	帥	generated-alternate-absent-from-reference
 TRADITIONAL	iqd	冑	generated-primary-absent-from-reference
+TRADITIONAL	iqi	甲	generated-alternate-absent-from-reference
 TRADITIONAL	iqif	鴨	generated-alternate-absent-from-reference
 TRADITIONAL	iqxa	曵	generated-primary-absent-from-reference
 TRADITIONAL	irl	凣	generated-primary-absent-from-reference
@@ -314,6 +332,7 @@ TRADITIONAL	jbf	掄	generated-alternate-absent-from-reference
 TRADITIONAL	jbn	真	generated-alternate-and-shortcut-absent-from-reference
 TRADITIONAL	jdaa	刱	generated-primary-absent-from-reference
 TRADITIONAL	jdcb	攙	generated-alternate-absent-from-reference
+TRADITIONAL	jea	撏	generated-shortcut-absent-from-reference
 TRADITIONAL	jedf	掭	generated-alternate-absent-from-reference
 TRADITIONAL	jedh	掭	generated-alternate-absent-from-reference
 TRADITIONAL	jef	拝	generated-primary-absent-from-reference
@@ -322,6 +341,7 @@ TRADITIONAL	jfoz	攍	generated-primary-absent-from-reference
 TRADITIONAL	jfyu	襬	generated-alternate-absent-from-reference
 TRADITIONAL	jgd	挿	generated-primary-absent-from-reference
 TRADITIONAL	jgd	揷	generated-primary-absent-from-reference
+TRADITIONAL	jh	恵	generated-alternate-absent-from-reference
 TRADITIONAL	jhee	揯	generated-primary-absent-from-reference
 TRADITIONAL	jii	卄	generated-primary-absent-from-reference
 TRADITIONAL	jjml	矗	generated-shortcut-absent-from-reference
@@ -355,8 +375,10 @@ TRADITIONAL	kbld	斟	generated-alternate-absent-from-reference
 TRADITIONAL	kblq	戡	generated-alternate-absent-from-reference
 TRADITIONAL	kbn	其	teaching-rule-code-absent-from-reference
 TRADITIONAL	kddq	琉	generated-alternate-absent-from-reference
+TRADITIONAL	kea	璕	generated-shortcut-absent-from-reference
 TRADITIONAL	kefq	琉	generated-alternate-absent-from-reference
 TRADITIONAL	kerq	琉	generated-alternate-absent-from-reference
+TRADITIONAL	kfaf	瓙	generated-shortcut-absent-from-reference
 TRADITIONAL	khd	琍	generated-alternate-absent-from-reference
 TRADITIONAL	khox	瑇	generated-primary-absent-from-reference
 TRADITIONAL	kjm	瓄	generated-shortcut-absent-from-reference
@@ -427,6 +449,7 @@ TRADITIONAL	lu	離	generated-alternate-absent-from-reference
 TRADITIONAL	luk	袞	generated-alternate-absent-from-reference
 TRADITIONAL	lula	龘	generated-shortcut-absent-from-reference
 TRADITIONAL	luln	龑	generated-primary-absent-from-reference
+TRADITIONAL	lxa	虱	generated-alternate-absent-from-reference
 TRADITIONAL	lxuu	離	generated-alternate-absent-from-reference
 TRADITIONAL	lye	莊	generated-alternate-absent-from-reference
 TRADITIONAL	lzka	孰	generated-shortcut-absent-from-reference
@@ -479,12 +502,16 @@ TRADITIONAL	nee	写	generated-primary-absent-from-reference
 TRADITIONAL	nee	寫	generated-alternate-absent-from-reference
 TRADITIONAL	neib	寅	generated-primary-absent-from-reference
 TRADITIONAL	neiq	戭	generated-primary-absent-from-reference
+TRADITIONAL	nex	写	generated-alternate-absent-from-reference
 TRADITIONAL	nex	寫	generated-alternate-absent-from-reference
+TRADITIONAL	nfa	幬	generated-shortcut-absent-from-reference
 TRADITIONAL	nfat	鵌	generated-alternate-absent-from-reference
 TRADITIONAL	nfrn	鶳	generated-shortcut-absent-from-reference
 TRADITIONAL	nfu	寈	generated-alternate-absent-from-reference
+TRADITIONAL	ngn	觚	generated-alternate-absent-from-reference
 TRADITIONAL	ngnf	写	generated-alternate-absent-from-reference
 TRADITIONAL	nk	竅	generated-alternate-absent-from-reference
+TRADITIONAL	nkf	写	generated-alternate-absent-from-reference
 TRADITIONAL	nkf	寫	generated-alternate-absent-from-reference
 TRADITIONAL	nkv	竅	generated-alternate-absent-from-reference
 TRADITIONAL	nlft	寕	generated-primary-absent-from-reference
@@ -506,6 +533,7 @@ TRADITIONAL	odm	呾	generated-alternate-absent-from-reference
 TRADITIONAL	odmm	啺	generated-alternate-absent-from-reference
 TRADITIONAL	odr	彆	generated-alternate-absent-from-reference
 TRADITIONAL	oe	毌	generated-primary-absent-from-reference
+TRADITIONAL	oea	噚	generated-shortcut-absent-from-reference
 TRADITIONAL	oeaf	嘫	generated-alternate-absent-from-reference
 TRADITIONAL	ohd	唎	generated-alternate-absent-from-reference
 TRADITIONAL	olhr	喨	generated-alternate-absent-from-reference
@@ -536,6 +564,7 @@ TRADITIONAL	oun	詠	generated-alternate-absent-from-reference
 TRADITIONAL	ovep	啣	generated-primary-absent-from-reference
 TRADITIONAL	ovx	喓	generated-shortcut-absent-from-reference
 TRADITIONAL	owf	噅	generated-primary-absent-from-reference
+TRADITIONAL	ox	民	generated-alternate-absent-from-reference
 TRADITIONAL	oxe	毌	generated-alternate-absent-from-reference
 TRADITIONAL	oyeb	呉	generated-primary-absent-from-reference
 TRADITIONAL	oyom	嘭	generated-alternate-absent-from-reference
@@ -554,6 +583,7 @@ TRADITIONAL	pch	僡	generated-shortcut-absent-from-reference
 TRADITIONAL	pcn	睾	generated-shortcut-absent-from-reference
 TRADITIONAL	pdoo	乔	generated-alternate-absent-from-reference
 TRADITIONAL	pdr	喬	generated-alternate-absent-from-reference
+TRADITIONAL	pdwt	楽	generated-alternate-absent-from-reference
 TRADITIONAL	pec	使	generated-primary-absent-from-reference
 TRADITIONAL	pes	綿	generated-alternate-absent-from-reference
 TRADITIONAL	pffj	乖	generated-primary-absent-from-reference
@@ -596,6 +626,7 @@ TRADITIONAL	pxm	偱	generated-alternate-absent-from-reference
 TRADITIONAL	pxup	儍	generated-alternate-absent-from-reference
 TRADITIONAL	pxv	儀	generated-alternate-absent-from-reference
 TRADITIONAL	pzep	印	generated-primary-absent-from-reference
+TRADITIONAL	qbqj	弾	generated-alternate-absent-from-reference
 TRADITIONAL	qei	擊	generated-alternate-absent-from-reference
 TRADITIONAL	qezp	獿	generated-primary-absent-from-reference
 TRADITIONAL	qhd	猁	generated-alternate-absent-from-reference
@@ -630,10 +661,12 @@ TRADITIONAL	rd	獲	generated-alternate-absent-from-reference
 TRADITIONAL	rdnc	豔	generated-alternate-absent-from-reference
 TRADITIONAL	rdo	蒼	generated-shortcut-absent-from-reference
 TRADITIONAL	re	廿	generated-primary-absent-from-reference
+TRADITIONAL	rea	蕁	generated-shortcut-absent-from-reference
 TRADITIONAL	rec	菫	generated-primary-absent-from-reference
 TRADITIONAL	reqb	黄	generated-alternate-absent-from-reference
 TRADITIONAL	rews	蘨	generated-alternate-absent-from-reference
 TRADITIONAL	rezp	虁	generated-primary-absent-from-reference
+TRADITIONAL	rfa	薵	generated-shortcut-absent-from-reference
 TRADITIONAL	rfd	蘴	generated-shortcut-absent-from-reference
 TRADITIONAL	rfx	蓲	generated-shortcut-absent-from-reference
 TRADITIONAL	rggr	荊	generated-alternate-absent-from-reference
@@ -665,6 +698,7 @@ TRADITIONAL	rqd	薈	generated-shortcut-absent-from-reference
 TRADITIONAL	rrj	茻	generated-primary-absent-from-reference
 TRADITIONAL	rrqf	鷨	generated-shortcut-absent-from-reference
 TRADITIONAL	rrx	葻	generated-alternate-absent-from-reference
+TRADITIONAL	rs	蔬	generated-alternate-absent-from-reference
 TRADITIONAL	rsid	葝	generated-shortcut-absent-from-reference
 TRADITIONAL	rsjl	禃	generated-primary-absent-from-reference
 TRADITIONAL	rsmt	禷	generated-shortcut-absent-from-reference
@@ -703,6 +737,7 @@ TRADITIONAL	ryd	着	generated-alternate-absent-from-reference
 TRADITIONAL	ryi	節	generated-alternate-absent-from-reference
 TRADITIONAL	ryka	蓺	generated-shortcut-absent-from-reference
 TRADITIONAL	ryka	蓻	generated-shortcut-absent-from-reference
+TRADITIONAL	ryl	蔬	generated-alternate-absent-from-reference
 TRADITIONAL	rypd	着	generated-alternate-absent-from-reference
 TRADITIONAL	ryy	芩	generated-shortcut-absent-from-reference
 TRADITIONAL	rzoa	蓾	generated-primary-absent-from-reference
@@ -739,6 +774,7 @@ TRADITIONAL	tek	橅	generated-shortcut-absent-from-reference
 TRADITIONAL	tens	橓	generated-primary-absent-from-reference
 TRADITIONAL	tfp	梔	generated-alternate-absent-from-reference
 TRADITIONAL	tgl	橅	generated-shortcut-absent-from-reference
+TRADITIONAL	tgn	柧	generated-alternate-absent-from-reference
 TRADITIONAL	thd	梸	generated-alternate-absent-from-reference
 TRADITIONAL	the	棅	generated-primary-absent-from-reference
 TRADITIONAL	tjyd	櫝	generated-shortcut-absent-from-reference
@@ -784,6 +820,7 @@ TRADITIONAL	ufpp	鮣	generated-primary-absent-from-reference
 TRADITIONAL	ufq	魻	generated-primary-absent-from-reference
 TRADITIONAL	ufqu	鯥	generated-shortcut-absent-from-reference
 TRADITIONAL	ufrn	鰤	generated-shortcut-absent-from-reference
+TRADITIONAL	ugn	胍	generated-alternate-absent-from-reference
 TRADITIONAL	uj	才	generated-primary-absent-from-reference
 TRADITIONAL	ull	甩	generated-shortcut-absent-from-reference
 TRADITIONAL	unpb	臏	generated-alternate-absent-from-reference
@@ -802,6 +839,7 @@ TRADITIONAL	uwr	霽	generated-alternate-absent-from-reference
 TRADITIONAL	uwux	颻	generated-alternate-absent-from-reference
 TRADITIONAL	uzez	脻	generated-alternate-absent-from-reference
 TRADITIONAL	vbef	鬑	generated-alternate-absent-from-reference
+TRADITIONAL	vea	襑	generated-shortcut-absent-from-reference
 TRADITIONAL	vevd	勧	generated-primary-absent-from-reference
 TRADITIONAL	vevi	歓	generated-primary-absent-from-reference
 TRADITIONAL	vevr	観	generated-primary-absent-from-reference
@@ -840,12 +878,14 @@ TRADITIONAL	wfd	涙	generated-primary-absent-from-reference
 TRADITIONAL	wfoa	瀛	generated-alternate-absent-from-reference
 TRADITIONAL	wfoz	瀛	generated-primary-absent-from-reference
 TRADITIONAL	wfx	漚	generated-shortcut-absent-from-reference
+TRADITIONAL	wgn	泒	generated-alternate-absent-from-reference
 TRADITIONAL	wgnm	斖	generated-primary-absent-from-reference
 TRADITIONAL	whd	浰	generated-alternate-absent-from-reference
 TRADITIONAL	whe	齋	generated-alternate-absent-from-reference
 TRADITIONAL	whef	湃	generated-primary-absent-from-reference
 TRADITIONAL	whp	渊	generated-alternate-absent-from-reference
 TRADITIONAL	wja	漈	generated-shortcut-absent-from-reference
+TRADITIONAL	wjj	傘	generated-alternate-absent-from-reference
 TRADITIONAL	wk	辵	generated-primary-absent-from-reference
 TRADITIONAL	wkkp	濏	generated-primary-absent-from-reference
 TRADITIONAL	wlbf	濓	generated-alternate-absent-from-reference
@@ -857,6 +897,7 @@ TRADITIONAL	wnkf	瀉	generated-alternate-absent-from-reference
 TRADITIONAL	wnob	渙	generated-alternate-absent-from-reference
 TRADITIONAL	wosb	韎	generated-primary-absent-from-reference
 TRADITIONAL	wpdb	郷	generated-alternate-absent-from-reference
+TRADITIONAL	wpdt	楽	generated-alternate-absent-from-reference
 TRADITIONAL	wpdt	濼	generated-shortcut-absent-from-reference
 TRADITIONAL	wpmi	淵	generated-alternate-absent-from-reference
 TRADITIONAL	wpmi	渊	generated-primary-absent-from-reference
@@ -877,12 +918,14 @@ TRADITIONAL	xbho	膳	generated-alternate-absent-from-reference
 TRADITIONAL	xdcb	饞	generated-alternate-absent-from-reference
 TRADITIONAL	xe	有	generated-shortcut-absent-from-reference
 TRADITIONAL	xfx	饇	generated-shortcut-absent-from-reference
+TRADITIONAL	xgn	瓠	generated-shortcut-absent-from-reference
 TRADITIONAL	xni	紙	generated-alternate-absent-from-reference
 TRADITIONAL	xtar	剎	generated-primary-absent-from-reference
 TRADITIONAL	ybga	執	generated-alternate-absent-from-reference
 TRADITIONAL	ybj	埠	generated-primary-absent-from-reference
 TRADITIONAL	ybk	喪	generated-alternate-absent-from-reference
 TRADITIONAL	ybya	埶	generated-alternate-absent-from-reference
+TRADITIONAL	yci	声	generated-alternate-absent-from-reference
 TRADITIONAL	yci	聲	generated-alternate-absent-from-reference
 TRADITIONAL	yda	塒	generated-alternate-absent-from-reference
 TRADITIONAL	ydmr	睹	generated-alternate-absent-from-reference
@@ -892,9 +935,11 @@ TRADITIONAL	yea	堍	generated-shortcut-absent-from-reference
 TRADITIONAL	yek	墲	generated-shortcut-absent-from-reference
 TRADITIONAL	yen	师	generated-alternate-absent-from-reference
 TRADITIONAL	yf	鹽	generated-alternate-absent-from-reference
+TRADITIONAL	yfa	壔	generated-shortcut-absent-from-reference
 TRADITIONAL	ygi	墧	generated-shortcut-absent-from-reference
 TRADITIONAL	ygi	毊	generated-shortcut-absent-from-reference
 TRADITIONAL	ygl	墲	generated-shortcut-absent-from-reference
+TRADITIONAL	ygn	瓡	generated-shortcut-absent-from-reference
 TRADITIONAL	yhee	堩	generated-primary-absent-from-reference
 TRADITIONAL	yie	衛	generated-alternate-absent-from-reference
 TRADITIONAL	ylu	阪	generated-alternate-absent-from-reference
@@ -914,6 +959,8 @@ TRADITIONAL	ypru	魘	generated-shortcut-absent-from-reference
 TRADITIONAL	yrrq	墷	generated-shortcut-absent-from-reference
 TRADITIONAL	yrx	堸	generated-alternate-absent-from-reference
 TRADITIONAL	yrya	埶	generated-alternate-absent-from-reference
+TRADITIONAL	ys	疏	generated-alternate-absent-from-reference
+TRADITIONAL	ywbu	塉	generated-shortcut-absent-from-reference
 TRADITIONAL	yx	趙	generated-alternate-absent-from-reference
 TRADITIONAL	yzh	摰	generated-shortcut-absent-from-reference
 TRADITIONAL	yzoa	塷	generated-primary-absent-from-reference
@@ -927,6 +974,7 @@ TRADITIONAL	zfe	虐	generated-primary-absent-from-reference
 TRADITIONAL	zfoa	籝	generated-alternate-absent-from-reference
 TRADITIONAL	zfoa	籯	generated-alternate-absent-from-reference
 TRADITIONAL	zfoz	籯	generated-primary-absent-from-reference
+TRADITIONAL	zgj	籤	generated-shortcut-absent-from-reference
 TRADITIONAL	zhd	筣	generated-alternate-absent-from-reference
 TRADITIONAL	zldl	篭	generated-primary-absent-from-reference
 TRADITIONAL	zlwk	籪	generated-primary-absent-from-reference
@@ -1053,6 +1101,7 @@ SIMPLIFIED	epru	丑	generated-alternate-absent-from-reference
 SIMPLIFIED	er	划	generated-alternate-absent-from-reference
 SIMPLIFIED	etiq	釉	generated-alternate-absent-from-reference
 SIMPLIFIED	evv	鸡	generated-alternate-absent-from-reference
+SIMPLIFIED	ewbu	嵴	generated-shortcut-absent-from-reference
 SIMPLIFIED	eww	幽	generated-primary-absent-from-reference
 SIMPLIFIED	exx	崤	generated-shortcut-absent-from-reference
 SIMPLIFIED	fa	灬	generated-primary-absent-from-reference
@@ -1464,10 +1513,11 @@ SIMPLIFIED	wf	荡	generated-alternate-absent-from-reference
 SIMPLIFIED	wfa	为	generated-alternate-absent-from-reference
 SIMPLIFIED	wfdc	滟	generated-alternate-absent-from-reference
 SIMPLIFIED	wffc	滟	generated-alternate-absent-from-reference
-SIMPLIFIED	wfoa	瀛	generated-primary-absent-from-reference
+SIMPLIFIED	wfoa	瀛	generated-alternate-and-primary-absent-from-reference
 SIMPLIFIED	wfoz	瀛	generated-alternate-absent-from-reference
 SIMPLIFIED	whef	湃	generated-primary-absent-from-reference
 SIMPLIFIED	whre	齑	generated-primary-absent-from-reference
+SIMPLIFIED	wjj	伞	generated-shortcut-absent-from-reference
 SIMPLIFIED	wn	辶	generated-primary-absent-from-reference
 SIMPLIFIED	wnob	涣	generated-alternate-absent-from-reference
 SIMPLIFIED	wobf	韫	generated-shortcut-absent-from-reference
@@ -1504,7 +1554,7 @@ SIMPLIFIED	ybj	埠	generated-primary-absent-from-reference
 SIMPLIFIED	yci	声	generated-primary-absent-from-reference
 SIMPLIFIED	ydca	堍	generated-alternate-absent-from-reference
 SIMPLIFIED	ydmr	睹	generated-alternate-absent-from-reference
-SIMPLIFIED	ye	刁	generated-primary-absent-from-reference
+SIMPLIFIED	ye	刁	generated-alternate-and-primary-absent-from-reference
 SIMPLIFIED	ye	益	generated-shortcut-absent-from-reference
 SIMPLIFIED	yea	堍	generated-shortcut-absent-from-reference
 SIMPLIFIED	yie	卫	generated-primary-absent-from-reference
@@ -1590,11 +1640,12 @@ TW_SIMPLIFIED	dbki	曦	converted-literal-absent-from-reference
 TW_SIMPLIFIED	de	旦	generated-shortcut-absent-from-reference
 TW_SIMPLIFIED	ebv	翼	generated-shortcut-absent-from-reference
 TW_SIMPLIFIED	ee	习	generated-alternate-primary-and-shortcut-absent-from-reference
+TW_SIMPLIFIED	ej	屮	generated-alternate-absent-from-reference
 TW_SIMPLIFIED	ejv	聿	converted-literal-absent-from-reference
 TW_SIMPLIFIED	elv	免	converted-literal-absent-from-reference
 TW_SIMPLIFIED	eol	酽	converted-literal-absent-from-reference
 TW_SIMPLIFIED	eov	酉	converted-literal-absent-from-reference
-TW_SIMPLIFIED	ex	屮	converted-literal-absent-from-reference
+TW_SIMPLIFIED	ex	屮	generated-alternate-absent-from-reference
 TW_SIMPLIFIED	flr	异	generated-alternate-and-primary-absent-from-reference
 TW_SIMPLIFIED	fph	熄	generated-shortcut-absent-from-reference
 TW_SIMPLIFIED	fzv	旋	generated-shortcut-absent-from-reference
@@ -1629,7 +1680,7 @@ TW_SIMPLIFIED	jzv	挖	generated-shortcut-absent-from-reference
 TW_SIMPLIFIED	kp	征	converted-literal-absent-from-reference
 TW_SIMPLIFIED	kz	气	generated-alternate-absent-from-reference
 TW_SIMPLIFIED	kzv	璇	generated-shortcut-absent-from-reference
-TW_SIMPLIFIED	lgn	瓤	converted-literal-and-shortcut-absent-from-reference
+TW_SIMPLIFIED	lgn	瓤	generated-shortcut-absent-from-reference
 TW_SIMPLIFIED	lgv	亳	generated-shortcut-absent-from-reference
 TW_SIMPLIFIED	lhv	摩	generated-shortcut-absent-from-reference
 TW_SIMPLIFIED	ljcs	竦	generated-alternate-absent-from-reference
@@ -1822,7 +1873,7 @@ JAPANESE	codl	蠅	generated-alternate-absent-from-reference
 JAPANESE	coil	蠅	generated-alternate-absent-from-reference
 JAPANESE	cr	劇	generated-alternate-absent-from-reference
 JAPANESE	csa	柬	generated-shortcut-absent-from-reference
-JAPANESE	cy	尸	generated-primary-absent-from-reference
+JAPANESE	cy	尸	generated-alternate-and-primary-absent-from-reference
 JAPANESE	da	奪	generated-alternate-absent-from-reference
 JAPANESE	dcrw	逸	generated-alternate-absent-from-reference
 JAPANESE	dcrw	逸	generated-alternate-absent-from-reference
@@ -1844,7 +1895,7 @@ JAPANESE	ede	亙	generated-primary-absent-from-reference
 JAPANESE	edto	嵜	generated-alternate-absent-from-reference
 JAPANESE	eec	蚩	generated-primary-absent-from-reference
 JAPANESE	eed	晋	generated-alternate-absent-from-reference
-JAPANESE	eey	羽	generated-primary-absent-from-reference
+JAPANESE	eey	羽	generated-alternate-and-primary-absent-from-reference
 JAPANESE	ef	靈	generated-alternate-absent-from-reference
 JAPANESE	eii	岬	generated-shortcut-absent-from-reference
 JAPANESE	eiqh	恵	generated-alternate-absent-from-reference
@@ -1891,7 +1942,8 @@ JAPANESE	fn	奏	generated-shortcut-absent-from-reference
 JAPANESE	fnbk	望	generated-alternate-absent-from-reference
 JAPANESE	fny	厲	generated-alternate-absent-from-reference
 JAPANESE	foua	羸	generated-primary-absent-from-reference
-JAPANESE	foua	贏	generated-primary-absent-from-reference
+JAPANESE	foua	贏	generated-alternate-and-primary-absent-from-reference
+JAPANESE	fouz	贏	generated-alternate-absent-from-reference
 JAPANESE	frcv	羇	generated-shortcut-absent-from-reference
 JAPANESE	fsn	樂	generated-alternate-absent-from-reference
 JAPANESE	fux	麥	generated-alternate-absent-from-reference
@@ -1909,7 +1961,7 @@ JAPANESE	gn	關	generated-alternate-absent-from-reference
 JAPANESE	gnbd	獎	generated-alternate-absent-from-reference
 JAPANESE	gnc	蠶	generated-alternate-absent-from-reference
 JAPANESE	gnnd	釁	generated-primary-absent-from-reference
-JAPANESE	gnnf	爨	generated-primary-absent-from-reference
+JAPANESE	gnnf	爨	generated-alternate-and-primary-absent-from-reference
 JAPANESE	goyb	娯	generated-primary-absent-from-reference
 JAPANESE	gpa	麥	generated-alternate-absent-from-reference
 JAPANESE	gpa	麦	generated-alternate-absent-from-reference
@@ -1923,6 +1975,7 @@ JAPANESE	hev	恒	generated-alternate-absent-from-reference
 JAPANESE	hhd	悧	generated-alternate-absent-from-reference
 JAPANESE	hjeb	慎	generated-shortcut-absent-from-reference
 JAPANESE	hmc	怜	generated-alternate-absent-from-reference
+JAPANESE	hmv	悔	generated-alternate-absent-from-reference
 JAPANESE	hndl	穐	generated-primary-absent-from-reference
 JAPANESE	hnql	龝	generated-primary-absent-from-reference
 JAPANESE	hp	麥	generated-alternate-absent-from-reference
@@ -1930,6 +1983,7 @@ JAPANESE	hpp	彧	generated-shortcut-absent-from-reference
 JAPANESE	hpp	必	generated-primary-absent-from-reference
 JAPANESE	hpqn	麩	generated-alternate-absent-from-reference
 JAPANESE	hsx	惱	generated-shortcut-absent-from-reference
+JAPANESE	ib	讀	generated-alternate-absent-from-reference
 JAPANESE	ib	郵	generated-alternate-absent-from-reference
 JAPANESE	idcb	讒	generated-alternate-absent-from-reference
 JAPANESE	idv	謨	generated-shortcut-absent-from-reference
@@ -1957,6 +2011,7 @@ JAPANESE	iyd	諸	generated-shortcut-absent-from-reference
 JAPANESE	iza	鞏	generated-alternate-absent-from-reference
 JAPANESE	izfe	謔	generated-primary-absent-from-reference
 JAPANESE	ja	癶	generated-primary-absent-from-reference
+JAPANESE	jaxu	撥	generated-alternate-absent-from-reference
 JAPANESE	jbn	眞	generated-alternate-and-shortcut-absent-from-reference
 JAPANESE	jbn	真	generated-alternate-absent-from-reference
 JAPANESE	jef	拝	generated-primary-absent-from-reference
@@ -1965,7 +2020,7 @@ JAPANESE	jevu	携	generated-alternate-absent-from-reference
 JAPANESE	jgd	挿	generated-primary-absent-from-reference
 JAPANESE	jii	押	generated-shortcut-absent-from-reference
 JAPANESE	jiqi	押	generated-primary-absent-from-reference
-JAPANESE	jjml	矗	generated-shortcut-absent-from-reference
+JAPANESE	jjml	矗	generated-alternate-and-shortcut-absent-from-reference
 JAPANESE	jlom	擅	generated-alternate-absent-from-reference
 JAPANESE	jmn	賣	generated-alternate-absent-from-reference
 JAPANESE	jok	衷	generated-primary-absent-from-reference
@@ -2041,6 +2096,7 @@ JAPANESE	lxcc	蝨	generated-primary-absent-from-reference
 JAPANESE	lxuu	離	generated-alternate-absent-from-reference
 JAPANESE	lye	莊	generated-alternate-absent-from-reference
 JAPANESE	lyoa	厨	generated-alternate-absent-from-reference
+JAPANESE	mad	類	generated-alternate-absent-from-reference
 JAPANESE	mak	盻	generated-alternate-absent-from-reference
 JAPANESE	mbjm	贖	generated-alternate-absent-from-reference
 JAPANESE	mbn	貝	generated-primary-absent-from-reference
@@ -2048,6 +2104,7 @@ JAPANESE	mcb	隣	generated-alternate-absent-from-reference
 JAPANESE	md	徹	generated-alternate-absent-from-reference
 JAPANESE	mdv	糢	generated-shortcut-absent-from-reference
 JAPANESE	menc	瞬	generated-shortcut-absent-from-reference
+JAPANESE	mes	縣	generated-alternate-absent-from-reference
 JAPANESE	mesh	懸	generated-alternate-absent-from-reference
 JAPANESE	mess	縣	generated-alternate-absent-from-reference
 JAPANESE	mff	驅	generated-shortcut-absent-from-reference
@@ -2065,6 +2122,7 @@ JAPANESE	mn	采	generated-shortcut-absent-from-reference
 JAPANESE	mn	闌	generated-shortcut-absent-from-reference
 JAPANESE	mqu	睦	generated-shortcut-absent-from-reference
 JAPANESE	msph	懸	generated-alternate-absent-from-reference
+JAPANESE	msps	縣	generated-alternate-absent-from-reference
 JAPANESE	mx	驅	generated-alternate-absent-from-reference
 JAPANESE	myv	贓	generated-alternate-absent-from-reference
 JAPANESE	nan	寅	generated-shortcut-absent-from-reference
@@ -2075,6 +2133,7 @@ JAPANESE	nbeu	窯	generated-alternate-absent-from-reference
 JAPANESE	nbf	炙	generated-primary-absent-from-reference
 JAPANESE	nbph	窗	generated-alternate-absent-from-reference
 JAPANESE	nbpp	窗	generated-primary-absent-from-reference
+JAPANESE	ncn	奐	generated-alternate-absent-from-reference
 JAPANESE	ndql	亀	generated-primary-absent-from-reference
 JAPANESE	nea	冤	generated-shortcut-absent-from-reference
 JAPANESE	nea	寃	generated-shortcut-absent-from-reference
@@ -2143,6 +2202,7 @@ JAPANESE	pffj	乖	generated-primary-absent-from-reference
 JAPANESE	pfj	華	generated-shortcut-absent-from-reference
 JAPANESE	pgpg	並	generated-alternate-absent-from-reference
 JAPANESE	phd	俐	generated-alternate-absent-from-reference
+JAPANESE	pm	侮	generated-alternate-absent-from-reference
 JAPANESE	pp	片	generated-primary-absent-from-reference
 JAPANESE	ppi	攸	generated-alternate-absent-from-reference
 JAPANESE	ppih	悠	generated-alternate-absent-from-reference
@@ -2180,6 +2240,7 @@ JAPANESE	qypd	豬	generated-alternate-absent-from-reference
 JAPANESE	raqy	荿	generated-alternate-absent-from-reference
 JAPANESE	rbn	共	generated-primary-absent-from-reference
 JAPANESE	rboh	葱	generated-alternate-absent-from-reference
+JAPANESE	rbp	巷	generated-alternate-absent-from-reference
 JAPANESE	rby	荘	generated-alternate-absent-from-reference
 JAPANESE	rca	蔚	generated-shortcut-absent-from-reference
 JAPANESE	rcdw	韃	generated-shortcut-absent-from-reference
@@ -2195,6 +2256,7 @@ JAPANESE	rfp	蘆	generated-alternate-absent-from-reference
 JAPANESE	rhd	莉	generated-alternate-absent-from-reference
 JAPANESE	rho	着	generated-alternate-absent-from-reference
 JAPANESE	rif	盗	generated-alternate-absent-from-reference
+JAPANESE	rj	艸	generated-alternate-absent-from-reference
 JAPANESE	rjzt	藝	generated-shortcut-absent-from-reference
 JAPANESE	rmn	菜	generated-shortcut-absent-from-reference
 JAPANESE	rnw	﨤	generated-alternate-absent-from-reference
@@ -2300,6 +2362,7 @@ JAPANESE	vui	雋	generated-primary-absent-from-reference
 JAPANESE	vy	萬	generated-alternate-absent-from-reference
 JAPANESE	wa	麼	generated-alternate-absent-from-reference
 JAPANESE	wab	鄕	generated-alternate-absent-from-reference
+JAPANESE	wadk	漑	generated-alternate-absent-from-reference
 JAPANESE	wap	瀲	generated-shortcut-absent-from-reference
 JAPANESE	wbha	瀁	generated-alternate-absent-from-reference
 JAPANESE	wct	柒	generated-primary-absent-from-reference
@@ -2313,7 +2376,9 @@ JAPANESE	wfoz	瀛	generated-primary-absent-from-reference
 JAPANESE	wft	柒	generated-alternate-absent-from-reference
 JAPANESE	whef	湃	generated-primary-absent-from-reference
 JAPANESE	whp	渊	generated-alternate-absent-from-reference
+JAPANESE	wjj	傘	generated-alternate-absent-from-reference
 JAPANESE	wldl	滝	generated-primary-absent-from-reference
+JAPANESE	wnc	渙	generated-alternate-absent-from-reference
 JAPANESE	wnez	澱	generated-alternate-absent-from-reference
 JAPANESE	wnkf	瀉	generated-alternate-absent-from-reference
 JAPANESE	woar	瀏	generated-shortcut-absent-from-reference
@@ -2322,6 +2387,7 @@ JAPANESE	wpmi	渊	generated-primary-absent-from-reference
 JAPANESE	wqnd	潛	generated-alternate-absent-from-reference
 JAPANESE	wqu	淕	generated-shortcut-absent-from-reference
 JAPANESE	wr	劉	generated-alternate-absent-from-reference
+JAPANESE	wrbp	港	generated-alternate-absent-from-reference
 JAPANESE	wre	齊	generated-alternate-absent-from-reference
 JAPANESE	wree	満	generated-primary-absent-from-reference
 JAPANESE	wth	慂	generated-shortcut-absent-from-reference
@@ -2336,6 +2402,7 @@ JAPANESE	xab	邸	generated-alternate-absent-from-reference
 JAPANESE	xbi	郁	generated-shortcut-absent-from-reference
 JAPANESE	xe	有	generated-shortcut-absent-from-reference
 JAPANESE	xpgg	餠	generated-primary-absent-from-reference
+JAPANESE	xpno	嚮	generated-alternate-absent-from-reference
 JAPANESE	xxe	肴	generated-shortcut-absent-from-reference
 JAPANESE	ybj	埠	generated-primary-absent-from-reference
 JAPANESE	ybk	喪	generated-alternate-absent-from-reference

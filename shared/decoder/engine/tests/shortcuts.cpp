@@ -74,7 +74,7 @@ void linked_tests() {
         << "U+4E59\tkTraditionalVariant\tU+4E19\n"
         << "U+7532\tkSpoofingVariant\tU+4E19\n";
     const auto t = Section::traditional, g = Section::simplified, j = Section::japanese;
-    const Scope scope{{t,U'甲'},{g,U'乙'},{j,U'丙'},{t,U'丁'}};
+    const Scope scope{{t,U'甲'},{g,U'乙'},{j,U'丙'},{t,U'丁'},{j,U'乙'}};
     const auto links = dir / "variant-links.tsv";
     const auto run = [&](std::string_view entries) {
         std::ofstream(links) << "section\ttext\tdonor\tsource\n" << entries;
@@ -84,7 +84,8 @@ void linked_tests() {
         groups[1] = {{g,"gb",U'乙',g,U'乙',Kind::shortcut,Origin::native,"shortcut.test"},
                      {g,"gc",U'乙',g,U'乙',Kind::alternate,Origin::native,"alt.variant.1"},
                      {g,"gl",U'乙',g,U'乙',Kind::literal,Origin::native,"literal.test"}};
-        groups[3] = {{j,"jc",U'丙',j,U'丙',Kind::alternate,Origin::native,"alt.test"}};
+        groups[3] = {{j,"jc",U'丙',j,U'丙',Kind::alternate,Origin::native,"alt.test"},
+                     {j,"jt",U'乙',j,U'乙',Kind::alternate,Origin::native,"alt.region.T"}};
         append_linked_readings(links, dir, scope, {&groups[0], &groups[1], &groups[2], &groups[3]});
         return groups;
     };
@@ -92,7 +93,11 @@ void linked_tests() {
                           "JAPANESE\t丙\t乙\tunihan\n");
     check(rows[1].size() == 4 && rows[1].back().code == "ta", "reverse annotated edge");
     check(rows[0].size() == 3 && rows[0].back().code == "gb", "no literal or variant donor");
-    check(rows[3].size() == 2 && rows[3].back().code == "gb", "no second hop");
+    check(rows[3].size() == 3 && rows[3].back().code == "gb", "no second hop");
+    const auto regional = run("JAPANESE\t乙\t乙\tregion\n");
+    check(regional[3].size() == 3 && regional[3].back().code == "gb", "same glyph from another region");
+    invalid([&] { run("TRADITIONAL\t甲\t甲\tregion\n"); });
+    invalid([&] { run("TRADITIONAL\t甲\t乙\tregion\n"); });
     invalid([&] { run("TRADITIONAL\t甲\t丙\tunihan\n"); }); // spoofing only
     invalid([&] { run("TRADITIONAL\t甲\t丁\treviewed\n"); }); // literal only
     invalid([&] { run("TRADITIONAL\t甲\t甲\treviewed\n"); });
