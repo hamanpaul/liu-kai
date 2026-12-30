@@ -61,7 +61,6 @@ root	key	ending	role
 乁	n	n	-
 乂	x	x	-
 乃	r	p	-
-久	j	p	-
 乇	g	l	-
 乎	h	a	-
 乙	z	?	-
@@ -73,7 +72,7 @@ root	key	ending	role
 乡	w	p	-
 亅	i	i	-
 了	w	i	-
-予	u	?	-
+予	u	i	-
 二	r	e	numeral
 于	u	j	-
 云	t	a	-
@@ -95,7 +94,7 @@ root	key	ending	role
 入	b	n	-
 八	b	n	numeral
 六	l	?	numeral
-兼	q	a	-
+兼	q	n	-
 冂	n	y	-
 冃	d	o	-
 冊	m	i	-
@@ -129,7 +128,6 @@ root	key	ending	role
 厂	l	p	-
 厶	u	a	-
 又	u	n	-
-及	p	a	-
 口	o	o	-
 史	c	x	-
 囗	o	o	-
@@ -141,7 +139,7 @@ root	key	ending	role
 夊	p	x	-
 夕	c	a	-
 大	d	n	-
-夬	j	x	-
+夬	j	n	-
 央	c	n	-
 夹	g	n	-
 夾	g	n	-
@@ -158,7 +156,7 @@ root	key	ending	role
 尹	e	l	-
 尺	k	n	-
 屮	e	?	-
-屯	e	?	-
+屯	e	l	-
 山	e	i	-
 屲	e	?	-
 巛	s	l	-
@@ -166,7 +164,6 @@ root	key	ending	role
 工	i	e	-
 巫	w	?	-
 已	l	l	-
-巳	l	l	-
 巴	c	l	-
 巾	n	i	-
 干	g	j	-
@@ -184,7 +181,7 @@ root	key	ending	role
 心	h	a	-
 忄	h	a	-
 我	i	x	-
-戶	f	y	-
+戶	f	p	-
 户	f	y	-
 戸	f	?	-
 手	h	j	-
@@ -209,7 +206,7 @@ root	key	ending	role
 毌	o	e	-
 比	b	l	-
 毛	m	l	-
-氏	x	l	-
+氏	x	x	-
 气	k	?	-
 水	w	n	-
 氵	w	a	-
@@ -228,16 +225,16 @@ root	key	ending	role
 牜	s	e	-
 犭	q	x	-
 王	k	e	-
-瓜	g	n	-
+瓜	g	a	-
 瓦	w	a	-
-甘	g	e	-
+甘	g	o	-
 生	s	e	-
 田	q	o	-
 由	q	o	-
 甲	q	i	-
 癶	j	a	-
 皮	p	x	-
-皿	f	o	-
+皿	f	e	-
 目	m	o	-
 矛	m	i	-
 禾	h	n	-
@@ -271,7 +268,7 @@ root	key	ending	role
 言	i	o	-
 訁	i	o	-
 讠	i	l	-
-豆	d	o	-
+豆	d	e	-
 贝	m	n	-
 身	s	p	-
 車	c	j	-
