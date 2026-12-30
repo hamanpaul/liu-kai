@@ -120,6 +120,7 @@ root	key	ending	role
 升	x	j	-
 午	w	j	-
 半	b	j	-
+卌	f	j	-
 卜	p	a	-
 卝	r	i	-
 卩	p	i	-
@@ -192,6 +193,7 @@ root	key	ending	role
 斗	d	j	-
 斤	k	i	-
 方	f	y	-
+旡	k	l	-
 日	d	o	-
 曰	d	o	-
 曲	f	o	-
@@ -357,8 +359,11 @@ root	key	ending	role
 ⿰丶丿	y	p	fragment
 ⿰𠄌⿺乀丿	k	?	fragment
 ⿱一屮	e	i	fragment
+⿱卌一	f	e	fragment
+⿲丨二丨	h	e	fragment
 ⿲丿二丨	h	e	fragment
 ⿴囗⺌	q	o	fragment
+⿴尸一	d	e	fragment
 ⿴𠂊冫	u	a	fragment
 ⿶𦥑同	s	?	fragment
 ⿶𦥑爻	s	?	fragment
