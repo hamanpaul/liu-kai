@@ -1,6 +1,7 @@
 #pragma once
 
 #include "inputs.hpp"
+#include "projections.hpp"
 #include "tail.hpp"
 
 namespace liukai::engine {
@@ -45,6 +46,7 @@ struct ShortcutRules {
     std::map<char32_t, std::vector<RootMapping>> by_first;
     std::map<char32_t, std::set<std::string>> styles;
     std::map<char32_t, std::set<std::string>> readings;
+    std::map<char32_t, std::set<std::string>> projections;
 };
 
 inline ShortcutRules load_shortcuts(const fs::path& dir, const RuleData& data, const Scope& scope,
@@ -52,7 +54,7 @@ inline ShortcutRules load_shortcuts(const fs::path& dir, const RuleData& data, c
     ShortcutRules rules;
     rules.mode = mode;
     const char region = mode == Section::traditional ? 'T' : mode == Section::simplified ? 'G' : 'J';
-    std::set<std::string> ids;
+    auto ids = projection::ids;
     std::map<std::string, std::string> listed_modes;
     std::set<std::tuple<std::u32string, std::string, std::string, std::string, std::u32string, Big5Class, char32_t>> seen;
     read_tsv(dir / "mappings.tsv", "rule_id\troots\tkeys\ttail\tposition\tmodes", [&](const auto& row) {
@@ -120,6 +122,11 @@ inline ShortcutRules load_shortcuts(const fs::path& dir, const RuleData& data, c
             const auto section = section_of(row[0]);
             const auto form = scalar(row[1]);
             require(section != Section::tw_simplified && scope.count({section, form}), "reading outside scope");
+            if (projection::ids.count(row[2])) {
+                if (section == mode)
+                    require(rules.projections[form].insert(row[2]).second, "duplicate projection");
+                return;
+            }
             const auto it = listed_modes.find(row[2]);
             const char tag = section == Section::traditional ? 'T' : section == Section::simplified ? 'G' : 'J';
             require(it != listed_modes.end() && it->second.find(tag) != std::string::npos,
@@ -141,6 +148,18 @@ inline ShortcutRules load_shortcuts(const fs::path& dir, const RuleData& data, c
         });
     }
     return rules;
+}
+
+inline void append_projections(Derivations& rows, const ShortcutRules& rules, const RuleData& data,
+                               StructureReader& reader, char32_t form, const Reading& reading,
+                               const std::string& primary) {
+    const auto selected = rules.projections.find(form);
+    if (selected == rules.projections.end()) return;
+    for (const auto& id : selected->second) {
+        const auto code = projection::code(data, reader, form, reading, id);
+        require(valid_code(code) && code != primary, "projection does not match form");
+        rows.push_back({rules.mode, code, form, rules.mode, form, Kind::shortcut, Origin::native, "shortcut." + id});
+    }
 }
 
 inline std::string style_code(std::string_view style, const std::string& keys,

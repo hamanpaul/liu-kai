@@ -142,8 +142,9 @@ inline PrimaryCodes read_primaries(const Scope& scope, const fs::path& directory
             const auto last = compose(parts.substr(parts.size() - 1));
             append_shortcuts(rows, rules, data, form, parts, code, last.size() == 2 ? last.back() : '?',
                              common.count(form) != 0, reading.used_components);
+            append_projections(rows, rules, data, reader, form, reading, code);
             styled += rules.styles.count(form);
-            listed += rules.readings.count(form);
+            listed += rules.readings.count(form) + rules.projections.count(form);
         }
         for (auto part : reading.parts) {
             auto it = fragment_ids.find(part);
@@ -156,7 +157,7 @@ inline PrimaryCodes read_primaries(const Scope& scope, const fs::path& directory
         }
     }
     require(styled == rules.styles.size(), "shortcut without primary reading");
-    require(listed == rules.readings.size(), "reading without primary reading");
+    require(listed == rules.readings.size() + rules.projections.size(), "reading without primary reading");
     if (with_shortcuts && target != Section::simplified)
         append_variant_readings(*output, scope, inputs, common, target);
     return codes;

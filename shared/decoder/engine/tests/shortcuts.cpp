@@ -141,6 +141,38 @@ void test() {
     std::ofstream(directory / "shortcuts.tsv") << "section\ttext\tstyle\nTRADITIONAL\t木\tstyle.ht\n";
     invalid([&] { load(rule); });
 
+    // Only the selected subtree supplies keys. No truncation of the parent
+    // and no inherited completion stroke from the other side.
+    std::ofstream(directory / "shortcuts.tsv") << "section\ttext\tstyle\n";
+    auto select = [&](std::string id) {
+        std::ofstream(directory / "readings.tsv")
+            << "section\ttext\trule_id\nTRADITIONAL\t例\t" << id << '\n';
+        rules = load(rule);
+        StructureReader reader(data);
+        Derivations rows;
+        append_projections(rows, rules, data, reader, U'例', reader.read(U'例'), "tobb");
+        check(rows.size() == 1 && rows.front().rule_id == "shortcut." + id &&
+              rows.front().kind == Kind::shortcut, "projection source");
+        return rows.front().code;
+    };
+    data.ids[U'例'] = {U"⿰木⿳口人八"};
+    data.endings[U'木'] = 'n';
+    check(select("fast.opt.side.last.raw") == "obb", "whole side");
+    check(select("fast.opt.side.last.head") == "o", "head of last side");
+    check(select("fast.opt.side.last.ht") == "ob", "ends of last side");
+    check(select("fast.opt.side.first.full") == "tn", "side ending");
+    invalid([&] { select("fast.opt.side.first.ht"); });
+    invalid([&] { select("fast.opt.side.last.end"); });
+    data.ids[U'例'].push_back(U"⿰木人");
+    invalid([&] { select("fast.opt.side.last.raw"); });
+    data.ids.erase(U'例');
+    data.components[U'例'] = U"木人";
+    check(select("fast.opt.side.first.raw") == "t", "explicit component boundary");
+    data.components.erase(U'例');
+    invalid([&] { select("fast.opt.side.root"); });
+    data.roots[U'例'] = 'x';
+    check(select("fast.opt.side.root") == "x", "single root with no ending");
+
     std::ofstream(directory / "Unihan_OtherMappings.txt")
         << "U+7532\tkBigFive\tA440\nU+4E59\tkBigFive\tC67E\nU+4E19\tkBigFive\tC940\n";
     std::ofstream(directory / "Unihan_Variants.txt")

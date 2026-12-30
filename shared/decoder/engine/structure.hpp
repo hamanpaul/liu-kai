@@ -563,6 +563,10 @@ public:
         }
     }
 
+    // A listed reading may inspect a unique boundary even for an atomic root.
+    std::optional<Node> decomposition(char32_t c) const { return single(c); }
+    Reading read_part(const Node& child) { return visit(child); }
+
     Reading read(char32_t c) {
         if (c >= U'①' && c <= U'⑳') return unknown();
         if (auto it = cache.find(c); it != cache.end()) return it->second;
