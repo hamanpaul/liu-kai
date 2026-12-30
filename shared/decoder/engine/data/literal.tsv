@@ -37,6 +37,8 @@ TRADITIONAL	,.	‧	symbol
 TRADITIONAL	,.	、	symbol
 TRADITIONAL	,.	。	symbol
 TRADITIONAL	,.	〉	symbol
+TRADITIONAL	,.	ゝ	kana-iteration
+TRADITIONAL	,.	・	kana-punctuation
 TRADITIONAL	,.	﹥	symbol
 TRADITIONAL	,.	．	symbol
 TRADITIONAL	,.	＞	symbol
@@ -157,8 +159,10 @@ TRADITIONAL	,ce	₠	symbol
 TRADITIONAL	,cen	¢	symbol
 TRADITIONAL	,che	✓	symbol
 TRADITIONAL	,che	✔	symbol
+TRADITIONAL	,chi	ㄑ	bopomofo-mode-alias
 TRADITIONAL	,ci	¢	symbol
 TRADITIONAL	,ci	ℂ	symbol
+TRADITIONAL	,ci	ㄑ	bopomofo-mode-alias
 TRADITIONAL	,ci	㆗	symbol
 TRADITIONAL	,cj	㆗	symbol
 TRADITIONAL	,ckg	㏆	symbol
@@ -251,6 +255,8 @@ TRADITIONAL	,e	ⅰ	symbol
 TRADITIONAL	,e	∃	symbol
 TRADITIONAL	,e	∈	symbol
 TRADITIONAL	,e	∑	symbol
+TRADITIONAL	,e	ー	kana-prolongation
+TRADITIONAL	,e	ㄧ	bopomofo-mode-alias
 TRADITIONAL	,e	㆒	symbol
 TRADITIONAL	,e	－	symbol
 TRADITIONAL	,e	１	symbol
@@ -306,8 +312,10 @@ TRADITIONAL	,epr	½	symbol
 TRADITIONAL	,eps	⅓	symbol
 TRADITIONAL	,epw	⅕	symbol
 TRADITIONAL	,er	π	symbol
+TRADITIONAL	,er	ㄫ	bopomofo-opaque-alias
 TRADITIONAL	,er.	⒓	symbol
 TRADITIONAL	,ere	☲	symbol
+TRADITIONAL	,erl	ㄫ	bopomofo-opaque-alias
 TRADITIONAL	,err	☶	symbol
 TRADITIONAL	,eru	㋋	symbol
 TRADITIONAL	,es	˙	symbol
@@ -540,6 +548,7 @@ TRADITIONAL	,j	✝	symbol
 TRADITIONAL	,j	✞	symbol
 TRADITIONAL	,j	✟	symbol
 TRADITIONAL	,j	✠	symbol
+TRADITIONAL	,j	ㄓ	bopomofo-phonetic-alias
 TRADITIONAL	,j	﹢	symbol
 TRADITIONAL	,j	＋	symbol
 TRADITIONAL	,j.	⒑	symbol
@@ -646,6 +655,7 @@ TRADITIONAL	,lov	❤	symbol
 TRADITIONAL	,lov	❥	symbol
 TRADITIONAL	,lov	❦	symbol
 TRADITIONAL	,lov	❧	symbol
+TRADITIONAL	,lp	ㄬ	bopomofo-opaque-alias
 TRADITIONAL	,lr	₤	symbol
 TRADITIONAL	,lr	≦	symbol
 TRADITIONAL	,lr	≧	symbol
@@ -654,6 +664,8 @@ TRADITIONAL	,lx	㏓	symbol
 TRADITIONAL	,lz	↪	symbol
 TRADITIONAL	,m	÷	symbol
 TRADITIONAL	,m	♂	symbol
+TRADITIONAL	,m	ゞ	kana-iteration
+TRADITIONAL	,m	ヾ	kana-iteration
 TRADITIONAL	,m	﹋	symbol
 TRADITIONAL	,m	﹌	symbol
 TRADITIONAL	,m	﹏	symbol
@@ -1067,6 +1079,8 @@ TRADITIONAL	,s	＆	symbol
 TRADITIONAL	,s	３	symbol
 TRADITIONAL	,s	～	symbol
 TRADITIONAL	,s.	⒊	symbol
+TRADITIONAL	,sa	ゞ	kana-iteration
+TRADITIONAL	,sa	ヾ	kana-iteration
 TRADITIONAL	,sci	✁	symbol
 TRADITIONAL	,sci	✂	symbol
 TRADITIONAL	,sci	✃	symbol
@@ -1080,6 +1094,7 @@ TRADITIONAL	,sh	❥	symbol
 TRADITIONAL	,sh	❦	symbol
 TRADITIONAL	,sh	❧	symbol
 TRADITIONAL	,she	₪	symbol
+TRADITIONAL	,shi	ㄒ	bopomofo-phonetic-alias
 TRADITIONAL	,si	$	symbol
 TRADITIONAL	,si	〣	symbol
 TRADITIONAL	,si	﹩	symbol
@@ -1156,6 +1171,7 @@ TRADITIONAL	,u	µ	symbol
 TRADITIONAL	,u	μ	symbol
 TRADITIONAL	,u	υ	symbol
 TRADITIONAL	,u	∪	symbol
+TRADITIONAL	,u	ㄩ	bopomofo-mode-alias
 TRADITIONAL	,ua	㎂	symbol
 TRADITIONAL	,uab	☹	symbol
 TRADITIONAL	,uab	☺	symbol
@@ -1203,6 +1219,7 @@ TRADITIONAL	,vr	≦	symbol
 TRADITIONAL	,vr	≧	symbol
 TRADITIONAL	,vv	﹁	symbol
 TRADITIONAL	,vv	﹂	symbol
+TRADITIONAL	,vy	ㄪ	bopomofo-opaque-alias
 TRADITIONAL	,w	ω	symbol
 TRADITIONAL	,w	Ⅴ	symbol
 TRADITIONAL	,w	ⅴ	symbol
@@ -1231,6 +1248,7 @@ TRADITIONAL	,x	✗	symbol
 TRADITIONAL	,x	✘	symbol
 TRADITIONAL	,x	〆	symbol
 TRADITIONAL	,x	〤	symbol
+TRADITIONAL	,x	ㄨ	bopomofo-mode-alias
 TRADITIONAL	,xf	※	symbol
 TRADITIONAL	,xi	☚	symbol
 TRADITIONAL	,xi	☜	symbol
@@ -1303,6 +1321,7 @@ TRADITIONAL	,zz	㆚	symbol
 TRADITIONAL	,zze	↞	symbol
 TRADITIONAL	,zzi	↟	symbol
 TRADITIONAL	.	。	symbol
+TRADITIONAL	.	・	kana-punctuation
 TRADITIONAL	.,	；	symbol
 TRADITIONAL	..	×	symbol
 TRADITIONAL	..	÷	symbol
@@ -1369,6 +1388,8 @@ TRADITIONAL	]v	﹂	symbol
 TRADITIONAL	]v	）	symbol
 TRADITIONAL	]vv	﹂	symbol
 TRADITIONAL	c.	！	symbol
+TRADITIONAL	ee,	ー	kana-prolongation
+TRADITIONAL	ee.	ー	kana-prolongation
 TRADITIONAL	kaa	々	symbol
 TRADITIONAL	naa	々	symbol
 TRADITIONAL	o	○	symbol
@@ -1688,8 +1709,10 @@ SIMPLIFIED	,er	π	symbol
 SIMPLIFIED	,er	Р	symbol
 SIMPLIFIED	,er	р	symbol
 SIMPLIFIED	,er	∏	symbol
+SIMPLIFIED	,er	ㄫ	bopomofo-opaque-alias
 SIMPLIFIED	,er.	⒓	symbol
 SIMPLIFIED	,ere	☲	symbol
+SIMPLIFIED	,erl	ㄫ	bopomofo-opaque-alias
 SIMPLIFIED	,err	☶	symbol
 SIMPLIFIED	,eru	㋋	symbol
 SIMPLIFIED	,es	ξ	symbol
@@ -1723,6 +1746,7 @@ SIMPLIFIED	,fe	㆖	symbol
 SIMPLIFIED	,fg	✈	symbol
 SIMPLIFIED	,fgy	✈	symbol
 SIMPLIFIED	,fir	☲	symbol
+SIMPLIFIED	,fl	ㄈ	bopomofo-mode-alias
 SIMPLIFIED	,fm	㎙	symbol
 SIMPLIFIED	,fn	■	symbol
 SIMPLIFIED	,fn	□	symbol
@@ -1747,6 +1771,7 @@ SIMPLIFIED	,g	〖	symbol
 SIMPLIFIED	,g	（	symbol
 SIMPLIFIED	,g	）	symbol
 SIMPLIFIED	,ga	⒜	symbol
+SIMPLIFIED	,ga	ㄍ	bopomofo-mode-alias
 SIMPLIFIED	,gae	㈮	symbol
 SIMPLIFIED	,gam	Γ	symbol
 SIMPLIFIED	,gb	⑻	symbol
@@ -1890,6 +1915,7 @@ SIMPLIFIED	,hj	☝	symbol
 SIMPLIFIED	,hj	☞	symbol
 SIMPLIFIED	,hj	☟	symbol
 SIMPLIFIED	,hp	☮	symbol
+SIMPLIFIED	,hp	ㄏ	bopomofo-mode-alias
 SIMPLIFIED	,hp	㏋	symbol
 SIMPLIFIED	,hpa	㍱	symbol
 SIMPLIFIED	,hz	㎐	symbol
@@ -1923,6 +1949,7 @@ SIMPLIFIED	,j	✝	symbol
 SIMPLIFIED	,j	✞	symbol
 SIMPLIFIED	,j	✟	symbol
 SIMPLIFIED	,j	✠	symbol
+SIMPLIFIED	,j	ㄓ	bopomofo-phonetic-alias
 SIMPLIFIED	,j	＋	symbol
 SIMPLIFIED	,j.	⒑	symbol
 SIMPLIFIED	,jb.	⒙	symbol
@@ -2025,6 +2052,8 @@ SIMPLIFIED	,lov	❤	symbol
 SIMPLIFIED	,lov	❥	symbol
 SIMPLIFIED	,lov	❦	symbol
 SIMPLIFIED	,lov	❧	symbol
+SIMPLIFIED	,lp	ㄏ	bopomofo-mode-alias
+SIMPLIFIED	,lp	ㄬ	bopomofo-opaque-alias
 SIMPLIFIED	,lr	₤	symbol
 SIMPLIFIED	,lr	≤	symbol
 SIMPLIFIED	,lr	≥	symbol
@@ -2347,6 +2376,7 @@ SIMPLIFIED	,oyv	㊏	symbol
 SIMPLIFIED	,oyy	☯	symbol
 SIMPLIFIED	,oz	Ⓩ	symbol
 SIMPLIFIED	,oz	ⓩ	symbol
+SIMPLIFIED	,p	ㄗ	bopomofo-mode-alias
 SIMPLIFIED	,p	＇	symbol
 SIMPLIFIED	,p	／	symbol
 SIMPLIFIED	,p..	ǘ	symbol
@@ -2374,6 +2404,7 @@ SIMPLIFIED	,phi	φ	symbol
 SIMPLIFIED	,pi	í	symbol
 SIMPLIFIED	,pi	Π	symbol
 SIMPLIFIED	,pi	π	symbol
+SIMPLIFIED	,pi	ㄗ	bopomofo-mode-alias
 SIMPLIFIED	,pm	㏘	symbol
 SIMPLIFIED	,pm		symbol
 SIMPLIFIED	,pn	ń	symbol
@@ -2469,6 +2500,7 @@ SIMPLIFIED	,sha	ш	symbol
 SIMPLIFIED	,shc	щ	symbol
 SIMPLIFIED	,she	Щ	symbol
 SIMPLIFIED	,she	₪	symbol
+SIMPLIFIED	,shi	ㄒ	bopomofo-phonetic-alias
 SIMPLIFIED	,si	$	symbol
 SIMPLIFIED	,si	≮	symbol
 SIMPLIFIED	,si	＄	symbol
@@ -2558,6 +2590,7 @@ SIMPLIFIED	,ug	㎍	symbol
 SIMPLIFIED	,ui	☎	symbol
 SIMPLIFIED	,ui	☏	symbol
 SIMPLIFIED	,ui	✆	symbol
+SIMPLIFIED	,ui	ㄩ	bopomofo-mode-alias
 SIMPLIFIED	,ul	☽	symbol
 SIMPLIFIED	,ul	☾	symbol
 SIMPLIFIED	,ul	㎕	symbol
@@ -2594,6 +2627,7 @@ SIMPLIFIED	,vo	ǒ	symbol
 SIMPLIFIED	,vr	≤	symbol
 SIMPLIFIED	,vr	≥	symbol
 SIMPLIFIED	,vu	ǔ	symbol
+SIMPLIFIED	,vy	ㄪ	bopomofo-opaque-alias
 SIMPLIFIED	,w	ω	symbol
 SIMPLIFIED	,w	Ⅴ	symbol
 SIMPLIFIED	,w	♀	symbol
@@ -2727,6 +2761,8 @@ SIMPLIFIED	c.	！	symbol
 SIMPLIFIED	kaa	々	symbol
 SIMPLIFIED	naa	々	symbol
 SIMPLIFIED	s.	？	symbol
+SIMPLIFIED	tsuv	っ	kana-mode-alias
+SIMPLIFIED	tsuv	ッ	kana-mode-alias
 SIMPLIFIED	v.	！	symbol
 SIMPLIFIED	v[	ⅸ	symbol
 SIMPLIFIED	v[[		symbol
@@ -3040,8 +3076,10 @@ TW_SIMPLIFIED	,er	π	symbol
 TW_SIMPLIFIED	,er	Р	symbol
 TW_SIMPLIFIED	,er	р	symbol
 TW_SIMPLIFIED	,er	∏	symbol
+TW_SIMPLIFIED	,er	ㄫ	bopomofo-opaque-alias
 TW_SIMPLIFIED	,er.	⒓	symbol
 TW_SIMPLIFIED	,ere	☲	symbol
+TW_SIMPLIFIED	,erl	ㄫ	bopomofo-opaque-alias
 TW_SIMPLIFIED	,err	☶	symbol
 TW_SIMPLIFIED	,eru	㋋	symbol
 TW_SIMPLIFIED	,es	ξ	symbol
@@ -3277,6 +3315,7 @@ TW_SIMPLIFIED	,j	✝	symbol
 TW_SIMPLIFIED	,j	✞	symbol
 TW_SIMPLIFIED	,j	✟	symbol
 TW_SIMPLIFIED	,j	✠	symbol
+TW_SIMPLIFIED	,j	ㄓ	bopomofo-phonetic-alias
 TW_SIMPLIFIED	,j	＋	symbol
 TW_SIMPLIFIED	,j.	⒑	symbol
 TW_SIMPLIFIED	,jb.	⒙	symbol
@@ -3379,6 +3418,7 @@ TW_SIMPLIFIED	,lov	❤	symbol
 TW_SIMPLIFIED	,lov	❥	symbol
 TW_SIMPLIFIED	,lov	❦	symbol
 TW_SIMPLIFIED	,lov	❧	symbol
+TW_SIMPLIFIED	,lp	ㄬ	bopomofo-opaque-alias
 TW_SIMPLIFIED	,lr	₤	symbol
 TW_SIMPLIFIED	,lr	≤	symbol
 TW_SIMPLIFIED	,lr	≥	symbol
@@ -3701,6 +3741,7 @@ TW_SIMPLIFIED	,oyv	㊏	symbol
 TW_SIMPLIFIED	,oyy	☯	symbol
 TW_SIMPLIFIED	,oz	Ⓩ	symbol
 TW_SIMPLIFIED	,oz	ⓩ	symbol
+TW_SIMPLIFIED	,p	ㄗ	bopomofo-mode-alias
 TW_SIMPLIFIED	,p	＇	symbol
 TW_SIMPLIFIED	,p	／	symbol
 TW_SIMPLIFIED	,p..	ǘ	symbol
@@ -3728,6 +3769,7 @@ TW_SIMPLIFIED	,phi	φ	symbol
 TW_SIMPLIFIED	,pi	í	symbol
 TW_SIMPLIFIED	,pi	Π	symbol
 TW_SIMPLIFIED	,pi	π	symbol
+TW_SIMPLIFIED	,pi	ㄗ	bopomofo-mode-alias
 TW_SIMPLIFIED	,pm	㏘	symbol
 TW_SIMPLIFIED	,pm		symbol
 TW_SIMPLIFIED	,pn	ń	symbol
@@ -3823,6 +3865,7 @@ TW_SIMPLIFIED	,sha	ш	symbol
 TW_SIMPLIFIED	,shc	щ	symbol
 TW_SIMPLIFIED	,she	Щ	symbol
 TW_SIMPLIFIED	,she	₪	symbol
+TW_SIMPLIFIED	,shi	ㄒ	bopomofo-phonetic-alias
 TW_SIMPLIFIED	,si	$	symbol
 TW_SIMPLIFIED	,si	≮	symbol
 TW_SIMPLIFIED	,si	＄	symbol
@@ -3912,6 +3955,7 @@ TW_SIMPLIFIED	,ug	㎍	symbol
 TW_SIMPLIFIED	,ui	☎	symbol
 TW_SIMPLIFIED	,ui	☏	symbol
 TW_SIMPLIFIED	,ui	✆	symbol
+TW_SIMPLIFIED	,ui	ㄩ	bopomofo-mode-alias
 TW_SIMPLIFIED	,ul	☽	symbol
 TW_SIMPLIFIED	,ul	☾	symbol
 TW_SIMPLIFIED	,ul	㎕	symbol
@@ -3948,6 +3992,7 @@ TW_SIMPLIFIED	,vo	ǒ	symbol
 TW_SIMPLIFIED	,vr	≤	symbol
 TW_SIMPLIFIED	,vr	≥	symbol
 TW_SIMPLIFIED	,vu	ǔ	symbol
+TW_SIMPLIFIED	,vy	ㄪ	bopomofo-opaque-alias
 TW_SIMPLIFIED	,w	ω	symbol
 TW_SIMPLIFIED	,w	Ⅴ	symbol
 TW_SIMPLIFIED	,w	♀	symbol
@@ -4081,6 +4126,8 @@ TW_SIMPLIFIED	c.	！	symbol
 TW_SIMPLIFIED	kaa	々	symbol
 TW_SIMPLIFIED	naa	々	symbol
 TW_SIMPLIFIED	s.	？	symbol
+TW_SIMPLIFIED	tsuv	っ	kana-mode-alias
+TW_SIMPLIFIED	tsuv	ッ	kana-mode-alias
 TW_SIMPLIFIED	v.	！	symbol
 TW_SIMPLIFIED	v[	ⅸ	symbol
 TW_SIMPLIFIED	v[[		symbol
@@ -4125,6 +4172,7 @@ JAPANESE	,.	‧	symbol
 JAPANESE	,.	、	symbol
 JAPANESE	,.	。	symbol
 JAPANESE	,.	〉	symbol
+JAPANESE	,.	・	kana-punctuation
 JAPANESE	,.		symbol
 JAPANESE	,.	﹥	symbol
 JAPANESE	,.	．	symbol
@@ -4377,8 +4425,10 @@ JAPANESE	,epr	½	symbol
 JAPANESE	,eps	⅓	symbol
 JAPANESE	,epw	⅕	symbol
 JAPANESE	,er	π	symbol
+JAPANESE	,er	ㄫ	bopomofo-opaque-alias
 JAPANESE	,er.	⒓	symbol
 JAPANESE	,ere	☲	symbol
+JAPANESE	,erl	ㄫ	bopomofo-opaque-alias
 JAPANESE	,err	☶	symbol
 JAPANESE	,eru	㋋	symbol
 JAPANESE	,es	˙	symbol
@@ -4709,6 +4759,7 @@ JAPANESE	,lov	❤	symbol
 JAPANESE	,lov	❥	symbol
 JAPANESE	,lov	❦	symbol
 JAPANESE	,lov	❧	symbol
+JAPANESE	,lp	ㄬ	bopomofo-opaque-alias
 JAPANESE	,lr	₤	symbol
 JAPANESE	,lr	≦	symbol
 JAPANESE	,lr	≧	symbol
@@ -5221,6 +5272,7 @@ JAPANESE	,vr	≦	symbol
 JAPANESE	,vr	≧	symbol
 JAPANESE	,vv	﹁	symbol
 JAPANESE	,vv	﹂	symbol
+JAPANESE	,vy	ㄪ	bopomofo-opaque-alias
 JAPANESE	,w	ω	symbol
 JAPANESE	,w	Ⅴ	symbol
 JAPANESE	,w	♀	symbol
@@ -5315,6 +5367,7 @@ JAPANESE	,zz	㆚	symbol
 JAPANESE	,zze	↞	symbol
 JAPANESE	,zzi	↟	symbol
 JAPANESE	.	。	symbol
+JAPANESE	.	・	kana-punctuation
 JAPANESE	.	．	symbol
 JAPANESE	.,	；	symbol
 JAPANESE	..	×	symbol
@@ -5329,6 +5382,7 @@ JAPANESE	...	…	symbol
 JAPANESE	...	∴	symbol
 JAPANESE	...	∵	symbol
 JAPANESE	.oq	ⓠ	symbol
+JAPANESE	.v	・	kana-punctuation
 JAPANESE	[	「	symbol
 JAPANESE	[	【	symbol
 JAPANESE	[	︵	symbol
@@ -5382,11 +5436,15 @@ JAPANESE	]v	﹂	symbol
 JAPANESE	]v	）	symbol
 JAPANESE	]vv	﹂	symbol
 JAPANESE	c.	！	symbol
+JAPANESE	ee,	ー	kana-prolongation
+JAPANESE	ee.	ー	kana-prolongation
 JAPANESE	ii,	｜	symbol
 JAPANESE	ii.	｜	symbol
 JAPANESE	kaa	々	symbol
 JAPANESE	naa	々	symbol
 JAPANESE	s.	？	symbol
+JAPANESE	tsuv	っ	kana-mode-alias
+JAPANESE	tsuv	ッ	kana-mode-alias
 JAPANESE	v.	！	symbol
 JAPANESE	v[	﹁	symbol
 JAPANESE	v[[	﹃	symbol

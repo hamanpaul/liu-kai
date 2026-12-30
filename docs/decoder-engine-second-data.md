@@ -37,7 +37,7 @@
 |---|---|---|
 | `engine-pipeline` | U、I | 核對雜湊後複製 IDS 並解壓 U 的 OtherMappings、Readings、Variants 三檔。S1 產表讀 IDS 及本庫 `scope.tsv`、`roots.tsv`、`literal.tsv`，會探查 `exclude.tsv`。它會暫存 `components.tsv`，S1 不解析該檔。排序讀前兩份 Unihan 解壓檔、`order.tsv` 及補差後的候選列。兩次 `compare` 讀固定基準與生成列、來源或排序成品。 |
 | `engine-compile` | 無 | 編譯同一份內嵌的合成探針，編譯案執行時只讀探針及 C++ 標頭。 |
-| `engine-nonhan` | 無 | 產表讀本庫 `scope.tsv`、`literal.tsv`。比對讀固定基準與生成列及來源。 |
+| `engine-nonhan` | 無 | 產表讀本庫 `scope.tsv`、`literal.tsv`、`exclude.tsv`。比對讀固定基準與生成列及來源。 |
 | `engine-full-rules` | U、I、T | 讀 U 的 IRGSources、I 的 IDS、T 的筆畫中線，以及本庫 `scope.tsv`、`roots.tsv` 和 `components.tsv`。比對讀 147 個固定例字及生成列與來源，並讀 `components.tsv` 核計共用次數。工作程式另外暫存 `roots_numerals.inc`。 |
 | `engine-traditional` | U、I、T | 工作程式仍為骨架。外掛僅檢查宣告檔案與固定基準是否存在。 |
 | `engine-simplified` | U、I、G | 同上。 |
@@ -49,3 +49,7 @@
 
 - **固定基準**是提交 `3dab48bcbadd9c5b1a0cb3c6f23c92ea432f54e4` 的 `windows/assets/dictionary.tsv`，SHA-256 為 `e2457a8f88fbca1f529d8350f25cdd9d1ef2542d287c7c09f76d60d943f73261`。Windows 說明指向 R60 套件。隨附聲明只列讀音資料的 Unihan 授權，固定基準本身的原始權利人、原表公開散布權及基於原表重建的字表授權均未查核。使用者對 5,398 筆例外的簽核是專案決策。 [固定基準](https://github.com/hamanpaul/liu-kai/blob/3dab48bcbadd9c5b1a0cb3c6f23c92ea432f54e4/windows/assets/dictionary.tsv) · [Windows 資料來源](../windows/README.md) · [隨附授權聲明](../windows/assets/THIRD_PARTY_NOTICES.md)
 - **147 個例字**由本庫 `rules.py` 的 `LESSONS` 選出 `structure_contract.py` 的八組資料，固定 SHA-256 為 `a7ecbe254740469670959b7b799ea7a4f8862d7dacfa4ae1c7add9281e3c3a7c`。外部參照見行易公開教材及本庫歷次測例紀錄。教材或完整例字集合的再散布許可未查核。此集合只用來驗證產物。 [測例說明](decoder-testpilot.md#共用引擎的繁中全碼測例) · [行易字根教材](https://boshiamy.com/tutorial_beginner.php?page=2) · [行易規則教材](https://boshiamy.com/tutorial_beginner.php?page=4)
+
+## 固定基準已知疑點
+
+- 注音「ㄗ」在簡中與打繁出簡可用 `,p`、`,pi` 輸入，繁中收 `,z`，簡中與打繁出簡未收 `,z`。這組差異疑似舊表錯誤，共涉及 6 列。第二批簽核依固定基準保留此差異。

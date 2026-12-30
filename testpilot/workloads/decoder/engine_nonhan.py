@@ -14,8 +14,9 @@ def run(tmp, output, *, reference):
     for folder in (data, workspace / "out", build_dir):
         folder.mkdir(parents=True)
     data_names = {"scope.tsv"}
-    if (engine / "data/literal.tsv").is_file():
-        data_names.add("literal.tsv")
+    for name in ("literal.tsv", "exclude.tsv"):
+        if (engine / "data" / name).is_file():
+            data_names.add(name)
     for name in data_names:
         source = engine / "data" / name
         if source.is_symlink():
