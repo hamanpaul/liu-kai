@@ -71,6 +71,7 @@ TRADITIONAL	壩	垻	unihan
 TRADITIONAL	声	声	region
 TRADITIONAL	壹	弌	unihan
 TRADITIONAL	壺	壶	unihan
+TRADITIONAL	変	变	reviewed
 TRADITIONAL	够	夠	unihan
 TRADITIONAL	夢	梦	unihan
 TRADITIONAL	奪	夺	unihan
@@ -314,6 +315,7 @@ TRADITIONAL	蠣	蛎	unihan
 TRADITIONAL	蠶	蚕	unihan
 TRADITIONAL	衆	衆	region
 TRADITIONAL	衛	卫	unihan
+TRADITIONAL	衞	卫	reviewed
 TRADITIONAL	補	补	unihan
 TRADITIONAL	複	复	unihan
 TRADITIONAL	襪	袜	unihan
@@ -549,11 +551,13 @@ SIMPLIFIED	占	佔	unihan
 SIMPLIFIED	卤	滷	unihan
 SIMPLIFIED	卧	臥	unihan
 SIMPLIFIED	卫	衛	unihan
+SIMPLIFIED	卫	衞	reviewed
 SIMPLIFIED	印	印	region
 SIMPLIFIED	却	卻	unihan
 SIMPLIFIED	卷	捲	unihan
 SIMPLIFIED	厂	廠	unihan
 SIMPLIFIED	厅	廳	unihan
+SIMPLIFIED	历	歴	reviewed
 SIMPLIFIED	历	歷	unihan
 SIMPLIFIED	压	壓	unihan
 SIMPLIFIED	厘	釐	unihan
@@ -562,6 +566,7 @@ SIMPLIFIED	厨	廚	unihan
 SIMPLIFIED	县	縣	unihan
 SIMPLIFIED	双	雙	unihan
 SIMPLIFIED	发	髮	unihan
+SIMPLIFIED	变	変	reviewed
 SIMPLIFIED	变	變	unihan
 SIMPLIFIED	叙	敍	unihan
 SIMPLIFIED	叙	敘	unihan
@@ -912,6 +917,7 @@ SIMPLIFIED	痴	癡	unihan
 SIMPLIFIED	痹	痺	unihan
 SIMPLIFIED	瘘	瘺	unihan
 SIMPLIFIED	瘪	癟	unihan
+SIMPLIFIED	盐	塩	reviewed
 SIMPLIFIED	盐	鹽	unihan
 SIMPLIFIED	盖	蓋	unihan
 SIMPLIFIED	盘	盤	unihan
@@ -1089,6 +1095,7 @@ SIMPLIFIED	迹	蹟	unihan
 SIMPLIFIED	适	適	unihan
 SIMPLIFIED	选	選	unihan
 SIMPLIFIED	逊	遜	unihan
+SIMPLIFIED	递	逓	reviewed
 SIMPLIFIED	递	遞	unihan
 SIMPLIFIED	遍	徧	unihan
 SIMPLIFIED	邓	鄧	unihan
@@ -1230,6 +1237,7 @@ JAPANESE	團	团	unihan
 JAPANESE	執	執	region
 JAPANESE	執	执	unihan
 JAPANESE	塒	埘	unihan
+JAPANESE	塩	盐	reviewed
 JAPANESE	塵	尘	unihan
 JAPANESE	墳	坟	unihan
 JAPANESE	墾	垦	unihan
@@ -1240,6 +1248,7 @@ JAPANESE	壞	坏	unihan
 JAPANESE	声	聲	unihan
 JAPANESE	売	賣	unihan
 JAPANESE	壺	壶	unihan
+JAPANESE	変	变	reviewed
 JAPANESE	夢	梦	unihan
 JAPANESE	奐	奐	region
 JAPANESE	奪	夺	unihan
@@ -1348,6 +1357,7 @@ JAPANESE	欖	榄	unihan
 JAPANESE	款	欵	unihan
 JAPANESE	歡	欢	unihan
 JAPANESE	歳	歲	unihan
+JAPANESE	歴	历	reviewed
 JAPANESE	歸	归	unihan
 JAPANESE	毎	每	unihan
 JAPANESE	氈	毡	unihan
@@ -1497,6 +1507,7 @@ JAPANESE	蟻	蚁	unihan
 JAPANESE	蠅	蝇	unihan
 JAPANESE	衆	众	unihan
 JAPANESE	衛	卫	unihan
+JAPANESE	衞	卫	reviewed
 JAPANESE	補	补	unihan
 JAPANESE	複	复	unihan
 JAPANESE	襯	衬	unihan
@@ -1526,6 +1537,7 @@ JAPANESE	贖	赎	unihan
 JAPANESE	趙	赵	unihan
 JAPANESE	轟	轰	unihan
 JAPANESE	迩	邇	unihan
+JAPANESE	逓	递	reviewed
 JAPANESE	逓	遞	unihan
 JAPANESE	遙	遙	region
 JAPANESE	遷	迁	unihan
@@ -1616,6 +1628,7 @@ TW_SIMPLIFIED	摄	攝	unihan
 TW_SIMPLIFIED	撥	拨	unihan
 TW_SIMPLIFIED	斗	鬥	unihan
 TW_SIMPLIFIED	梁	樑	unihan
+TW_SIMPLIFIED	盐	塩	reviewed
 TW_SIMPLIFIED	着	著	unihan
 TW_SIMPLIFIED	码	碼	unihan
 TW_SIMPLIFIED	离	離	unihan

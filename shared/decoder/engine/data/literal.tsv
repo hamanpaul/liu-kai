@@ -1849,7 +1849,6 @@ TRADITIONAL	leok	襃	no-primary-code-derived-for-character
 TRADITIONAL	leqk	褏	no-primary-code-derived-for-character
 TRADITIONAL	lev	碰	no-rule-found-for-approved-code
 TRADITIONAL	lff	鸞	no-rule-found-for-approved-code
-TRADITIONAL	lfu	変	no-rule-found-for-approved-code
 TRADITIONAL	lg	疾	no-rule-found-for-approved-code
 TRADITIONAL	lha	亥	no-rule-found-for-approved-code
 TRADITIONAL	li	新	no-rule-found-for-approved-code
@@ -2003,7 +2002,6 @@ TRADITIONAL	pdwe	翱	no-rule-found-for-approved-code
 TRADITIONAL	pdwj	皋	no-rule-found-for-approved-code
 TRADITIONAL	pdx	劈	no-rule-found-for-approved-code
 TRADITIONAL	pdy	劈	no-rule-found-for-approved-code
-TRADITIONAL	pee	衞	no-rule-found-for-approved-code
 TRADITIONAL	pfmk	眾	no-primary-code-derived-for-character
 TRADITIONAL	pfmk	衆	no-rule-found-for-approved-code
 TRADITIONAL	pi	譬	no-rule-found-for-approved-code
@@ -4194,7 +4192,6 @@ SIMPLIFIED	lpty	面	no-rule-found-for-approved-code
 SIMPLIFIED	lpu	么	no-rule-found-for-approved-code
 SIMPLIFIED	lpv	广	no-rule-found-for-approved-code
 SIMPLIFIED	lqbk	裹	no-rule-found-for-approved-code
-SIMPLIFIED	lqnw	递	no-rule-found-for-approved-code
 SIMPLIFIED	lrj	厅	no-rule-found-for-approved-code
 SIMPLIFIED	lrl	辨	no-rule-found-for-approved-code
 SIMPLIFIED	ls	应	no-rule-found-for-approved-code
@@ -4600,7 +4597,6 @@ SIMPLIFIED	ysps	犁	no-rule-found-for-approved-code
 SIMPLIFIED	yt	趋	no-rule-found-for-approved-code
 SIMPLIFIED	ytn	师	no-rule-found-for-approved-code
 SIMPLIFIED	yv	越	no-rule-found-for-approved-code
-SIMPLIFIED	yvof	盐	no-rule-found-for-approved-code
 SIMPLIFIED	yvq	芈	no-rule-found-for-approved-code
 SIMPLIFIED	yw	药	no-rule-found-for-approved-code
 SIMPLIFIED	yzaf	越	no-rule-found-for-approved-code
@@ -6102,7 +6098,6 @@ TW_SIMPLIFIED	wrv	刘	approved-converted-code-filtered-by-merge
 TW_SIMPLIFIED	wtv	衍	approved-converted-code-filtered-by-merge
 TW_SIMPLIFIED	xi	弑	approved-simplified-self-code-filtered-by-merge
 TW_SIMPLIFIED	ydv	堵	no-rule-found-for-approved-code
-TW_SIMPLIFIED	yfv	盐	approved-converted-code-filtered-by-merge
 TW_SIMPLIFIED	yln	坏	no-rule-found-for-approved-code
 TW_SIMPLIFIED	ynpf	骜	no-rule-found-for-approved-code
 TW_SIMPLIFIED	zl	乙	approved-converted-code-filtered-by-merge
@@ -7530,8 +7525,6 @@ JAPANESE	bkik	羲	no-primary-code-derived-for-character
 JAPANESE	bkir	羲	no-primary-code-derived-for-character
 JAPANESE	bkk	羲	no-primary-code-derived-for-character
 JAPANESE	bnx	鼈	no-rule-found-for-approved-code
-JAPANESE	bqiw	逓	no-rule-found-for-approved-code
-JAPANESE	bqpw	逓	no-rule-found-for-approved-code
 JAPANESE	brp	羲	no-primary-code-derived-for-character
 JAPANESE	brru	脊	no-rule-found-for-approved-code
 JAPANESE	btnl	陋	no-rule-found-for-approved-code
@@ -7777,10 +7770,7 @@ JAPANESE	kz	汽	no-rule-found-for-approved-code
 JAPANESE	lbbr	癢	no-rule-found-for-approved-code
 JAPANESE	lbjt	癩	no-rule-found-for-approved-code
 JAPANESE	lc	磁	no-rule-found-for-approved-code
-JAPANESE	ldx	歴	no-rule-found-for-approved-code
-JAPANESE	ldy	歴	no-rule-found-for-approved-code
 JAPANESE	leok	襃	no-primary-code-derived-for-character
-JAPANESE	lfu	変	no-rule-found-for-approved-code
 JAPANESE	lha	亥	no-rule-found-for-approved-code
 JAPANESE	li	新	no-rule-found-for-approved-code
 JAPANESE	loi	竒	no-rule-found-for-approved-code
@@ -7866,7 +7856,6 @@ JAPANESE	pdfj	皐	no-rule-found-for-approved-code
 JAPANESE	pdfr	兜	no-rule-found-for-approved-code
 JAPANESE	pdte	皋	no-rule-found-for-approved-code
 JAPANESE	pdwj	皋	no-rule-found-for-approved-code
-JAPANESE	pee	衞	no-rule-found-for-approved-code
 JAPANESE	pfmk	衆	no-rule-found-for-approved-code
 JAPANESE	pfpw	衆	no-rule-found-for-approved-code
 JAPANESE	pi	誓	no-rule-found-for-approved-code
@@ -7985,7 +7974,6 @@ JAPANESE	tsuv	ッ	kana-mode-alias
 JAPANESE	tt	哥	no-rule-found-for-approved-code
 JAPANESE	ttfk	農	no-rule-found-for-approved-code
 JAPANESE	tux	権	no-rule-found-for-approved-code
-JAPANESE	twn	逓	no-rule-found-for-approved-code
 JAPANESE	txxm	鬱	no-rule-found-for-approved-code
 JAPANESE	tye	杢	no-rule-found-for-approved-code
 JAPANESE	uaa	対	no-rule-found-for-approved-code
@@ -8100,7 +8088,6 @@ JAPANESE	ynd	壱	no-rule-found-for-approved-code
 JAPANESE	ynf	壹	no-rule-found-for-approved-code
 JAPANESE	yno	壷	no-rule-found-for-approved-code
 JAPANESE	yno	壺	no-primary-code-derived-for-character
-JAPANESE	ypf	塩	no-rule-found-for-approved-code
 JAPANESE	yq	嘉	no-rule-found-for-approved-code
 JAPANESE	ysv	末	no-rule-found-for-approved-code
 JAPANESE	yt	願	no-rule-found-for-approved-code

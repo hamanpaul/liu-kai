@@ -324,6 +324,7 @@ TRADITIONAL	iqxa	曵	generated-primary-absent-from-reference
 TRADITIONAL	irl	凣	generated-primary-absent-from-reference
 TRADITIONAL	irx	諷	generated-alternate-absent-from-reference
 TRADITIONAL	irz	凣	generated-alternate-absent-from-reference
+TRADITIONAL	issu	変	generated-alternate-absent-from-reference
 TRADITIONAL	issu	變	generated-alternate-absent-from-reference
 TRADITIONAL	iudm	謲	generated-shortcut-absent-from-reference
 TRADITIONAL	iza	鞏	generated-alternate-absent-from-reference
@@ -755,6 +756,7 @@ TRADITIONAL	sbnl	綣	generated-alternate-absent-from-reference
 TRADITIONAL	see	噹	generated-alternate-absent-from-reference
 TRADITIONAL	sfs	巤	generated-shortcut-absent-from-reference
 TRADITIONAL	sfsw	邋	generated-shortcut-absent-from-reference
+TRADITIONAL	sisu	変	generated-alternate-absent-from-reference
 TRADITIONAL	sisu	變	generated-alternate-absent-from-reference
 TRADITIONAL	sl	巛	generated-primary-absent-from-reference
 TRADITIONAL	sltp	厳	generated-primary-absent-from-reference
@@ -955,6 +957,7 @@ TRADITIONAL	ygl	墲	generated-shortcut-absent-from-reference
 TRADITIONAL	ygn	瓡	generated-shortcut-absent-from-reference
 TRADITIONAL	yhee	堩	generated-primary-absent-from-reference
 TRADITIONAL	yie	衛	generated-alternate-absent-from-reference
+TRADITIONAL	yie	衞	generated-alternate-absent-from-reference
 TRADITIONAL	ylu	阪	generated-alternate-absent-from-reference
 TRADITIONAL	ymn	賣	generated-alternate-absent-from-reference
 TRADITIONAL	yneh	慤	generated-primary-absent-from-reference
@@ -1263,6 +1266,7 @@ SIMPLIFIED	lon	炮	generated-alternate-absent-from-reference
 SIMPLIFIED	lpa	麦	generated-alternate-absent-from-reference
 SIMPLIFIED	lqry	廛	generated-primary-absent-from-reference
 SIMPLIFIED	ls	牵	generated-alternate-absent-from-reference
+SIMPLIFIED	lttz	历	generated-alternate-absent-from-reference
 SIMPLIFIED	lulo	砻	generated-alternate-absent-from-reference
 SIMPLIFIED	lv	确	generated-alternate-absent-from-reference
 SIMPLIFIED	lvff	庑	generated-alternate-absent-from-reference
@@ -1570,6 +1574,7 @@ SIMPLIFIED	ydmr	睹	generated-alternate-absent-from-reference
 SIMPLIFIED	ye	刁	generated-alternate-and-primary-absent-from-reference
 SIMPLIFIED	ye	益	generated-shortcut-absent-from-reference
 SIMPLIFIED	yea	堍	generated-shortcut-absent-from-reference
+SIMPLIFIED	yfv	盐	generated-alternate-absent-from-reference
 SIMPLIFIED	yie	卫	generated-primary-absent-from-reference
 SIMPLIFIED	yio	謦	generated-shortcut-absent-from-reference
 SIMPLIFIED	yjfk	坏	generated-alternate-absent-from-reference
@@ -1787,6 +1792,7 @@ TW_SIMPLIFIED	wxx	淆	generated-shortcut-absent-from-reference
 TW_SIMPLIFIED	xd	借	converted-literal-absent-from-reference
 TW_SIMPLIFIED	xl	黾	generated-shortcut-absent-from-reference
 TW_SIMPLIFIED	xxe	肴	generated-shortcut-absent-from-reference
+TW_SIMPLIFIED	yf	盐	generated-alternate-absent-from-reference
 TW_SIMPLIFIED	yiv	款	generated-shortcut-absent-from-reference
 TW_SIMPLIFIED	yjbo	墙	generated-primary-absent-from-reference
 TW_SIMPLIFIED	ykaf	热	generated-alternate-absent-from-reference
@@ -2021,6 +2027,7 @@ JAPANESE	iqif	鴨	generated-primary-absent-from-reference
 JAPANESE	iqxa	曵	generated-primary-absent-from-reference
 JAPANESE	irrq	譁	generated-shortcut-absent-from-reference
 JAPANESE	irx	諷	generated-alternate-absent-from-reference
+JAPANESE	issu	変	generated-alternate-absent-from-reference
 JAPANESE	issu	變	generated-alternate-absent-from-reference
 JAPANESE	issw	迹	generated-alternate-absent-from-reference
 JAPANESE	iyd	諸	generated-shortcut-absent-from-reference
@@ -2083,6 +2090,7 @@ JAPANESE	ldl	竜	generated-primary-absent-from-reference
 JAPANESE	ldnr	韻	generated-alternate-absent-from-reference
 JAPANESE	le	亠	generated-primary-absent-from-reference
 JAPANESE	leio	唐	generated-primary-absent-from-reference
+JAPANESE	lhhd	歴	generated-alternate-absent-from-reference
 JAPANESE	lhk	哀	generated-alternate-absent-from-reference
 JAPANESE	lhza	孰	generated-alternate-absent-from-reference
 JAPANESE	ljb	貭	generated-shortcut-absent-from-reference
@@ -2325,6 +2333,7 @@ JAPANESE	sdql	縄	generated-primary-absent-from-reference
 JAPANESE	se	丗	generated-primary-absent-from-reference
 JAPANESE	serm	繍	generated-alternate-absent-from-reference
 JAPANESE	sgj	繊	generated-alternate-absent-from-reference
+JAPANESE	sisu	変	generated-alternate-absent-from-reference
 JAPANESE	sisu	變	generated-alternate-absent-from-reference
 JAPANESE	sisw	迹	generated-alternate-absent-from-reference
 JAPANESE	sitb	頸	generated-shortcut-absent-from-reference
@@ -2452,6 +2461,7 @@ JAPANESE	yfcu	赧	generated-primary-absent-from-reference
 JAPANESE	yfv	鹽	generated-alternate-absent-from-reference
 JAPANESE	ygl	墲	generated-shortcut-absent-from-reference
 JAPANESE	yie	衛	generated-alternate-absent-from-reference
+JAPANESE	yie	衞	generated-alternate-absent-from-reference
 JAPANESE	yjeb	填	generated-shortcut-absent-from-reference
 JAPANESE	ykbl	堪	generated-alternate-absent-from-reference
 JAPANESE	yklb	堪	generated-alternate-absent-from-reference
