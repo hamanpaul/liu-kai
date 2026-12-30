@@ -172,8 +172,9 @@ inline Derivations full_rules(const Scope& scope, const fs::path& directory, con
     };
     const auto traditional = donor(Section::traditional);
     const auto simplified = target == Section::japanese ? donor(Section::simplified) : PrimaryCodes{};
-    for (const auto& [mode, form] : scope) {
-        if (mode != target) continue;
+    for (const auto& entry : scope) {
+        if (entry.first != target) continue;
+        const auto form = entry.second;
         const auto get = [form](const PrimaryCodes& codes) -> std::string_view {
             const auto it = codes.find(form);
             return it == codes.end() ? std::string_view{} : std::string_view(it->second);
