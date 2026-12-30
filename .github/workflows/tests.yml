@@ -70,6 +70,19 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      - name: Install MinGW GCC and Android NDK
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-mingw-w64-x86-64-posix
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" --install "ndk;27.0.12077973"
+
+      - name: Compile shared decoder rules with MinGW and NDK
+        env:
+          CXX: x86_64-w64-mingw32-g++-posix
+        run: |
+          mkdir -p build/testpilot
+          testpilot --root build/testpilot liu_kai_decoder --case decoder-engine-compile
+
       - name: Shared decoder contract (synthetic inputs only)
         run: |
           mkdir -p build/testpilot

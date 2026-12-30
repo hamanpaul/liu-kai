@@ -122,7 +122,7 @@ Derivations generate_tw_simplified(const Derivations& traditional,
 
 `run.py` 在載入新 workload 前從環境移除原表變數。無比對的入口為 `run(tmp, output)`，其餘為 `run(tmp, output, *, reference)`。`reference` 路徑只能在呼叫 `compare` 時放進該子程序的專屬環境，禁止傳給 `gen`、`order` 或寫入報告。每案在 `tmp` 建立隔離工作目錄，只保留報告至 `output`，回傳 YAML 列出的全部整數指標。步驟 0 只檢查輸入檔存在與分派，骨架不讀原表。`reference_free` 須由各階段驗證實際產表環境後才可設為 1。
 
-每個階段先保留有效紅燈報告，再實作和重跑。有效紅燈須有真實指標不符或原因已確認的預期編譯失敗。骨架 `-1`、缺環境、逾時或缺指標均不採計。`engine-compile` 須以兩種編譯器編譯同一份實際呼叫新規則的測試程式。步驟 0 不改 CI。
+每個階段先保留有效紅燈報告，再實作和重跑。有效紅燈須有真實指標不符或原因已確認的預期編譯失敗。骨架 `-1`、缺環境、逾時或缺指標均不採計。`engine-compile` 用兩種編譯器各自建置呼叫規則的探針、`gen.cpp` 和 `order.cpp`，各平台須全數通過才算通過。步驟 0 不改 CI。
 
 ## 步驟 0 後的檔案擁有權
 
