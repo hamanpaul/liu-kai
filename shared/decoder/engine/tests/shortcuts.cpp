@@ -63,13 +63,14 @@ void test() {
           apply(U"木人八", "tbb", 'n').empty() && apply(U"木人人", "tbb", 'n').size() == 1,
           "test following root identity, not its key");
     for (auto [pos, expected] : std::map<std::string,std::string>{
-             {"second","0100"}, {"visible","1110"}, {"near-end","0111"}, {"short","0110"}}) {
+             {"start","10001"}, {"end","00111"}, {"inner-end","00110"},
+             {"second","01000"}, {"visible","11101"}, {"near-end","01111"}, {"short","01101"}}) {
         rules = load("fast.1\t木人\th\ta\t" + pos + "\n");
         const auto& mapping = rules.by_first.at(U'木').front();
         std::string actual;
-        std::size_t offset = 0;
-        for (auto parts : {U"木人口口口", U"口木人八", U"口口木人", U"口口口木人"})
-            actual += mapping.applies(parts, offset++) ? '1' : '0';
+        for (auto parts : {U"木人口口口", U"口木人八", U"口口木人", U"口口口木人", U"木人"}) {
+            actual += mapping.applies(parts, std::u32string_view(parts).find(U"木人")) ? '1' : '0';
+        }
         check(actual == expected, "mapping position");
     }
     for (auto [style, expected] : std::map<std::string, std::string>{

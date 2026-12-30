@@ -19,6 +19,9 @@ struct RootMapping {
             parts.substr(start, roots.size()) != roots) return false;
         if (end < parts.size() && skip_next.find(parts[end]) != skip_next.npos) return false;
         const auto after = parts.size() - end;
+        if (position == "start") return start == 0;
+        if (position == "end") return after == 0;
+        if (position == "inner-end") return start > 0 && after == 0;
         if (position == "inner") return start > 0;
         if (position == "before") return after > 0;
         if (position == "second") return start == 1;
@@ -52,6 +55,7 @@ inline ShortcutRules load_shortcuts(const fs::path& dir, const RuleData& data, c
         const auto split = row[4].find('!');
         const auto position = row[4].substr(0, split);
         require(position == "any" || position == "inner" || position == "before" ||
+                position == "start" || position == "end" || position == "inner-end" ||
                 position == "second" || position == "visible" || position == "near-end" ||
                 position == "short", "invalid position");
         std::u32string skip;
