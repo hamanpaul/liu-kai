@@ -6,7 +6,7 @@
 ## 1. 背景與決策
 
 - 官方 Android 版嘸蝦米 PRO 有「點候選字卻無法選字」的問題；不修改官方 APK，改做一支獨立的 Android 輸入法。2026-09-28 實測使用者手機上的非 PRO「嘸蝦米輸入法」2.6.8：直式畫面候選列完全不顯示（橫式才顯示），使用者確認這就是要修掉的問題。
-- 字碼來源為使用者自建的字表（2014「LIU FOR LINUX」附件的 `liu_ibus_final.txt`，以 `lime_liu7.txt` 切分區段）。使用者確認嘸蝦米字根授權已廢除、自建字表可合法使用（2026-09-26）。字表原始檔不進 repo；本機建置時編譯內建進 APK（`app:bundleTable` → `assets/bundled.liutable`，使用者 2026-09-27 決定），第一次使用自動套用，設定頁仍可匯入其他字表、清除後改回內建。
+- Windows 與 Android 發行版使用共用引擎從固定公開輸入生成的[第一層索引](decoder-testpilot.md#產品索引)，透過 `LIUKAI_A2_BASE` 交給兩端封裝。Android 本機開發仍可由 `app:bundleTable` 內建使用者確認可用的自建字表（2014「LIU FOR LINUX」附件 `liu_ibus_final.txt`、`lime_liu7.txt`）。設定頁可匯入字表，清除後改回內建。
 - 討論中比較過四種底座：
   - A：fork OhMyBias Android——沒有 LICENSE，排除。
   - B：自製 Kotlin IME。
@@ -32,7 +32,7 @@
 
 ## 3. 授權與資料邊界
 
-- 單元測試與 CI 使用**合成字表**：`core/src/test/resources/fixtures/`，以及 debug 版內建的 demo 表。
+- 一般單元測試與開發 CI 使用 `core/src/test/resources/fixtures/` 的合成字表及 debug 版的 demo 表。Windows installer workflow 另快取固定公開輸入來產生發行索引。第三方原檔及生成字表不提交至 Git。見[產品散布裁決](decoder-engine-second-data.md#產品散布裁決2026-12-31)。
 - 真實字表放在 repo 外（`~/prj_pri/liu-kai-data/`），由 `scripts/emulator-e2e.sh` 的 `real-*` 案例匯入模擬器抽測；抽測程式內含少量真實字碼（使用者自建表，可合法使用）。
 - 讀音資料採 Unicode Unihan `kMandarin`（Unicode License v3，可隨 APK 散布，授權聲明見 `THIRD_PARTY_NOTICES.md`），由 `liu-kai-cli gen-readings` 轉成注音後 commit 產物 `core/src/main/resources/readings.tsv`。
 - APK 不宣告 `INTERNET` 權限；`android:allowBackup="false"`，並以 `dataExtractionRules` 排除字表。
@@ -51,6 +51,8 @@ liu-kai/
 - 引擎是明確的狀態機：輸入 `EngineEvent`，輸出 `EngineAction` 列表（`Commit`、`SetComposing`、`ShowCandidates`、`PassThrough`…），不直接碰 Android API。
 
 ## 5. 字表管線
+
+發行管線由共用引擎執行公開輸入雜湊核對、四模式第一層產表、排序與 A2 編譯。Windows 與 Android 封裝時再次核對索引雜湊。以下為 Android 原有的本機字表與匯入管線。
 
 ```
 liu_ibus_final.txt ─┐
