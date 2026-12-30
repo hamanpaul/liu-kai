@@ -55,7 +55,9 @@
     <CustomAction Id="PrepareFreshRegistration" BinaryRef="UserContext" DllEntry="PrepareFreshRegistration" />
     <CustomAction Id="UndoUpgradeView" BinaryRef="UserContext" DllEntry="UndoUpgradeView" Execute="rollback"
         TerminalServerAware="yes" />
-    <CustomAction Id="CreateUpgradeView" BinaryRef="UserContext" DllEntry="CreateUpgradeView" Execute="commit"
+    <CustomAction Id="CreateUpgradeView" BinaryRef="UserContext" DllEntry="CreateUpgradeView" Execute="deferred"
+        TerminalServerAware="yes" />
+    <CustomAction Id="CommitUpgradeView" BinaryRef="UserContext" DllEntry="CommitUpgradeView" Execute="commit"
         TerminalServerAware="yes" />
     <CustomAction Id="RecoverLegacyOrphan" BinaryRef="UserContext" DllEntry="RecoverLegacyOrphan" Execute="deferred"
         TerminalServerAware="yes" />
@@ -100,7 +102,9 @@
       <Custom Action="CreateUpgradeView" After="UndoUpgradeView"
           Condition="NOT Installed AND WIX_UPGRADE_DETECTED AND LIUKAIPREVIOUSTABLE" />
       <Custom Action="RegisterFresh" After="CreateUpgradeView" Condition="NOT Installed" />
-      <Custom Action="ResumeDoctorAfterUpgrade" After="RegisterFresh"
+      <Custom Action="CommitUpgradeView" After="RegisterFresh"
+          Condition="NOT Installed AND WIX_UPGRADE_DETECTED AND LIUKAIPREVIOUSTABLE" />
+      <Custom Action="ResumeDoctorAfterUpgrade" After="CommitUpgradeView"
           Condition="NOT Installed AND WIX_UPGRADE_DETECTED AND LIUKAIDOCTORCAPABLE = &quot;1&quot;" />
       <Custom Action="PrepareRemoval" After="InstallInitialize" Condition="REMOVE=&quot;ALL&quot;" />
       <Custom Action="UndoDoctorStopForUpgrade" Before="StopDoctorForUpgrade"

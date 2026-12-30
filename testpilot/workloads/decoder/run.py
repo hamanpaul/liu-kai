@@ -296,8 +296,13 @@ def windows_dist():
     root = ROOT / "windows"
     dist = Path(os.environ["LIUKAI_WINDOWS_DIST"]).resolve()
     check(dist.is_relative_to((root / "dist").resolve()), "expected a build under windows/dist")
-    version = (root / "VERSION").read_text().strip()
     package = dist / "source/bundle/package"
+    # Exercise a newer test build before the release version is bumped.
+    if (dist / "wix/TEST-ONLY.txt").is_file():
+        version = json.loads((package / "manifest.json").read_bytes())["version"]
+    else:
+        version = (root / "VERSION").read_text().strip()
+    check(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version), "invalid product version")
     runtime = package / "versions" / version / "x64"
     image = runtime / "dictionary.a2"
     check(not (runtime / "dictionary.tsv").exists(), "duplicate dictionary")
@@ -308,7 +313,6 @@ def windows_dist():
 
 def windows_sandbox(tmp, output, upgrade=False):
     version, dist, runtime, installer = windows_dist()
-    check(re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version), "invalid product version")
     packet = tmp / "packet"
     scripts = packet / "windows/native/tests"
     scripts.mkdir(parents=True)
@@ -336,6 +340,11 @@ def windows_sandbox(tmp, output, upgrade=False):
         expected["previous"] = hashlib.sha256(previous.read_bytes()).hexdigest()
         check(expected["previous"] == "5325f850ee7cb68b3a33f0cd1681c97ede4ab6c9c67d6374d45aaab955ad2cfa",
               "expected Windows 0.1.6")
+        run("pwsh", "-NoProfile", "-File", HERE / "rollback-bundle.ps1",
+            "-Dist", dist, "-OutputDir", tmp, "-RuntimeVersion", version)
+        rollback = packet / "rollback.exe"
+        shutil.copyfile(tmp / rollback.name, rollback)
+        expected["rollback"] = hashlib.sha256(rollback.read_bytes()).hexdigest()
     write(packet / "expected.json", expected)
     write(output / "expected.json", expected)
     guest = output / "guest"

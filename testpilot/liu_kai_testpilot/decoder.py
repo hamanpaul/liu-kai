@@ -73,7 +73,7 @@ REQUIREMENTS = {
     "windows-events": (),
     "windows-package": ("LIUKAI_WINDOWS_DIST",),
     "windows-sandbox": ("LIUKAI_WINDOWS_DIST", "LIUKAI_WSB"),
-    "windows-upgrade": ("LIUKAI_WINDOWS_DIST", "LIUKAI_WSB", SETUP),
+    "windows-upgrade": ("LIUKAI_WINDOWS_DIST", "LIUKAI_WSB", SETUP, "WIX_EXE", "WIX_BAL"),
     "control": (DATA, REFERENCE, "JAVA_HOME"),
 }
 for action, inputs in ENGINE_INPUTS.items():

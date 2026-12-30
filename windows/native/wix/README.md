@@ -11,6 +11,12 @@ This directory is under development. `bundle.wxs` creates a WiX Burn executable 
 - MSI owns the files it installs; do not simply put the legacy custom installer inside an MSI. Preserve release manifest provenance, signatures/hashes and machine-readable diagnostics.
 - Use standard MSI logs and validate MSI with ICEs. Verify the bundle's embedded MSI and icon and the actual downloaded GitHub artifact. Include clean install, upgrade, uninstall, reinstall, locked DLL, partial failure, rollback and interactive-user state checks; inspect both machine and actual interactive-user views.
 
+## TSV upgrade regression
+
+The TestPilot case `decoder-windows-upgrade` needs `WIX_EXE` and `WIX_BAL` pointing to WiX 6.0.2 and its Bal extension, in addition to `LIUKAI_WSB`, `LIUKAI_WINDOWS_DIST` and the pinned 0.1.6 `LIUKAI_REFERENCE_SETUP`. For a test-only build with a newer runtime, keep the builder's `wix/TEST-ONLY.txt` marker and use the normal release filename and checksum for that runtime.
+
+The case builds a temporary Burn bundle from a copy of the MSI. A deferred action fails after registration. In Windows Sandbox the test checks the MSI rollback log, absence of the temporary TSV and its reboot deletion, and actual input using the restored 0.1.6 DLL. Burn runs the related bundle for recovery. The test then upgrades with the untouched EXE, checks the table and cleanup queue, exercises input and uninstalls. The failure action is never added to the shipping installer.
+
 ## Installer session guard integration
 
 Both Burn authoring files embed `LiuKaiInstallerGuard.dll` as the WixStdBA BAFunctions payload. The DLL uses the official WiX 6.0.2 ABI, validates the early `BAFunctionsCreate` command, and either fails there or installs a non-thread-owning named mutex duplicated into the verified direct Burn parent. The only bypass is Burn's embedded `UPGRADE` relationship for `UNINSTALL` or `INSTALL`, which preserves the existing-bundle removal/restore transaction. Destroy only closes the DLL's own local mutex handle; the parent handle remains until the engine exits.

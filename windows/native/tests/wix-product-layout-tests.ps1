@@ -49,7 +49,8 @@ if(-not $LegacyMigration){
 $view=$db.OpenView('SELECT * FROM `InstallExecuteSequence`');$view.Execute();$sequence=@{}
 while($row=$view.Fetch()){$sequence[$row.StringData(1)]=[pscustomobject]@{condition=$row.StringData(2);order=$row.IntegerData(3)}}
 if(-not $LegacyMigration){
-  foreach($case in @(@('UndoUpgradeView',17665),@('CreateUpgradeView',17921))){
+  # The sequence alone cannot distinguish deferred work from commit-only work.
+  foreach($case in @(@('UndoUpgradeView',17665),@('CreateUpgradeView',17409),@('CommitUpgradeView',17921))){
     $name=$case[0]
     if($actions[$name][0] -ne $case[1] -or $actions[$name][1] -cne 'UserContext' -or $actions[$name][2] -cne $name -or
        $sequence[$name].condition -cne 'NOT Installed AND WIX_UPGRADE_DETECTED AND LIUKAIPREVIOUSTABLE'){
@@ -58,7 +59,9 @@ if(-not $LegacyMigration){
   }
   if(-not ($sequence['RecoverLegacyOrphan'].order -lt $sequence['UndoUpgradeView'].order -and
            $sequence['UndoUpgradeView'].order -lt $sequence['CreateUpgradeView'].order -and
-           $sequence['CreateUpgradeView'].order -lt $sequence['RegisterFresh'].order)){throw 'Invalid upgrade compatibility order.'}
+           $sequence['CreateUpgradeView'].order -lt $sequence['RegisterFresh'].order -and
+           $sequence['RegisterFresh'].order -lt $sequence['CommitUpgradeView'].order -and
+           $sequence['CommitUpgradeView'].order -lt $sequence['InstallFinalize'].order)){throw 'Invalid upgrade compatibility order.'}
 }
 if(-not ($sequence['InstallInitialize'].order -lt $sequence['CaptureUserContext'].order -and $sequence['CaptureUserContext'].order -lt $sequence['PrepareFreshRegistration'].order -and $sequence['PrepareFreshRegistration'].order -lt $sequence['ValidateUserContext'].order -and $sequence['ValidateUserContext'].order -lt $sequence['RollbackFresh'].order -and $sequence['InstallFiles'].order -lt $sequence['CollectInstallFailure'].order -and $sequence['CollectInstallFailure'].order -lt $sequence['RollbackFresh'].order -and $sequence['RollbackFresh'].order -lt $sequence['RecoverLegacyOrphan'].order -and $sequence['RecoverLegacyOrphan'].order -lt $sequence['RegisterFresh'].order -and $sequence['RegisterFresh'].order -lt $sequence['InstallFinalize'].order)){throw 'Invalid registration action order.'}
 if(-not $LegacyMigration){

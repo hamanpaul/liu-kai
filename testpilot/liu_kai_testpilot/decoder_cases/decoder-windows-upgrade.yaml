@@ -1,5 +1,5 @@
 id: decoder-windows-upgrade
-name: 隔離沙盒由 0.1.6 升級至 A2，核對舊程序相容字表、八項實際輸入及卸載清理
+name: 沙盒驗證升級失敗回滾與 0.1.6 輸入，再升級至 A2，核對相容字表、八項實際輸入及卸載清理
 steps:
   - id: run
     action: windows-upgrade
