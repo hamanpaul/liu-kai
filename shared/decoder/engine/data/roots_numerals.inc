@@ -1,0 +1,12 @@
+// The legacy primary() probe runs without a RuleData directory.
+{U'〇', 'o'},
+{U'一', 'e'},
+{U'二', 'r'},
+{U'三', 's'},
+{U'四', 'f'},
+{U'五', 'w'},
+{U'六', 'l'},
+{U'七', 'c'},
+{U'八', 'b'},
+{U'九', 'k'},
+{U'十', 'j'},

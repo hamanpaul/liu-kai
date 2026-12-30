@@ -44,7 +44,8 @@ def stage(tmp):
         shutil.copyfile(DECODER / name, tmp / name)
     for path in [engine / "gen.cpp", *engine.glob("*.hpp"), *engine.glob("tests/*.hpp"),
                  engine / "tests/main_modules.cpp", *engine.glob("data/roots*.tsv"),
-                 *engine.glob("data/components*.tsv"), *engine.glob("data/scope.tsv")]:
+                 *engine.glob("data/roots*.inc"), *engine.glob("data/components*.tsv"),
+                 *engine.glob("data/scope.tsv")]:
         dest = tmp / path.relative_to(DECODER)
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(path, dest)

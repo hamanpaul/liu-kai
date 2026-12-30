@@ -1,0 +1,24 @@
+#pragma once
+
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace liukai::engine {
+
+// Disable one rule at a time for the independent behavioral probes.
+struct RuleSet {
+    unsigned disabled = 0;
+    bool enabled(unsigned id) const { return disabled != id; }
+};
+
+struct RuleData {
+    std::map<char32_t, std::vector<std::u32string>> ids;
+    std::map<char32_t, char> roots, endings;
+    std::map<char32_t, unsigned> widths;
+    std::map<char32_t, std::u32string> components;
+    std::set<char32_t> late, dots, numerals, walls;
+};
+
+} // namespace liukai::engine
