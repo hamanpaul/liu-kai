@@ -625,7 +625,6 @@ alt.opt.0023	氵	b	-	before	TGJ
 alt.opt.0024	日	q	-	near-end	TGJ
 fast.opt.0025	𭠍人	e	-	any	TGJ
 alt.opt.0026	丿	gn	-	inner	TGJ
-fast.opt.0027	十乛冫大	yfb	-	any	TGJ
 alt.opt.0028	瓜	g	n	end	TGJ
 fast.opt.0029	刀丶	d	n	inner	TGJ
 alt.opt.0030	釆	et	-	any	TGJ
@@ -814,7 +813,6 @@ fast.auto.0212	𦥑冖冂一口	sn	-	any	TGJ
 alt.auto.0213	𭠍一	yyy	-	any	TGJ
 alt.opt.0214	艹幺	bew	-	near-end	TGJ
 alt.auto.0215	冖𧘇	rok	-	inner	TGJ
-alt.opt.0216	亻匕十	rjq	-	any	TGJ
 fast.auto.0217	丿冂米大	pob	-	inner	TGJ
 fast.auto.0218	王王心丿	kkh	-	inner	TGJ
 fast.auto.0219	王王心丿	kkx	-	inner	TGJ
@@ -827,7 +825,6 @@ fast.opt.0225	木日一	tm	-	end	TGJ
 alt.opt.0226	丬夕	gua	-	any	TGJ
 alt.opt.0227	艹目儿	rma	-	inner	TGJ
 fast.opt.0228	罒厶⺼匕匕	fyu	-	visible	TGJ
-fast.opt.0229	中中	s	-	inner-end	TGJ
 alt.opt.0230	龶夂	gc	-	near-end	TGJ
 alt.opt.0231	龷丨	re	-	any	TGJ
 alt.opt.0232	扌丸	yby	-	penultimate	TGJ
@@ -1176,3 +1173,22 @@ alt.opt.0574	亻	pnc	-	any	TGJ
 alt.opt.0575	田	gn	-	any	TGJ
 alt.opt.0576	艹	rgn	-	start	TGJ
 alt.opt.0577	艹	be	-	any	TGJ
+fast.opt.0578	一	be	style.123	inner	TGJ
+fast.opt.0579	日	eqd	style.134	near-end	TGJ
+fast.opt.0580	八	t	style.ht	end	TGJ
+fast.opt.0581	口	ov	style.ht	inner-end	TGJ
+fast.opt.0582	目八	a	style.124	end	TGJ
+fast.opt.0583	土	j	style.124	end	TGJ
+fast.opt.0584	艹	rpd	style.134	any	TGJ
+fast.opt.0585	宀釆田	niqi	style.124	end	TGJ
+fast.opt.0586	𭕄	oo	style.124	second	TGJ
+fast.opt.0587	𠂊	ei	style.124	second	TGJ
+fast.opt.0588	亻	pnc	style.123	second	TGJ
+fast.opt.0589	八	t	style.124	end	TGJ
+fast.opt.0590	丿	gn	style.123	inner	TGJ
+fast.opt.0591	一	l	style.124	inner	TGJ
+fast.opt.0592	王	h	style.123	inner	TGJ
+fast.opt.0593	𠂉	f	style.124	inner	TGJ
+fast.opt.0594	厶	o	style.134	visible	TGJ
+fast.opt.0595	又	r	style.124	near-end	TGJ
+fast.opt.0596	口	oro	style.123	before	TGJ

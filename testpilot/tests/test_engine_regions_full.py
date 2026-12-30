@@ -323,6 +323,18 @@ def test_independent_cut_never_combines(optional_generator, tmp_path):
     assert {line.split("\t")[1] for line in lines if ".auto." in line} == {"zdu"}
 
 
+@pytest.mark.parametrize("style,expected", [
+    ("ht", "tu"), ("123", "tab"), ("124", "tau"), ("134", "tbu"),
+])
+def test_style_uses_replaced_roots(optional_generator, tmp_path, style, expected):
+    with (tmp_path / "mappings.tsv").open("ab") as f:
+        f.write(f"fast.opt.006\t日\tab\tstyle.{style}\tinner\tTGJ\n".encode())
+    result = optional_generator("simplified", "SIMPLIFIED\t林\tfast.opt.006\n")
+    assert result.returncode == 0, result.stderr
+    lines = (tmp_path / "out/sources.tsv").read_text(encoding="utf-8").splitlines()
+    assert [line.split("\t")[1] for line in lines if "shortcut.fast.opt.006" in line] == [expected]
+
+
 def test_long_component_keeps_outer_tail(optional_generator, tmp_path):
     with (tmp_path / "mappings.tsv").open("ab") as f:
         f.write("alt.opt.004\t日\tabcd\t-\tinner\tTGJ\n".encode())

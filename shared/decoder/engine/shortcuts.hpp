@@ -18,6 +18,7 @@ struct RootMapping {
     Big5Class group;
     char32_t component;
     Application application;
+    std::string after_cut;
 
     bool applies(std::u32string_view parts, std::size_t start) const {
         const auto end = start + roots.size();
@@ -53,7 +54,7 @@ inline ShortcutRules load_shortcuts(const fs::path& dir, const RuleData& data, c
     const char region = mode == Section::traditional ? 'T' : mode == Section::simplified ? 'G' : 'J';
     std::set<std::string> ids;
     std::map<std::string, std::string> listed_modes;
-    std::set<std::tuple<std::u32string, std::string, char, std::string, std::u32string, Big5Class, char32_t>> seen;
+    std::set<std::tuple<std::u32string, std::string, std::string, std::string, std::u32string, Big5Class, char32_t>> seen;
     read_tsv(dir / "mappings.tsv", "rule_id\troots\tkeys\ttail\tposition\tmodes", [&](const auto& row) {
         const auto& id = row[0];
         const auto& modes = row[5];
@@ -69,7 +70,9 @@ inline ShortcutRules load_shortcuts(const fs::path& dir, const RuleData& data, c
         const auto roots = component ? data.components.at(component) : root_sequence(data, row[1]);
         const auto& keys = row[2];
         const bool style = keys.rfind("style.", 0) == 0;
-        const bool fast = style || keys.size() < roots.size();
+        const bool after_cut = (listed || independent) && (row[3] == "style.ht" || row[3] == "style.123" ||
+                               row[3] == "style.124" || row[3] == "style.134");
+        const bool fast = style || after_cut || keys.size() < roots.size();
         require(identifier(id) && id.rfind(style ? "style." : fast ? "fast." : "alt.", 0) == 0,
                 "invalid mapping ID");
         if (style) {
@@ -81,7 +84,7 @@ inline ShortcutRules load_shortcuts(const fs::path& dir, const RuleData& data, c
             require(!keys.empty() && keys.size() <= (listed || independent ? 4u : 3u) &&
                     keys.find_first_not_of("abcdefghijklmnopqrstuvwxyz") == keys.npos, "invalid replacement");
         }
-        require(row[3] == "-" || (row[3].size() == 1 && row[3][0] >= 'a' && row[3][0] <= 'z'),
+        require(after_cut || row[3] == "-" || (row[3].size() == 1 && row[3][0] >= 'a' && row[3][0] <= 'z'),
                 "invalid completion key");
         const auto split = row[4].find('!');
         auto position = row[4].substr(0, split);
@@ -103,12 +106,13 @@ inline ShortcutRules load_shortcuts(const fs::path& dir, const RuleData& data, c
             std::sort(skip.begin(), skip.end());
             require(std::adjacent_find(skip.begin(), skip.end()) == skip.end(), "duplicate following root");
         }
-        const char tail = row[3] == "-" ? 0 : row[3][0];
-        require(seen.emplace(roots, keys, tail, position, skip, group, component).second, "duplicate mapping");
+        const char tail = after_cut || row[3] == "-" ? 0 : row[3][0];
+        require(seen.emplace(roots, keys, row[3], position, skip, group, component).second, "duplicate mapping");
         rules.by_first[roots.front()].push_back(
             {roots, keys, fast ? "shortcut." + id : id, fast ? Kind::shortcut : Kind::alternate,
              tail, position, std::move(skip), group, component,
-             listed ? Application::listed : independent ? Application::independent : Application::combinable});
+             listed ? Application::listed : independent ? Application::independent : Application::combinable,
+             after_cut ? row[3] : std::string{}});
     });
     const auto readings = dir / "readings.tsv";
     if (fs::exists(readings)) {
@@ -191,7 +195,10 @@ inline void append_shortcuts(Derivations& rows, const ShortcutRules& rules, cons
             }
             const auto suffix = rule.keys + keys.substr(end);
             const auto ending = end == parts.size() && rule.tail ? rule.tail : tail;
-            const auto code = formula::compose(keys.substr(0, i) + suffix, ending);
+            const auto replaced = keys.substr(0, i) + suffix;
+            auto code = formula::compose(replaced, ending);
+            if (!rule.after_cut.empty() && !code.empty())
+                code = style_code(rule.after_cut, replaced, code, ending, true);
             if (!code.empty() && code != primary) {
                 if (rule.application == Application::listed) {
                     const auto inserted = applied.emplace(rule.id, code);
