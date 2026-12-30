@@ -1,4 +1,4 @@
-"""用 MinGW GCC 與 NDK clang 編譯同一份 C++17 規則測試。"""
+"""用 MinGW GCC 與 NDK clang 建置共用拆字引擎的 C++17 程式。"""
 import json
 import os
 from pathlib import Path
@@ -40,26 +40,30 @@ def ndk_clang():
     return ndk / "toolchains/llvm/prebuilt" / host / "bin" / compiler
 
 
-def probe(command, pattern, source, output, cwd):
+def compile_platform(command, pattern, sources, cwd):
+    cwd.mkdir()
     target = subprocess.run([*command, "-dumpmachine"], cwd=cwd, capture_output=True,
                             encoding="utf-8", errors="replace", check=True).stdout.strip()
     if not re.fullmatch(pattern, target):
-        return {"target": target, "target_ok": 0, "compile_exit": None, "ok": 0}
-    result = subprocess.run([*command, "-std=c++17", "-Wall", "-Wextra", "-Werror", "-pedantic-errors",
-                             "-I", ENGINE, source, "-o", output],
-                            cwd=cwd, capture_output=True, encoding="utf-8", errors="replace")
-    return {"target": target, "target_ok": 1, "compile_exit": result.returncode,
-            "diagnostics": result.stderr, "ok": int(result.returncode == 0)}
+        return {"target": target, "target_ok": 0, "files": {}, "ok": 0}
+    flags = ["-std=c++17", "-Wall", "-Wextra", "-Werror", "-pedantic-errors", "-I", ENGINE]
+    files = {}
+    for source in sources:
+        result = subprocess.run([*command, *flags, source, "-o", cwd / source.stem],
+                                cwd=cwd, capture_output=True, encoding="utf-8", errors="replace")
+        files[source.name] = {"compile_exit": result.returncode, "diagnostics": result.stderr}
+    return {"target": target, "target_ok": 1, "files": files,
+            "ok": int(all(report["compile_exit"] == 0 for report in files.values()))}
 
 
 def run(tmp, output):
-    source = tmp / "compile_probe.cpp"
-    source.write_text(PROBE, encoding="utf-8", newline="\n")
+    probe = tmp / "compile_probe.cpp"
+    probe.write_text(PROBE, encoding="utf-8", newline="\n")
+    sources = (probe, ENGINE / "gen.cpp", ENGINE / "order.cpp")
     reports = {
-        "mingw": probe([os.environ.get("CXX", "g++")], r"[^\s]+-w64-mingw32",
-                       source, tmp / "probe.exe", tmp),
-        "ndk_clang": probe([ndk_clang(), f"--target={ANDROID_TARGET}"], r"aarch64-(?:[^\s-]+-)?linux-android30",
-                           source, tmp / "probe-android", tmp),
+        "mingw": compile_platform([os.environ.get("CXX", "g++")], r"[^\s]+-w64-mingw32", sources, tmp / "mingw"),
+        "ndk_clang": compile_platform([ndk_clang(), f"--target={ANDROID_TARGET}"],
+                                      r"aarch64-(?:[^\s-]+-)?linux-android30", sources, tmp / "ndk-clang"),
     }
     (output / "compile-report.json").write_text(
         json.dumps(reports, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n"

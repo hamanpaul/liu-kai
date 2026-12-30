@@ -88,7 +88,7 @@ out.joinpath("sources.tsv").write_bytes(
 
 
 def test_compile_rejects_gcc_for_a_non_mingw_target(tmp_path, monkeypatch):
-    probe = runpy.run_path(str(WORKLOADS / "engine_compile.py"))["probe"]
+    compile_platform = runpy.run_path(str(WORKLOADS / "engine_compile.py"))["compile_platform"]
     calls = []
 
     def compiler(command, **kwargs):
@@ -96,7 +96,7 @@ def test_compile_rejects_gcc_for_a_non_mingw_target(tmp_path, monkeypatch):
         return SimpleNamespace(stdout="x86_64-linux-gnu\n")
 
     with monkeypatch.context() as patch:
-        patch.setattr(probe.__globals__["subprocess"], "run", compiler)
-        report = probe(["g++"], r"[^\s]+-w64-mingw32", tmp_path / "probe.cpp", tmp_path / "probe", tmp_path)
+        patch.setattr(compile_platform.__globals__["subprocess"], "run", compiler)
+        report = compile_platform(["g++"], r"[^\s]+-w64-mingw32", [tmp_path / "probe.cpp"], tmp_path / "mingw")
     assert calls == [["g++", "-dumpmachine"]]
-    assert report == {"target": "x86_64-linux-gnu", "target_ok": 0, "compile_exit": None, "ok": 0}
+    assert report == {"target": "x86_64-linux-gnu", "target_ok": 0, "files": {}, "ok": 0}

@@ -1,5 +1,5 @@
 id: decoder-engine-compile
-name: 用 MinGW GCC 與 NDK clang 編譯同一份 C++17 規則測試
+name: 用 MinGW GCC 與 NDK clang 建置共用 C++17 拆字引擎
 steps:
   - id: run
     action: engine-compile

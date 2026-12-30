@@ -36,7 +36,7 @@
 | 工作程式 | `ENGINE_INPUTS` | 此版實際讀取 |
 |---|---|---|
 | `engine-pipeline` | U、I | 核對雜湊後複製 IDS 並解壓 U 的 OtherMappings、Readings、Variants 三檔。S1 產表讀 IDS 及本庫 `scope.tsv`、`roots.tsv`、`literal.tsv`，會探查 `exclude.tsv`。它會暫存 `components.tsv`，S1 不解析該檔。排序讀前兩份 Unihan 解壓檔、`order.tsv` 及補差後的候選列。兩次 `compare` 讀固定基準與生成列、來源或排序成品。 |
-| `engine-compile` | 無 | 編譯同一份內嵌的合成探針，編譯案執行時只讀探針及 C++ 標頭。 |
+| `engine-compile` | 無 | MinGW GCC 和 Android NDK clang 各自編譯並連結合成探針、`gen.cpp` 和 `order.cpp`。`compile-report.json` 依平台與檔名記錄結束碼及編譯器診斷。 |
 | `engine-nonhan` | 無 | 產表讀本庫 `scope.tsv`、`literal.tsv`、`exclude.tsv`。比對讀固定基準與生成列及來源。 |
 | `engine-full-rules` | U、I、T | 讀 U 的 IRGSources、I 的 IDS、T 的筆畫中線，以及本庫 `scope.tsv`、`roots.tsv` 和 `components.tsv`。比對讀 147 個固定例字及生成列與來源，並讀 `components.tsv` 核計共用次數。工作程式另外暫存 `roots_numerals.inc`。 |
 | `engine-traditional` | U、I、T | 工作程式仍為骨架。外掛僅檢查宣告檔案與固定基準是否存在。 |
