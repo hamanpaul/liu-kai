@@ -76,7 +76,9 @@ inline ShortcutRules load_shortcuts(const fs::path& dir, const RuleData& data, c
             require(row[3] == "-" && (keys == "style.124" || keys == "style.ht" || keys == "style.htv" ||
                     keys == "style.12b" || keys == "style.1tb"), "invalid automatic style");
         } else {
-            require(!keys.empty() && keys.size() <= 3 &&
+            // A longer component reading contributes at most its first three
+            // keys and its last key. Only standalone cuts may carry all four.
+            require(!keys.empty() && keys.size() <= (listed || independent ? 4u : 3u) &&
                     keys.find_first_not_of("abcdefghijklmnopqrstuvwxyz") == keys.npos, "invalid replacement");
         }
         require(row[3] == "-" || (row[3].size() == 1 && row[3][0] >= 'a' && row[3][0] <= 'z'),

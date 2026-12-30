@@ -323,6 +323,15 @@ def test_independent_cut_never_combines(optional_generator, tmp_path):
     assert {line.split("\t")[1] for line in lines if ".auto." in line} == {"zdu"}
 
 
+def test_long_component_keeps_outer_tail(optional_generator, tmp_path):
+    with (tmp_path / "mappings.tsv").open("ab") as f:
+        f.write("alt.opt.004\t日\tabcd\t-\tinner\tTGJ\n".encode())
+    result = optional_generator("traditional", "TRADITIONAL\t林\talt.opt.004\n")
+    assert result.returncode == 0, result.stderr
+    lines = (tmp_path / "out/sources.tsv").read_text(encoding="utf-8").splitlines()
+    assert [line.split("\t")[1] for line in lines if ".opt.004" in line] == ["tabu"]
+
+
 def test_reading_cannot_select_occurrence(optional_generator, tmp_path):
     (tmp_path / "ids.txt").write_bytes("U+6797\t林\t⿲木木月\n".encode())
     with (tmp_path / "mappings.tsv").open("ab") as f:
