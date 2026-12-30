@@ -890,7 +890,11 @@ def android_package(tmp, output, release=False):
         image = archive.read("assets/dictionary.a2")
         metrics["dictionary_packed"] = archive.getinfo("assets/dictionary.a2").compress_size
         check(hashlib.sha256(image).hexdigest() == PRODUCT_SHA256, "wrong APK dictionary")
-        check(PRODUCT_SHA256[:16] in archive.read("assets/dictionary-report.txt").decode(), "wrong report")
+        overflow = archive.read("assets/overflow.a2")
+        extra_sha = runpy.run_path(str(DECODER / "compile_index.py"))["OVERFLOW_SHA256"]
+        check(hashlib.sha256(overflow).hexdigest() == extra_sha, "wrong APK overflow index")
+        report = archive.read("assets/dictionary-report.txt").decode()
+        check(PRODUCT_SHA256[:16] in report and extra_sha[:16] in report, "wrong report")
         for abi in ANDROID_ABIS:
             native = archive.getinfo(f"lib/{abi}/libliukai_decoder.so")
             check(native.compress_type == zipfile.ZIP_STORED, f"compressed native library for {abi}")
