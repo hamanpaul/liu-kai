@@ -291,6 +291,7 @@ def optional_generator(generator, tmp_path):
     (tmp_path / "ids.txt").write_bytes("U+6797\t林\t⿲木日月\nU+68EE\t森\t⿲木日月\n".encode())
     (tmp_path / "Unihan_IRGSources.txt").write_bytes(b"U+6797\tkTotalStrokes\t8\n")
     (tmp_path / "Unihan_OtherMappings.txt").write_bytes(b"U+6797\tkBigFive\tA440\n")
+    (tmp_path / "Unihan_Readings.txt").write_bytes(b"# synthetic Unihan\n")
     (tmp_path / "Unihan_Variants.txt").write_bytes(b"# synthetic Unihan\n")
     for name in (*REGIONS["DONOR_STROKES"], "animcjk-5bcfade/graphicsJa.txt"):
         (tmp_path / name).parent.mkdir(exist_ok=True)

@@ -1,7 +1,7 @@
+#include "candidate_order.hpp"
 #include "scope.hpp"
 
 #include <algorithm>
-#include <charconv>
 #include <cstdint>
 #include <iostream>
 #include <map>
@@ -11,6 +11,10 @@
 
 namespace {
 
+using liukai::engine::CandidateOrder;
+using liukai::engine::CodeLengths;
+using liukai::engine::candidate_order_detail::number;
+using liukai::engine::record_code_length;
 using liukai::engine::scope_detail::parse_scalar;
 using liukai::engine::scope_detail::parse_section;
 using liukai::engine::scope_detail::section_names;
@@ -90,127 +94,18 @@ Rows read_rows(const fs::path& path) {
     return rows;
 }
 
-template <typename Number>
-Number number(std::string_view field, int base = 10) {
-    Number value{};
-    const auto result = std::from_chars(field.data(), field.data() + field.size(), value, base);
-    if (result.ec != std::errc{} || result.ptr != field.data() + field.size()) {
-        throw std::runtime_error("無效的整數");
-    }
-    return value;
-}
-
-template <typename Read>
-void read_unihan(const fs::path& path, std::string_view property, Read read) {
-    std::ifstream input(path, std::ios::binary);
-    if (!input) throw std::runtime_error("無法開啟 " + path.filename().string());
-    std::string line;
-    std::set<char32_t> seen;
-    while (std::getline(input, line)) {
-        if (!line.empty() && line.back() == '\r') line.pop_back();
-        if (line.compare(0, 2, "U+") != 0) continue;
-        const std::string_view row(line);
-        const auto first = row.find('\t');
-        if (first == row.npos) throw std::runtime_error("無效的 Unihan 資料");
-        const auto second = row.find('\t', first + 1);
-        if (row.substr(first + 1, second - first - 1) != property) continue;
-        const auto scalar = number<std::uint32_t>(row.substr(2, first - 2), 16);
-        if (second == row.npos || scalar > 0x10ffff || (0xd800 <= scalar && scalar <= 0xdfff) ||
-            !seen.emplace(scalar).second) {
-            throw std::runtime_error("無效或重複的 Unihan 欄位");
-        }
-        read(scalar, row.substr(second + 1));
-    }
-    if (input.bad()) throw std::runtime_error(path.filename().string() + " 讀取失敗");
-}
-
-enum class Category { common, secondary, other_han, symbol, hiragana, katakana };
-
-bool between(char32_t scalar, char32_t first, char32_t last) {
-    return first <= scalar && scalar <= last;
-}
-
-Category category(char32_t scalar, const std::map<char32_t, Category>& big5) {
-    const auto found = big5.find(scalar);
-    if (found != big5.end()) return found->second;
-    if (between(scalar, 0x3400, 0x4dbf) || between(scalar, 0x4e00, 0x9fff) ||
-        between(scalar, 0xf900, 0xfaff) || between(scalar, 0x20000, 0x2fa1f) ||
-        between(scalar, 0x30000, 0x33479)) {
-        return Category::other_han;
-    }
-    if (between(scalar, 0x3041, 0x309f)) return Category::hiragana;
-    if (between(scalar, 0x30a1, 0x30ff) || between(scalar, 0x31f0, 0x31ff) ||
-        between(scalar, 0x32d0, 0x32fe)) {
-        return Category::katakana;
-    }
-    return Category::symbol;
-}
-
-void sort_group_candidates(Rows& rows, Rows* overflow, const fs::path& inputs) {
-    std::map<char32_t, Category> big5;
-    read_unihan(inputs / "Unihan_OtherMappings.txt", "kBigFive", [&](char32_t scalar, std::string_view value) {
-        if (!value.empty() && value.back() == '\'') value.remove_suffix(1);
-        const auto code = number<unsigned>(value, 16);
-        const auto lead = code >> 8;
-        if ((lead >= 0xa4 && lead <= 0xc6) || (lead >= 0xc9 && lead <= 0xf9)) {
-            big5.emplace(scalar, lead <= 0xc6 ? Category::common : Category::secondary);
-        }
-    });
-
-    std::map<char32_t, std::int64_t> frequencies;
-    read_unihan(inputs / "Unihan_Readings.txt", "kHanyuPinlu", [&](char32_t scalar, std::string_view value) {
-        std::int64_t total = 0;
-        while (!value.empty()) {
-            const auto left = value.find('(');
-            const auto right = value.find(')');
-            if (left == value.npos || right == value.npos || right <= left + 1) {
-                throw std::runtime_error("無效的 kHanyuPinlu 字頻");
-            }
-            total += number<std::uint32_t>(value.substr(left + 1, right - left - 1));
-            value.remove_prefix(right + 1);
-            const auto next = value.find_first_not_of(' ');
-            if (next == value.npos) break;
-            value.remove_prefix(next);
-        }
-        frequencies.emplace(scalar, total);
-    });
-
-    using Lengths = std::map<char32_t, std::size_t>;
-    const auto record_lengths = [](const Groups& groups, Lengths& longest) {
-        for (const auto& [code, candidates] : groups) {
-            if (code.find_first_not_of("abcdefghijklmnopqrstuvwxyz") != code.npos) continue;
-            for (const auto& candidate : candidates) {
-                auto& length = longest[candidate.scalar];
-                length = std::max(length, code.size());
-            }
-        }
-    };
-    const auto sort_groups = [&](Groups& groups, const Lengths& longest) {
+void sort_group_candidates(Rows& rows, const fs::path& inputs) {
+    const CandidateOrder order(inputs);
+    for (auto& groups : rows) {
+        CodeLengths longest;
+        for (const auto& [code, candidates] : groups)
+            for (const auto& candidate : candidates)
+                record_code_length(longest, code, candidate.scalar);
         for (auto& [code, candidates] : groups) {
-            if (candidates.size() == 1) continue;
-            const bool alphabetic = code.find_first_not_of("abcdefghijklmnopqrstuvwxyz") == code.npos;
-            const auto code_length = code.size();
-            const auto key = [&](const Candidate& candidate) {
-                const auto type = category(candidate.scalar, big5);
-                const auto length = longest.find(candidate.scalar);
-                const bool has_longer = alphabetic && type <= Category::other_han &&
-                    length != longest.end() && length->second > code_length;
-                const auto freq = frequencies.find(candidate.scalar);
-                return std::make_tuple(type, has_longer, freq == frequencies.end() ? 0 : -freq->second,
-                                       candidate.scalar);
-            };
+            const auto rank = order.rank_for(code, longest);
             std::sort(candidates.begin(), candidates.end(), [&](const Candidate& a, const Candidate& b) {
-                return key(a) < key(b);
+                return rank(a.scalar) < rank(b.scalar);
             });
-        }
-    };
-    for (std::size_t section = 0; section < rows.size(); ++section) {
-        Lengths longest;
-        record_lengths(rows[section], longest);
-        sort_groups(rows[section], longest);
-        if (overflow) {
-            record_lengths((*overflow)[section], longest);
-            sort_groups((*overflow)[section], longest);
         }
     }
 }
@@ -385,7 +280,7 @@ void write_ordered(Rows& rows, const Rules& rules, const fs::path& path) {
 void write_overflow(const Rows& rows, const fs::path& path) {
     std::ofstream output(path, std::ios::binary);
     output.exceptions(std::ios::badbit | std::ios::failbit);
-    // Weight is neutral. The position preserves arbitrary-size groups.
+    // Weight is neutral. The position preserves the generator's candidate order.
     output << "section\tcode\ttext\tfreq\torder\n";
     for (std::size_t section = 0; section < rows.size(); ++section) {
         std::size_t position = 0;
@@ -442,7 +337,7 @@ int main(int argc, char** argv) {
             overflow = read_rows(args.at("--overflow-rows"));
         }
         auto rows = read_rows(args.at("--rows"));
-        sort_group_candidates(rows, overflow ? &*overflow : nullptr, args.at("--inputs"));
+        sort_group_candidates(rows, args.at("--inputs"));
         const auto rules = read_rules(args.at("--rules"), rows);
         write_ordered(rows, rules, output);
         if (overflow) write_overflow(*overflow, overflow_output);

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "candidate_order.hpp"
 #include "conversion.hpp"
 #include "full_rules.hpp"
 #include <iterator>
@@ -11,9 +12,11 @@ inline void collect_excluded(Derivations& overflow, const Derivations& rows, con
         if (han_form(row.text) && exclusions.count(row_key(row))) overflow.push_back(row);
 }
 
-inline void filter_overflow(Derivations& overflow, const Derivations& rows) {
+using CodeCounts = std::map<std::pair<Section, std::string>, std::size_t>;
+
+inline CodeCounts filter_overflow(Derivations& overflow, const Derivations& rows) {
     std::set<Key> first_layer;
-    std::map<std::pair<Section, std::string>, std::size_t> counts;
+    CodeCounts counts;
     for (const auto& row : rows)
         if (first_layer.emplace(row_key(row)).second) ++counts[{row.section, row.code}];
     overflow.erase(std::remove_if(overflow.begin(), overflow.end(), [&](const Derivation& row) {
@@ -24,6 +27,43 @@ inline void filter_overflow(Derivations& overflow, const Derivations& rows) {
         const auto base = counts.find({row.section, row.code.substr(0, row.code.size() - 1)});
         return base != counts.end() && base->second > assist + 1;
     }), overflow.end());
+    return counts;
+}
+
+inline Derivations limit_overflow(Derivations& overflow, const Derivations& rows, const CodeCounts& counts,
+                                  const fs::path& inputs) {
+    constexpr std::size_t max_candidates = 20;
+    std::array<CodeLengths, sections.size()> longest;
+    // Measure longer codes before trimming any group to preserve existing ranks.
+    for (const auto* layer : std::array<const Derivations*, 2>{&rows, &overflow})
+        for (const auto& row : *layer)
+            record_code_length(longest[static_cast<std::size_t>(row.section)], row.code, row.text);
+
+    const CandidateOrder order(inputs);
+    Derivations limited;
+    for (auto group = overflow.begin(); group != overflow.end();) {
+        const auto section = group->section;
+        const auto code = group->code;
+        const auto end = std::find_if(group, overflow.end(), [&](const Derivation& row) {
+            return row.section != section || row.code != code;
+        });
+        const auto first = counts.find({section, code});
+        const auto used = first == counts.end() ? 0 : first->second;
+        if (used < max_candidates) {
+            const auto rank = order.rank_for(code, longest[static_cast<std::size_t>(section)]);
+            std::stable_sort(group, end, [&](const Derivation& a, const Derivation& b) {
+                return rank(a.text) < rank(b.text);
+            });
+            auto kept_end = group;
+            for (std::size_t kept = used; kept < max_candidates && kept_end != end; ++kept) {
+                const auto text = kept_end->text;
+                kept_end = std::find_if(kept_end, end, [text](const Derivation& row) { return row.text != text; });
+            }
+            limited.insert(limited.end(), std::make_move_iterator(group), std::make_move_iterator(kept_end));
+        }
+        group = end;
+    }
+    return limited;
 }
 
 inline Derivations append_release(Derivations& rows, const Scope& scope, const fs::path& data,
@@ -92,9 +132,9 @@ inline Derivations append_release(Derivations& rows, const Scope& scope, const f
         rows.insert(rows.end(), std::make_move_iterator(mode->begin()), std::make_move_iterator(mode->end()));
     finalize(rows, scope, {}, {});
     if (!emit_overflow) return {};
-    filter_overflow(overflow, rows);
+    const auto counts = filter_overflow(overflow, rows);
     finalize(overflow, scope, {}, {});
-    return overflow;
+    return limit_overflow(overflow, rows, counts, inputs);
 }
 
 } // namespace liukai::engine

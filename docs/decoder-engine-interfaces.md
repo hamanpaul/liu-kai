@@ -20,7 +20,7 @@
 - `kind` 為 `primary` 主碼、`alternate` 全碼備選、`shortcut` 簡碼、`kana` 假名、`bopomofo` 注音、`literal` 字面例外。每個輸入模式與字形最多一個不同的主碼。
 - `origin` 為 `native` 本模式、`converted` 繁碼轉簡、`self` 併入的簡體自形碼。本模式的輸入模式及字形等於輸出。後兩者的輸出模式為 `TW_SIMPLIFIED`，分別保留 `TRADITIONAL` 與 `SIMPLIFIED` 的原始輸入、碼、`kind` 和規則 ID。即使繁簡同形也按來源辨識。
 - `rule_id` 是穩定、非空的規則或清單識別碼，僅用 ASCII 字母、數字、點、連字號、底線。簡碼以 `shortcut.<style>` 連回適用清單，字面例外以 `literal.<reason>` 連回原因。多項規則命中同一候選時逐項保留，禁止把主碼、備選與簡碼互相覆蓋。
-- `gen` 以模式、碼的 ASCII 字典序、字的純量值輸出，來源再依其餘欄位的列舉順序、純量值或 ASCII 序排序。此順序只供重現與追溯。候選順序由 `order` 決定。
+- `gen` 以模式及碼的 ASCII 字典序輸出。第一層組內按字的純量值排列，由 `order` 決定正式候選順序。第二層組內直接依候選順序排列。各候選的來源再依其餘欄位的列舉順序、純量值或 ASCII 序排序。
 
 ## 資料與例外
 
@@ -60,11 +60,14 @@
 
 對應字沿用[一次取讀法的規則](decoder-testpilot.md#對應字讀法)。在拆分兩層前，從三區的直接讀法取一次快照。字面、其他借碼及清單外的選用讀法都不當供體。對應字多產的漢字碼也進第二層，保留 `alt.link.<來源模式>.<十進位碼位>`。打繁出簡先保留直接指定的 `native` 讀法，再合併繁中轉入的 `converted` 和簡中自形的 `self` 讀法。相同候選只列一次，各條來源分開保存。最後以輸出模式的第一層判斷選字鍵。
 
-第二層同碼沿用通用排序，依類別、有無較長字母碼、Unihan 字頻及 Unicode 純量值排序。判斷是否有較長字母碼時看本模式兩層。第一層的 `order.tsv` 覆寫與權重只套用在第一層。第二層以獨立五欄檔保存順序，支援超過 128 筆的同碼組。既有 A2 每模式上限為 65,535 列，超過時可依碼分片，保留完整同碼組。
+每個模式的同碼候選最多兩頁，每頁 10 字。`gen` 保留第一層所有列，並由第二層依既有順序補到兩層共 20 字。第一層已達 20 字時，該碼沒有第二層候選。超額候選及其全部來源一併移除，三個平台共用同一產表結果。
+
+第二層同碼沿用通用排序，依類別、有無較長字母碼、Unihan 字頻及 Unicode 純量值排序。較長字母碼依截取前本模式兩層的候選判斷，以保留原有順序。第一層的 `order.tsv` 覆寫與權重只套用在第一層。
 
 ### 產品查詢契約
 
 - 一般碼的完整碼查詢以模式及碼分組，先照第一層的原序列出全部候選，再依第二層的 `order` 接上該碼的候選。每層可獨立索引。排序及分頁時保留兩層的先後。
+- 兩頁上限僅適用於同碼候選。同音、注音及萬用字元查詢沿用各自的查詢規則。
 - 各模式分別以第一層判斷是否觸發選字，選字鍵的第 2 至 9 位也只從第一層取值。保留第一層原有字碼的優先權。按鍵依第一層判定為選字時，即使第二層可接成字根，仍先選字。第二層移除這些選字碼的全部候選。
 - 判斷能否繼續接字根、前綴是否有效、智慧鍵盤是否留白及下一鍵提示時，查本模式兩層的聯集。Android 用於續接判斷的 `hasPrefix` 查兩層，`vrsf` 選字分支沿用第一層的判斷。
 - 查碼（由字反查字碼）、推薦碼，以及同音字排序使用的最短碼，均從本模式第一層的字碼中取值。只有該字在第一層完全沒有碼時，才改用本模式第二層的字碼。
@@ -80,7 +83,7 @@ python compare.py --target TARGET --rows FILE --sources FILE --out DIR [--bridge
 ```
 
 - `gen` 的 `TARGET` 為 `pipeline`、`nonhan`、`full-rules`、`traditional`、`simplified`、`tw-simplified`、`japanese` 或 `release`。`pipeline` 產四模式的 S1 基線，`nonhan` 產非漢字，`full-rules` 僅產繁中通用全碼，四個模式目標各產指定模式，`release` 產全部模式。輸出目錄接收 `rows.tsv`、`sources.tsv`。除 `nonhan` 外須指定已驗證的公開輸入目錄。`--extensions` 僅供 `release` 另存擴充字。
-- `release` 額外在輸出目錄寫 `overflow-rows.tsv` 和 `overflow-sources.tsv`。`order` 讀三欄列、`--rules` 指定的 `order.tsv` 與 `--inputs` 內的 Unihan 字頻資料，寫第一層五欄 TSV。成對指定 `--overflow-rows`、`--overflow-out` 時也排序及寫出第二層。兩層的排序都保留候選數。`gen` 和 `order` 均不接受原表參數。
+- `release` 讀取 `--inputs` 內的 `Unihan_OtherMappings.txt` 與 `Unihan_Readings.txt` 排第二層，並額外寫出已截取的 `overflow-rows.tsv` 和 `overflow-sources.tsv`。`order` 讀三欄列、`--rules` 指定的 `order.tsv` 及同一份 Unihan 排序資料，寫第一層五欄 TSV。成對指定 `--overflow-rows`、`--overflow-out` 時，依第二層三欄列的組內順序寫出五欄檔。`gen` 和 `order` 均不接受原表參數。
 - `compare` 的 `TARGET` 同 `gen`。只有這個程序從自己的環境變數 `LIUKAI_REFERENCE_TSV` 讀取固定基準。預設以三欄集合比對目標範圍，依來源分類，輸出 `report.json`、`missing.tsv`、`extra.tsv`，後兩檔與 `rows.tsv` 同格式。未能說明的缺列列為未分類欠帳，禁止靠碼長推斷用途。逐模式、逐類計數，缺少來源以輸出鍵計數。
 - `--bridge` 僅供管線自驗，在獨立暫存目錄寫出補齊缺列、扣除多產的三欄 `rows.tsv`，不回寫原始生成結果或偽造來源。`--ordered` 對四模式五欄逐列比較，包含行尾缺列、多列。兩參數互斥。有效比對即使發現差異也回傳 0，差異由指標判定。格式錯誤、輸入缺失或雜湊不符回傳非零，不採計數值。
 - S1 自驗依序為四模式 `gen`、`compare --bridge`、臨時列的 `order`、原始列及來源搭配 `compare --ordered`。此時只驗管線，保留各模式實際欠帳。S8 在無舊表、舊索引與待查檔的工作區完成 `gen` 和 `order`，固定輸出雜湊後才執行 `compare --ordered`，禁用補列。驗收共 71,897 列（依模式為 29,022、14,654、14,478、13,743），另用既有 A2 編譯器驗收雜湊。
