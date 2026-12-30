@@ -37,6 +37,8 @@ New-Item -ItemType Directory -Force build/testpilot | Out-Null
 
 兩個外掛版本皆為 1.0.0，使用 SDK 2.0。原生 Windows 缺少 POSIX 的 SIGHUP，Core 1.0.0 通用的 `run` 入口會在啟動前失敗。請使用上面的外掛指令，透過公開 SDK 的 orchestrator 執行。支援多次 `--case` 及 `--repeat 2`。報告在 `build/testpilot/plugins/<外掛名>/reports/<run_id>/`，逐次數據在 `artifacts/<case_id>/attempt-*/`。成功結束碼為 0，有失敗為 1，未完成為 3。保留 `run.json`、`results.jsonl` 及原始批次。只在乾淨且已提交的版本上取正式數據。
 
+外掛指令會將失敗測例的 ID、類型及說明印到標準錯誤串流，CI 可直接在步驟記錄查看。使用私有對照檔或補丁的解碼器工作程式若以非零狀態結束，說明會提示檢查資料雜湊與對照版本。
+
 | 測例 | 驗證範圍 |
 |---|---|
 | `decoder-contract` | 合成字表編譯、四模式、正反查、輔助鍵優先序、前綴、萬用字、非 BMP、截斷、重算 CRC 後的非法索引 |
