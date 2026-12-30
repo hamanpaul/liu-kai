@@ -11,7 +11,8 @@ import pytest
 
 WORK = Path(__file__).resolve().parents[1] / "workloads/decoder"
 PIPELINE = runpy.run_path(str(WORK / "engine_pipeline.py"))
-STAGE_REGION = runpy.run_path(str(WORK / "engine_simplified.py"))["stage_region"]
+REGIONS = runpy.run_path(str(WORK / "engine_simplified.py"))
+STAGE_REGION = REGIONS["stage_region"]
 
 
 @pytest.fixture(scope="module")
@@ -122,6 +123,11 @@ def test_region_shortcuts(generator, tmp_path, monkeypatch, target, graphics):
     (public / "ids.txt").write_bytes("U+6797\t林\t⿰木木\n".encode())
     (public / graphics).parent.mkdir(exist_ok=True)
     (public / graphics).write_bytes('{"character":"一","medians":[[[0,0],[100,0]]]}\n'.encode())
+    for name in REGIONS["DONOR_STROKES"]:
+        donor = public / name
+        donor.parent.mkdir(exist_ok=True)
+        donor.write_bytes((public / graphics).read_bytes())
+        monkeypatch.setitem(REGIONS["DONOR_STROKES"], name, sha256(donor.read_bytes()).hexdigest())
     files = {
         "Unihan_IRGSources.txt": b"U+6797\tkTotalStrokes\t8\n",
         "Unihan_OtherMappings.txt": b"U+6797\tkBigFive\tA440\n",
@@ -137,6 +143,10 @@ def test_region_shortcuts(generator, tmp_path, monkeypatch, target, graphics):
     STAGE_REGION(pipeline, data, inputs, graphics, sha256((public / graphics).read_bytes()).hexdigest())
     assert {p.name: p.read_bytes() for p in inputs.glob("Unihan_*.txt")} == files
     assert not (data / "order.tsv").exists()
+    assert all((inputs / name).read_bytes() == (public / name).read_bytes() for name in REGIONS["DONOR_STROKES"])
+    (public / REGIONS["HANT"]).write_bytes(b"wrong strokes")
+    with pytest.raises(ValueError, match="graphicsZhHant"):
+        STAGE_REGION(pipeline, data, inputs, graphics, sha256((public / graphics).read_bytes()).hexdigest())
     subprocess.run([*generator, "--target", target, "--inputs", "inputs", "--data", "data", "--out", "out"],
                    cwd=work, env=PIPELINE["clean_environment"](), check=True)
 
@@ -167,3 +177,46 @@ def test_region_rejects_linked_rules(tmp_path, monkeypatch, name):
     monkeypatch.setattr(Path, "is_symlink", lambda path: path == origin / name)
     with pytest.raises(ValueError, match=name):
         STAGE_REGION(dict(PIPELINE, ENGINE=tmp_path), data, tmp_path / "inputs", "", "")
+
+
+@pytest.mark.parametrize("target", ["simplified", "japanese"])
+def test_cross_region_primaries(generator, tmp_path, target):
+    # 甲的首鍵不同。乙僅末鍵不同且兩供體一致，丙僅一個供體不同。
+    # 丁缺本地主碼，戊只在日文收錄，己只在繁中收錄。
+    scope = {"TRADITIONAL": "甲乙丙丁己", "SIMPLIFIED": "甲乙丙丁", "JAPANESE": "甲乙丙丁戊"}
+    (tmp_path / "scope.tsv").write_bytes(("section\ttext\n" + "".join(
+        f"{mode}\t{char}\n" for mode, chars in scope.items() for char in chars)).encode())
+    (tmp_path / "roots.tsv").write_bytes((
+        "root\tkey\tending\trole\n甲\ta\tn\t-\n乙\tx\tn\t-\n丙\tz\tn\t-\n戊\tw\tn\t-\n己\tq\tn\t-\n"
+    ).encode())
+    (tmp_path / "roots-GJ.tsv").write_bytes("root\tkey\tending\n丙\tz\te\n".encode())
+    (tmp_path / "roots-G.tsv").write_bytes("root\tkey\tending\n甲\tb\tn\n".encode())
+    (tmp_path / "roots-J.tsv").write_bytes(
+        "root\tkey\tending\n甲\tc\tn\n乙\tx\te\n戊\tv\tn\n".encode())
+    (tmp_path / "components.tsv").write_bytes(b"component\tparts\n")
+    (tmp_path / "mappings.tsv").write_bytes((
+        "rule_id\troots\tkeys\ttail\tposition\tmodes\n"
+        "alt.1\t甲\txy\t-\tany\tT\nfast.2\t乙乙\tw\t-\tany\tGJ\n"
+    ).encode())
+    (tmp_path / "ids.txt").write_bytes("U+4E01\t丁\t⿰甲乙[T]\n".encode())
+    (tmp_path / "Unihan_IRGSources.txt").write_bytes(b"U+4E01\tkTotalStrokes\t2\n")
+    (tmp_path / "Unihan_OtherMappings.txt").write_bytes(b"U+7532\tkBigFive\tA440\n")
+    (tmp_path / "Unihan_Variants.txt").write_bytes(b"U+7532\tkSimplifiedVariant\tU+5DF1 U+4E59\n")
+    for name in (*REGIONS["DONOR_STROKES"], "animcjk-5bcfade/graphicsJa.txt"):
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / name).write_bytes('{"character":"一","medians":[[[0,0],[100,0]]]}\n'.encode())
+    subprocess.run([*generator, "--target", target, "--inputs", ".", "--data", ".", "--out", "out"],
+                   cwd=tmp_path, env=PIPELINE["clean_environment"](), check=True)
+    section = target.upper()
+    sources = (tmp_path / "out/sources.tsv").read_text(encoding="utf-8").splitlines()[1:]
+    expected = {("甲", "an", "T"), ("丁", "axn", "T")}
+    if target == "simplified":
+        expected.add(("丙", "zn", "T"))
+    else:
+        expected.update({("甲", "bn", "G"), ("乙", "xn", "TG")})
+    variants = set() if target == "simplified" else {
+        f"{section}\txe\t甲\t{section}\t甲\talternate\tnative\talt.variant.{ord('乙')}"}
+    assert {line for line in sources if "\talternate\t" in line} == variants | {
+        f"{section}\t{code}\t{c}\t{section}\t{c}\talternate\tnative\talt.region.{region}"
+        for c, code, region in expected}
+    assert all("\t丁\t" not in line for line in sources if "\tprimary\t" in line)

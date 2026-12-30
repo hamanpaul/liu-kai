@@ -9,6 +9,14 @@ import subprocess
 from zipfile import ZipFile
 
 
+HANS = "graphics-bddc96d.txt"
+HANT = "animcjk-5bcfade/graphicsZhHant.txt"
+DONOR_STROKES = {
+    HANS: "a28c478b5178e98f67f510b2d52fde08a69dc664654ef43498253b9b764d46ee",
+    HANT: runpy.run_path(str(Path(__file__).with_name("engine_full_rules.py")))["INPUTS"][HANT],
+}
+
+
 def stage_region(pipeline, data, inputs, graphics, digest):
     origin = pipeline["ENGINE"] / "data"
     # stage_data 已涵蓋 shortcuts.tsv。只在地區工作負載另帶入簡碼映射。
@@ -16,13 +24,17 @@ def stage_region(pipeline, data, inputs, graphics, digest):
     mappings = origin / "mappings.tsv"
     if mappings.is_symlink() or (mappings.exists() and not mappings.is_file()):
         raise ValueError("生成資料不是一般檔案：mappings.tsv")
+    hashes = dict(pipeline["PUBLIC_HASHES"])
     if mappings.is_file():
+        # 簡中另讀繁中筆跡，日文另讀繁中與簡中筆跡。相同路徑只驗一次。
+        hashes.update(DONOR_STROKES)
         shutil.copyfile(mappings, data / mappings.name)
     # Windows checkout 可能改成 CRLF。只在隔離副本還原收字表的 LF。
     scope = data / "scope.tsv"
     scope.write_bytes(scope.read_bytes().replace(b"\r\n", b"\n"))
     public = Path(os.environ["LIUKAI_BENCH_DATA"]) / "inputs"
-    for name, expected in {**pipeline["PUBLIC_HASHES"], graphics: digest}.items():
+    hashes[graphics] = digest
+    for name, expected in hashes.items():
         payload = (public / name).read_bytes()
         if sha256(payload).hexdigest() != expected:
             raise ValueError(f"{name} SHA-256 不符")
@@ -69,6 +81,4 @@ def run_region(tmp, output, target, graphics, digest, *, reference):
 
 
 def run(tmp, output, *, reference):
-    return run_region(tmp, output, "simplified", "graphics-bddc96d.txt",
-                      "a28c478b5178e98f67f510b2d52fde08a69dc664654ef43498253b9b764d46ee",
-                      reference=reference)
+    return run_region(tmp, output, "simplified", HANS, DONOR_STROKES[HANS], reference=reference)

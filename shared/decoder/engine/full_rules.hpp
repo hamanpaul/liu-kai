@@ -82,8 +82,13 @@ inline void reconcile_region(RuleData& data, const RuleData& variants, const geo
     }
 }
 
-inline Derivations full_rules(const Scope& scope, const fs::path& directory, const fs::path& inputs,
-                              Section target = Section::traditional, bool with_shortcuts = false) {
+using PrimaryCodes = std::map<char32_t, std::string>;
+
+// A donor reads only structural primaries, never another region's alternatives.
+// Each call releases its stroke data and structure cache before the next region.
+inline PrimaryCodes read_primaries(const Scope& scope, const fs::path& directory, const fs::path& inputs,
+                                   Section target, Derivations* output = nullptr, bool with_shortcuts = false) {
+    require(output || !with_shortcuts, "shortcuts require output");
     require(target != Section::tw_simplified, "expected native section");
     const char region = target == Section::traditional ? 'T' : target == Section::simplified ? 'G' : 'J';
     const auto graphics = region == 'T' ? "animcjk-5bcfade/graphicsZhHant.txt"
@@ -109,7 +114,7 @@ inline Derivations full_rules(const Scope& scope, const fs::path& directory, con
         for (auto part : shape) name += "." + std::to_string(static_cast<unsigned>(part));
         fragment_ids.emplace(id, std::move(name));
     }
-    Derivations rows;
+    PrimaryCodes codes;
     std::size_t styled = 0;
     for (const auto& entry : scope) {
         const auto section = entry.first;
@@ -125,6 +130,9 @@ inline Derivations full_rules(const Scope& scope, const fs::path& directory, con
         };
         const auto code = compose(reading.parts);
         if (code.empty()) continue;
+        if (!output || (with_shortcuts && target != Section::traditional)) codes.emplace(form, code);
+        if (!output) continue;
+        auto& rows = *output;
         rows.push_back({section, code, form, section, form, Kind::primary, Origin::native, "full.structure"});
         if (with_shortcuts) {
             const auto parts = data.numerals.count(form) ? std::u32string_view(&form, 1)
@@ -145,7 +153,49 @@ inline Derivations full_rules(const Scope& scope, const fs::path& directory, con
         }
     }
     require(styled == rules.styles.size(), "shortcut without primary reading");
-    if (with_shortcuts) append_variant_readings(rows, scope, inputs, common);
+    if (with_shortcuts && target != Section::simplified)
+        append_variant_readings(*output, scope, inputs, common, target);
+    return codes;
+}
+
+inline Derivations full_rules(const Scope& scope, const fs::path& directory, const fs::path& inputs,
+                              Section target = Section::traditional, bool with_shortcuts = false) {
+    Derivations rows;
+    const auto local = read_primaries(scope, directory, inputs, target, &rows, with_shortcuts);
+    if (!with_shortcuts || target == Section::traditional) return rows;
+
+    const auto donor = [&](Section region) {
+        Scope shared;
+        for (const auto& [mode, form] : scope)
+            if (mode == target && han_form(form) && scope.count({region, form})) shared.emplace(region, form);
+        return shared.empty() ? PrimaryCodes{} : read_primaries(shared, directory, inputs, region);
+    };
+    const auto traditional = donor(Section::traditional);
+    const auto simplified = target == Section::japanese ? donor(Section::simplified) : PrimaryCodes{};
+    for (const auto& [mode, form] : scope) {
+        if (mode != target) continue;
+        const auto get = [form](const PrimaryCodes& codes) -> std::string_view {
+            const auto it = codes.find(form);
+            return it == codes.end() ? std::string_view{} : std::string_view(it->second);
+        };
+        const auto own = get(local), t = get(traditional), g = get(simplified);
+        const auto add = [&](std::string_view code, const char* rule) {
+            if (!code.empty() && code != own)
+                rows.push_back({target, std::string(code), form, target, form,
+                                Kind::alternate, Origin::native, rule});
+        };
+        if (target == Section::simplified) {
+            add(t, "alt.region.T");
+            continue;
+        }
+        // For Japanese, a final-key-only difference needs agreement from both readers.
+        const auto differs = [own](std::string_view code) {
+            return !code.empty() && (own.empty() || own.substr(0, own.size() - 1) != code.substr(0, code.size() - 1));
+        };
+        if (differs(t)) add(t, "alt.region.T");
+        if (differs(g)) add(g, "alt.region.G");
+        if (t == g && !differs(t)) add(t, "alt.region.TG");
+    }
     return rows;
 }
 

@@ -26,11 +26,10 @@ inline std::set<char32_t> common_big5(const fs::path& path) {
     return common;
 }
 
-// One hop within the traditional inventory. Snapshot only structural
+// One hop within one native inventory. Snapshot only structural
 // primaries so an alias, shortcut or exception can never become a donor.
 inline void append_variant_readings(Derivations& rows, const Scope& scope, const fs::path& inputs,
-                                    const std::set<char32_t>& common) {
-    constexpr auto mode = Section::traditional;
+                                    const std::set<char32_t>& common, Section mode = Section::traditional) {
     const auto variants = conversion_detail::read_simplified_variants(inputs / "Unihan_Variants.txt");
     std::map<char32_t, std::string> primary;
     for (const auto& d : rows)
