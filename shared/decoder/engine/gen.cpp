@@ -22,20 +22,22 @@ void generate(int argc, char** argv) {
     }
     require(options.count("--target") && options.count("--data") && options.count("--out"), "missing option");
     const auto& target = options.at("--target");
-    require(target == "pipeline" || target == "nonhan" || target == "full-rules" ||
-            target == "traditional", "target not implemented");
+    const bool native = target == "traditional" || target == "simplified" || target == "japanese";
+    require(native || target == "pipeline" || target == "nonhan" || target == "full-rules",
+            "target not implemented");
     require(target == "nonhan" || options.count("--inputs"), "missing --inputs");
     const fs::path data = fs::u8path(options.at("--data"));
     const auto scope = load_scope(data / "scope.tsv");
     if (target == "full-rules")
         return generate_full(scope, data, fs::u8path(options.at("--inputs")), fs::u8path(options.at("--out")));
-    const bool traditional = target == "traditional";
+    const auto mode = target == "simplified" ? Section::simplified :
+                      target == "japanese" ? Section::japanese : Section::traditional;
     Scope selected;
-    if (traditional) {
+    if (native) {
         for (const auto& entry : scope)
-            if (entry.first == Section::traditional) selected.insert(entry);
+            if (entry.first == mode) selected.insert(entry);
     }
-    const Scope& output_scope = traditional ? selected : scope;
+    const Scope& output_scope = native ? selected : scope;
     auto rows = generate_nonhan(output_scope);
     if (target == "pipeline") {
         const auto han = baseline(scope, data, fs::u8path(options.at("--inputs")));
@@ -50,8 +52,9 @@ void generate(int argc, char** argv) {
                 rows.push_back({section, code, form, section, form, Kind::primary, Origin::native, "baseline.root"});
         }
     }
-    if (traditional) {
-        const auto han = full_rules(scope, data, fs::u8path(options.at("--inputs")), true);
+    if (native) {
+        const auto han = full_rules(scope, data, fs::u8path(options.at("--inputs")), mode,
+                                    mode == Section::traditional);
         rows.insert(rows.end(), han.begin(), han.end());
     }
     const auto exceptions = [&](const char* name) {
@@ -60,7 +63,7 @@ void generate(int argc, char** argv) {
         // the complete mode can validate exceptions against S4 Han rules.
         for (auto it = entries.begin(); it != entries.end();) {
             const auto& key = it->first;
-            const bool applies = traditional ? std::get<0>(key) == Section::traditional
+            const bool applies = native ? std::get<0>(key) == mode
                                              : !han_form(std::get<2>(key));
             if (applies) ++it;
             else it = entries.erase(it);

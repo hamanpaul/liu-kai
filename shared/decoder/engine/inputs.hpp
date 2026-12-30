@@ -29,7 +29,25 @@ inline std::u32string root_sequence(const RuleData& data, std::string_view input
     return parts;
 }
 
-inline void load_inventory(RuleData& data, const fs::path& directory, bool components) {
+// 當地字根保留原本的角色。明列的尾類優先於筆跡推測，包含數字作部件時的尾類。
+inline void load_regional_roots(RuleData& data, const fs::path& directory, char region) {
+    if (region == 'T') return;
+    const auto file = directory / (std::string("roots-") + region + ".tsv");
+    if (!fs::exists(file)) return;
+    std::set<char32_t> seen;
+    read_tsv(file, "root\tkey\tending", [&](const auto& row) {
+        const auto root = scalar(row[0]);
+        require(seen.insert(root).second && data.roots.count(root), "duplicate or unknown regional root");
+        require(row[1].size() == 1 && row[1][0] >= 'a' && row[1][0] <= 'z', "invalid regional key");
+        require(!data.numerals.count(root) || data.roots.at(root) == row[1][0], "changed numeral key");
+        require(row[2].size() == 1 && std::string_view("aeijklnopxy").find(row[2][0]) != row[2].npos,
+                "invalid regional ending");
+        data.roots[root] = row[1][0];
+        data.endings[root] = row[2][0];
+    });
+}
+
+inline void load_inventory(RuleData& data, const fs::path& directory, bool components, char region = 'T') {
     read_tsv(directory / "roots.tsv", "root\tkey\tending\trole", [&](const auto& row) {
         char32_t form;
         if (row[3] == "fragment") {
@@ -56,12 +74,31 @@ inline void load_inventory(RuleData& data, const fs::path& directory, bool compo
     });
     require(!data.roots.empty(), "empty inventory");
     if (components) {
-        read_tsv(directory / "components.tsv", "component\tparts", [&](const auto& row) {
+        auto cut = [&](const auto& row) {
             const auto shape = scalar(row[0]);
             auto parts = root_sequence(data, row[1], shape);
             require(parts.size() > 1, "invalid component cut");
             require(data.components.emplace(shape, std::move(parts)).second, "duplicate component");
+        };
+        read_tsv(directory / "components.tsv", "component\tparts", cut);
+        if (region == 'T') return;
+        // 簡化形有時沿用原部件的多根讀法，優先於共用表的單根。
+        const auto local = directory / (std::string("components-") + region + ".tsv");
+        if (!fs::exists(local)) return;
+        std::set<char32_t> replaced;
+        read_tsv(local, "component\tparts", [&](const auto& row) {
+            const auto shape = scalar(row[0]);
+            require(replaced.insert(shape).second, "duplicate regional component");
+            require(!data.numerals.count(shape) && !data.late.count(shape) &&
+                    !data.dots.count(shape) && !data.walls.count(shape), "cannot replace special root");
+            data.components.erase(shape);
+            data.roots.erase(shape);
+            data.endings.erase(shape);
+            cut(row);
         });
+        for (const auto& entry : data.components)
+            for (auto part : entry.second)
+                require(data.roots.count(part), "regional cut shadows a required root");
     }
 }
 
@@ -94,7 +131,7 @@ inline void load_widths(RuleData& data, const fs::path& file, char region) {
 
 // Use explicit local expressions in preference to untagged ones. Other
 // regional shapes must never be combined into a candidate union.
-inline void load_ids(RuleData& data, const fs::path& file, char region) {
+inline void load_ids(RuleData& data, const fs::path& file, char region, RuleData* variants = nullptr) {
     std::ifstream in(file);
     require(in.is_open(), "missing ids.txt");
     std::string line;
@@ -107,10 +144,12 @@ inline void load_ids(RuleData& data, const fs::path& file, char region) {
         for (std::size_t i = 2; i < row.size(); ++i) {
             const auto& expr = row[i];
             auto tag = expr.find('[');
-            if (tag != expr.npos && expr.find(region, tag) == expr.npos) continue;
+            const bool foreign = tag != expr.npos && expr.find(region, tag) == expr.npos;
+            if (foreign && (!variants || expr.find_first_of("TGJ", tag) == expr.npos)) continue;
             auto parts = decode_utf8(std::string_view(expr).substr(0, tag));
             if (parts.empty() || (parts.size() == 1 && parts.front() == form)) continue;
-            (tag == expr.npos ? common : local).push_back(std::move(parts));
+            if (foreign) variants->ids[form].push_back(std::move(parts));
+            else (tag == expr.npos ? common : local).push_back(std::move(parts));
         }
         auto& choices = local.empty() ? common : local;
         if (!choices.empty()) data.ids.emplace(form, std::move(choices));
