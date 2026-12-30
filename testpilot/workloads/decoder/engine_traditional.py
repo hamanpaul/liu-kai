@@ -7,6 +7,7 @@ from pathlib import Path
 import runpy
 import shutil
 import subprocess
+from zipfile import ZipFile
 
 HERE = Path(__file__).resolve().parent
 
@@ -38,6 +39,10 @@ def traditional_rows(tmp, pipeline, env):
     subprocess.run(probe, cwd=tests, env=env, check=True)
 
     # Reuse the verified inputs and binary, keeping S4 lists out of the S3 run.
+    inputs = tmp / "inputs"
+    with ZipFile(inputs / "Unihan.zip") as archive:
+        for name in ("Unihan_OtherMappings.txt", "Unihan_Variants.txt"):
+            archive.extract(name, inputs)
     work = tmp / "traditional"
     data = work / "data"
     data.mkdir(parents=True)

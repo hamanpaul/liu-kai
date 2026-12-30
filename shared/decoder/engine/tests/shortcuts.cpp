@@ -1,4 +1,5 @@
 #include "../shortcuts.hpp"
+#include "../variants.hpp"
 
 #include <iostream>
 
@@ -88,6 +89,24 @@ void test() {
           listed.front().rule_id == "shortcut.style.ht", "opt-in style");
     std::ofstream(directory / "shortcuts.tsv") << "section\ttext\tstyle\nTRADITIONAL\t木\tstyle.ht\n";
     invalid([&] { load(rule); });
+
+    std::ofstream(directory / "Unihan_OtherMappings.txt")
+        << "U+7532\tkBigFive\tA440\nU+4E59\tkBigFive\tC67E\nU+4E19\tkBigFive\tC940\n";
+    std::ofstream(directory / "Unihan_Variants.txt")
+        << "U+7532\tkSimplifiedVariant\tU+4E59 U+4E19 U+4E01 U+620A\n"
+        << "U+4E19\tkSimplifiedVariant\tU+4E01\nU+4E59\tkTraditionalVariant\tU+4E19\n";
+    Scope forms{{section,U'甲'}, {section,U'乙'}, {section,U'丙'}, {section,U'丁'}};
+    Derivations readings;
+    for (auto x : std::u32string_view(U"乙丙戊"))
+        readings.push_back({section,"abc",x,section,x,Kind::primary,Origin::native,"full.structure"});
+    readings.push_back({section,"d",U'丁',section,U'丁',Kind::shortcut,Origin::native,"shortcut.test"});
+    append_variant_readings(readings, forms, directory);
+    const auto& added = readings.back();
+    check(readings.size() == 5 && added.kind == Kind::alternate && added.text == U'甲' &&
+          added.input_form == U'甲' && added.code == "abc" && added.rule_id == "alt.variant.19993",
+          "only in-scope primary of uncommon direct variant");
+    std::ofstream(directory / "Unihan_OtherMappings.txt") << "U+7532\tkBigFive\tinvalid\n";
+    invalid([&] { append_variant_readings(readings, forms, directory); });
 }
 }
 

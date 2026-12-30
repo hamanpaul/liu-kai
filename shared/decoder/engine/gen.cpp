@@ -2,6 +2,7 @@
 #include "full_rules.hpp"
 #include "nonhan.hpp"
 #include "scope.hpp"
+#include "variants.hpp"
 
 #include <iostream>
 
@@ -51,7 +52,9 @@ void generate(int argc, char** argv) {
         }
     }
     if (traditional) {
-        const auto han = full_rules(scope, data, fs::u8path(options.at("--inputs")), true);
+        const auto inputs = fs::u8path(options.at("--inputs"));
+        auto han = full_rules(scope, data, inputs, true);
+        append_variant_readings(han, output_scope, inputs);
         rows.insert(rows.end(), han.begin(), han.end());
     }
     const auto exceptions = [&](const char* name) {

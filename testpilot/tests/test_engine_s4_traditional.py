@@ -7,6 +7,7 @@ import runpy
 import subprocess
 import sys
 from types import SimpleNamespace
+from zipfile import ZipFile
 
 import pytest
 
@@ -46,7 +47,13 @@ def test_traditional_metrics(tmp_path, monkeypatch, lists, missing_source):
         (engine / "data" / name).write_bytes(name.encode())
     output.mkdir()
 
+    unihan = {"Unihan_OtherMappings.txt": b"# mappings\n", "Unihan_Variants.txt": b"# variants\n"}
+
     def full_rules(tmp, output):
+        with ZipFile(tmp / "inputs/Unihan.zip", "w") as archive:
+            for name, content in unihan.items():
+                archive.writestr(name, content)
+            archive.writestr("Unihan_Readings.txt", b"# unrelated\n")
         paths = tables(tmp / "result", FULL)
         manifest = {p.stem + "_sha256": sha256(p.read_bytes()).hexdigest() for p in paths}
         (output / "lessons.json").write_bytes(json.dumps(dict(manifest, scope="product")).encode())
@@ -70,6 +77,7 @@ def test_traditional_metrics(tmp_path, monkeypatch, lists, missing_source):
         assert folder == tmp and source.parent == engine / "tests"
         assert not any(key.startswith("LIUKAI_") for key in env)
         if source.name == "component_gaps.cpp":
+            assert {p.name for p in (tmp / "inputs").iterdir()} == {"Unihan.zip"}
             return [sys.executable, "-I", "-c", "pass"]
         assert source.name == "shortcuts.cpp" and lists
         return [sys.executable, "-I", "-c", "from pathlib import Path; Path('probe').touch()"]
@@ -83,6 +91,7 @@ def test_traditional_metrics(tmp_path, monkeypatch, lists, missing_source):
         assert (tmp / "shortcut-tests/probe").is_file()
         flags = dict(zip(command[1::2], command[2::2], strict=True))
         assert flags["--target"] == "traditional" and (cwd / flags["--inputs"]).resolve() == tmp / "inputs"
+        assert {p.name: p.read_bytes() for p in (tmp / "inputs").glob("*.txt")} == unihan
         assert {item.name for item in cwd.iterdir()} == {"data"}
         assert {item.name for item in (cwd / flags["--data"]).iterdir()} == base.union(lists)
         tables(cwd / flags["--out"], TRADITIONAL, missing_source)
@@ -112,3 +121,4 @@ def test_traditional_metrics(tmp_path, monkeypatch, lists, missing_source):
             "primary": 1, "alternate": 1, "shortcut": 1, "literal": 1}
     else:
         assert not (output / "traditional").exists()
+        assert {p.name for p in (tmp / "inputs").iterdir()} == {"Unihan.zip"}
