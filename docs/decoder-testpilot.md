@@ -1503,7 +1503,6 @@ S4-B 沿用主碼命中字的原分組，另對 421 個主碼未命中的字依�
 
 | 字對或字族 | 補充依據 |
 |---|---|
-| 勳、勲及寬、寛 | 同版 Unihan 的 `kJinmeiyoKanji` |
 | 靱、靭及鷆、鷏 | IDS 同結構，分別以刄／刃、眞／真作相同位置的異體部件 |
 | 胧、矓及绵、緜 | Unihan 的朧、綿各自連到表列的兩個字形，人工核准直接對應 |
 | 参、參與叁 | 教育部[參的異體](https://dict.variants.moe.edu.tw/dictView.jsp?ID=5140&la=0)，直接取叁的結構 |
@@ -1511,6 +1510,8 @@ S4-B 沿用主碼命中字的原分組，另對 421 個主碼未命中的字依�
 | 馍、糢 | 馍對應饃，教育部[糢](https://dict.concised.moe.edu.tw/dictView.jsp?ID=3674&la=0&powerMode=0)收通用寫法 |
 | 游、遊 | [OpenCC 繁轉簡對照](https://github.com/BYVoid/OpenCC/blob/master/data/dictionary/TSCharacters.txt) |
 | 演、縯 | [縯的簡轉用例](https://shyyp.net/w/%E7%B8%AF)，只用於查字。Unihan 簡化形為𬙂，繁簡轉換表不變 |
+
+`unihan` 另核對同版 `Unihan_OtherMappings.txt` 的 `kJinmeiyoKanji`、`kJoyoKanji` 及 `Unihan_IRGSources.txt` 的 `kCompatibilityVariant`。僅採明列的 Unicode 純量，例如勳與勲、寬與寛。純年份不提供字對。
 
 `region` 只允許借用另一原生模式中同一個 Unicode 字的直接讀法。三區共用相同的快照，既有的 `alt.region.*`、`alt.variant.*` 和新加的 `alt.link.*` 均不得再供其他字借用。這保留當區的原始筆跡與主碼。例外清單的適用列只統計 `shortcuts.tsv` 和 `readings.tsv`，字對適用數另計。
 

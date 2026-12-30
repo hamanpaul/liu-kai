@@ -69,6 +69,10 @@ void reviewed_tests() {
 void linked_tests() {
     const fs::path dir("link-test");
     check(fs::create_directory(dir), "fresh link tests");
+    std::ofstream(dir / "Unihan_OtherMappings.txt")
+        << "U+7532\tkJoyoKanji\t2010\nU+4E01\tkJinmeiyoKanji\t2010:U+7532\n";
+    std::ofstream(dir / "Unihan_IRGSources.txt")
+        << "U+4E01\tkCompatibilityVariant\tU+4E59\n";
     std::ofstream(dir / "Unihan_Variants.txt")
         << "U+7532\tkSemanticVariant\tU+4E59<kSource U+7532\n"
         << "U+4E59\tkTraditionalVariant\tU+4E19\n"
@@ -96,6 +100,8 @@ void linked_tests() {
     check(rows[3].size() == 3 && rows[3].back().code == "gb", "no second hop");
     const auto regional = run("JAPANESE\t乙\t乙\tregion\n");
     check(regional[3].size() == 3 && regional[3].back().code == "gb", "same glyph from another region");
+    const auto public_links = run("TRADITIONAL\t丁\t甲\tunihan\nTRADITIONAL\t丁\t乙\tunihan\n");
+    check(public_links[0].size() == 4, "Japanese and compatibility scalar mappings");
     invalid([&] { run("TRADITIONAL\t甲\t甲\tregion\n"); });
     invalid([&] { run("TRADITIONAL\t甲\t乙\tregion\n"); });
     invalid([&] { run("TRADITIONAL\t甲\t丙\tunihan\n"); }); // spoofing only

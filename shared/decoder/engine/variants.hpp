@@ -49,8 +49,8 @@ inline void append_variant_readings(Derivations& rows, const Scope& scope, const
 
 // The conversion table is directional. For reading a related character we
 // accept either direction of an attested edge, but never compute its closure.
-inline std::set<std::pair<char32_t, char32_t>> variant_edges(const fs::path& path) {
-    std::ifstream input(path);
+inline std::set<std::pair<char32_t, char32_t>> variant_edges(const fs::path& inputs) {
+    std::ifstream input(inputs / "Unihan_Variants.txt");
     require(input.is_open(), "missing Unihan_Variants.txt");
     std::set<std::pair<char32_t, char32_t>> edges;
     std::string line;
@@ -70,6 +70,25 @@ inline std::set<std::pair<char32_t, char32_t>> variant_edges(const fs::path& pat
         }
     }
     require(input.eof() && !input.bad(), "incomplete Unihan variants");
+    // Some Japanese fields contain a publication year without a related
+    // scalar. Only explicit U+ references are edges.
+    for (const auto name : {"Unihan_OtherMappings.txt", "Unihan_IRGSources.txt"}) {
+        std::ifstream stream(inputs / name);
+        require(stream.is_open(), "missing Unihan mapping file");
+        while (std::getline(stream, line)) {
+            if (line.find("\tkJinmeiyoKanji\t") == line.npos &&
+                line.find("\tkJoyoKanji\t") == line.npos &&
+                line.find("\tkCompatibilityVariant\t") == line.npos) continue;
+            const auto row = fields(line);
+            require(row.size() == 3, "invalid Unihan mapping");
+            const auto offset = row[2].find("U+");
+            if (offset == row[2].npos) continue;
+            const auto source = conversion_detail::codepoint(row[0]);
+            const auto target = conversion_detail::codepoint(row[2].substr(offset));
+            if (source != target) edges.emplace(std::minmax(source, target));
+        }
+        require(stream.eof() && !stream.bad(), "incomplete Unihan mappings");
+    }
     return edges;
 }
 
@@ -78,7 +97,7 @@ inline std::set<std::pair<char32_t, char32_t>> variant_edges(const fs::path& pat
 inline void append_linked_readings(const fs::path& file, const fs::path& inputs, const Scope& scope,
                                    const std::array<Derivations*, 4>& sections_out) {
     if (!fs::exists(file)) return;
-    const auto edges = variant_edges(inputs / "Unihan_Variants.txt");
+    const auto edges = variant_edges(inputs);
     std::map<char32_t, std::set<std::pair<Section, std::string>>> snapshot;
     for (const auto* group : sections_out)
         for (const auto& row : *group)
