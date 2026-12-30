@@ -49,6 +49,7 @@ root	key	ending	role
 丩	g	i	-
 丬	b	i	-
 中	c	i	-
+丯	f	j	-
 丰	f	j	-
 丶	a	a	dot
 丷	b	a	-
@@ -99,6 +100,7 @@ root	key	ending	role
 册	m	i	-
 冎	q	i	-
 冖	n	y	-
+冘	k	l	-
 冫	b	a	-
 几	r	l	-
 凵	u	i	-
@@ -346,14 +348,18 @@ root	key	ending	role
 𫝀	w	?	-
 𫠠	x	?	-
 𫩏	c	?	-
+𫶧	s	l	-
 𭠍	q	?	wall
+丽	l	?	-
 𰀁	q	j	-
 𰀪	m	?	-
 ⿰丶丨	y	i	fragment
 ⿰丶丿	y	p	fragment
 ⿰𠄌⿺乀丿	k	?	fragment
 ⿱一屮	e	i	fragment
+⿲丿二丨	h	e	fragment
 ⿴囗⺌	q	o	fragment
+⿴𠂊冫	u	a	fragment
 ⿶𦥑同	s	?	fragment
 ⿶𦥑爻	s	?	fragment
 ⿸厂二	f	e	fragment
@@ -361,6 +367,7 @@ root	key	ending	role
 ⿻二丨	q	j	fragment
 ⿻口十	c	j	fragment
 ⿻口夫	c	n	fragment
+⿻口龶	c	e	fragment
 ⿻吕十	m	?	fragment
 ⿻廿二	k	e	fragment
 ㇁㇓㇓	q	p	fragment
@@ -370,6 +377,7 @@ root	key	ending	role
 ㇐㇓	t	p	fragment
 ㇐㇞㇐㇟㇐㇐㇐	l	e	fragment
 ㇔㇐㇔	m	a	fragment
+㇔㇐㇔㇓㇑㇆㇓㇓㇙㇏	w	?	fragment
 ㇔㇓㇕㇕㇆	w	?	fragment
 ㇕㇐	f	e	fragment
 ㇕㇐㇙	o	l	fragment
