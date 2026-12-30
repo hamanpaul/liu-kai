@@ -310,25 +310,27 @@ struct InstallState {
             sha256_file(branding) == branding_hash && resource_only_branding(branding);
     }
 };
+enum class DictionaryLayout { LegacyTsv, Tsv, A2, Layered };
 /** 套件的內容；安裝後的狀態檔記錄其中的 InstallState。 */
 struct Package : InstallState {
     std::map<std::string, Row> files;
     std::string manifest_sha256;
     bool has_x86 = true;
-    bool legacy = false;
-    bool text_dictionary = false;
+    DictionaryLayout layout = DictionaryLayout::Layered;
 
     std::vector<std::string> architectures() const {
         return has_x86 ? std::vector<std::string>{"x64", "x86"} : std::vector<std::string>{"x64"};
     }
 };
 /** 每個架構目錄的檔案，依複製順序；前三個是程式。舊版沒有 phonetic-candidates，但仍要認得已安裝的舊版本。 */
-inline std::vector<std::string> arch_files(bool legacy = false, bool text_dictionary = false) {
+inline std::vector<std::string> arch_files(DictionaryLayout layout = DictionaryLayout::Layered) {
+    const bool legacy = layout == DictionaryLayout::LegacyTsv;
     std::vector<std::string> names = {"BoshiamyTsf.dll", "LiuKaiLookup.exe", "LiuKaiSettings.exe",
-                                      legacy || text_dictionary ? "dictionary.tsv" : "dictionary.a2",
+                                      legacy || layout == DictionaryLayout::Tsv ? "dictionary.tsv" : "dictionary.a2",
                                       "readings.tsv", "recommended-codes.tsv",
                                       "recommended-codes-source.json", "THIRD_PARTY_NOTICES.md"};
     if (!legacy) names.insert(names.end() - 1, {"phonetic-candidates.tsv", "phonetic-candidates-source.json"});
+    if (layout == DictionaryLayout::Layered) names.push_back("overflow.a2");
     return names;
 }
 inline std::string version_prefix(const std::string& version, const std::string& arch) {
@@ -349,17 +351,25 @@ inline bool parse_manifest(const std::string& image, bool allow_legacy, Package*
         doc["manifest_sha256_scope"].string != "All staged files except manifest.json itself." ||
         architectures.size() != package.architectures().size())
         return false;
-    package.legacy = allow_legacy && rows.size() == 2 + architectures.size() * arch_files(true).size();
-    // Only an existing installation may have a TSV. All architectures must
-    // agree on the layout, and the file is still covered by manifest hashes.
-    package.text_dictionary = allow_legacy && std::any_of(rows.begin(), rows.end(), [&](const Json& row) {
-        return row["path"].string == version_prefix(package.version, "x64") + "dictionary.tsv";
-    });
+    // Installed versions may have a TSV or a single A2. Require the same
+    // complete layout in every architecture, including its original hashes.
+    if (allow_legacy) {
+        const auto prefix = version_prefix(package.version, "x64");
+        const auto has = [&](const char* file) {
+            return std::any_of(rows.begin(), rows.end(), [&](const Json& row) {
+                return row["path"].string == prefix + file;
+            });
+        };
+        if (has("dictionary.tsv"))
+            package.layout = has("phonetic-candidates.tsv") ? DictionaryLayout::Tsv : DictionaryLayout::LegacyTsv;
+        else if (!has("overflow.a2"))
+            package.layout = DictionaryLayout::A2;
+    }
     std::set<std::string> expected = {"LiuKaiInstaller.exe", "shared/branding.dll"};
     for (size_t i = 0; i < architectures.size(); ++i) {
         const std::string arch = package.architectures()[i];
         if (architectures[i].string != arch) return false;
-        for (const auto& name : arch_files(package.legacy, package.text_dictionary))
+        for (const auto& name : arch_files(package.layout))
             expected.insert(version_prefix(package.version, arch) + name);
     }
     for (const Json& item : rows) {
@@ -383,7 +393,7 @@ inline bool matches(const fs::path& file, const Row& row) {
 }
 /** 每個架構的內容完整、程式的架構正確、兩個架構的資料檔相同，而且除了 markers 沒有其他檔案或目錄。 */
 inline bool valid_version_contents(const fs::path& version_root, const Package& package, std::set<fs::path> markers) {
-    const auto names = arch_files(package.legacy, package.text_dictionary);
+    const auto names = arch_files(package.layout);
     const auto hash = [&](const char* arch, const std::string& name) {
         return package.files.at(version_prefix(package.version, arch) + name).hash;
     };

@@ -11,6 +11,7 @@ from pathlib import Path
 ALPHABET = "',.[]abcdefghijklmnopqrstuvwxyz"
 MODES = ("TRADITIONAL", "SIMPLIFIED", "TW_SIMPLIFIED", "JAPANESE")
 MAGIC = b"LKAI0001"
+OVERFLOW_MAGIC = b"LKAI0002"
 AUDIT_MAGIC = b"LKOR0001"  # Historical automatic deltas are research data only.
 RANK_MAGIC = b"LKOR0002"
 WIDE_AUDIT_MAGIC = b"LKOR0003"
@@ -19,6 +20,7 @@ RANK_HEADER = struct.Struct("<8s32s32s32s4H")
 RANK_ENTRY = struct.Struct("<HHB")
 RECORDS = (struct.Struct("<IH"), struct.Struct("<II"))
 BASE_SHA256 = "3f1de18e3e25524d14e71602272f21d95a039af905664f571647283415b07e6a"
+OVERFLOW_SHA256 = "cad1a0331dbe6852c40e2ba38a52cf1735e1060ebffd6fa057fe95420c5a22b5"
 
 
 def key(code):
@@ -45,31 +47,41 @@ def read_rows(path):
     return sections
 
 
-def words(items):
-    return struct.pack(f"<{len(items)}H", *items)
+def words(items, width="H"):
+    return struct.pack(f"<{len(items)}{width}", *items)
 
 
 def encode(sections):
+    return _encode(sections, overflow=False)
+
+
+def encode_overflow(sections):
+    return _encode(sections, overflow=True)
+
+
+def _encode(sections, *, overflow):
     body = bytearray()
-    header = bytearray(MAGIC)
+    header = bytearray(OVERFLOW_MAGIC if overflow else MAGIC)
+    index = "I" if overflow else "H"
+    order_shift = 30 if overflow else 31
     for name in MODES:
         rows = sorted(sections[name], key=lambda row: row[0])
         n = len(rows)
-        if n > 65535:
+        if n > (131071 if overflow else 65535):
             raise ValueError("too many rows in section")
-        wide = n > 32768 or any(cp > 65535 for _, cp, *_ in rows)
+        wide = bool(n) and (overflow or n > 32768 or any(cp > 65535 for _, cp, *_ in rows))
         header.extend(struct.pack("<I", n | (int(wide) << 31)))
         if not n:
             continue
         for k, cp, freq, order, _ in rows:
             # Compact: 10 suffix bits, 15 order bits, 7 frequency bits, BMP text.
-            # Wide: use the extra 16 bits for full scalar and one more order bit.
+            # Wide: the scalar word carries one extra order bit, two for overflow.
             prefix = (k & 1023) << 22 | (order & 32767) << 7 | freq
-            body.extend(RECORDS[wide].pack(prefix, cp | (order >> 15) << 31))
+            body.extend(RECORDS[wide].pack(prefix, cp | (order >> 15) << order_shift))
         rev = sorted(range(n), key=lambda i: (rows[i][1], rows[i][4], rows[i][0], rows[i][3]))
-        body.extend(words(rev))
+        body.extend(words(rev, index))
         keys = [r[0] for r in rows]
-        body.extend(words([bisect.bisect_left(keys, b << 10) for b in range(1025)]))
+        body.extend(words([bisect.bisect_left(keys, b << 10) for b in range(1025)], index))
         body.extend(words([k >> 10 for k in keys[::32]] + [keys[-1] >> 10]))
     header.extend(struct.pack("<I", len(body)))
     checksum = zlib.crc32(body, zlib.crc32(header))
@@ -98,23 +110,25 @@ def rank_source(primary, audit):
     return (WIDE_AUDIT_MAGIC if audit else WIDE_RANK_MAGIC), source.digest()
 
 
-def source_rows(image):
+def source_rows(image, *, overflow=False):
     """Build-time inverse of encode. Only canonical, byte-exact images are accepted."""
-    if len(image) < 32 or image[:8] != MAGIC:
+    if len(image) < 32 or image[:8] != (OVERFLOW_MAGIC if overflow else MAGIC):
         raise ValueError("invalid A2 header")
+    index_width = 4 if overflow else 2
+    order_shift = 30 if overflow else 31
     offset = 32
     sections = {}
     for name, desc in zip(MODES, struct.unpack_from("<4I", image, 8)):
-        count = desc & 65535
+        count = desc & (131071 if overflow else 65535)
         rows = sections[name] = [None] * count
         if not count:
             continue
         record = RECORDS[desc >> 31]
-        buckets = offset + count * (record.size + 2)
-        end = buckets + 2 * (1025 + (count + 31) // 32 + 1)
+        buckets = offset + count * (record.size + index_width)
+        end = buckets + index_width * 1025 + 2 * ((count + 31) // 32 + 1)
         if end > len(image):
             raise ValueError("short A2 section")
-        bounds = struct.unpack_from("<1025H", image, buckets)
+        bounds = struct.unpack_from("<1025I" if overflow else "<1025H", image, buckets)
         if bounds[0] or bounds[-1] != count:
             raise ValueError("bad A2 boundaries")
         for group, (lo, hi) in enumerate(zip(bounds, bounds[1:])):
@@ -122,14 +136,14 @@ def source_rows(image):
                 raise ValueError("bad A2 bucket")
             for i in range(lo, hi):
                 word, cp = record.unpack_from(image, offset + record.size * i)
-                order = (word >> 7 & 32767) | (cp >> 31 << 15)
+                order = (word >> 7 & 32767) | (cp >> order_shift << 15)
                 if order >= count or rows[order] is not None:
                     raise ValueError("bad A2 source order")
                 k = group << 10 | word >> 22
                 length = sum(bool(k >> shift & 31) for shift in (0, 5, 10, 15))
-                rows[order] = (k, cp & 0x7fffffff, word & 127, order, length)
+                rows[order] = (k, cp & ((1 << order_shift) - 1), word & 127, order, length)
         offset = end
-    if encode(sections) != image:
+    if _encode(sections, overflow=overflow) != image:
         raise ValueError("noncanonical A2 image")
     return sections
 
@@ -225,17 +239,24 @@ def link(primary, directory, *, audit=False):
     return result
 
 
-def product(path, report):
-    """Package the verified compatibility base without changing its candidates."""
+def product(path, report, overflow=None):
+    """Check the approved image pair, or just the base for compatibility checks."""
     image = path.read_bytes()
     if digest(image).hex() != BASE_SHA256:
         raise ValueError("unapproved compatibility base")
+    if overflow is not None and digest(overflow).hex() != OVERFLOW_SHA256:
+        raise ValueError("unapproved overflow index")
     if report:
-        lines = ["來源：", "  dictionary.a2", f"  sha256 {BASE_SHA256[:16]}…", "載入區段："]
-        for name, rows in source_rows(image).items():
-            codes = len({r[0] for r in rows})
-            texts = len({r[1] for r in rows})
-            lines.append(f"  {name}：{len(rows)} 組、{codes} 碼、{texts} 字（原始 {len(rows)} 列）")
+        lines = []
+        for is_overflow, data in ((False, image), (True, overflow)):
+            if data is None:
+                continue
+            filename = "overflow.a2" if is_overflow else "dictionary.a2"
+            lines.extend(["來源：", f"  {filename}", f"  sha256 {digest(data).hex()[:16]}…", "載入區段："])
+            for name, rows in source_rows(data, overflow=is_overflow).items():
+                codes = len({r[0] for r in rows})
+                texts = len({r[1] for r in rows})
+                lines.append(f"  {name}：{len(rows)} 組、{codes} 碼、{texts} 字（原始 {len(rows)} 列）")
         report.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     return image
 
@@ -245,11 +266,24 @@ def main():
         parser = argparse.ArgumentParser(description=__doc__)
         parser.add_argument("base", type=Path)
         parser.add_argument("output", type=Path)
+        parser.add_argument("--overflow", type=Path, help="verify and package this second layer as overflow.a2")
         parser.add_argument("--report", type=Path)
         args = parser.parse_args(sys.argv[2:])
-        image = product(args.base, args.report)
+        destination = args.output.with_name("overflow.a2") if args.overflow else None
+        indexes = (args.base, args.overflow, args.output, destination)
+        if args.report and args.report.resolve() in {p.resolve() for p in indexes if p}:
+            parser.error("report must differ from all index files")
+        extra = None
+        if args.overflow:
+            if destination == args.output or destination.exists():
+                parser.error("overflow.a2 must be a new, separate file")
+            extra = args.overflow.read_bytes()
+        image = product(args.base, args.report, extra)
         with args.output.open("xb") as stream:
             stream.write(image)
+        if extra is not None:
+            with destination.open("xb") as stream:
+                stream.write(extra)
         return
     if len(sys.argv) > 1 and sys.argv[1] in ("split", "link"):
         parser = argparse.ArgumentParser(description=__doc__)
@@ -272,13 +306,15 @@ def main():
             with args.output.open("xb") as stream:
                 stream.write(image)
         return
+    overflow = sys.argv[1:2] == ["overflow"]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("input", type=Path)
     parser.add_argument("output", type=Path)
-    args = parser.parse_args()
+    args = parser.parse_args(sys.argv[2:] if overflow else sys.argv[1:])
     if args.input.resolve() == args.output.resolve():
         parser.error("output must differ from input")
-    image = encode(read_rows(args.input))
+    compiler = encode_overflow if overflow else encode
+    image = compiler(read_rows(args.input))
     args.output.write_bytes(image)
 
 

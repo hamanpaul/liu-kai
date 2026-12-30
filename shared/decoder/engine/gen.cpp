@@ -28,14 +28,13 @@ void generate(int argc, char** argv) {
     const auto& target = options.at("--target");
     const bool native = target == "traditional" || target == "simplified" || target == "japanese";
     const bool converted = target == "tw-simplified";
-    const bool emit_overflow = target == "release";
-    const bool release = emit_overflow || target == "product";
+    const bool release = target == "release" || target == "product";
     const bool complete = native || converted;
     require(complete || release || target == "pipeline" || target == "nonhan" || target == "full-rules",
             "target not implemented");
     require(target == "nonhan" || options.count("--inputs"), "missing --inputs");
     const auto extension_option = options.find("--extensions");
-    require(emit_overflow || extension_option == options.end(), "--extensions requires release");
+    require(target == "release" || extension_option == options.end(), "--extensions requires release");
     const auto output = fs::u8path(options.at("--out"));
     fs::path extensions;
     if (extension_option != options.end()) {
@@ -124,7 +123,7 @@ void generate(int argc, char** argv) {
     Derivations overflow;
     if (release || linked)
         overflow = append_release(rows, scope, data, fs::u8path(options.at("--inputs")), exclusions, literals,
-                                  recoveries, emit_overflow);
+                                  recoveries, release);
     else
         finalize(rows, output_scope, exclusions, literals);
     if (linked)
@@ -133,7 +132,7 @@ void generate(int argc, char** argv) {
         }), rows.end());
     if (!extensions.empty()) write_extensions(extensions, scope, data, fs::u8path(options.at("--inputs")), rows);
     write_tables(output, rows);
-    if (emit_overflow) write_tables(output, overflow, "overflow-");
+    if (release) write_tables(output, overflow, "overflow-");
     std::map<std::string, std::size_t> counts;
     for (const auto& item : exclusions) ++counts[item.second];
     for (const auto& [reason, count] : counts) std::clog << "excluded\t" << reason << '\t' << count << '\n';

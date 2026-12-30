@@ -85,8 +85,14 @@ def run(tmp, output, *, reference):
     compiler = engine.parent / "compile_index.py"
     subprocess.run([sys.executable, "-B", "-I", "-S", "-X", "utf8", compiler,
                     "out/dictionary.tsv", "out/dictionary.a2"], cwd=workspace, env=env, check=True)
+    subprocess.run([sys.executable, "-B", "-I", "-S", "-X", "utf8", compiler, "overflow",
+                    "out/overflow-dictionary.tsv", "out/overflow.a2"], cwd=workspace, env=env, check=True)
+    contract = PIPELINE["build"](HERE / "product_layers.cpp", bin_dir, env)
+    with (output / "product-layers.txt").open("w", encoding="utf-8") as log:
+        subprocess.run([*contract, out / "dictionary.a2", out / "overflow.a2"],
+                       cwd=workspace, env=env, check=True, stdout=log)
     digests = {name: sha256((out / name).read_bytes()).hexdigest()
-               for name in (*generated, "dictionary.tsv", "dictionary.a2", "overflow-dictionary.tsv")}
+               for name in (*generated, "dictionary.tsv", "dictionary.a2", "overflow-dictionary.tsv", "overflow.a2")}
     manifest = {"sha256": digests, "expected_a2_sha256": A2_SHA256, "order_error": order_error}
     (output / "generation.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
                                             encoding="utf-8", newline="\n")

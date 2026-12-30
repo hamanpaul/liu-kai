@@ -34,11 +34,11 @@ public:
         std::vector<LookupResult> result;
         for (const auto& base : text(value, mode)) {
             if (base.size() >= max_code_length) continue;
-            const auto rows = entries.with_code(base);
+            const auto rows = entries.assist_rows(base);
             for (std::size_t at = 1; at <= 8 && at < rows.size(); ++at) {
                 if (entries.text(rows.first[at]) != value) continue;
                 auto code = base + "vrsfwlcb"[at - 1];
-                if (entries.with_code(code).empty()) result.push_back({std::move(code), value});
+                if (entries.assist_rows(code).empty()) result.push_back({std::move(code), value});
             }
         }
         return result;

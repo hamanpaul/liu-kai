@@ -10,6 +10,7 @@ import com.hamanpaul.liukai.decoder.NativeTable
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption.*
 
@@ -26,13 +27,27 @@ class LoadedTables(
     internal val stamp: Long,
 )
 
+internal fun openProductIndex(read: (String) -> ByteArray): NativeIndex {
+    val base = read("dictionary.a2")
+    val overflow = try {
+        read("overflow.a2")
+    } catch (_: IOException) {
+        null
+    }
+    return NativeIndex(base, overflow)
+}
+
+internal fun NativeIndex.layerStatus() =
+    if (hasOverflow()) "已載入第二層候選" else "第二層索引缺少或損壞，僅使用第一層"
+
 /** APK 內的資料只開一次，所有輸入與分析工作階段共用，生命週期跟隨程序。 */
 private class BuiltIn(context: Context) {
-    private val index = NativeIndex(context.assets.open("dictionary.a2").readAllAndClose())
+    private val index = openProductIndex { context.assets.open(it).readAllAndClose() }
     private val base = NativeTable(index, Language.TRADITIONAL.ordinal)
     private val others = Language.entries.drop(1).associateWith { NativeTable(index, it.ordinal) }
     private val readings = Readings.loadBundled()
-    private val report = context.assets.open("dictionary-report.txt").readAllAndClose().toString(Charsets.UTF_8)
+    private val report = context.assets.open("dictionary-report.txt").readAllAndClose().toString(Charsets.UTF_8) +
+        "\n" + index.layerStatus()
 
     fun load(phrases: List<UserPhrase>, stamp: Long) =
         LoadedTables(base.withUserPhrases(phrases), readings, others, report, true, stamp)

@@ -1,0 +1,10 @@
+id: decoder-windows-layers
+name: Windows TSF 單層及雙層載入與逐鍵量測
+steps:
+  - id: run
+    action: windows-layers
+    timeout: 720
+pass_criteria:
+  - {metric: rounds, equals: 12}
+  - {metric: before_events, equals: 195512}
+  - {metric: after_events, equals: 195512}

@@ -135,7 +135,7 @@ jobs:
         with:
           path: ${{ runner.temp }}/liukai-public-inputs
           key: liukai-product-inputs-v1-${{ hashFiles('shared/decoder/engine/public-inputs.json') }}
-      - name: Generate first-layer product index
+      - name: Generate both product indexes
         shell: pwsh
         run: |
           $base = Join-Path $env:RUNNER_TEMP 'liukai-product.a2'

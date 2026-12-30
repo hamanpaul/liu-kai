@@ -343,14 +343,15 @@ def test_no_readings_list_keeps_optional_rules_in_overflow_only(optional_generat
     assert "alt.opt.001" in (tmp_path / "out/overflow-sources.tsv").read_text(encoding="utf-8")
 
 
-def test_product_matches_release_first_layer(optional_generator, tmp_path):
+def test_product_matches_both_release_layers(optional_generator, tmp_path):
     release = optional_generator("release", "TRADITIONAL\t林\talt.opt.001\n")
     assert release.returncode == 0, release.stderr
     (tmp_path / "out").rename(tmp_path / "release")
     product = optional_generator("product")
     assert product.returncode == 0, product.stderr
-    assert {path.name for path in (tmp_path / "out").iterdir()} == {"rows.tsv", "sources.tsv"}
-    for name in ("rows.tsv", "sources.tsv"):
+    expected = {"rows.tsv", "sources.tsv", "overflow-rows.tsv", "overflow-sources.tsv"}
+    assert {path.name for path in (tmp_path / "out").iterdir()} == expected
+    for name in expected:
         assert (tmp_path / "out" / name).read_bytes() == (tmp_path / "release" / name).read_bytes()
 
 

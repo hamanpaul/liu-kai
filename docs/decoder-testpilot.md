@@ -2,7 +2,14 @@
 
 [議題 #46](https://github.com/hamanpaul/liu-kai/issues/46) 的 C++17 核心位於 [shared/decoder](../shared/decoder)。測試從 [YAML 案例](../testpilot/liu_kai_testpilot/decoder_cases) 進入，透過 [plugin](../testpilot/liu_kai_testpilot/decoder.py) 呼叫 [repo 內的工作程式](../testpilot/workloads/decoder)。Windows 建置會封裝產品 A2。實驗字碼、測量程式及建置用例外表不進入輸入法。
 
-目前優先完成[純引擎規則與相容性核對](#引擎開發期間的驗證)。本階段只執行該節的案例。以下其餘指令保留供後續效能及平台驗證使用。
+### 產品雙層候選
+
+[`layers.tsv`](../shared/testdata/decoder/layers.tsv) 是 Windows 與 Android 的共同測例。依[產品查詢契約](decoder-engine-interfaces.md#產品查詢契約)核對首層、第二層、選字、前綴、反查與同音。另執行 `decoder-engine-release` 比對發行資料。
+
+使用 TestPilot 1.0.0，從 `testpilot` 目錄執行 `testpilot --root <報告目錄> liu_kai_decoder --case <案例>`。以下兩個量測案例都用環境變數 `LIUKAI_LAYER_INPUTS` 指向成對的未追蹤測試產物。基準版為 `a95dbe1`，對照版為雙層產品。每輪重播第一層四模式的 56,620 組完整碼、195,512 個字根鍵。只核對索引與重播條件，時間不設門檻。
+
+- `decoder-windows-layers` 從 `baseline` 和 `final` 各讀取 `source/bundle/package/versions/<版本>/x64`。保留基準提交以供擷取標頭。以相同編譯器建置兩支測量程式，暖身後交替啟動，各取 12 輪，記錄載入、首鍵後的行程私有位元組及字根鍵耗時。
+- `decoder-android-layers` 使用 `apk-before` 和 `apk-after` 兩份工作目錄。兩邊都以本版的 [LayerProfile.kt](../testpilot/workloads/decoder/kotlin/LayerProfile.kt) 執行 `:core:decoderProbeJar :app:assembleRelease`，以 `d8 --min-api 30 --lib <SDK>/platforms/android-35/android.jar --output build/layer-profile core/build/libs/decoder-probe.jar` 產生探針（先建輸出目錄）。用 `ADB_EXE` 和 `LIUKAI_EMULATOR` 指定已開機的 x86_64 模擬器。各啟動三次獨立 ART 行程，從未簽署 APK 讀取索引與對應原生程式庫，量載入後私有記憶體及包含下一鍵查詢的按鍵耗時。
 
 ### S3 繁中全碼與共用部件
 
@@ -288,15 +295,19 @@ if ($LASTEXITCODE) { throw '獨立重建未通過' }
 
 ## 產品索引
 
-Windows 與 Android 正式封裝共用引擎產出的第一層索引。在乾淨 checkout 的根目錄，用 Python 3.11 以上和支援 C++17 的 `g++`（Windows 用 MinGW-w64）執行下列指令。可用 `CXX` 指定相容編譯器的執行檔。
+Windows 與 Android 正式封裝共用同一輪引擎產出的兩層索引。在乾淨 checkout 的根目錄，用 Python 3.11 以上和支援 C++17 的 `g++`（Windows 用 MinGW-w64）執行下列指令。可用 `CXX` 指定相容編譯器的執行檔。
 
 ```text
 python shared/decoder/engine/build_product_index.py --cache build/decoder/public-inputs --output build/decoder/dictionary.a2
 ```
 
-Linux 可使用 `python3`。指令依[固定公開輸入清單](../shared/decoder/engine/public-inputs.json)下載、核對 SHA-256，並以核對過的原始檔填入本機快取。再次執行會重驗快取；缺檔才下載，雜湊不符會停止，移除損壞檔後可重跑。產表和排序在輸出目錄下的暫存目錄執行，完成後只留下通過核准雜湊 `3f1de18e3e25524d14e71602272f21d95a039af905664f571647283415b07e6a` 的 A2 及公開輸入快取。產品生成無須 `windows/assets/dictionary.tsv`、私有資料或相容重建例外表。
+Linux 可使用 `python3`。指令依[固定公開輸入清單](../shared/decoder/engine/public-inputs.json)下載、核對 SHA-256，並以核對過的原始檔填入本機快取。再次執行會重驗快取；缺檔才下載，雜湊不符會停止，移除損壞檔後可重跑。產表和排序在輸出目錄下的暫存目錄執行，完成後只留下通過核准雜湊 `3f1de18e3e25524d14e71602272f21d95a039af905664f571647283415b07e6a` 的第一層索引、同目錄的第二層索引和公開輸入快取。產品生成無須 `windows/assets/dictionary.tsv`、私有資料或相容重建例外表。
 
-兩端封裝的 `compile_index.py product` 再核對同一雜湊。`decoder-a2-product` 另以唯讀的 `windows/assets/dictionary.tsv` 獨立編譯，逐位元組驗收。繁中 `pyy` 保留為無候選的合法前綴，「佳」仍只反查到 `ve`。
+兩端封裝的 `compile_index.py product --overflow` 會再核對兩個雜湊。第二層 `overflow.a2` 的 SHA-256 為 `cad1a0331dbe6852c40e2ba38a52cf1735e1060ebffd6fa057fe95420c5a22b5`。兩端隨附的 `THIRD_PARTY_NOTICES.md` 由 `build_notices.py` 依提交、固定輸入和授權原文產生。
+
+兩層合計每碼至多 20 字。繁中 `a` 依序列出「對、奪」，`aby` 可輸出「坐」。原有輔選優先。第二層缺失或損壞時仍可使用第一層，Windows 發出偵錯訊息，Android 在字表報告說明。共用契約資料見 [layers.tsv](../shared/testdata/decoder/layers.tsv)，`decoder-engine-release` 另核對全表與選字。
+
+`decoder-a2-product` 另以唯讀的 `windows/assets/dictionary.tsv` 獨立編譯，逐位元組驗收。繁中 `pyy` 保留為無候選的合法前綴，「佳」仍只反查到 `ve`。
 
 ```powershell
 $env:LIUKAI_A2_BASE = (Resolve-Path 'build/decoder/dictionary.a2').Path
@@ -316,7 +327,7 @@ $env:LIUKAI_REFERENCE_SETUP = (Resolve-Path 'liu-kai-windows-0.1.6-x64-setup.exe
 
 兩個沙盒案例先在主機編譯既有輸入測試宿主並驗證測試契約，只在新建的沙盒內安裝。測試包唯讀，只有此次的 `guest/` 輸出資料夾可寫。結束時只停止此次建立的沙盒。升級案例核對舊版安裝檔 SHA-256、過渡檔雜湊、重開機清理排程及卸載後目錄，不重啟主機。
 
-Windows 建置需指定 `LIUKAI_A2_BASE`。GitHub Actions 的 Windows installer workflow 執行同一產表指令，依固定輸入清單快取公開下載檔。安裝包的主字表只含 `dictionary.a2`。舊目錄可繼續讀取 TSV。若目錄內已有 A2 但內容毀損，禁止切到同目錄的舊檔。升級時由已核對雜湊的 A2 產生相容資料，測試包若沿用 0.1.6 或以前的版號，僅在解除安裝時移除，不為可能重用的舊版路徑排定開機刪除。
+Windows 建置需指定 `LIUKAI_A2_BASE`。GitHub Actions 的 Windows installer workflow 執行同一產表指令，依固定輸入清單快取公開下載檔。安裝包內含 `dictionary.a2` 和 `overflow.a2`。舊目錄可繼續讀取 TSV。若目錄內已有 A2 但內容毀損，禁止切到同目錄的舊檔。升級時由已核對雜湊的 A2 產生相容資料，測試包若沿用 0.1.6 或以前的版號，僅在解除安裝時移除，不為可能重用的舊版路徑排定開機刪除。
 
 Android 發行建置需要 `LIUKAI_A2_BASE`、NDK 27.0.12077973 和 CMake 3.22.1。未設定時保留原有的本地字表及無字表開發建置。內建 A2 只載入一次，自訂詞在繁中查詢時合併，匯入的字表優先，清除後回到內建資料。以 TestPilot 的 Kotlin 逐鍵測例和原先 `CompiledTable` 的合併結果對照，涵蓋同碼優先、長碼、反查、同音排序、萬用字及翻頁。
 

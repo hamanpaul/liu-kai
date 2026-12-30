@@ -14,7 +14,7 @@ $manifest=Get-Content -LiteralPath (Join-Path $bundle 'release-manifest.json') -
 if($manifest.format -cne 'liukai-release-v1' -or $manifest.version -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$' -or
    $manifest.version.Contains('..')) {throw 'Invalid release identity.'}
 $prefix='package/versions/'+$manifest.version+'/x64/'
-foreach($name in @('BoshiamyTsf.dll','dictionary.a2')) {
+foreach($name in @('BoshiamyTsf.dll','dictionary.a2','overflow.a2')) {
     $relative=$prefix+$name
     $rows=@($manifest.files | Where-Object {$_.path -ceq $relative})
     if($rows.Count -ne 1) {throw 'Release is missing a unique input-method file.'}

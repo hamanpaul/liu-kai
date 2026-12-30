@@ -307,6 +307,10 @@ def windows_dist():
     image = runtime / "dictionary.a2"
     check(not (runtime / "dictionary.tsv").exists(), "duplicate dictionary")
     check(hashlib.sha256(image.read_bytes()).hexdigest() == PRODUCT_SHA256, "packaged A2 differs")
+    expected = runpy.run_path(str(DECODER / "compile_index.py"))["OVERFLOW_SHA256"]
+    check(hashlib.sha256((runtime / "overflow.a2").read_bytes()).hexdigest() == expected,
+          "packaged overflow index differs")
+    check((runtime / "THIRD_PARTY_NOTICES.md").is_file(), "missing licensing information")
     installer = dist / "release" / f"liu-kai-windows-{version}-x64-setup.exe"
     return version, dist, runtime, installer
 
@@ -377,7 +381,8 @@ def windows_package(tmp, output):
                     "-TestExe", exe, "-ReleaseRoot", dist / "source")
             else:
                 run(exe, package, tmp / "inventory")
-    files = (image, runtime / "BoshiamyTsf.dll", dist / "wix/LiuKai.msi", installer)
+    files = (image, runtime / "overflow.a2", runtime / "THIRD_PARTY_NOTICES.md",
+             runtime / "BoshiamyTsf.dll", dist / "wix/LiuKai.msi", installer)
     write(output / "payload.json", {f.name: {"bytes": f.stat().st_size,
           "sha256": hashlib.sha256(f.read_bytes()).hexdigest()} for f in files})
     return {"image_verified": 1, "tsf_verified": 1, "inventory_verified": 1}
@@ -399,6 +404,10 @@ def build_comparison(tmp, source, binary):
 
 
 def windows(tmp, output):
+    contract = runpy.run_path(str(HERE / "layers.py"))["fixture"](tmp)
+    binary = tmp / "layers.exe"
+    build(HERE / "windows_layers.cpp", binary, "-I", ROOT / "windows/native", "-static")
+    run(binary, tmp, contract)
     files, metrics = prepare_images(tmp, ("b3",))
     return {**metrics, **windows_profile(tmp, output, tmp / "b3.tsv", files[0])}
 
@@ -500,10 +509,17 @@ def event_jar():
 
 def events(tmp, source=SYNTHETIC, compiled=None):
     java = host_library(tmp)
+    fixture = tmp / "layered-fixture"
+    fixture.mkdir()
+    contract = runpy.run_path(str(HERE / "layers.py"))["fixture"](fixture)
     image = compiled or tmp / "synthetic.bin"
     if not compiled:
         compile_index(source, image)
-    run(java, "-Djava.library.path=" + str(tmp), "-cp", event_jar(), "DecoderEventsKt",
+    jar = event_jar()
+    pair = [image, image.with_name("overflow.a2")] if image.with_name("overflow.a2").is_file() else []
+    run(java, "-Djava.library.path=" + str(tmp), "-cp", jar, "ProductLayersKt",
+        fixture / "dictionary.a2", fixture / "overflow.a2", contract, *pair)
+    run(java, "-Djava.library.path=" + str(tmp), "-cp", jar, "DecoderEventsKt",
         source, image, tmp / "events.json")
     return json.loads((tmp / "events.json").read_bytes())
 
@@ -684,7 +700,7 @@ def product_index(tmp, output):
     check(base.suffix == ".a2", "use the rebuilt A2 image")
     image = tmp / "dictionary.a2"
     compiler = [*PYTHON, DECODER / "compile_index.py", "product"]
-    run(*compiler, base, image)
+    run(*compiler, base, image, "--overflow", base.with_name("overflow.a2"))
     table = control_table(tmp)
     clean_build = tmp / "bootstrap.a2"
     rejected = subprocess.run([*compiler, table, clean_build], capture_output=True)
@@ -695,7 +711,8 @@ def product_index(tmp, output):
     check(hashlib.sha256(image.read_bytes()).hexdigest() == PRODUCT_SHA256, "unexpected product A2")
     if os.name == "nt":
         product_windows_profile(tmp, output, table, image, metrics)
-    write(output / "a2-sha256.json", {"dictionary.a2": PRODUCT_SHA256})
+    write(output / "a2-sha256.json", {"dictionary.a2": PRODUCT_SHA256,
+                                      "overflow.a2": hashlib.sha256((tmp / "overflow.a2").read_bytes()).hexdigest()})
     return {**metrics, "product_identical": 1, "reference_rejected": 1}
 
 
@@ -827,7 +844,7 @@ def check_abi(abi, library):
     lines = subprocess.check_output([reader, "-W", "-l", "--dyn-syms", library], text=True).splitlines()
     exports = {row[-1] for line in lines if len(row := line.split()) == 8
                and row[4] in ("GLOBAL", "WEAK") and row[6] != "UND"}
-    methods = "symbols metadata frequency matches open release lookup next reverse".split()
+    methods = "symbols metadata frequency matches open layered release lookup next reverse".split()
     check(exports == {"Java_com_hamanpaul_liukai_decoder_NativeIndex_" + name for name in methods},
           f"unexpected JNI exports for {abi}")
     if kind == 2:
@@ -843,7 +860,7 @@ def apk_footprint(path):
     with zipfile.ZipFile(path) as apk:
         for info in apk.infolist():
             name = info.filename
-            if name in ("assets/bundled.liutable", "assets/dictionary.a2"):
+            if name in ("assets/bundled.liutable", "assets/dictionary.a2", "assets/overflow.a2"):
                 group = "dictionary"
             elif name.startswith("lib/") and name.endswith(".so"):
                 group = "native"
@@ -882,7 +899,11 @@ def android_package(tmp, output, release=False):
         image = archive.read("assets/dictionary.a2")
         metrics["dictionary_packed"] = archive.getinfo("assets/dictionary.a2").compress_size
         check(hashlib.sha256(image).hexdigest() == PRODUCT_SHA256, "wrong APK dictionary")
-        check(PRODUCT_SHA256[:16] in archive.read("assets/dictionary-report.txt").decode(), "wrong report")
+        overflow = archive.read("assets/overflow.a2")
+        extra_sha = runpy.run_path(str(DECODER / "compile_index.py"))["OVERFLOW_SHA256"]
+        check(hashlib.sha256(overflow).hexdigest() == extra_sha, "wrong APK overflow index")
+        report = archive.read("assets/dictionary-report.txt").decode()
+        check(PRODUCT_SHA256[:16] in report and extra_sha[:16] in report, "wrong report")
         for abi in ANDROID_ABIS:
             native = archive.getinfo(f"lib/{abi}/libliukai_decoder.so")
             check(native.compress_type == zipfile.ZIP_STORED, f"compressed native library for {abi}")
@@ -1048,6 +1069,15 @@ def main(action, output):
             kwargs = {"reference": Path(reference)} if action in ENGINE_COMPARE else {}
             workload = HERE / (action.replace("-", "_") + ".py")
             metrics = runpy.run_path(str(workload))["run"](tmp, output, **kwargs)
+        elif action in ("android-layers", "windows-layers"):
+            root = Path(os.environ["LIUKAI_LAYER_INPUTS"])
+            profile = runpy.run_path(str(HERE / "layer_profile.py"))
+            if action == "android-layers":
+                metrics = profile["profile"](root, output / "android-profile.json", emulator()[0])
+            else:
+                old = baseline(tmp, "windows/native/*.hpp", "shared/decoder/index.hpp",
+                               commit="a95dbe1b5b7406577d85de8c86877e86cb8f4688")
+                metrics = profile["windows"](root, output / "windows-profile.json", tmp, old)
         elif action == "contract":
             metrics = contract(tmp)
         elif action == "a2-contract":

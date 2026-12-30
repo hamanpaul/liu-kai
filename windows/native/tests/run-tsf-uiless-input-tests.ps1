@@ -37,4 +37,9 @@ $synthetic=Invoke-Fixture 'tsf-uiless-fixture-synthetic' @() `
 $dictionary=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..\assets\dictionary.tsv')).Path
 $supplied=Invoke-Fixture 'tsf-uiless-fixture-supplied' @(('"'+$dictionary+'"')) `
     'UI-less TSF fixture committed two Chinese characters using supplied dictionary; no TIP was registered'
-@($synthetic,$supplied)|ConvertTo-Json
+$results=@($synthetic,$supplied)
+if($env:LIUKAI_A2_BASE) {
+    $results+=Invoke-Fixture 'tsf-uiless-fixture-layered' @(('"'+$env:LIUKAI_A2_BASE+'"')) `
+        'TSF committed base and overflow candidates without TIP registration'
+}
+$results|ConvertTo-Json

@@ -40,16 +40,17 @@ try {
     $manifest = Read-ExactUtf8 "$package\manifest.json" | ConvertFrom-Json
     if ($manifest.format -ne 'liukai-windows-package-v1' -or $manifest.installer_cli -ne 'LiuKaiInstaller.exe' -or
         $manifest.branding -ne 'shared/branding.dll' -or $manifest.architectures.Count -ne 1 -or
-        $manifest.architectures[0] -ne 'x64' -or $manifest.files.Count -ne 12 -or
+        $manifest.architectures[0] -ne 'x64' -or
         $manifest.version -notmatch '^(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9._-]{0,63}$') {
         throw '套件 manifest 不是有效的 x64 發佈格式。'
     }
-    # 恰好 12 列、不得重複，又全部屬於這 12 個名稱，就代表沒有缺檔。
-    $names = 'BoshiamyTsf.dll', 'LiuKaiLookup.exe', 'LiuKaiSettings.exe', 'dictionary.a2', 'readings.tsv',
+    # 列數相同、不得重複，且每列都是已知檔名，就代表沒有缺檔。
+    $names = 'BoshiamyTsf.dll', 'LiuKaiLookup.exe', 'LiuKaiSettings.exe', 'dictionary.a2', 'overflow.a2', 'readings.tsv',
         'recommended-codes.tsv', 'recommended-codes-source.json', 'phonetic-candidates.tsv',
         'phonetic-candidates-source.json', 'THIRD_PARTY_NOTICES.md' |
         ForEach-Object { "versions/$($manifest.version)/x64/$_" }
     $names += 'LiuKaiInstaller.exe', 'shared/branding.dll'
+    if ($manifest.files.Count -ne $names.Count) { throw '套件 manifest 檔案數量不符。' }
     $seen = @{}
     foreach ($row in $manifest.files) {
         $relative = [string]$row.path

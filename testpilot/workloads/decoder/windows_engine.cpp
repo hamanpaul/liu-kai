@@ -56,6 +56,9 @@ int main(int argc, char** argv) try {
     std::ifstream script(argv[2]);
     std::ofstream trace(argv[3], std::ios::binary);
     std::vector<int64_t> times;
+#ifdef LIUKAI_PROFILE_LAYERS
+    std::vector<int64_t> roots;
+#endif
     std::string code;
     unsigned mode;
     while (script >> mode >> code) {
@@ -64,6 +67,9 @@ int main(int argc, char** argv) try {
             const auto before = ticks();
             const auto out = c == ' ' ? input->key(Key::Space, false, true) : input->key(c, false, false, true);
             times.push_back(ticks()-before);
+#ifdef LIUKAI_PROFILE_LAYERS
+            if (c != ' ') roots.push_back(times.back());
+#endif
             trace << out.commit << '\t' << out.composition << '\t' << out.page << '\t'
                   << out.candidate_selection << '\t' << out.hint;
             for (const auto& row : out.candidates) trace << '\t' << row.text << '\t' << row.reverse_code;
@@ -99,6 +105,14 @@ int main(int argc, char** argv) try {
     std::cout << ',' << prefixes.size() << ',' << digest << ',' << elapsed;
 #else
     std::cout << ",0,0,0";
+#endif
+#ifdef LIUKAI_PROFILE_LAYERS
+    // Additional columns for layer comparisons. Exclude confirmation keys
+    // from the query distribution and report whole-process private bytes.
+    if (roots.empty()) return 2;
+    std::sort(roots.begin(), roots.end());
+    std::cout << ',' << base.PrivateUsage << ',' << used.PrivateUsage << ',' << roots.size();
+    for (auto p : {50,95,99}) std::cout << ',' << roots[(roots.size()*p-1)/100]*ns;
 #endif
     std::cout << '\n';
 } catch (const std::exception& e) {

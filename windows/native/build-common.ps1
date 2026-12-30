@@ -1,7 +1,7 @@
 # Shared by the build and verification scripts; never part of a release payload.
 $releaseFlags = & "$PSScriptRoot\windows-release-flags.ps1"
 $packageBinaries = 'BoshiamyTsf.dll', 'LiuKaiLookup.exe', 'LiuKaiSettings.exe'
-$packageAssets = 'dictionary.a2', 'readings.tsv', 'recommended-codes.tsv', 'recommended-codes-source.json',
+$packageAssets = 'dictionary.a2', 'overflow.a2', 'readings.tsv', 'recommended-codes.tsv', 'recommended-codes-source.json',
     'phonetic-candidates.tsv', 'phonetic-candidates-source.json', 'THIRD_PARTY_NOTICES.md'
 
 function Assert-Build([bool]$Condition, [string]$Message) { if (-not $Condition) { throw $Message } }

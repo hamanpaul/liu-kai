@@ -14,6 +14,7 @@ $expected=@('LiuKaiInstaller.exe','LiuKaiRegister.exe','branding.dll','package-m
 # The R64 migration patch only updates its uninstall action. Its original
 # payload must retain the TSV, while every newly built MSI must contain A2.
 if($LegacyMigration){$expected[$expected.IndexOf('dictionary.a2')]='dictionary.tsv'}
+else{$expected+='overflow.a2'}
 if($actual.Count -ne $expected.Count -or @($actual|Select-Object -Unique).Count -ne $expected.Count){throw 'Unexpected MSI file count or duplicate names.'}
 foreach($name in $expected){if($name -cnotin $actual){throw "Expected MSI payload file missing: $name"}}
 $view=$db.OpenView('SELECT `Condition` FROM `LaunchCondition`');$view.Execute();$conditions=@()
@@ -90,4 +91,4 @@ $view=$db.OpenView('SELECT `Property`, `Signature_` FROM `AppSearch`');$view.Exe
 while($row=$view.Fetch()){$search[$row.StringData(1)]=$row.StringData(2)}
 if($search['LIUKAIINSTALLTOKEN'] -cne 'FindInstallToken' -or $search['LIUKAIINSTALLSID'] -cne 'FindInstallSid' -or (-not $LegacyMigration -and $search['LIUKAIDOCTORCAPABLE'] -cne 'FindDoctorCapable')){throw 'Missing MSI identity lookups.'}
 if(-not $LegacyMigration -and $search['LIUKAISAFEREMOVAL'] -cne 'FindSafeRemoval'){throw 'Missing safe removal marker lookup.'}
-if($Installable){'product_layout_files_verified=25;installable_test_requires_x64=true'}else{'product_layout_files_verified=25;development_install_blocked=true'}
+if($Installable){"product_layout_files_verified=$($actual.Count);installable_test_requires_x64=true"}else{"product_layout_files_verified=$($actual.Count);development_install_blocked=true"}

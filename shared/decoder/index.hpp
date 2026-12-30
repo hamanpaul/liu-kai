@@ -105,7 +105,12 @@ class Section {
     std::array<Row,1024> starts_{};
     detail::Bytes records_=nullptr, reverse_=nullptr, buckets_=nullptr, hints_=nullptr;
 
-    Row bucket(Row i) const { return detail::u16(buckets_+2*i); }
+    // Only the overflow image uses 32-bit row references.
+    bool overflow_=false;
+    Row reference(detail::Bytes data, Row i) const {
+        return overflow_ ? detail::u32(data+4*i) : detail::u16(data+2*i);
+    }
+    Row bucket(Row i) const { return reference(buckets_,i); }
     Row hint(Row i) const { return detail::u16(hints_+2*i); }
     Row word(Row row) const { return detail::u32(records_+stride_*row); }
     Row suffix(Row row) const { return word(row)>>22; }
@@ -138,8 +143,7 @@ class Section {
     }
     bool validate() noexcept {
         if (bucket(0)!=0 || bucket(1024)!=n_) return false;
-        // Row ids are 16-bit on disk. A bitmap is at most 8 KiB.
-        std::bitset<65536> seen;
+        std::bitset<131072> seen;
         Row lastKey=0, lastOrder=0;
         // Check every boundary and hint before using them in a binary search.
         for (Row b=0;b<1024;++b) {
@@ -187,17 +191,20 @@ class Section {
         }
         return true;
     }
-    bool bind(Row descriptor,std::string_view& bytes) noexcept {
-        if (descriptor&0x7fff0000u) return false;
-        n_=descriptor&65535;
+    bool bind(Row descriptor,std::string_view& bytes,bool overflow) noexcept {
+        overflow_=overflow;
+        if (descriptor & (overflow ? 0x7ffe0000u : 0x7fff0000u)) return false;
+        if (overflow && descriptor && !(descriptor>>31)) return false;
+        n_=descriptor&131071;
         stride_=(descriptor>>31)?8:6;
         if (!n_) return descriptor==0;
-        const auto size=n_*(stride_+2)+2*(1025+(n_+31)/32+1);
+        const Row width=overflow ? 4 : 2;
+        const auto size=n_*stride_+width*(n_+1025)+2*((n_+31)/32+1);
         if (size>bytes.size()) return false;
         records_=reinterpret_cast<detail::Bytes>(bytes.data());
         reverse_=records_+n_*stride_;
-        buckets_=reverse_+n_*2;
-        hints_=buckets_+1025*2;
+        buckets_=reverse_+n_*width;
+        hints_=buckets_+1025*width;
         if (!validate()) return false;
         bytes.remove_prefix(size);
         return true;
@@ -206,12 +213,13 @@ public:
     Row size() const { return n_; }
     Row alphabet_mask() const { return alphabet_; }
     Row max_length() const { return max_length_; }
-    char32_t text(Row row) const { return value(row)&0x7fffffffu; }
-    Row order(Row row) const { return ((word(row)>>7)&32767) | ((value(row)>>31)<<15); }
+    char32_t text(Row row) const { return value(row)&(overflow_ ? 0x3fffffffu : 0x7fffffffu); }
+    Row order(Row row) const { return ((word(row)>>7)&32767) | ((value(row)>>(overflow_ ? 30 : 31))<<15); }
     Row frequency(Row row) const { return word(row)&127; }
+    Row packed_code(Row row) const { return full_key(row); }
     std::array<char,5> ascii_code(Row row) const { return detail::unpack(full_key(row)); }
     std::string code(Row row) const { return ascii_code(row).data(); }
-    Row reverse_row(Row i) const { return detail::u16(reverse_+i*2); }
+    Row reverse_row(Row i) const { return reference(reverse_,i); }
     Range exact(std::string_view code) const {
         const auto k=detail::pack(code);
         if (!k || !n_) return {};
@@ -272,7 +280,7 @@ public:
         const std::size_t minimum=std::count_if(pattern.begin(),pattern.end(),[](char c){return c!='*';});
         if (minimum>max_length_) return;
         // All codes of one scalar share its first reverse row, even for non-BMP text.
-        std::bitset<65536> seen;
+        std::bitset<131072> seen;
         for (Row length=static_cast<Row>(minimum);length<=max_length_;++length) {
             for (auto i=range.first;i<range.end;++i) {
                 auto key=full_key(i);
@@ -307,14 +315,14 @@ public:
 class Index {
     std::array<Section,4> sections_;
     Index() = default;
-    bool bind(std::string_view bytes) noexcept {
+    bool bind(std::string_view bytes,bool overflow=false) noexcept {
         using namespace detail;
-        if (bytes.size()<32 || bytes.substr(0,8)!="LKAI0001") return false;
+        if (bytes.size()<32 || bytes.substr(0,8)!=(overflow ? "LKAI0002" : "LKAI0001")) return false;
         auto start=reinterpret_cast<Bytes>(bytes.data());
         if (u32(start+24)!=bytes.size()-32 || u32(start+28)!=checksum(bytes)) return false;
         bytes.remove_prefix(32);
         for (unsigned i=0;i<4;++i)
-            if (!sections_[i].bind(u32(start+8+4*i),bytes)) return false;
+            if (!sections_[i].bind(u32(start+8+4*i),bytes,overflow)) return false;
         return bytes.empty();
     }
 public:
@@ -324,6 +332,12 @@ public:
         return index;
     }
     static std::optional<Index> parse(std::string&&)=delete;
+    static std::optional<Index> parse_overflow(std::string_view bytes) noexcept {
+        Index index;
+        if (!index.bind(bytes,true)) return std::nullopt;
+        return index;
+    }
+    static std::optional<Index> parse_overflow(std::string&&)=delete;
 #ifdef __cpp_exceptions
     explicit Index(std::string_view bytes) {
         if (!bind(bytes)) throw std::invalid_argument("invalid Liu-Kai lookup image");
@@ -339,10 +353,13 @@ public:
 #ifdef __cpp_exceptions
 // Stable storage for adapters that own a loaded image rather than a mapping.
 class Image {
-    const std::string bytes_;
+    const std::string bytes_,extra_bytes_;
 public:
     const Index index;
-    explicit Image(std::string bytes): bytes_(std::move(bytes)), index(bytes_) {}
+    const std::optional<Index> overflow;
+    explicit Image(std::string bytes,std::string extra={}):
+        bytes_(std::move(bytes)), extra_bytes_(std::move(extra)), index(bytes_),
+        overflow(Index::parse_overflow(extra_bytes_)) {}
     Image(const Image&)=delete;
     Image& operator=(const Image&)=delete;
 };

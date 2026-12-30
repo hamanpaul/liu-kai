@@ -84,7 +84,7 @@ inline AnalysisHints load_analysis_hints(const std::filesystem::path& directory)
         const auto dictionary = source_of(directory / (indexed ? L"dictionary.a2" : L"dictionary.tsv"));
         Readings readings([=] { return source_of(directory / L"readings.tsv"); });
         if (!dictionary || readings.empty()) return nullptr;
-        auto data = indexed ? load_indexed_dictionary(dictionary) : load_dictionary(dictionary, 0);
+        auto data = indexed ? load_product_dictionary(directory, dictionary) : load_dictionary(dictionary, 0);
         if (!data.entries) return nullptr;
         return std::make_shared<analysis::HintTable>(data.sections[0], std::move(readings));
     } catch (...) {

@@ -264,7 +264,8 @@ int wmain(int argc,wchar_t** argv) {
               <<(boshiamy::runtime_diagnostics::detail::utc_now_seconds()+300)<<'\n';
         CHECK(marker.good());
     }
-    const auto dictionary=directory/L"dictionary.tsv";
+    const bool layered=argc==3 && std::filesystem::path(argv[2]).extension()==L".a2";
+    const auto dictionary=directory/(layered ? L"dictionary.a2" : L"dictionary.tsv");
     const auto readings=directory/L"readings.tsv";
     const auto settings=directory/L"settings.conf";
     const auto previous_settings=directory/L"settings-before-reload.conf";
@@ -301,6 +302,8 @@ int wmain(int argc,wchar_t** argv) {
         // Preserve the existing product-dictionary fixture mode; it remains
         // a focused test of ordinary Chinese commits.
         CHECK(CopyFileW(argv[2],dictionary.c_str(),TRUE));
+        if(layered) CHECK(CopyFileW(std::filesystem::path(argv[2]).replace_filename(L"overflow.a2").c_str(),
+                                    (directory/L"overflow.a2").c_str(),TRUE));
     } else {
         CHECK(write_fixture_file(dictionary,dictionary_data));
         CHECK(write_fixture_file(readings,readings_data));
@@ -743,6 +746,12 @@ int wmain(int argc,wchar_t** argv) {
     CHECK(read_context(context,client,&text)==S_OK && text==L"\u5c0d\u5638");
     CHECK(doctor_queue.snapshot().events_written==sensitive_before);
 
+    if(layered) {
+        CHECK(press('A')&&press('B')&&press('Y')&&press(VK_SPACE));
+        CHECK(read_context(context,client,&text)==S_OK && text==L"\u5c0d\u5638\u5750");
+        CHECK(DeleteFileW((directory/L"overflow.a2").c_str()));
+    }
+
     boshiamy::doctor::ScopeObservation unknown{};
     unknown.context_available=true;
     unknown.query_result=static_cast<std::int32_t>(E_UNEXPECTED);
@@ -792,7 +801,8 @@ int wmain(int argc,wchar_t** argv) {
 #else
         CHECK(!std::filesystem::exists(summary_path));
 #endif
-        std::cout << "UI-less TSF fixture committed two Chinese characters using supplied dictionary; no TIP was registered\n";
+        if(layered) std::cout << "TSF committed base and overflow candidates without TIP registration\n";
+        else std::cout << "UI-less TSF fixture committed two Chinese characters using supplied dictionary; no TIP was registered\n";
         return 0;
     }
     auto context_is=[&](const std::wstring& expected){std::wstring current;return read_context(context,client,&current)==S_OK&&current==expected;};

@@ -39,6 +39,27 @@ inline bool has_index(const std::filesystem::path& directory) {
         GetFileAttributesW((directory / L"dictionary.a2").c_str()) != INVALID_FILE_ATTRIBUTES;
 }
 
+// An optional index can fail independently of the installed base. Emit only
+// the component and cause, never a filename supplied by a host or any input.
+inline Dictionary load_product_dictionary(const std::filesystem::path& directory, const ByteSource& base,
+                                          std::uint64_t size=0, std::uint64_t extra_size=0) {
+    std::string extra;
+    bool available=false;
+    try {
+        if (auto source=source_of(directory / L"overflow.a2")) {
+            available=true;
+            extra=read_image(source,extra_size,7*1024*1024);
+        }
+    } catch (const std::exception&) {
+        // Fall back to the validated base even after a partial read.
+    }
+    bool loaded=false;
+    auto result=load_indexed_dictionary(base,size,std::move(extra),&loaded);
+    if (!loaded) OutputDebugStringW(available ? L"LiuKai: invalid overflow.a2, base only\n"
+                                              : L"LiuKai: unavailable overflow.a2, base only\n");
+    return result;
+}
+
 // Null without a usable dictionary. All engines in the process share one
 // immutable A2 image. Readings and phonetic data remain lazy.
 //
@@ -48,11 +69,11 @@ inline std::unique_ptr<Engine> load_engine_from(const std::filesystem::path& dir
                                                 std::filesystem::path (*registered)() = registered_directory) {
     if (!directory.is_absolute()) return nullptr;
     const bool indexed = has_index(directory);
-    const std::array<const wchar_t*, 4> names = {
-        indexed ? L"dictionary.a2" : L"dictionary.tsv", L"readings.tsv", L"phonetic-candidates.tsv", L"recommended-codes.tsv"};
+    const std::array<const wchar_t*, 5> names = {
+        indexed ? L"dictionary.a2" : L"dictionary.tsv", L"readings.tsv", L"phonetic-candidates.tsv", L"recommended-codes.tsv", L"overflow.a2"};
     struct Loaded {
         std::filesystem::path directory;
-        std::array<std::uint64_t, 9> stamps{};
+        std::array<std::uint64_t, 11> stamps{};
         Engine engine;
     };
     static std::mutex mutex;
@@ -78,7 +99,7 @@ inline std::unique_ptr<Engine> load_engine_from(const std::filesystem::path& dir
                 return source ? source : source_of(registered() / names[name]);
             };
         };
-        auto [sections, entries] = indexed ? load_indexed_dictionary(dictionary, loaded->stamps[0])
+        auto [sections, entries] = indexed ? load_product_dictionary(directory, dictionary, loaded->stamps[0], loaded->stamps[8])
                                           : load_dictionary(dictionary, 0);
         if (!entries) return nullptr;
         for (std::size_t at = 1; !indexed && at < sections.size(); ++at)

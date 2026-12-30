@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 VERSION = (ROOT / "app/VERSION").read_text().strip()
 VERSION_CODE = int((ROOT / "app/VERSION_CODE").read_text().strip())
 # #46: Both platforms must ship the unchanged compatibility index.
+OVERFLOW_SHA256 = "cad1a0331dbe6852c40e2ba38a52cf1735e1060ebffd6fa057fe95420c5a22b5"
 TABLE_SHA256 = "3f1de18e3e25524d14e71602272f21d95a039af905664f571647283415b07e6a"
 SIGNER_SHA256 = "a61ee662f83fd693890e1272e4d150d9797915d00f2655a2b4a32ff5c5eee222"
 
@@ -56,6 +57,10 @@ def verify(apk):
         require(archive.namelist().count(table) == 1, "Expected exactly one bundled dictionary in the distribution APK")
         require(sha256(archive.read(table)).hexdigest() == TABLE_SHA256,
                 "Packaged dictionary differs from the approved release dictionary")
+        require(archive.namelist().count("assets/THIRD_PARTY_NOTICES.md") == 1, "Missing license notices")
+        extra = "assets/overflow.a2"
+        require(archive.namelist().count(extra) == 1 and sha256(archive.read(extra)).hexdigest() == OVERFLOW_SHA256,
+                "Missing or unapproved overflow index")
     tools = build_tools()
     check_signer(output(tools / "apksigner", "verify", "--print-certs", apk))
     manifest = output(tools / "aapt", "dump", "xmltree", apk, "AndroidManifest.xml")
