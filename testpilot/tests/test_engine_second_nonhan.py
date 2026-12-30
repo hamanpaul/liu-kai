@@ -23,6 +23,9 @@ int main(int argc, char** argv) {
         {Section::traditional, U'\u3129'}, {Section::traditional, U'\u2605'},
         {Section::traditional, U'\u5b57'}, {Section::simplified, U'\u304b'},
         {Section::japanese, U'\u30f7'}, {Section::japanese, U'\u312a'},
+        {Section::traditional, U'\u3093'}, {Section::traditional, U'\u30b7'},
+        {Section::traditional, U'\u30f3'}, {Section::traditional, U'\u30f5'},
+        {Section::traditional, U'\u30f6'}, {Section::traditional, U'\u3126'},
     };
     const auto scope = argc == 2 ? load_scope(argv[1]) : sample;
     for (const auto& entry : generate_nonhan(scope)) {
@@ -72,3 +75,16 @@ def test_bopomofo_generates_name_and_romanization_with_native_provenance(derivat
         assert rule.startswith("kana." if kind == "3" else "bopomofo.")
         assert 1 <= len(code) <= 4
     assert len(derivations) == len({tuple(source) for source in derivations})
+
+
+def test_shared_kana_spellings_and_small_k_row(derivations):
+    codes = {}
+    for _, code, scalar, *_ in derivations:
+        codes.setdefault(chr(int(scalar)), set()).add(code)
+    assert codes["し"] == {"si,", "shi,", "ci,"}
+    assert codes["シ"] == {"si.", "shi.", "ci."}
+    assert codes["ん"] == {"n,", "nn,", "m,", "ng,", "mn,"}
+    assert codes["ン"] == {"n.", "nn.", "m.", "ng.", "mn."}
+    assert codes["ヵ"] == {"ga.", "gav.", "kav."}
+    assert codes["ヶ"] == {"ge.", "gev.", "kev."}
+    assert codes["ㄦ"] == {",er", ",el", ",r"}

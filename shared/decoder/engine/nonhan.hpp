@@ -49,14 +49,23 @@ inline void kana(Derivations& output, Section section, char32_t scalar, std::str
     const auto emit = [&](std::string_view reading, const char* rule) {
         append(output, section, scalar, std::string(reading) + suffix, Kind::kana, rule);
     };
-    emit(entry, "kana.romanization");
+    if (small && entry.front() == 'k') {
+        // k 行小字保留小字碼，並接受計數和地名用法的濁音。
+        const auto voiced = "g" + std::string(entry.substr(1));
+        emit(std::string(entry) + 'v', "kana.small");
+        emit(voiced, "kana.small-k-voicing");
+        emit(voiced + 'v', "kana.small-k-voicing");
+        return;
+    }
 
+    emit(entry, "kana.romanization");
     constexpr std::pair<std::string_view, std::string_view> hepburn[]{
         {"si", "shi"}, {"zi", "ji"}, {"ti", "chi"}, {"tu", "tsu"}, {"hu", "fu"},
     };
     for (const auto& [systematic, reading] : hepburn) {
         if (entry == systematic) emit(reading, "kana.hepburn");
     }
+    if (entry == "si") emit("ci", "kana.sibilant-alias");
     if (small) emit(std::string(entry) + 'v', "kana.small");
     if (entry == "u") {
         emit("wu", "kana.glide");
@@ -76,7 +85,7 @@ inline void kana(Derivations& output, Section section, char32_t scalar, std::str
     }
     if (entry == "ha" || entry == "he") emit(entry == "ha" ? "wa" : "e", "kana.particle");
     if (entry == "n") {
-        for (const auto reading : {"nn", "m", "ng"}) emit(reading, "kana.syllabic-nasal");
+        for (const auto reading : {"nn", "m", "ng", "mn"}) emit(reading, "kana.syllabic-nasal");
     }
     if (small && entry == "tu") {
         for (const auto consonant : {'k', 's', 't'}) emit(std::string(2, consonant), "kana.gemination");
@@ -99,7 +108,10 @@ inline void bopomofo(Derivations& output, Section section, char32_t scalar, std:
     if (entry == "zh" || entry == "ch" || entry == "sh" || entry == "j") {
         emit(std::string(entry) + 'i', "bopomofo.apical-transcription");
     }
-    if (entry == "er") emit("r", "bopomofo.rhotic");
+    if (entry == "er") {
+        emit("r", "bopomofo.rhotic");
+        emit(std::string(entry.substr(0, entry.size() - 1)) + 'l', "bopomofo.lateral");
+    }
     if (entry == "z" || entry == "c") emit(entry == "z" ? "tz" : "ts", "bopomofo.affricate");
 }
 
