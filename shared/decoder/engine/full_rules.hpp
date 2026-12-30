@@ -3,6 +3,7 @@
 #include "shortcuts.hpp"
 #include "structure.hpp"
 #include "tail.hpp"
+#include "variants.hpp"
 
 namespace liukai::engine {
 
@@ -37,6 +38,7 @@ inline Derivations full_rules(const Scope& scope, const fs::path& directory, con
     RuleData data;
     load_inventory(data, directory, true);
     const auto rules = with_shortcuts ? load_shortcuts(directory, data, scope) : ShortcutRules{};
+    const auto common = with_shortcuts ? common_big5(inputs / "Unihan_OtherMappings.txt") : std::set<char32_t>{};
     load_ids(data, inputs / "ids.txt", 'T');
     load_widths(data, inputs / "Unihan_IRGSources.txt", 'T');
     const auto strokes = geo::load_strokes(inputs / "animcjk-5bcfade/graphicsZhHant.txt");
@@ -73,7 +75,8 @@ inline Derivations full_rules(const Scope& scope, const fs::path& directory, con
             const auto parts = data.numerals.count(form) ? std::u32string_view(&form, 1)
                                                          : std::u32string_view(reading.parts);
             const auto last = compose(parts.substr(parts.size() - 1));
-            append_shortcuts(rows, rules, data, form, parts, code, last.size() == 2 ? last.back() : '?');
+            append_shortcuts(rows, rules, data, form, parts, code, last.size() == 2 ? last.back() : '?',
+                             common.count(form) != 0);
             styled += rules.styles.count(form);
         }
         for (auto part : reading.parts) {
@@ -87,6 +90,7 @@ inline Derivations full_rules(const Scope& scope, const fs::path& directory, con
         }
     }
     require(styled == rules.styles.size(), "shortcut without primary reading");
+    if (with_shortcuts) append_variant_readings(rows, scope, inputs, common);
     return rows;
 }
 

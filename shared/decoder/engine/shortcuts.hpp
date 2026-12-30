@@ -12,6 +12,7 @@ struct RootMapping {
     char tail;
     std::string position;
     std::u32string skip_next;
+    bool common_only;
 
     bool applies(std::u32string_view parts, std::size_t start) const {
         const auto end = start + roots.size();
@@ -40,7 +41,7 @@ struct ShortcutRules {
 inline ShortcutRules load_shortcuts(const fs::path& dir, const RuleData& data, const Scope& scope) {
     ShortcutRules rules;
     std::set<std::string> ids;
-    std::set<std::tuple<std::u32string, std::string, char, std::string, std::u32string>> seen;
+    std::set<std::tuple<std::u32string, std::string, char, std::string, std::u32string, bool>> seen;
     read_tsv(dir / "mappings.tsv", "rule_id\troots\tkeys\ttail\tposition", [&](const auto& row) {
         const auto& id = row[0];
         const auto roots = root_sequence(data, row[1]);
@@ -53,7 +54,10 @@ inline ShortcutRules load_shortcuts(const fs::path& dir, const RuleData& data, c
         require(row[3] == "-" || (row[3].size() == 1 && row[3][0] >= 'a' && row[3][0] <= 'z'),
                 "invalid completion key");
         const auto split = row[4].find('!');
-        const auto position = row[4].substr(0, split);
+        auto position = row[4].substr(0, split);
+        constexpr std::string_view prefix = "common.";
+        const bool common_only = position.rfind(prefix, 0) == 0;
+        if (common_only) position.erase(0, prefix.size());
         require(position == "any" || position == "inner" || position == "before" ||
                 position == "start" || position == "end" || position == "inner-end" ||
                 position == "second" || position == "visible" || position == "near-end" ||
@@ -65,10 +69,10 @@ inline ShortcutRules load_shortcuts(const fs::path& dir, const RuleData& data, c
             require(std::adjacent_find(skip.begin(), skip.end()) == skip.end(), "duplicate following root");
         }
         const char tail = row[3] == "-" ? 0 : row[3][0];
-        require(seen.emplace(roots, keys, tail, position, skip).second, "duplicate mapping");
+        require(seen.emplace(roots, keys, tail, position, skip, common_only).second, "duplicate mapping");
         rules.by_first[roots.front()].push_back(
             {roots, keys, fast ? "shortcut." + id : id, fast ? Kind::shortcut : Kind::alternate,
-             tail, position, std::move(skip)});
+             tail, position, std::move(skip), common_only});
     });
     const auto list = dir / "shortcuts.tsv";
     if (fs::exists(list)) {
@@ -101,7 +105,8 @@ inline std::string style_code(std::string_view style, const std::string& keys,
 }
 
 inline void append_shortcuts(Derivations& rows, const ShortcutRules& rules, const RuleData& data,
-                             char32_t form, std::u32string_view parts, const std::string& primary, char tail) {
+                             char32_t form, std::u32string_view parts, const std::string& primary,
+                             char tail, bool common) {
     const auto emit = [&](const std::string& code, Kind kind, const std::string& id) {
         rows.push_back({Section::traditional, code, form, Section::traditional, form, kind, Origin::native, id});
     };
@@ -114,7 +119,7 @@ inline void append_shortcuts(Derivations& rows, const ShortcutRules& rules, cons
         if (group == rules.by_first.end()) continue;
         for (const auto& rule : group->second) {
             const auto end = i + rule.roots.size();
-            if (!rule.applies(parts, i)) continue;
+            if ((rule.common_only && !common) || !rule.applies(parts, i)) continue;
             const auto replaced = keys.substr(0, i) + rule.keys + keys.substr(end);
             const auto code = formula::compose(replaced, end == parts.size() && rule.tail ? rule.tail : tail);
             if (!code.empty() && code != primary) emit(code, rule.kind, rule.id);

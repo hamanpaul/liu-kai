@@ -31,9 +31,9 @@ void test() {
     };
     const std::string rule = "fast.1\t木人\th\ta\tany\n";
     auto rules = load(rule + "alt.2\t人\tv\t-\tinner\nalt.3\t[⿻木口]\tr\t-\tany\n");
-    const auto apply = [&](std::u32string_view parts, const std::string& full, char tail) {
+    const auto apply = [&](std::u32string_view parts, const std::string& full, char tail, bool common = false) {
         Derivations out;
-        append_shortcuts(out, rules, data, U'例', parts, full, tail);
+        append_shortcuts(out, rules, data, U'例', parts, full, tail, common);
         return out;
     };
     auto a = apply(U"木人", "tbn", 'n');
@@ -59,6 +59,10 @@ void test() {
     invalid([&] { load("fast.5\t木\tb\t-\tany\n"); });
     invalid([&] { load("fast.1\t木人\th\t-\tany!\n"); });
     invalid([&] { load("fast.1\t木人\th\t-\tany!口口\n"); });
+    invalid([&] { load("fast.1\t木人\th\t-\tcommon.\n"); });
+    rules = load("fast.1\t木人\th\t-\tcommon.end\n");
+    check(apply(U"木人","tbn",'n').empty() && apply(U"木人","tbn",'n',true).size() == 1 &&
+          apply(U"木人口","tbo",'o',true).empty(), "common class and position must both match");
     rules = load("fast.1\t木人\th\t-\tbefore!口八\n");
     check(apply(U"木人", "tbn", 'n').empty() && apply(U"木人口", "tbo", 'o').empty() &&
           apply(U"木人八", "tbb", 'n').empty() && apply(U"木人人", "tbb", 'n').size() == 1,
@@ -100,13 +104,15 @@ void test() {
     for (auto x : std::u32string_view(U"乙丙戊"))
         readings.push_back({section,"abc",x,section,x,Kind::primary,Origin::native,"full.structure"});
     readings.push_back({section,"d",U'丁',section,U'丁',Kind::shortcut,Origin::native,"shortcut.test"});
-    append_variant_readings(readings, forms, directory);
+    const auto common = common_big5(directory / "Unihan_OtherMappings.txt");
+    check(common == std::set<char32_t>{U'甲', U'乙'}, "Big5 interval");
+    append_variant_readings(readings, forms, directory, common);
     const auto& added = readings.back();
     check(readings.size() == 5 && added.kind == Kind::alternate && added.text == U'甲' &&
           added.input_form == U'甲' && added.code == "abc" && added.rule_id == "alt.variant.19993",
           "only in-scope primary of uncommon direct variant");
     std::ofstream(directory / "Unihan_OtherMappings.txt") << "U+7532\tkBigFive\tinvalid\n";
-    invalid([&] { append_variant_readings(readings, forms, directory); });
+    invalid([&] { common_big5(directory / "Unihan_OtherMappings.txt"); });
 }
 }
 
