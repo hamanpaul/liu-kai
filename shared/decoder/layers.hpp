@@ -51,6 +51,30 @@ public:
         }
         return hits;
     }
+    // Android wildcard results are unique by text, shortest matching key first.
+    // Interleave sorted spans within each length, with the base winning ties.
+    template<class Emit>
+    void wildcard_shortest(std::string_view pattern,Row limit,Emit emit) const {
+        if (!extra_) return base_->wildcard_shortest(pattern,limit,emit);
+        if (!limit) return;
+        const auto prefix=pattern.substr(0,pattern.find('*'));
+        const auto a=base_->prefix(prefix), b=extra_->prefix(prefix);
+        std::bitset<65536+131072> seen;
+        for (Row length=1;length<=max_length();++length) {
+            Row i=a.first,j=b.first;
+            while (i<a.end || j<b.end) {
+                const bool primary=j==b.end || (i<a.end && base_->packed_code(i)<=extra_->packed_code(j));
+                const auto key=primary ? base_->packed_code(i) : extra_->packed_code(j);
+                const auto row=primary ? i++ : base_->size()+j++;
+                if (detail::length(key)!=length || !wildcard(pattern,detail::unpack(key).data(),'*',false)) continue;
+                const auto id=reverse(text(row)).first;
+                if (seen[id]) continue;
+                seen[id]=true;
+                emit(row,key);
+                if (!--limit) return;
+            }
+        }
+    }
     Range reverse(char32_t cp) const {
         const auto r=base_->reverse(cp);
         return !r.empty() || !extra_ ? r : offset(extra_->reverse(cp));

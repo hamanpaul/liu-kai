@@ -3,6 +3,7 @@ package com.hamanpaul.liukai.core.engine
 import com.hamanpaul.liukai.core.Fixtures
 import com.hamanpaul.liukai.core.engine.ImeEvent.Key
 import com.hamanpaul.liukai.core.reading.Readings
+import com.hamanpaul.liukai.core.table.CodeLookup
 import com.hamanpaul.liukai.core.table.CompiledTable
 import com.hamanpaul.liukai.core.table.SectionKind
 import com.hamanpaul.liukai.core.table.TableEntry
@@ -90,6 +91,34 @@ class LiuEngineTest {
         assertEquals(EngineResult(true, "月"), e.handle(Key('v')))
         type("c")
         assertEquals(EngineResult(true, "土"), e.handle(Key('r')))
+    }
+
+    @Test
+    fun `第二層可續接且可用數字選字，不改動原有輔助鍵及其提示`() {
+        val base = listOf(TableEntry("a", "甲"), TableEntry("a", "乙"), TableEntry("b", "字"))
+        val primary = CompiledTable.build(base)
+        val both = CompiledTable.build(base + listOf(
+            TableEntry("avzz", "星"), TableEntry("b", "霧"), TableEntry("brx", "松"),
+            TableEntry("qzy", "雲"), TableEntry("qzy", "雨"),
+        ))
+        e.setTables(object : CodeLookup by both {
+            override fun hasSelectionPrefix(prefix: String) = primary.hasPrefix(prefix)
+            override fun selectionCount(code: String) = primary.candidates(code).size
+        }, Readings.EMPTY)
+        type("a")
+        assertEquals(EngineResult(true, "乙"), e.handle(Key('v')))
+        type("b")
+        assertEquals(listOf("字", "霧"), texts())
+        assertEquals(setOf('r'), e.nextKeys)
+        assertEquals(EngineResult(true, "霧"), e.handle(Key('1')))
+        type("brx")
+        assertEquals(EngineResult(true, "松"), e.handle(ImeEvent.Space))
+        type("qz")
+        assertEquals(setOf('y'), e.nextKeys)
+        type("y")
+        assertEquals(emptySet(), e.nextKeys)
+        assertEquals(EngineResult.CONSUMED, e.handle(Key('v')))
+        assertEquals("qzyv", e.composing)
     }
 
     @Test

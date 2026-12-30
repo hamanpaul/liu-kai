@@ -5,22 +5,38 @@ public final class NativeIndex implements AutoCloseable {
     static { System.loadLibrary("liukai_decoder"); }
     private long handle;
 
-    public NativeIndex(byte[] image) {
+    public NativeIndex(byte[] image) { this(image, null); }
+
+    public NativeIndex(byte[] image, byte[] overflow) {
         if (image == null) throw new IllegalArgumentException("Missing index");
-        handle = open(image);
+        handle = open(image, overflow);
+    }
+
+    public synchronized boolean hasOverflow() { return layered(checked(0)); }
+
+    public synchronized int[] primaryCandidates(int mode, String code) {
+        return lookup(checked(mode), mode, code, true);
+    }
+
+    public synchronized String[] primaryCodesOf(int mode, int scalar) {
+        return reverse(checked(mode), mode, scalar, true);
+    }
+
+    public synchronized int primaryNextMask(int mode, String prefix) {
+        return next(checked(mode), mode, prefix, true);
     }
 
     /** Unicode code points in candidate order. No platform-specific assist keys. */
     public synchronized int[] candidates(int mode, String code) {
-        return lookup(checked(mode), mode, code);
+        return lookup(checked(mode), mode, code, false);
     }
 
     public synchronized String[] codesOf(int mode, int scalar) {
-        return reverse(checked(mode), mode, scalar);
+        return reverse(checked(mode), mode, scalar, false);
     }
 
     public synchronized int nextMask(int mode, String prefix) {
-        return next(checked(mode), mode, prefix);
+        return next(checked(mode), mode, prefix, false);
     }
 
     public synchronized long layout(int mode) {
@@ -52,11 +68,12 @@ public final class NativeIndex implements AutoCloseable {
         }
     }
 
-    private static native long open(byte[] image);
+    private static native long open(byte[] image, byte[] overflow);
+    private static native boolean layered(long handle);
     private static native void release(long handle);
-    private static native int[] lookup(long handle, int mode, String key);
-    private static native String[] reverse(long handle, int mode, int scalar);
-    private static native int next(long handle, int mode, String prefix);
+    private static native int[] lookup(long handle, int mode, String key, boolean primary);
+    private static native String[] reverse(long handle, int mode, int scalar, boolean primary);
+    private static native int next(long handle, int mode, String prefix, boolean primary);
     private static native long metadata(long handle, int mode);
     private static native int frequency(long handle, int mode, int scalar);
     private static native long[] matches(long handle, int mode, String pattern, int limit);

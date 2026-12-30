@@ -20,14 +20,22 @@ class NativeTable(private val index: NativeIndex, private val mode: Int) : CodeL
     private fun single(text: String) = text.takeIf { it.codePointCount(0, it.length) == 1 }?.codePointAt(0)
 
     override fun candidates(code: String) = index.candidates(mode, code).map(::text)
+    internal fun primaryCandidates(code: String) = index.primaryCandidates(mode, code).map(::text)
+    override fun selectionCount(code: String) = index.primaryCandidates(mode, code).size
+    override fun hasSelectionPrefix(prefix: String) =
+        selectionCount(prefix) != 0 || index.primaryNextMask(mode, prefix) != 0
     override fun isCode(code: String) = index.candidates(mode, code).isNotEmpty()
     override fun hasPrefix(prefix: String) = isCode(prefix) || index.nextMask(mode, prefix) != 0
     override fun nextChars(prefix: String) = symbolsIn(index.nextMask(mode, prefix))
     override fun codesOf(text: String) = single(text)?.let { index.codesOf(mode, it).asList() }.orEmpty()
+    internal fun primaryCodesOf(text: String) = single(text)?.let { index.primaryCodesOf(mode, it).asList() }.orEmpty()
 
-    override fun readingRank(text: String): Pair<String, Long>? {
+    override fun readingRank(text: String) = readingRank(text, primaryOnly = false)
+
+    internal fun readingRank(text: String, primaryOnly: Boolean): Pair<String, Long>? {
         val cp = single(text) ?: return null
-        val code = index.codesOf(mode, cp).firstOrNull() ?: return null
+        val codes = if (primaryOnly) index.primaryCodesOf(mode, cp) else index.codesOf(mode, cp)
+        val code = codes.firstOrNull() ?: return null
         return code to index.maxFrequency(mode, cp).toLong()
     }
 
@@ -48,7 +56,7 @@ class NativeTable(private val index: NativeIndex, private val mode: Int) : CodeL
 }
 
 /** Merge a small editable overlay, never expand or rewrite the built-in table. */
-private class WithPhrases(private val base: CodeLookup, private val user: CodeLookup) : CodeLookup {
+private class WithPhrases(private val base: NativeTable, private val user: CodeLookup) : CodeLookup {
     private val byCode = compareBy<String>({ it.length }, { it })
     override val alphabet = base.alphabet + user.alphabet
     override val maxCodeLength = maxOf(base.maxCodeLength, user.maxCodeLength)
@@ -59,16 +67,25 @@ private class WithPhrases(private val base: CodeLookup, private val user: CodeLo
         return if (custom.isEmpty()) builtIn else (custom + builtIn).distinct()
     }
 
+    override fun selectionCount(code: String): Int {
+        val custom = user.candidates(code)
+        return if (custom.isEmpty()) base.selectionCount(code) else (custom + base.primaryCandidates(code)).distinct().size
+    }
+
+    override fun hasSelectionPrefix(prefix: String) = user.hasPrefix(prefix) || base.hasSelectionPrefix(prefix)
     override fun isCode(code: String) = user.isCode(code) || base.isCode(code)
     override fun hasPrefix(prefix: String) = user.hasPrefix(prefix) || base.hasPrefix(prefix)
     override fun nextChars(prefix: String) = base.nextChars(prefix) + user.nextChars(prefix)
-    override fun codesOf(text: String) = (user.codesOf(text) + base.codesOf(text)).distinct().sortedWith(byCode)
+    override fun codesOf(text: String): List<String> {
+        val custom = user.codesOf(text)
+        if (custom.isEmpty()) return base.codesOf(text)
+        return (custom + base.primaryCodesOf(text)).distinct().sortedWith(byCode)
+    }
 
     override fun readingRank(text: String): Pair<String, Long>? {
-        val original = base.readingRank(text)
-        val custom = user.readingRank(text) ?: return original
-        if (original == null) return custom
-        return minOf(original.first, custom.first, byCode) to maxOf(original.second, custom.second)
+        val custom = user.readingRank(text) ?: return base.readingRank(text)
+        val primary = base.readingRank(text, primaryOnly = true) ?: return custom
+        return minOf(primary.first, custom.first, byCode) to maxOf(primary.second, custom.second)
     }
 
     override fun wildcard(pattern: String, limit: Int, many: Char): List<Pair<String, String>> {

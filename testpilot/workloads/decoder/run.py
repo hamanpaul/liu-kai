@@ -504,10 +504,14 @@ def event_jar():
 
 def events(tmp, source=SYNTHETIC, compiled=None):
     java = host_library(tmp)
+    contract = runpy.run_path(str(HERE / "layers.py"))["fixture"](tmp)
     image = compiled or tmp / "synthetic.bin"
     if not compiled:
         compile_index(source, image)
-    run(java, "-Djava.library.path=" + str(tmp), "-cp", event_jar(), "DecoderEventsKt",
+    jar = event_jar()
+    run(java, "-Djava.library.path=" + str(tmp), "-cp", jar, "ProductLayersKt",
+        tmp / "dictionary.a2", tmp / "overflow.a2", contract)
+    run(java, "-Djava.library.path=" + str(tmp), "-cp", jar, "DecoderEventsKt",
         source, image, tmp / "events.json")
     return json.loads((tmp / "events.json").read_bytes())
 
@@ -831,7 +835,7 @@ def check_abi(abi, library):
     lines = subprocess.check_output([reader, "-W", "-l", "--dyn-syms", library], text=True).splitlines()
     exports = {row[-1] for line in lines if len(row := line.split()) == 8
                and row[4] in ("GLOBAL", "WEAK") and row[6] != "UND"}
-    methods = "symbols metadata frequency matches open release lookup next reverse".split()
+    methods = "symbols metadata frequency matches open layered release lookup next reverse".split()
     check(exports == {"Java_com_hamanpaul_liukai_decoder_NativeIndex_" + name for name in methods},
           f"unexpected JNI exports for {abi}")
     if kind == 2:

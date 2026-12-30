@@ -123,9 +123,8 @@ class LiuEngine(
             if (config.wildcard in composing) return null
             val table = currentTable()!!
             val next = lookup { table.nextChars(composing) }.toMutableSet()
-            if (lookup { table.isCode(composing) }) {
-                for ((key, index) in config.vrsf) if (index < candidates.size) next += key
-            }
+            val selectable = lookup { table.selectionCount(composing) }
+            for ((key, index) in config.vrsf) if (index < selectable) next += key
             return next
         }
 
@@ -269,9 +268,9 @@ class LiuEngine(
             if (digit && !lookup { table.hasPrefix(extended) }) return selectDigit(c, table)
             if (c == config.homophoneKey) return homophone(pageStart, table)
             val vrsfIndex = config.vrsf[lower]
-            // 含萬用字元的組字不可能是合法字碼，isCode 已排除，不必另外判斷
-            if (vrsfIndex != null && !lookup { table.hasPrefix(extended) } &&
-                lookup { table.isCode(composing) } && vrsfIndex < candidates.size
+            // 第二層的前綴不能擋住原本的選字鍵，新增候選也不能把字根變成選字鍵。
+            if (vrsfIndex != null && !lookup { table.hasSelectionPrefix(extended) } &&
+                vrsfIndex < lookup { table.selectionCount(composing) }
             ) {
                 return commitAt(vrsfIndex, table)
             }

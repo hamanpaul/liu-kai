@@ -216,6 +216,7 @@ public:
     char32_t text(Row row) const { return value(row)&(overflow_ ? 0x3fffffffu : 0x7fffffffu); }
     Row order(Row row) const { return ((word(row)>>7)&32767) | ((value(row)>>(overflow_ ? 30 : 31))<<15); }
     Row frequency(Row row) const { return word(row)&127; }
+    Row packed_code(Row row) const { return full_key(row); }
     std::array<char,5> ascii_code(Row row) const { return detail::unpack(full_key(row)); }
     std::string code(Row row) const { return ascii_code(row).data(); }
     Row reverse_row(Row i) const { return reference(reverse_,i); }
