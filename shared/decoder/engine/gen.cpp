@@ -1,5 +1,6 @@
 #include "baseline.hpp"
 #include "conversion.hpp"
+#include "extensions.hpp"
 #include "full_rules.hpp"
 #include "nonhan.hpp"
 #include "release.hpp"
@@ -18,7 +19,8 @@ void generate(int argc, char** argv) {
     std::map<std::string, std::string> options;
     for (int i = 1; i < argc; i += 2) {
         std::string key = argv[i];
-        require(key == "--target" || key == "--data" || key == "--out" || key == "--inputs", "unknown option");
+        require(key == "--target" || key == "--data" || key == "--out" || key == "--inputs" ||
+                key == "--extensions", "unknown option");
         require(i + 1 < argc && *argv[i+1] && std::string_view(argv[i+1]).substr(0, 2) != "--", "missing argument");
         require(options.emplace(key, argv[i+1]).second, "duplicate option");
     }
@@ -31,6 +33,20 @@ void generate(int argc, char** argv) {
     require(complete || release || target == "pipeline" || target == "nonhan" || target == "full-rules",
             "target not implemented");
     require(target == "nonhan" || options.count("--inputs"), "missing --inputs");
+    const auto extension_option = options.find("--extensions");
+    require(release || extension_option == options.end(), "--extensions requires release");
+    const auto output = fs::u8path(options.at("--out"));
+    fs::path extensions;
+    if (extension_option != options.end()) {
+        extensions = fs::u8path(extension_option->second);
+        const auto table = fs::weakly_canonical(extensions);
+        const auto confidence = fs::weakly_canonical(extension_confidence_path(extensions));
+        require(table != confidence, "extension outputs overlap");
+        for (const auto* name : {"rows.tsv", "sources.tsv"}) {
+            const auto path = fs::weakly_canonical(output / name);
+            require(table != path && confidence != path, "extension output overlaps release table");
+        }
+    }
     const fs::path data = fs::u8path(options.at("--data"));
     const auto scope = load_scope(data / "scope.tsv");
     if (target == "full-rules")
@@ -102,7 +118,8 @@ void generate(int argc, char** argv) {
         append_release(rows, scope, data, fs::u8path(options.at("--inputs")), exclusions, literals);
     else
         finalize(rows, output_scope, exclusions, literals);
-    write_tables(fs::u8path(options.at("--out")), rows);
+    if (!extensions.empty()) write_extensions(extensions, scope, data, fs::u8path(options.at("--inputs")), rows);
+    write_tables(output, rows);
     std::map<std::string, std::size_t> counts;
     for (const auto& item : exclusions) ++counts[item.second];
     for (const auto& [reason, count] : counts) std::clog << "excluded\t" << reason << '\t' << count << '\n';

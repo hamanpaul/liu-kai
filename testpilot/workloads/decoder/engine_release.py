@@ -66,10 +66,11 @@ def stage_rules(pipeline, origin, data):
 
 def verify_workspace(workspace, expected):
     paths = {path.relative_to(workspace).as_posix(): path for path in workspace.rglob("*")}
-    if (any(path.is_symlink() for path in paths.values())
+    directories = {"data", "inputs", "out", "inputs/animcjk-5bcfade", "inputs/chise-705448f"}
+    if (set(paths) != expected | directories
+            or any(path.is_symlink() for path in paths.values())
             or {name for name, path in paths.items() if path.is_file()} != expected
-            or {name for name, path in paths.items() if path.is_dir()} != {
-                "data", "inputs", "out", "inputs/animcjk-5bcfade", "inputs/chise-705448f"}):
+            or {name for name, path in paths.items() if path.is_dir()} != directories):
         raise ValueError("獨立產表目錄含意外資料")
 
 
@@ -102,9 +103,10 @@ def run(tmp, output, *, reference):
     gen = pipeline["build"](engine / "gen.cpp", bin_dir, env)
     order = pipeline["build"](engine / "order.cpp", bin_dir, env)
     verify_workspace(workspace, staged)
-    subprocess.run([*gen, "--target", "release", "--data", "data", "--inputs", "inputs", "--out", "out"],
-                   cwd=workspace, env=env, check=True)
-    generated = ("rows.tsv", "sources.tsv")
+    subprocess.run([*gen, "--target", "release", "--data", "data", "--inputs", "inputs", "--out", "out",
+                    "--extensions", "out/extensions.tsv"], cwd=workspace, env=env, check=True)
+    extensions = ("extensions.tsv", "extensions-confidence.tsv")
+    generated = ("rows.tsv", "sources.tsv", *extensions)
     verify_workspace(workspace, staged | {f"out/{name}" for name in generated})
     order_error = order_rows(order, workspace, env)
     compiler = engine.parent / "compile_index.py"
@@ -123,6 +125,8 @@ def run(tmp, output, *, reference):
     a2_match = digests["dictionary.a2"] == A2_SHA256
     if order_error is not None and a2_match:
         raise ValueError("正式排序失敗")
+    for name in extensions:
+        shutil.copyfile(out / name, output / name)
     totals = report["totals"]
     return {"row_mismatch": report["row_mismatch"], "a2_hash_match": int(a2_match),
             "reference_free": 1, "missing_sources": totals["missing_source"],
