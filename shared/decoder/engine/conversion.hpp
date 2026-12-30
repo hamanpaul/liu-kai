@@ -8,6 +8,8 @@ namespace liukai::engine {
 
 namespace conversion_detail {
 
+inline constexpr std::size_t short_code_limit = 2;
+
 inline char32_t codepoint(std::string_view token) {
     require(token.size() >= 6 && token.size() <= 8 && token.substr(0, 2) == "U+",
             "invalid Unihan code point");
@@ -61,9 +63,12 @@ inline Derivations generate_tw_simplified(const Derivations& traditional,
     const auto variants = conversion_detail::read_simplified_variants(unihan_variants);
     constexpr auto section = Section::tw_simplified;
     std::map<char32_t, std::set<std::string>> self_codes;
+    std::set<char32_t> self_with_long_code;
     for (const auto& source : simplified) {
         require(source.section == Section::simplified, "invalid simplified derivation");
-        if (scope.count({section, source.text})) self_codes[source.text].insert(source.code);
+        if (!scope.count({section, source.text})) continue;
+        self_codes[source.text].insert(source.code);
+        if (source.code.size() > conversion_detail::short_code_limit) self_with_long_code.insert(source.text);
     }
     const auto has_self_code = [&](char32_t text, const std::string& code) {
         const auto entry = self_codes.find(text);
@@ -75,11 +80,13 @@ inline Derivations generate_tw_simplified(const Derivations& traditional,
         require(source.section == Section::traditional, "invalid traditional derivation");
         const auto emit = [&](char32_t target) {
             if (!scope.count({section, target})) return;
+            converted_codes[target].insert(source.code);
+            if (source.code.size() > conversion_detail::short_code_limit && self_with_long_code.count(target) &&
+                !has_self_code(target, source.code)) return;
             auto row = source;
             row.section = section;
             row.text = target;
             row.origin = Origin::converted;
-            converted_codes[target].insert(source.code);
             output.push_back(std::move(row));
         };
         const auto found = variants.find(source.text);
@@ -103,7 +110,7 @@ inline Derivations generate_tw_simplified(const Derivations& traditional,
     for (const auto& source : simplified) {
         if (!scope.count({section, source.text})) continue;
         const auto converted = converted_codes.find(source.text);
-        if (source.code.size() <= 2 && converted != converted_codes.end() &&
+        if (source.code.size() <= conversion_detail::short_code_limit && converted != converted_codes.end() &&
             !converted->second.count(source.code)) continue;
         auto row = source;
         row.section = section;

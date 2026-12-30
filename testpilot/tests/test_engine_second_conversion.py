@@ -19,7 +19,7 @@ int main(int argc, char** argv) {
     const Scope scope{{target, U'\u4e02'}, {target, U'\U00020000'},
                       {target, U'\u4e03'}, {target, U'\u4e04'}, {target, U'\u4e05'},
                       {Section::simplified, U'\u4e06'}};
-    const Derivations traditional{
+    Derivations traditional{
         {tw, "ab", U'\u4e00', tw, U'\u4e00', Kind::primary, Origin::native, "root.primary"},
         {tw, "ab", U'\u4e00', tw, U'\u4e00', Kind::alternate, Origin::native, "root.alternate"},
         {tw, "ab", U'\u4e01', tw, U'\u4e01', Kind::shortcut, Origin::native, "shortcut.head"},
@@ -32,6 +32,8 @@ int main(int argc, char** argv) {
         simplified.push_back({Section::simplified, "f", U'\u4e02', Section::simplified, U'\u4e02',
                               Kind::primary, Origin::native, "root.primary"});
         if (std::string_view(argv[3]) == "selection") {
+            traditional.push_back({tw, "xyz", U'\u4e01', tw, U'\u4e01', Kind::alternate,
+                                   Origin::native, "root.alternate"});
             simplified.push_back({Section::simplified, "ab", U'\u4e02', Section::simplified, U'\u4e02',
                                   Kind::alternate, Origin::native, "root.alternate"});
             simplified.push_back({Section::simplified, "ghi", U'\u4e02', Section::simplified, U'\u4e02',
@@ -131,7 +133,8 @@ def test_conversion_adds_scoped_self_codes_with_original_source(probe, tmp_path)
 
 def test_short_keys_and_ambiguous_targets_use_mode_evidence(probe, tmp_path):
     unihan = tmp_path / "Unihan_Variants.txt"
-    unihan.write_text("U+4E00\tkSimplifiedVariant\tU+4E02 U+20000\n", encoding="utf-8")
+    unihan.write_text("U+4E00\tkSimplifiedVariant\tU+4E02 U+20000\n"
+                      "U+4E01\tkSimplifiedVariant\tU+4E02 U+20000\n", encoding="utf-8")
     output = tmp_path / "out"
     subprocess.run([probe, unihan, output, "selection"], check=True, capture_output=True)
     rows = (output / "rows.tsv").read_text(encoding="utf-8").splitlines()[1:]
@@ -140,6 +143,8 @@ def test_short_keys_and_ambiguous_targets_use_mode_evidence(probe, tmp_path):
     assert "TW_SIMPLIFIED\tab\t𠀀" not in rows
     assert "TW_SIMPLIFIED\tf\t丂" not in rows
     assert "TW_SIMPLIFIED\thij\t丆" not in rows
+    assert "TW_SIMPLIFIED\txyz\t丂" not in rows
+    assert "TW_SIMPLIFIED\txyz\t𠀀" in rows
     sources = (output / "sources.tsv").read_text(encoding="utf-8")
     assert "TW_SIMPLIFIED\tab\t丂\tSIMPLIFIED\t丂\talternate\tself\troot.alternate\n" in sources
     assert "TW_SIMPLIFIED\tab\t丂\tTRADITIONAL\t一\tprimary\tconverted\troot.primary\n" in sources
