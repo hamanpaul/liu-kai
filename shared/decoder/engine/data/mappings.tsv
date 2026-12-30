@@ -415,3 +415,16 @@ style.b7.004	丽[⿸广⿻コ⿰丨丨]比	style.1tb	-	penultimate
 style.b7.005	屮	style.124	-	common.before
 style.b7.006	[⿻丨⿱丷八]罒	style.ht	-	common.any
 style.b7.007	工卂	style.ht	-	common.before
+alt.b8.001	[㇔㇓㇕㇕㇆]	bw	-	outside.any
+alt.b8.002	[㇔㇓㇕㇕㇆]	ew	-	outside.any
+alt.b8.003	[㇔㇓㇕㇕㇆]	yw	-	outside.any
+fast.b8.004	廿巾入入	m	a	outside.second
+fast.b8.005	米〢	h	-	outside.any
+fast.b8.006	[㇔㇓㇕㇕㇆]灬	w	-	outside.second
+alt.b8.007	乙	z	z	outside.any
+alt.b8.008	气	k	z	outside.any
+alt.b8.009	目乚	me	-	outside.any
+alt.b8.010	米〢	rm	-	outside.any
+alt.b8.011	匕目	jm	-	outside.before
+fast.b8.012	厶人	u	a	outside.any
+fast.b8.013	艹日勹人乚	rdb	-	outside.second

@@ -5,6 +5,8 @@
 
 namespace liukai::engine {
 
+enum class Big5Class { all, common, outside };
+
 struct RootMapping {
     std::u32string roots;
     std::string keys, id;
@@ -12,7 +14,7 @@ struct RootMapping {
     char tail;
     std::string position;
     std::u32string skip_next;
-    bool common_only;
+    Big5Class group;
 
     bool applies(std::u32string_view parts, std::size_t start) const {
         const auto end = start + roots.size();
@@ -42,7 +44,7 @@ struct ShortcutRules {
 inline ShortcutRules load_shortcuts(const fs::path& dir, const RuleData& data, const Scope& scope) {
     ShortcutRules rules;
     std::set<std::string> ids;
-    std::set<std::tuple<std::u32string, std::string, char, std::string, std::u32string, bool>> seen;
+    std::set<std::tuple<std::u32string, std::string, char, std::string, std::u32string, Big5Class>> seen;
     read_tsv(dir / "mappings.tsv", "rule_id\troots\tkeys\ttail\tposition", [&](const auto& row) {
         const auto& id = row[0];
         const auto roots = root_sequence(data, row[1]);
@@ -62,9 +64,14 @@ inline ShortcutRules load_shortcuts(const fs::path& dir, const RuleData& data, c
                 "invalid completion key");
         const auto split = row[4].find('!');
         auto position = row[4].substr(0, split);
-        constexpr std::string_view prefix = "common.";
-        const bool common_only = position.rfind(prefix, 0) == 0;
-        if (common_only) position.erase(0, prefix.size());
+        auto group = Big5Class::all;
+        const auto dot = position.find('.');
+        if (dot != position.npos) {
+            const auto prefix = position.substr(0, dot);
+            require(prefix == "common" || prefix == "outside", "invalid Big5 class");
+            group = prefix == "common" ? Big5Class::common : Big5Class::outside;
+            position.erase(0, dot + 1);
+        }
         require(position == "any" || position == "inner" || position == "before" ||
                 position == "start" || position == "end" || position == "inner-end" ||
                 position == "second" || position == "visible" || position == "near-end" ||
@@ -76,10 +83,10 @@ inline ShortcutRules load_shortcuts(const fs::path& dir, const RuleData& data, c
             require(std::adjacent_find(skip.begin(), skip.end()) == skip.end(), "duplicate following root");
         }
         const char tail = row[3] == "-" ? 0 : row[3][0];
-        require(seen.emplace(roots, keys, tail, position, skip, common_only).second, "duplicate mapping");
+        require(seen.emplace(roots, keys, tail, position, skip, group).second, "duplicate mapping");
         rules.by_first[roots.front()].push_back(
             {roots, keys, fast ? "shortcut." + id : id, fast ? Kind::shortcut : Kind::alternate,
-             tail, position, std::move(skip), common_only});
+             tail, position, std::move(skip), group});
     });
     const auto list = dir / "shortcuts.tsv";
     if (fs::exists(list)) {
@@ -124,12 +131,14 @@ inline void append_shortcuts(Derivations& rows, const ShortcutRules& rules, cons
     // back into the matcher. Compose once, after all substitutions.
     struct Match { std::size_t start, end; const RootMapping* rule; };
     std::vector<Match> earlier;
+    const auto group_id = common ? Big5Class::common : Big5Class::outside;
     for (std::size_t i = 0; i < parts.size(); ++i) {
         const auto group = rules.by_first.find(parts[i]);
         if (group == rules.by_first.end()) continue;
         for (const auto& rule : group->second) {
             const auto end = i + rule.roots.size();
-            if ((rule.common_only && !common) || !rule.applies(parts, i)) continue;
+            if (rule.group != Big5Class::all && rule.group != group_id) continue;
+            if (!rule.applies(parts, i)) continue;
             if (rule.keys.rfind("style.", 0) == 0) {
                 // The span licenses a whole-reading shortcut, never an
                 // intermediate replacement or an operand of a pair.
@@ -153,7 +162,7 @@ inline void append_shortcuts(Derivations& rows, const ShortcutRules& rules, cons
             }
             // Only a general, non-expanding replacement may lead a pair.
             // It cannot push the second span past the visible prefix.
-            if (!rule.common_only && rule.keys.size() <= rule.roots.size())
+            if (rule.group == Big5Class::all && rule.keys.size() <= rule.roots.size())
                 earlier.push_back({i, end, &rule});
         }
     }

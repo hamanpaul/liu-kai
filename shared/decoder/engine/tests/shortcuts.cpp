@@ -73,6 +73,10 @@ void test() {
     invalid([&] { load("fast.1\t木人\th\t-\tany!\n"); });
     invalid([&] { load("fast.1\t木人\th\t-\tany!口口\n"); });
     invalid([&] { load("fast.1\t木人\th\t-\tcommon.\n"); });
+    invalid([&] { load("fast.1\t木人\th\t-\tunknown.any\n"); });
+    rules = load("fast.1\t木人\th\t-\toutside.any\n");
+    check(apply(U"木人","tbn",'n').size() == 1 && apply(U"木人","tbn",'n',true).empty(),
+          "outside the common Big5 interval");
     rules = load("fast.1\t木人\th\t-\tcommon.end\n");
     check(apply(U"木人","tbn",'n').empty() && apply(U"木人","tbn",'n',true).size() == 1 &&
           apply(U"木人口","tbo",'o',true).empty(), "common class and position must both match");
