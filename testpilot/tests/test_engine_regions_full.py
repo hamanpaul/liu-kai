@@ -51,6 +51,14 @@ def test_region(generator, tmp_path, target, graphics, code):
     assert rows.read_text(encoding="utf-8").splitlines()[1:] == [f"{target.upper()}\t{code}\t林"]
     assert f"component.{ord('木')}" in sources.read_text(encoding="utf-8")
 
+    (data / "roots-G.tsv").write_bytes("root\tkey\tending\n日\ta\tp\n".encode())
+    (data / "roots-J.tsv").write_bytes("root\tkey\tending\n日\tb\tl\n".encode())
+    (data / "scope.tsv").write_bytes("section\ttext\nSIMPLIFIED\t日\nJAPANESE\t日\n".encode())
+    subprocess.run([*generator, "--target", target, "--inputs", inputs, "--data", data,
+                    "--out", "out"], cwd=tmp_path, env=PIPELINE["clean_environment"](), check=True)
+    code = "ap" if target == "simplified" else "bl"
+    assert rows.read_text(encoding="utf-8").splitlines()[1:] == [f"{target.upper()}\t{code}\t日"]
+
 
 @pytest.mark.parametrize("ids,reverse,expected", [
     ("⿰木木[J]\t⿰木日[T]", False, "tdo"),

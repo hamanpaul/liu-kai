@@ -84,6 +84,7 @@ inline Derivations full_rules(const Scope& scope, const fs::path& directory, con
     const auto strokes = geo::load_strokes(inputs / graphics);
     reconcile_region(data, variants, strokes);
     refine_endings(data, strokes);
+    load_regional_roots(data, directory, region);
     std::u32string roots;
     for (const auto& entry : data.roots) roots += entry.first;
     const geo::Segmenter segments(strokes, roots);

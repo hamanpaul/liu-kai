@@ -6,6 +6,24 @@
 
 namespace liukai::engine {
 
+// 當地字根保留原本的角色。明列的尾類優先於筆跡推測，包含數字作部件時的尾類。
+inline void load_regional_roots(RuleData& data, const fs::path& directory, char region) {
+    if (region == 'T') return;
+    const auto file = directory / (std::string("roots-") + region + ".tsv");
+    if (!fs::exists(file)) return;
+    std::set<char32_t> seen;
+    read_tsv(file, "root\tkey\tending", [&](const auto& row) {
+        const auto root = scalar(row[0]);
+        require(seen.insert(root).second && data.roots.count(root), "duplicate or unknown regional root");
+        require(row[1].size() == 1 && row[1][0] >= 'a' && row[1][0] <= 'z', "invalid regional key");
+        require(!data.numerals.count(root) || data.roots.at(root) == row[1][0], "changed numeral key");
+        require(row[2].size() == 1 && std::string_view("aeijklnopxy").find(row[2][0]) != row[2].npos,
+                "invalid regional ending");
+        data.roots[root] = row[1][0];
+        data.endings[root] = row[2][0];
+    });
+}
+
 inline void load_inventory(RuleData& data, const fs::path& directory, bool components, char region = 'T') {
     read_tsv(directory / "roots.tsv", "root\tkey\tending\trole", [&](const auto& row) {
         char32_t form;
