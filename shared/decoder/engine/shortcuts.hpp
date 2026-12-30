@@ -158,7 +158,9 @@ inline void append_projections(Derivations& rows, const ShortcutRules& rules, co
     for (const auto& id : selected->second) {
         const auto code = projection::code(data, reader, form, reading, id);
         require(valid_code(code) && code != primary, "projection does not match form");
-        rows.push_back({rules.mode, code, form, rules.mode, form, Kind::shortcut, Origin::native, "shortcut." + id});
+        const bool fast = id.rfind("fast.", 0) == 0;
+        rows.push_back({rules.mode, code, form, rules.mode, form,
+                        fast ? Kind::shortcut : Kind::alternate, Origin::native, fast ? "shortcut." + id : id});
     }
 }
 

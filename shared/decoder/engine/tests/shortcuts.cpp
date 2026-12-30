@@ -150,9 +150,12 @@ void test() {
         rules = load(rule);
         StructureReader reader(data);
         Derivations rows;
-        append_projections(rows, rules, data, reader, U'例', reader.read(U'例'), "tobb");
-        check(rows.size() == 1 && rows.front().rule_id == "shortcut." + id &&
-              rows.front().kind == Kind::shortcut, "projection source");
+        const auto reading = reader.read(U'例');
+        append_projections(rows, rules, data, reader, U'例', reading,
+                           full_code(data, {}, U'例', reading.parts, reading.terminal));
+        const bool fast = id.find("fast.") == 0;
+        check(rows.size() == 1 && rows.front().rule_id == (fast ? "shortcut." + id : id) &&
+              rows.front().kind == (fast ? Kind::shortcut : Kind::alternate), "projection source");
         return rows.front().code;
     };
     data.ids[U'例'] = {U"⿰木⿳口人八"};
@@ -172,6 +175,30 @@ void test() {
     invalid([&] { select("fast.opt.side.root"); });
     data.roots[U'例'] = 'x';
     check(select("fast.opt.side.root") == "x", "single root with no ending");
+    data.ids[U'例'] = {U"⿲木人口"};
+    check(select("alt.opt.cut.direct") == "tbo", "open an atomic root at its own seam");
+    invalid([&] { select("alt.opt.outer.edges"); }); // A new cut is not a permutation.
+    data.roots.erase(U'例');
+    check(select("alt.opt.outer.edges") == "tob", "two edges before centre");
+    data.ids[U'林'] = {U"⿰木木"};
+    data.ids[U'例'] = {U"⿱林口"};
+    check(select("alt.opt.outer.level") == "ott", "shallow root before nested children");
+    data.ids[U'例'] = {U"⿴林口"};
+    invalid([&] { select("alt.opt.outer.level"); }); // Never move contents ahead of a frame.
+    data.roots[U'林'] = 'l';
+    data.ids[U'例'] = {U"⿱林人"};
+    check(select("alt.opt.cut.first") == "ttb", "expand only first root");
+    data.ids[U'例'] = {U"⿱人林"};
+    check(select("alt.opt.cut.last") == "btt", "expand only last root");
+    data.ids[U'例'] = {U"⿱口⿻木口"};
+    data.components[U'例'] = U"木木";
+    data.endings[id] = 'a';
+    check(select("alt.opt.cut.tree") == "oxa", "preserve a recognised fragment");
+    data.ids[U'例'] = {U"⿰⿲口木人⿱鬼八"};
+    invalid([&] { select("alt.opt.cut.tree"); }); // Missing root hidden by truncation.
+    data.ids[U'例'] = {U"⿰口例"};
+    invalid([&] { select("alt.opt.cut.tree"); }); // Cyclic named subtree.
+    invalid([&] { load("alt.opt.outer.edges\t木人\thx\t-\tany\n"); });
 
     std::ofstream(directory / "Unihan_OtherMappings.txt")
         << "U+7532\tkBigFive\tA440\nU+4E59\tkBigFive\tC67E\nU+4E19\tkBigFive\tC940\n";
