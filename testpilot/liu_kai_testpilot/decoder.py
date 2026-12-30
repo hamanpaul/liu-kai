@@ -21,6 +21,22 @@ BASE = "LIUKAI_A2_BASE"
 INPUT_FILES = ("inputs/Unihan.zip", "inputs/ids.txt", "inputs/graphics-bddc96d.txt")
 STROKE_FILES = ("inputs/animcjk-5bcfade/graphicsZhHant.txt", "inputs/animcjk-5bcfade/graphicsJa.txt")
 EXTENSION_FILES = tuple(f"inputs/chise-705448f/IDS-UCS-Ext-{block}.txt" for block in "GHIJ")
+UNIHAN, IDS, HANS = INPUT_FILES
+HANT, JA = STROKE_FILES
+ENGINE_INPUTS = {
+    "engine-pipeline": (UNIHAN, IDS),
+    "engine-compile": (),
+    "engine-nonhan": (),
+    "engine-full-rules": (UNIHAN, IDS, HANT),
+    "engine-traditional": (UNIHAN, IDS, HANT),
+    "engine-simplified": (UNIHAN, IDS, HANS),
+    "engine-tw-simplified": (UNIHAN, IDS, HANT, HANS),
+    "engine-japanese": (UNIHAN, IDS, JA),
+    "engine-release": (UNIHAN, IDS, HANT, HANS, JA, *EXTENSION_FILES),
+}
+# Only workloads with a separate compare phase receive the reference path.
+ENGINE_COMPARE = {"engine-pipeline", "engine-nonhan", "engine-traditional", "engine-simplified",
+                  "engine-tw-simplified", "engine-japanese", "engine-release"}
 REQUIREMENTS = {
     "contract": (),
     "a2-contract": (),
@@ -60,6 +76,9 @@ REQUIREMENTS = {
     "windows-upgrade": ("LIUKAI_WINDOWS_DIST", "LIUKAI_WSB", SETUP),
     "control": (DATA, REFERENCE, "JAVA_HOME"),
 }
+for action, inputs in ENGINE_INPUTS.items():
+    REQUIREMENTS[action] = ((DATA,) if inputs else ()) + ((REFERENCE,) if action in ENGINE_COMPARE else ())
+REQUIREMENTS["engine-compile"] = ("ANDROID_HOME",)
 
 
 class Plugin(PluginBase):
@@ -97,7 +116,9 @@ class Plugin(PluginBase):
             if not os.environ.get(name) or not Path(os.environ[name]).exists():
                 return fail(case, "FailEnv", f"Missing {name}")
         if DATA in REQUIREMENTS[action]:
-            files = INPUT_FILES + EXTENSION_FILES if action == "han-extensions" else INPUT_FILES
+            files = ENGINE_INPUTS.get(action, INPUT_FILES)
+            if action == "han-extensions":
+                files += EXTENSION_FILES
             if action in ("rules", "rules-audit", "rules-compare", "a2-compat", "a2-rebuild"):
                 files += STROKE_FILES
             for filename in files:
@@ -106,7 +127,7 @@ class Plugin(PluginBase):
         if action in ("windows", "windows-delta", "windows-events", "windows-package", "windows-sandbox",
                       "windows-upgrade", "layouts") and sys.platform != "win32":
             return fail(case, "FailEnv", "Windows with MinGW-w64 required")
-        if action in ("contract", "benchmark", "ranking", "demand", "b4", "b4-compare",
+        if action in (*ENGINE_INPUTS, "contract", "benchmark", "ranking", "demand", "b4", "b4-compare",
                       "a2-compat", "a2-rebuild", "a2-product", "han-scope", "han-extensions", "jni", "windows", "events",
                       "windows-events", "windows-package", "windows-sandbox", "windows-upgrade",
                       "control", "layouts", "shortcuts", "rules", "rules-audit", "rules-compare") and not shutil.which(os.environ.get("CXX", "g++")):

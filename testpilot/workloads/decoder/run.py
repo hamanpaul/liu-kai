@@ -15,7 +15,7 @@ import tempfile
 import xml.etree.ElementTree as ET
 import zipfile
 
-from liu_kai_testpilot.decoder import INPUT_FILES, STROKE_FILES
+from liu_kai_testpilot.decoder import ENGINE_COMPARE, ENGINE_INPUTS, INPUT_FILES, REFERENCE, STROKE_FILES
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -1029,11 +1029,17 @@ def android(tmp, output):
 
 def main(action, output):
     rules = ("rules", "rules-audit", "rules-compare")
-    folder = ROOT / "build"
+    folder = output if action in ENGINE_INPUTS else ROOT / "build"
     folder.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=folder, prefix="decoder-") as scratch:
         tmp = Path(scratch)
-        if action == "contract":
+        if action in ENGINE_INPUTS:
+            # Never let gen or order inherit the reference through the process environment.
+            reference = os.environ.pop(REFERENCE, None)
+            kwargs = {"reference": Path(reference)} if action in ENGINE_COMPARE else {}
+            workload = HERE / (action.replace("-", "_") + ".py")
+            metrics = runpy.run_path(str(workload))["run"](tmp, output, **kwargs)
+        elif action == "contract":
             metrics = contract(tmp)
         elif action == "a2-contract":
             run(*PYTHON, HERE / "compat_contract.py", tmp, DECODER / "compile_index.py")

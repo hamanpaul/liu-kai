@@ -1,0 +1,11 @@
+id: decoder-engine-traditional
+name: 核對繁中全碼、簡碼、未分類欠帳及多產
+steps:
+  - id: run
+    action: engine-traditional
+    timeout: 900
+pass_criteria:
+  - {metric: traditional_debt, equals: 0}
+  - {metric: unclassified_debt, equals: 0}
+  - {metric: unexcluded_extra, equals: 0}
+  - {metric: reference_free, equals: 1}

@@ -1,0 +1,11 @@
+id: decoder-engine-nonhan
+name: 核對假名、注音及符號的欠帳
+steps:
+  - id: run
+    action: engine-nonhan
+    timeout: 900
+pass_criteria:
+  - {metric: kana_debt, equals: 0}
+  - {metric: bopomofo_debt, equals: 0}
+  - {metric: symbol_debt, equals: 0}
+  - {metric: reference_free, equals: 1}

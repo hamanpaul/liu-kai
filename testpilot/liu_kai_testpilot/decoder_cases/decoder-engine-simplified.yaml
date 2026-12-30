@@ -1,0 +1,10 @@
+id: decoder-engine-simplified
+name: 核對簡中自形碼欠帳及多產
+steps:
+  - id: run
+    action: engine-simplified
+    timeout: 900
+pass_criteria:
+  - {metric: simplified_debt, equals: 0}
+  - {metric: unexcluded_extra, equals: 0}
+  - {metric: reference_free, equals: 1}

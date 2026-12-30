@@ -1,0 +1,9 @@
+id: decoder-engine-compile
+name: 用 MinGW GCC 與 NDK clang 編譯同一份 C++17 規則測試
+steps:
+  - id: run
+    action: engine-compile
+    timeout: 900
+pass_criteria:
+  - {metric: mingw_ok, equals: 1}
+  - {metric: ndk_clang_ok, equals: 1}

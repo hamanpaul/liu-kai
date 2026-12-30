@@ -1,0 +1,10 @@
+id: decoder-engine-tw-simplified
+name: 核對打繁出簡合併自形碼後的欠帳及多產
+steps:
+  - id: run
+    action: engine-tw-simplified
+    timeout: 900
+pass_criteria:
+  - {metric: tw_simplified_debt, equals: 0}
+  - {metric: unexcluded_extra, equals: 0}
+  - {metric: reference_free, equals: 1}

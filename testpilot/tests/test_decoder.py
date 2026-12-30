@@ -1,4 +1,5 @@
 import json
+import os
 import runpy
 import subprocess
 from pathlib import Path
@@ -11,6 +12,26 @@ from click.testing import CliRunner
 from testpilot.api import CaseValidationError, OutcomeUnknown
 
 from liu_kai_testpilot import decoder, host_cli, plugin
+
+
+# Independent of the plugin registry: a new reader needs an explicit review.
+ENGINE_READERS = {"engine-pipeline", "engine-nonhan", "engine-traditional", "engine-simplified",
+                  "engine-tw-simplified", "engine-japanese", "engine-release"}
+BASE_INPUTS = ("inputs/Unihan.zip", "inputs/ids.txt")
+HANT = "inputs/animcjk-5bcfade/graphicsZhHant.txt"
+HANS = "inputs/graphics-bddc96d.txt"
+JA = "inputs/animcjk-5bcfade/graphicsJa.txt"
+ENGINE_FILES = {
+    "engine-pipeline": BASE_INPUTS,
+    "engine-compile": (),
+    "engine-nonhan": (),
+    "engine-full-rules": BASE_INPUTS + (HANT,),
+    "engine-traditional": BASE_INPUTS + (HANT,),
+    "engine-simplified": BASE_INPUTS + (HANS,),
+    "engine-tw-simplified": BASE_INPUTS + (HANT, HANS),
+    "engine-japanese": BASE_INPUTS + (JA,),
+    "engine-release": BASE_INPUTS + (HANT, HANS, JA) + decoder.EXTENSION_FILES,
+}
 
 
 @pytest.fixture
@@ -86,8 +107,7 @@ def test_environment(subject, monkeypatch, tmp_path):
     assert not p.verify_env(cases["contract"], None)
 
 
-@pytest.mark.parametrize("missing", ["inputs/animcjk-5bcfade/graphicsZhHant.txt",
-                                     "inputs/animcjk-5bcfade/graphicsJa.txt"])
+@pytest.mark.parametrize("missing", [HANT, JA])
 def test_regional_stroke_requirements(subject, monkeypatch, tmp_path, missing):
     p, cases = subject
     monkeypatch.setattr(decoder.sys, "platform", "win32")
@@ -104,9 +124,64 @@ def test_regional_stroke_requirements(subject, monkeypatch, tmp_path, missing):
         for name in decoder.REQUIREMENTS[action]:
             monkeypatch.setenv(name, str(tmp_path))
     blocked = {action for action, case in workloads.items() if not p.verify_env(case, None)}
-    assert blocked == {"rules", "rules-audit", "rules-compare", "a2-compat", "a2-rebuild"}
+    affected = {action for action, files in ENGINE_FILES.items() if missing in files}
+    assert blocked == {"rules", "rules-audit", "rules-compare", "a2-compat", "a2-rebuild"} | affected
     (tmp_path / missing).touch()
     assert all(p.verify_env(case, None) for case in workloads.values())
+
+
+def test_engine_requirements(subject, monkeypatch, tmp_path):
+    p, cases = subject
+    assert {key for key in cases if key.startswith("engine-")} == set(ENGINE_FILES)
+    monkeypatch.setattr(decoder.shutil, "which", lambda _: "g++")
+    for name in (decoder.DATA, decoder.REFERENCE, "ANDROID_HOME"):
+        monkeypatch.setenv(name, str(tmp_path))
+    for action, files in ENGINE_FILES.items():
+        case = cases[action]
+        assert case["steps"][0]["action"] == action
+        required = {decoder.DATA} if files else set()
+        if action in ENGINE_READERS:
+            required.add(decoder.REFERENCE)
+        if action == "engine-compile":
+            required.add("ANDROID_HOME")
+        assert set(decoder.REQUIREMENTS[action]) == required
+        root = tmp_path / action
+        root.mkdir()
+        monkeypatch.setenv(decoder.DATA, str(root))
+        for name in files:
+            path = root / name
+            path.parent.mkdir(exist_ok=True, parents=True)
+            path.touch()
+        assert p.verify_env(case, None)
+        for name in files:
+            (root / name).unlink()
+            assert not p.verify_env(case, None), (action, name)
+            (root / name).touch()
+    monkeypatch.setattr(decoder.shutil, "which", lambda _: None)
+    assert not p.verify_env(cases["engine-compile"], None)
+
+
+@pytest.mark.parametrize("action", ENGINE_FILES)
+def test_engine_dispatch_and_isolation(action, monkeypatch, tmp_path):
+    folder = Path(__file__).parents[1] / "workloads/decoder"
+    main = runpy.run_path(str(folder / "run.py"))["main"]
+    monkeypatch.setenv(decoder.REFERENCE, "private")
+
+    def load(path):
+        assert Path(path) == folder / (action.replace("-", "_") + ".py")
+        assert Path(path).is_file()
+        assert decoder.REFERENCE not in os.environ
+
+        def run(scratch, output, **kwargs):
+            assert scratch.is_dir() and scratch != output == tmp_path
+            assert kwargs == ({"reference": Path("private")} if action in ENGINE_READERS else {})
+            return {"dispatched": 1}
+
+        return {"run": run}
+
+    monkeypatch.setattr(runpy, "run_path", load)
+    main(action, tmp_path)
+    assert json.loads((tmp_path / "metrics.json").read_bytes()) == {"dispatched": 1}
 
 
 def test_reference_boundaries(subject, monkeypatch, tmp_path):
@@ -115,7 +190,7 @@ def test_reference_boundaries(subject, monkeypatch, tmp_path):
                  decoder.SETUP):
         monkeypatch.setenv(name, str(tmp_path / name))
     readers = {"b1-ranking", "b3-compare", "release-parity", "offline-control", "shortcuts", "rules-audit", "rules-compare",
-               "bundle-identity", "windows-layouts", "b4-compare", "b4-release-parity", "a2-compat", "a2-product"}
+               "bundle-identity", "windows-layouts", "b4-compare", "b4-release-parity", "a2-compat", "a2-product"} | ENGINE_READERS
     assert {key for key, case in cases.items()
             if decoder.REFERENCE in decoder.REQUIREMENTS[case["steps"][0]["action"]]} == readers
     worker = Mock(return_value=SimpleNamespace(returncode=2, stderr=b"private"))
@@ -125,6 +200,8 @@ def test_reference_boundaries(subject, monkeypatch, tmp_path):
         response = p.execute_step(job, job["steps"][0], None)
         child = worker.call_args.kwargs["env"]
         assert (decoder.REFERENCE in child) == (key in readers)
+        if key in ENGINE_FILES:
+            assert (decoder.DATA in child) == bool(ENGINE_FILES[key])
         signed = key in ("android-release", "android-upgrade", "android-profile")
         assert (decoder.APK in child) == (key == "bundle-identity" or signed)
         assert (decoder.RELEASE_APK in child) == signed

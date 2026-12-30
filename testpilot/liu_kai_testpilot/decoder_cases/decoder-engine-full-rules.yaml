@@ -1,0 +1,12 @@
+id: decoder-engine-full-rules
+name: 驗證繁中全碼的 13 個規則模組與 147 個例字
+steps:
+  - id: run
+    action: engine-full-rules
+    timeout: 900
+pass_criteria:
+  - {metric: rule_modules, equals: 13}
+  - {metric: examples_tested, equals: 147}
+  - {metric: examples_passed, equals: 147}
+  - {metric: examples_failed, equals: 0}
+  - {metric: reference_free, equals: 1}
