@@ -56,6 +56,22 @@ void test() {
     invalid([&] { load("fast.4\t木人\tb\t-\tfirst\n"); });
     invalid([&] { load("alt.4\t[⿻口木]\tx\t-\tany\n"); });
     invalid([&] { load("fast.5\t木\tb\t-\tany\n"); });
+    invalid([&] { load("fast.1\t木人\th\t-\tany!\n"); });
+    invalid([&] { load("fast.1\t木人\th\t-\tany!口口\n"); });
+    rules = load("fast.1\t木人\th\t-\tbefore!口八\n");
+    check(apply(U"木人", "tbn", 'n').empty() && apply(U"木人口", "tbo", 'o').empty() &&
+          apply(U"木人八", "tbb", 'n').empty() && apply(U"木人人", "tbb", 'n').size() == 1,
+          "test following root identity, not its key");
+    for (auto [pos, expected] : std::map<std::string,std::string>{
+             {"second","0100"}, {"visible","1110"}, {"near-end","0111"}, {"short","0110"}}) {
+        rules = load("fast.1\t木人\th\ta\t" + pos + "\n");
+        const auto& mapping = rules.by_first.at(U'木').front();
+        std::string actual;
+        std::size_t offset = 0;
+        for (auto parts : {U"木人口口口", U"口木人八", U"口口木人", U"口口口木人"})
+            actual += mapping.applies(parts, offset++) ? '1' : '0';
+        check(actual == expected, "mapping position");
+    }
     for (auto [style, expected] : std::map<std::string, std::string>{
             {"ht","ad"}, {"htv","adv"}, {"124","abd"}, {"123","abc"},
             {"134","acd"}, {"12b","abn"}, {"1tb","adn"}})

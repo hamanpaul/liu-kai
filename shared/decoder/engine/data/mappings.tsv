@@ -3,7 +3,7 @@ fast.001	丅目八	t	a	any
 fast.002	亠口	l	-	any
 fast.003	十田	c	-	any
 fast.004	[㇐㇓]冂〢	r	i	any
-alt.005	宀八	nr	-	any
+alt.005	宀八	nr	-	before!人
 fast.006	丶十冂[⿻二丨]	i	-	any
 alt.007	[㇐㇑㇕㇐]	jc	-	any
 alt.008	亼龴	ap	-	any
@@ -20,7 +20,7 @@ alt.018	曲	ror	-	any
 fast.019	八人口	w	-	any
 alt.020	鬼	pru	-	any
 fast.021	𫝀口㐄	w	-	any
-alt.022	亠口	lh	-	any
+alt.022	亠口	lh	-	any!口小日
 fast.023	亼口口人人	o	a	any
 fast.024	立月[㇐㇞㇐㇟㇐㇐㇐]	a	l	any
 fast.025	亼月刂	a	-	any
@@ -148,7 +148,7 @@ fast.146	宀二小	ns	-	any
 fast.147	𠀎冂土	j	-	any
 alt.148	九	k	x	any
 fast.149	癶二小	j	-	any
-fast.150	十十[⿻二丨]	rj	-	any
+fast.150	十十[⿻二丨]	rj	-	visible
 fast.151	丷亚	b	-	any
 fast.152	丿丶	b	-	any
 fast.153	十彐	j	-	any
@@ -205,7 +205,7 @@ alt.203	干乀㣺	pdf	-	any
 fast.204	爫木	m	-	any
 fast.205	匚乚匚	o	-	any
 alt.206	廿罒	ro	-	any
-alt.207	冘	nr	-	any
+alt.207	冘	nr	-	inner
 fast.208	一巾入	e	-	any
 fast.209	丿日巾	p	-	any
 fast.210	亠亻[⿴夂丶]	l	-	any
@@ -231,8 +231,8 @@ fast.229	灬一丷王寸	a	-	any
 alt.230	冃耳	de	-	any
 alt.231	冊	nne	-	any
 fast.232	十口⺼	f	u	any
-fast.233	丿日匕	du	-	any
-alt.234	丿日匕	adf	-	any
+fast.233	丿日匕	du	-	before
+alt.234	丿日匕	adf	-	before
 fast.235	丶一	l	-	any
 fast.236	十中	v	-	any
 fast.237	𠫓儿	t	-	any
@@ -304,9 +304,9 @@ alt.302	𠂊[⿻⿻コ一亅]	ee	-	any
 alt.303	[⿴𠂊冫]丶	nb	-	any
 alt.304	𠂊小	vs	-	any
 fast.305	冫弓冫	mm	-	any
-fast.306	艹亼	r	-	any
-fast.307	十冂小	j	n	any
-fast.308	口口口朩	l	t	any
+fast.306	艹亼	r	-	near-end
+fast.307	十冂小	j	n	short
+fast.308	口口口朩	l	t	second
 alt.b1.001	日皿	obf	-	any
 alt.b1.002	乛龰⺼	fbu	-	any
 fast.b1.003	丿干丿干	bk	-	any
