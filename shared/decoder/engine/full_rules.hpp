@@ -94,7 +94,7 @@ inline Derivations full_rules(const Scope& scope, const fs::path& directory, con
     load_widths(data, inputs / "Unihan_IRGSources.txt", region);
     const auto strokes = geo::load_strokes(inputs / graphics);
     reconcile_region(data, variants, strokes);
-    const auto rules = with_shortcuts ? load_shortcuts(directory, data, scope) : ShortcutRules{};
+    const auto rules = with_shortcuts ? load_shortcuts(directory, data, scope, target) : ShortcutRules{};
     const auto common = with_shortcuts ? common_big5(inputs / "Unihan_OtherMappings.txt") : std::set<char32_t>{};
     refine_endings(data, strokes);
     load_regional_roots(data, directory, region);

@@ -29,13 +29,21 @@ inline std::u32string root_sequence(const RuleData& data, std::string_view input
     return parts;
 }
 
+// 先載入簡中與日文共用的規則，再補單一地區的規則。兩檔沿用同一份重複檢查。
+template<class Consumer>
+inline void read_regional_tables(const fs::path& directory, char region, const std::string& prefix,
+                                 std::string_view header, Consumer consume) {
+    for (const auto& suffix : {std::string("GJ"), std::string(1, region)}) {
+        const auto file = directory / (prefix + suffix + ".tsv");
+        if (fs::exists(file)) read_tsv(file, header, consume);
+    }
+}
+
 // 當地字根保留原本的角色。明列的尾類優先於筆跡推測，包含數字作部件時的尾類。
 inline void load_regional_roots(RuleData& data, const fs::path& directory, char region) {
     if (region == 'T') return;
-    const auto file = directory / (std::string("roots-") + region + ".tsv");
-    if (!fs::exists(file)) return;
     std::set<char32_t> seen;
-    read_tsv(file, "root\tkey\tending", [&](const auto& row) {
+    read_regional_tables(directory, region, "roots-", "root\tkey\tending", [&](const auto& row) {
         const auto root = scalar(row[0]);
         require(seen.insert(root).second && data.roots.count(root), "duplicate or unknown regional root");
         require(row[1].size() == 1 && row[1][0] >= 'a' && row[1][0] <= 'z', "invalid regional key");
@@ -83,10 +91,8 @@ inline void load_inventory(RuleData& data, const fs::path& directory, bool compo
         read_tsv(directory / "components.tsv", "component\tparts", cut);
         if (region == 'T') return;
         // 簡化形有時沿用原部件的多根讀法，優先於共用表的單根。
-        const auto local = directory / (std::string("components-") + region + ".tsv");
-        if (!fs::exists(local)) return;
         std::set<char32_t> replaced;
-        read_tsv(local, "component\tparts", [&](const auto& row) {
+        read_regional_tables(directory, region, "components-", "component\tparts", [&](const auto& row) {
             const auto shape = scalar(row[0]);
             require(replaced.insert(shape).second, "duplicate regional component");
             require(!data.numerals.count(shape) && !data.late.count(shape) &&

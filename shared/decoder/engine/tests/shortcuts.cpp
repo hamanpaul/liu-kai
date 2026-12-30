@@ -24,12 +24,22 @@ void test() {
     const char32_t id = 0x110000;
     data.roots = {{U'木','t'}, {U'口','o'}, {U'人','b'}, {U'八','b'}, {id,'x'}};
     data.fragments[U"⿻木口"] = id;
-    const std::string header = "rule_id\troots\tkeys\ttail\tposition\n";
-    const auto load = [&](const std::string& lines) {
-        std::ofstream(directory / "mappings.tsv", std::ios::binary) << header << lines;
+    const std::string header = "rule_id\troots\tkeys\ttail\tposition\tmodes\n";
+    const auto load = [&](const std::string& lines, std::string_view modes = "T") {
+        std::ofstream file(directory / "mappings.tsv", std::ios::binary);
+        file << header;
+        for (char c : lines) {
+            if (c == '\n') file << '\t' << modes;
+            file << c;
+        }
+        file.close();
         return load_shortcuts(directory, data, scope);
     };
     const std::string rule = "fast.1\t木人\th\ta\tany\n";
+    invalid([&] { load(rule, "JT"); });
+    invalid([&] { load(rule, "TT"); });
+    check(load(rule, "GJ").by_first.empty(), "regional rules isolated");
+    check(load(rule, "TJ").by_first.size() == 1, "shared mapping");
     auto rules = load(rule + "alt.2\t人\tv\t-\tinner\nalt.3\t[⿻木口]\tr\t-\tany\n");
     const auto apply = [&](std::u32string_view parts, const std::string& full, char tail,
                            bool common = false, const std::set<char32_t>& used = {}) {

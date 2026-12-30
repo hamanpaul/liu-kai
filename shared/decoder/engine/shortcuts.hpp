@@ -38,24 +38,33 @@ struct RootMapping {
 };
 
 struct ShortcutRules {
+    Section mode = Section::traditional;
     std::map<char32_t, std::vector<RootMapping>> by_first;
     std::map<char32_t, std::set<std::string>> styles;
 };
 
-inline ShortcutRules load_shortcuts(const fs::path& dir, const RuleData& data, const Scope& scope) {
+inline ShortcutRules load_shortcuts(const fs::path& dir, const RuleData& data, const Scope& scope,
+                                     Section mode = Section::traditional) {
     ShortcutRules rules;
+    rules.mode = mode;
+    const char region = mode == Section::traditional ? 'T' : mode == Section::simplified ? 'G' : 'J';
     std::set<std::string> ids;
     std::set<std::tuple<std::u32string, std::string, char, std::string, std::u32string, Big5Class, char32_t>> seen;
-    read_tsv(dir / "mappings.tsv", "rule_id\troots\tkeys\ttail\tposition", [&](const auto& row) {
+    read_tsv(dir / "mappings.tsv", "rule_id\troots\tkeys\ttail\tposition\tmodes", [&](const auto& row) {
         const auto& id = row[0];
+        const auto& modes = row[5];
+        require(modes == "T" || modes == "G" || modes == "J" || modes == "TG" || modes == "TJ" ||
+                modes == "GJ" || modes == "TGJ", "invalid mapping modes");
+        require(ids.insert(id).second, "duplicate mapping ID");
+        if (modes.find(region) == modes.npos) return;
         const char32_t component = row[1].rfind("@", 0) == 0 ? scalar(row[1].substr(1)) : 0;
         require(!component || data.components.count(component), "unknown mapped component");
         const auto roots = component ? data.components.at(component) : root_sequence(data, row[1]);
         const auto& keys = row[2];
         const bool style = keys.rfind("style.", 0) == 0;
         const bool fast = style || keys.size() < roots.size();
-        require(identifier(id) && id.rfind(style ? "style." : fast ? "fast." : "alt.", 0) == 0 &&
-                ids.insert(id).second, "invalid or duplicate mapping ID");
+        require(identifier(id) && id.rfind(style ? "style." : fast ? "fast." : "alt.", 0) == 0,
+                "invalid mapping ID");
         if (style) {
             require(row[3] == "-" && (keys == "style.124" || keys == "style.ht" || keys == "style.htv" ||
                     keys == "style.12b" || keys == "style.1tb"), "invalid automatic style");
@@ -94,10 +103,10 @@ inline ShortcutRules load_shortcuts(const fs::path& dir, const RuleData& data, c
     const auto list = dir / "shortcuts.tsv";
     if (fs::exists(list)) {
         read_tsv(list, "section\ttext\tstyle", [&](const auto& row) {
-            const auto mode = section_of(row[0]);
+            const auto section = section_of(row[0]);
             const auto form = scalar(row[1]);
-            require(scope.count({mode, form}), "shortcut outside scope");
-            if (mode == Section::traditional)
+            require(scope.count({section, form}), "shortcut outside scope");
+            if (section == mode)
                 require(rules.styles[form].insert(row[2]).second, "duplicate shortcut style");
         });
     }
@@ -126,7 +135,7 @@ inline void append_shortcuts(Derivations& rows, const ShortcutRules& rules, cons
                              char32_t form, std::u32string_view parts, const std::string& primary,
                              char tail, bool common, const std::set<char32_t>& components) {
     const auto emit = [&](const std::string& code, Kind kind, const std::string& id) {
-        rows.push_back({Section::traditional, code, form, Section::traditional, form, kind, Origin::native, id});
+        rows.push_back({rules.mode, code, form, rules.mode, form, kind, Origin::native, id});
     };
     std::string keys;
     for (auto part : parts) keys += tail::lookup(data.roots, part);

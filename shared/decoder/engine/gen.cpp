@@ -54,7 +54,7 @@ void generate(int argc, char** argv) {
     }
     if (native) {
         const auto han = full_rules(scope, data, fs::u8path(options.at("--inputs")), mode,
-                                    mode == Section::traditional);
+                                    mode == Section::traditional || fs::exists(data / "mappings.tsv"));
         rows.insert(rows.end(), han.begin(), han.end());
     }
     const auto exceptions = [&](const char* name) {

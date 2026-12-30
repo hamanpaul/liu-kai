@@ -1,23 +1,23 @@
-"""核對簡中自形碼，與日文共用地區全碼的隔離生成與比對流程。"""
+"""核對簡中自形碼，與日文共用地區全碼及簡碼的隔離生成與比對流程。"""
 from hashlib import sha256
 import json
 import os
 from pathlib import Path
 import runpy
+import shutil
 import subprocess
 from zipfile import ZipFile
 
 
-def run_region(tmp, output, target, graphics, digest, *, reference):
-    pipeline = runpy.run_path(str(Path(__file__).with_name("engine_pipeline.py")))
-    engine = pipeline["ENGINE"]
-    env = pipeline["clean_environment"]()
-    build_dir = tmp / "bin"
-    workspace = tmp / "generation"
-    data, inputs = workspace / "data", workspace / "inputs"
-    for folder in (build_dir, data, inputs, workspace / "out"):
-        folder.mkdir(parents=True)
-    pipeline["stage_data"](engine / "data", data)
+def stage_region(pipeline, data, inputs, graphics, digest):
+    origin = pipeline["ENGINE"] / "data"
+    # stage_data 已涵蓋 shortcuts.tsv。只在地區工作負載另帶入簡碼映射。
+    pipeline["stage_data"](origin, data)
+    mappings = origin / "mappings.tsv"
+    if mappings.is_symlink() or (mappings.exists() and not mappings.is_file()):
+        raise ValueError("生成資料不是一般檔案：mappings.tsv")
+    if mappings.is_file():
+        shutil.copyfile(mappings, data / mappings.name)
     # Windows checkout 可能改成 CRLF。只在隔離副本還原收字表的 LF。
     scope = data / "scope.tsv"
     scope.write_bytes(scope.read_bytes().replace(b"\r\n", b"\n"))
@@ -30,8 +30,21 @@ def run_region(tmp, output, target, graphics, digest, *, reference):
         dest.parent.mkdir(exist_ok=True)
         dest.write_bytes(payload)
     with ZipFile(inputs / "Unihan.zip") as archive:
-        archive.extract("Unihan_IRGSources.txt", inputs)
+        for name in ("Unihan_IRGSources.txt", "Unihan_OtherMappings.txt", "Unihan_Variants.txt"):
+            archive.extract(name, inputs)
 
+
+def run_region(tmp, output, target, graphics, digest, *, reference):
+    pipeline = runpy.run_path(str(Path(__file__).with_name("engine_pipeline.py")))
+    engine = pipeline["ENGINE"]
+    env = pipeline["clean_environment"]()
+    build_dir = tmp / "bin"
+    workspace = tmp / "generation"
+    data, inputs = workspace / "data", workspace / "inputs"
+    for folder in (build_dir, data, inputs, workspace / "out"):
+        folder.mkdir(parents=True)
+    stage_region(pipeline, data, inputs, graphics, digest)
+    scope = data / "scope.tsv"
     command = pipeline["build"](engine / "gen.cpp", build_dir, env)
     subprocess.run([*command, "--target", target, "--inputs", "inputs", "--data", "data",
                     "--out", "out"], cwd=workspace, env=env, check=True)
