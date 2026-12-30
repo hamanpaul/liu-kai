@@ -15,7 +15,7 @@ root	key	ending	role
 〢	r	?	-
 コ	e	e	-
 ス	x	?	-
-ユ	e	?	-
+ユ	f	e	-
 ㇀	e	?	-
 ㇆	y	?	-
 ㇇	y	y	-
@@ -392,7 +392,9 @@ root	key	ending	role
 ㇐㇓	t	p	fragment
 ㇐㇞㇐㇟㇐㇐㇐	l	e	fragment
 ㇑㇐㇐㇐㇐	e	e	fragment
+㇓㇑㇐㇐㇐	e	e	fragment
 ㇓㇑㇕㇐㇐㇆	w	y	fragment
+㇓㇕㇕㇆	w	?	fragment
 ㇔㇐㇔	m	a	fragment
 ㇔㇐㇔㇓㇑㇆㇓㇓㇙㇏	w	?	fragment
 ㇔㇓㇕㇕㇆	w	?	fragment
