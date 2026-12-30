@@ -52,9 +52,9 @@ def stage_public(pipeline, inputs):
 
 def stage_rules(pipeline, origin, data):
     staged = pipeline["stage_data"](origin, data)
-    for name in ("mappings.tsv", "order.tsv", "readings.tsv", "variant-links.tsv"):
+    for name in ("mappings.tsv", "order.tsv", "readings.tsv", "variant-links.tsv", "recoveries.tsv"):
         source = origin / name
-        if name in {"readings.tsv", "variant-links.tsv"} and not source.is_symlink() and not source.exists():
+        if name in {"readings.tsv", "variant-links.tsv", "recoveries.tsv"} and not source.is_symlink() and not source.exists():
             continue
         if not source.is_file() or source.is_symlink():
             raise ValueError(f"缺少一般資料檔 {name}")

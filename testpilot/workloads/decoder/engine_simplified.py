@@ -31,7 +31,7 @@ def stage_region(pipeline, data, inputs, graphics, digest):
     # stage_data 已涵蓋 shortcuts.tsv。地區與打繁出簡另帶入讀法及其適用清單。
     pipeline["stage_data"](origin, data)
     rules = {p.name: p for p in origin.iterdir()
-             if p.name in {"mappings.tsv", "readings.tsv", "variant-links.tsv"}}
+             if p.name in {"mappings.tsv", "readings.tsv", "variant-links.tsv", "recoveries.tsv"}}
     for name, path in rules.items():
         if path.is_symlink() or not path.is_file():
             raise ValueError(f"生成資料不是一般檔案：{name}")
@@ -39,7 +39,7 @@ def stage_region(pipeline, data, inputs, graphics, digest):
     hashes = dict(pipeline["PUBLIC_HASHES"])
     if "mappings.tsv" in rules:
         # 啟用對應字讀法時，三區均可提供讀法。
-        hashes.update(GRAPHICS if "variant-links.tsv" in rules else DONOR_STROKES)
+        hashes.update(GRAPHICS if {"variant-links.tsv", "recoveries.tsv"} & rules.keys() else DONOR_STROKES)
     elif "readings.tsv" in rules:
         raise ValueError("readings.tsv 需要 mappings.tsv")
     # Windows checkout 可能改成 CRLF。只在隔離副本還原收字表的 LF。
@@ -50,6 +50,8 @@ def stage_region(pipeline, data, inputs, graphics, digest):
     with ZipFile(inputs / "Unihan.zip") as archive:
         for name in ("Unihan_IRGSources.txt", "Unihan_OtherMappings.txt", "Unihan_Variants.txt"):
             archive.extract(name, inputs)
+        if "recoveries.tsv" in rules:
+            archive.extract("Unihan_Readings.txt", inputs)
 
 
 def run_region(tmp, output, target, graphics, digest, *, reference):

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "shortcuts.hpp"
+#include "recoveries.hpp"
 #include "structure.hpp"
 #include "tail.hpp"
 #include "variants.hpp"
@@ -163,8 +164,9 @@ inline auto prepare_native(RuleData& data, const fs::path& dir, char region, con
 // Each call releases its stroke data and structure cache before the next region.
 inline PrimaryCodes read_primaries(const Scope& scope, const fs::path& directory, const fs::path& inputs,
                                    Section target, Derivations* output = nullptr, bool with_shortcuts = false,
-                                   Derivations* overflow = nullptr) {
+                                   Derivations* overflow = nullptr, const recovery::Plan* recoveries = nullptr) {
     require(output || !with_shortcuts, "shortcuts require output");
+    require(output || !recoveries, "recoveries require output");
     if (output && !with_shortcuts && target != Section::traditional)
         require(!fs::exists(directory / "readings.tsv"), "readings.tsv requires mappings.tsv");
     require(target != Section::tw_simplified, "expected native section");
@@ -197,6 +199,7 @@ inline PrimaryCodes read_primaries(const Scope& scope, const fs::path& directory
     }
     PrimaryCodes codes;
     std::size_t styled = 0, listed = 0, alternatives = 0;
+    std::size_t recovered = 0;
     for (const auto& entry : scope) {
         const auto section = entry.first;
         const auto form = entry.second;
@@ -210,6 +213,20 @@ inline PrimaryCodes read_primaries(const Scope& scope, const fs::path& directory
             return full_code(data, {}, form, parts, reading.terminal, found->second.original.back(), observed);
         };
         const auto code = compose(reading.parts);
+        if (recoveries) {
+            const auto selected = recoveries->local.find(entry);
+            if (selected != recoveries->local.end()) {
+                for (const auto& [destination, method] : selected->second) {
+                    auto candidate = recovery::code(data, reader, reading, recoveries->mandarin, form, code, method);
+                    require(!candidate.empty(), "recovery method does not match form");
+                    const bool self = destination == Section::tw_simplified;
+                    output->push_back({destination, std::move(candidate), form, section, form, Kind::shortcut,
+                                       self ? Origin::self : Origin::native,
+                                       (self ? "shortcut.recover.tw-self." : "shortcut.recover.") + method});
+                }
+                ++recovered;
+            }
+        }
         if (code.empty()) continue;
         if (!output || (with_shortcuts && target != Section::traditional)) codes.emplace(form, code);
         if (!output) continue;
@@ -246,6 +263,9 @@ inline PrimaryCodes read_primaries(const Scope& scope, const fs::path& directory
     require(styled == rules.styles.size(), "shortcut without primary reading");
     require(!output || alternatives == reviewed.size(), "reviewed alternative without primary reading");
     require(listed == rules.readings.size() + rules.projections.size(), "reading without primary reading");
+    if (recoveries)
+        require(recovered == static_cast<std::size_t>(std::count_if(recoveries->local.begin(), recoveries->local.end(),
+                [target](const auto& entry) { return entry.first.first == target; })), "recovery without Han reading");
     if (with_shortcuts && target != Section::simplified)
         append_variant_readings(*output, scope, inputs, common, target);
     return codes;
@@ -253,9 +273,9 @@ inline PrimaryCodes read_primaries(const Scope& scope, const fs::path& directory
 
 inline Derivations full_rules(const Scope& scope, const fs::path& directory, const fs::path& inputs,
                               Section target = Section::traditional, bool with_shortcuts = false,
-                              Derivations* overflow = nullptr) {
+                              Derivations* overflow = nullptr, const recovery::Plan* recoveries = nullptr) {
     Derivations rows;
-    const auto local = read_primaries(scope, directory, inputs, target, &rows, with_shortcuts, overflow);
+    const auto local = read_primaries(scope, directory, inputs, target, &rows, with_shortcuts, overflow, recoveries);
     if (!with_shortcuts || target == Section::traditional) return rows;
 
     const auto donor = [&](Section region) {
