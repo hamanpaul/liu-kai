@@ -58,7 +58,6 @@ inline Derivations generate_tw_simplified(const Derivations& traditional,
                                           const Derivations& simplified,
                                           const Scope& scope,
                                           const std::filesystem::path& unihan_variants) {
-    require(simplified.empty(), "S5 self codes are not integrated");
     const auto variants = conversion_detail::read_simplified_variants(unihan_variants);
     constexpr auto section = Section::tw_simplified;
     Derivations output;
@@ -75,6 +74,14 @@ inline Derivations generate_tw_simplified(const Derivations& traditional,
         const auto found = variants.find(source.text);
         if (found == variants.end()) emit(source.text);
         else for (const auto target : found->second) emit(target);
+    }
+    for (const auto& source : simplified) {
+        require(source.section == Section::simplified, "invalid simplified derivation");
+        if (!scope.count({section, source.text})) continue;
+        auto row = source;
+        row.section = section;
+        row.origin = Origin::self;
+        output.push_back(std::move(row));
     }
     return output;
 }

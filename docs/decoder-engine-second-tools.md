@@ -30,4 +30,6 @@
 
 ## 打繁出簡的繁中轉換
 
-`generate_tw_simplified` 對繁中產碼查一次 `Unihan_Variants.txt` 的 `kSimplifiedVariant`，逐一輸出落在打繁出簡收字範圍的字。查無映射時保留原字並套用同一範圍。每筆來源保留原字、碼、類型及規則識別碼，來源標記為 `converted`。自形碼輸入須為空，S5 併入時再開放。
+`gen --target tw-simplified` 先各自產生繁中、簡中的漢字碼，套用各自模式的清單，再交由 `generate_tw_simplified` 合併。繁中產碼查一次 `Unihan_Variants.txt` 的 `kSimplifiedVariant`，逐一輸出落在打繁出簡收字範圍的字。查無映射時保留原字並套用同一範圍。簡中自形碼沿用打繁出簡收字範圍。每筆保留原字、碼、類型及規則識別碼，分別標記為 `converted`、`self`。
+
+非漢字與已核准的打繁出簡清單由目標模式處理。`rows.tsv` 依字碼去重，`sources.tsv` 保留各條生成途徑。TestPilot 的 `decoder-engine-tw-simplified` 在隔離目錄產表，再以 `compare` 讀取固定字表並回報欠帳及多產。

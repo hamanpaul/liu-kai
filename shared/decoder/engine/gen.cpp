@@ -1,4 +1,5 @@
 #include "baseline.hpp"
+#include "conversion.hpp"
 #include "full_rules.hpp"
 #include "nonhan.hpp"
 #include "scope.hpp"
@@ -23,21 +24,23 @@ void generate(int argc, char** argv) {
     require(options.count("--target") && options.count("--data") && options.count("--out"), "missing option");
     const auto& target = options.at("--target");
     const bool native = target == "traditional" || target == "simplified" || target == "japanese";
-    require(native || target == "pipeline" || target == "nonhan" || target == "full-rules",
+    const bool converted = target == "tw-simplified";
+    const bool complete = native || converted;
+    require(complete || target == "pipeline" || target == "nonhan" || target == "full-rules",
             "target not implemented");
     require(target == "nonhan" || options.count("--inputs"), "missing --inputs");
     const fs::path data = fs::u8path(options.at("--data"));
     const auto scope = load_scope(data / "scope.tsv");
     if (target == "full-rules")
         return generate_full(scope, data, fs::u8path(options.at("--inputs")), fs::u8path(options.at("--out")));
-    const auto mode = target == "simplified" ? Section::simplified :
+    const auto mode = converted ? Section::tw_simplified : target == "simplified" ? Section::simplified :
                       target == "japanese" ? Section::japanese : Section::traditional;
     Scope selected;
-    if (native) {
+    if (complete) {
         for (const auto& entry : scope)
             if (entry.first == mode) selected.insert(entry);
     }
-    const Scope& output_scope = native ? selected : scope;
+    const Scope& output_scope = complete ? selected : scope;
     auto rows = generate_nonhan(output_scope);
     if (target == "pipeline") {
         const auto han = baseline(scope, data, fs::u8path(options.at("--inputs")));
@@ -63,7 +66,7 @@ void generate(int argc, char** argv) {
         // the complete mode can validate exceptions against S4 Han rules.
         for (auto it = entries.begin(); it != entries.end();) {
             const auto& key = it->first;
-            const bool applies = native ? std::get<0>(key) == mode
+            const bool applies = complete ? std::get<0>(key) == mode
                                              : !han_form(std::get<2>(key));
             if (applies) ++it;
             else it = entries.erase(it);
@@ -72,6 +75,27 @@ void generate(int argc, char** argv) {
     };
     const auto exclusions = exceptions("exclude.tsv");
     const auto literals = exceptions("literal.tsv");
+    if (converted) {
+        const auto inputs = fs::u8path(options.at("--inputs"));
+        const auto donor = [&](Section section) {
+            auto codes = full_rules(scope, data, inputs, section,
+                                    section == Section::traditional || fs::exists(data / "mappings.tsv"));
+            const auto han_exceptions = [&](const char* name) {
+                auto entries = read_exceptions(data / name, scope);
+                for (auto it = entries.begin(); it != entries.end();) {
+                    const auto& [mode, code, text] = it->first;
+                    if (mode == section && han_form(text)) ++it;
+                    else it = entries.erase(it);
+                }
+                return entries;
+            };
+            finalize(codes, scope, han_exceptions("exclude.tsv"), han_exceptions("literal.tsv"));
+            return codes;
+        };
+        const auto han = generate_tw_simplified(donor(Section::traditional), donor(Section::simplified),
+                                                scope, inputs / "Unihan_Variants.txt");
+        rows.insert(rows.end(), han.begin(), han.end());
+    }
     finalize(rows, output_scope, exclusions, literals);
     write_tables(fs::u8path(options.at("--out")), rows);
     std::map<std::string, std::size_t> counts;

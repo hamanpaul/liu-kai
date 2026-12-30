@@ -111,11 +111,11 @@ def test_conversion_rejects_missing_or_invalid_unihan(probe, tmp_path, content):
     assert not output.exists()
 
 
-def test_conversion_rejects_self_codes_until_s5_is_integrated(probe, tmp_path):
+def test_conversion_adds_scoped_self_codes_with_original_source(probe, tmp_path):
     unihan = tmp_path / "Unihan_Variants.txt"
     unihan.write_text("# synthetic Unihan\n", encoding="utf-8")
     output = tmp_path / "out"
-    result = subprocess.run([probe, unihan, output, "with-s5"], capture_output=True, text=True)
-    assert result.returncode == 2
-    assert "S5" in result.stderr
-    assert not output.exists()
+    subprocess.run([probe, unihan, output, "with-s5"], check=True, capture_output=True)
+    assert "TW_SIMPLIFIED\tf\t丂\n" in (output / "rows.tsv").read_text(encoding="utf-8")
+    assert "TW_SIMPLIFIED\tf\t丂\tSIMPLIFIED\t丂\tprimary\tself\troot.primary\n" in (
+        output / "sources.tsv").read_text(encoding="utf-8")
