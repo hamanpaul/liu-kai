@@ -9,8 +9,16 @@ namespace liukai::engine {
 inline void append_release(Derivations& rows, const Scope& scope, const fs::path& data,
                            const fs::path& inputs, const Exceptions& exclusions, const Exceptions& literals) {
     const auto native_han = [&](Section section) {
-        auto result = full_rules(scope, data, inputs, section,
-                                 section == Section::traditional || fs::exists(data / "mappings.tsv"));
+        return full_rules(scope, data, inputs, section,
+                          section == Section::traditional || fs::exists(data / "mappings.tsv"));
+    };
+    auto traditional = native_han(Section::traditional);
+    auto simplified = native_han(Section::simplified);
+    auto japanese = native_han(Section::japanese);
+    Derivations converted;
+    append_linked_readings(data / "variant-links.tsv", inputs, scope,
+                           {&traditional, &simplified, &converted, &japanese});
+    const auto finish = [&](Section section, Derivations& result) {
         const auto han_only = [section](const Exceptions& entries) {
             Exceptions filtered;
             for (const auto& entry : entries)
@@ -19,12 +27,12 @@ inline void append_release(Derivations& rows, const Scope& scope, const fs::path
             return filtered;
         };
         finalize(result, scope, han_only(exclusions), han_only(literals));
-        return result;
     };
-    auto traditional = native_han(Section::traditional);
-    auto simplified = native_han(Section::simplified);
-    auto japanese = native_han(Section::japanese);
-    auto converted = generate_tw_simplified(traditional, simplified, scope, inputs / "Unihan_Variants.txt");
+    finish(Section::traditional, traditional);
+    finish(Section::simplified, simplified);
+    finish(Section::japanese, japanese);
+    auto merged = generate_tw_simplified(traditional, simplified, scope, inputs / "Unihan_Variants.txt");
+    converted.insert(converted.end(), std::make_move_iterator(merged.begin()), std::make_move_iterator(merged.end()));
     const auto remaining = [](const Exceptions& entries, bool han) {
         Exceptions filtered;
         for (const auto& entry : entries) {

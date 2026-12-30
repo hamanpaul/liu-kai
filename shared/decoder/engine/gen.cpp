@@ -49,6 +49,9 @@ void generate(int argc, char** argv) {
     }
     const fs::path data = fs::u8path(options.at("--data"));
     const auto scope = load_scope(data / "scope.tsv");
+    // Linked readings need the same snapshot of all three native inventories
+    // for an individual section as for a release. Filter only after conversion.
+    const bool linked = complete && fs::exists(data / "variant-links.tsv");
     if (target == "full-rules")
         return generate_full(scope, data, fs::u8path(options.at("--inputs")), fs::u8path(options.at("--out")));
     const auto mode = converted ? Section::tw_simplified : target == "simplified" ? Section::simplified :
@@ -58,7 +61,7 @@ void generate(int argc, char** argv) {
         for (const auto& entry : scope)
             if (entry.first == mode) selected.insert(entry);
     }
-    const Scope& output_scope = complete ? selected : scope;
+    const Scope& output_scope = complete && !linked ? selected : scope;
     auto rows = generate_nonhan(output_scope);
     if (target == "pipeline") {
         const auto han = baseline(scope, data, fs::u8path(options.at("--inputs")));
@@ -73,7 +76,7 @@ void generate(int argc, char** argv) {
                 rows.push_back({section, code, form, section, form, Kind::primary, Origin::native, "baseline.root"});
         }
     }
-    if (native) {
+    if (native && !linked) {
         const auto han = full_rules(scope, data, fs::u8path(options.at("--inputs")), mode,
                                     mode == Section::traditional || fs::exists(data / "mappings.tsv"));
         rows.insert(rows.end(), han.begin(), han.end());
@@ -84,7 +87,7 @@ void generate(int argc, char** argv) {
         // the complete mode can validate exceptions against S4 Han rules.
         for (auto it = entries.begin(); it != entries.end();) {
             const auto& key = it->first;
-            const bool applies = release || (complete ? std::get<0>(key) == mode
+            const bool applies = release || linked || (complete ? std::get<0>(key) == mode
                                              : !han_form(std::get<2>(key)));
             if (applies) ++it;
             else it = entries.erase(it);
@@ -93,7 +96,7 @@ void generate(int argc, char** argv) {
     };
     const auto exclusions = exceptions("exclude.tsv");
     const auto literals = exceptions("literal.tsv");
-    if (converted) {
+    if (converted && !linked) {
         const auto inputs = fs::u8path(options.at("--inputs"));
         const auto donor = [&](Section section) {
             auto codes = full_rules(scope, data, inputs, section,
@@ -114,10 +117,14 @@ void generate(int argc, char** argv) {
                                                 scope, inputs / "Unihan_Variants.txt");
         rows.insert(rows.end(), han.begin(), han.end());
     }
-    if (release)
+    if (release || linked)
         append_release(rows, scope, data, fs::u8path(options.at("--inputs")), exclusions, literals);
     else
         finalize(rows, output_scope, exclusions, literals);
+    if (linked)
+        rows.erase(std::remove_if(rows.begin(), rows.end(), [&](const auto& d) {
+            return d.section != mode;
+        }), rows.end());
     if (!extensions.empty()) write_extensions(extensions, scope, data, fs::u8path(options.at("--inputs")), rows);
     write_tables(output, rows);
     std::map<std::string, std::size_t> counts;

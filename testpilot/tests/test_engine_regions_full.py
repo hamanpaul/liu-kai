@@ -168,7 +168,7 @@ def test_region_shortcuts(generator, tmp_path, monkeypatch, target, graphics):
         for code, (kind, rule) in sorted(expected.items())]
 
 
-@pytest.mark.parametrize("name", ["mappings.tsv", "shortcuts.tsv", "readings.tsv"])
+@pytest.mark.parametrize("name", ["mappings.tsv", "shortcuts.tsv", "readings.tsv", "variant-links.tsv"])
 def test_region_rejects_linked_rules(tmp_path, monkeypatch, name):
     origin, data = tmp_path / "data", tmp_path / "staged"
     origin.mkdir()
@@ -241,6 +241,33 @@ def test_readings_release_staging(tmp_path, monkeypatch):
     monkeypatch.setattr(Path, "is_symlink", lambda path: path == readings)
     with pytest.raises(ValueError, match="readings.tsv"):
         stage(PIPELINE, origin, data)
+
+
+def test_variant_links_stage_all_regions(tmp_path, monkeypatch):
+    origin, public = tmp_path / "engine/data", tmp_path / "inputs"
+    data, inputs, release = tmp_path / "data", tmp_path / "staged", tmp_path / "release"
+    for folder in (origin, public, data, inputs, release):
+        folder.mkdir(parents=True)
+    for name in ("scope.tsv", "mappings.tsv", "variant-links.tsv", "order.tsv"):
+        (origin / name).write_bytes(name.encode())
+    with ZipFile(public / "Unihan.zip", "w") as archive:
+        for name in ("Unihan_IRGSources.txt", "Unihan_OtherMappings.txt", "Unihan_Variants.txt"):
+            archive.writestr(name, b"# synthetic\n")
+    for name in REGIONS["GRAPHICS"]:
+        path = public / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(name.encode())
+        monkeypatch.setitem(REGIONS["GRAPHICS"], name, sha256(path.read_bytes()).hexdigest())
+    monkeypatch.setenv("LIUKAI_BENCH_DATA", str(tmp_path))
+    hashes = {"Unihan.zip": sha256((public / "Unihan.zip").read_bytes()).hexdigest()}
+    graphics = REGIONS["HANS"]
+    STAGE_REGION(dict(PIPELINE, ENGINE=origin.parent, PUBLIC_HASHES=hashes), data, inputs,
+                 graphics, REGIONS["GRAPHICS"][graphics])
+    assert all((inputs / name).read_bytes() == name.encode() for name in REGIONS["GRAPHICS"])
+    stage = runpy.run_path(str(WORK / "engine_release.py"))["stage_rules"]
+    assert "variant-links.tsv" in stage(PIPELINE, origin, release)
+    for folder in (release, data):
+        assert (folder / "variant-links.tsv").read_bytes() == b"variant-links.tsv"
 
 
 @pytest.fixture

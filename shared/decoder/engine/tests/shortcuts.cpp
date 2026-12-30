@@ -54,7 +54,41 @@ void reviewed_tests() {
     check(data.endings.at(U'人') == 'i', "GJ does not inherit traditional overrides");
 }
 
+void linked_tests() {
+    const fs::path dir("link-test");
+    check(fs::create_directory(dir), "fresh link tests");
+    std::ofstream(dir / "Unihan_Variants.txt")
+        << "U+7532\tkSemanticVariant\tU+4E59<kSource U+7532\n"
+        << "U+4E59\tkTraditionalVariant\tU+4E19\n"
+        << "U+7532\tkSpoofingVariant\tU+4E19\n";
+    const auto t = Section::traditional, g = Section::simplified, j = Section::japanese;
+    const Scope scope{{t,U'甲'},{g,U'乙'},{j,U'丙'},{t,U'丁'}};
+    const auto links = dir / "variant-links.tsv";
+    const auto run = [&](std::string_view entries) {
+        std::ofstream(links) << "section\ttext\tdonor\tsource\n" << entries;
+        std::array<Derivations, 4> groups;
+        groups[0] = {{t,"ta",U'甲',t,U'甲',Kind::primary,Origin::native,"full.structure"},
+                     {t,"tk",U'丁',t,U'丁',Kind::literal,Origin::native,"literal.test"}};
+        groups[1] = {{g,"gb",U'乙',g,U'乙',Kind::shortcut,Origin::native,"shortcut.test"},
+                     {g,"gc",U'乙',g,U'乙',Kind::alternate,Origin::native,"alt.variant.1"},
+                     {g,"gl",U'乙',g,U'乙',Kind::literal,Origin::native,"literal.test"}};
+        groups[3] = {{j,"jc",U'丙',j,U'丙',Kind::alternate,Origin::native,"alt.test"}};
+        append_linked_readings(links, dir, scope, {&groups[0], &groups[1], &groups[2], &groups[3]});
+        return groups;
+    };
+    const auto rows = run("SIMPLIFIED\t乙\t甲\tunihan\nTRADITIONAL\t甲\t乙\tunihan\n"
+                          "JAPANESE\t丙\t乙\tunihan\n");
+    check(rows[1].size() == 4 && rows[1].back().code == "ta", "reverse annotated edge");
+    check(rows[0].size() == 3 && rows[0].back().code == "gb", "no literal or variant donor");
+    check(rows[3].size() == 2 && rows[3].back().code == "gb", "no second hop");
+    invalid([&] { run("TRADITIONAL\t甲\t丙\tunihan\n"); }); // spoofing only
+    invalid([&] { run("TRADITIONAL\t甲\t丁\treviewed\n"); }); // literal only
+    invalid([&] { run("TRADITIONAL\t甲\t甲\treviewed\n"); });
+    invalid([&] { run("TRADITIONAL\t甲\t乙\tunihan\nTRADITIONAL\t甲\t乙\tunihan\n"); });
+}
+
 void test() {
+    linked_tests();
     reviewed_tests();
     const auto section = Section::traditional;
     const auto directory = fs::path("synthetic-rules");

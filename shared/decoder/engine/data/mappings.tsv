@@ -763,7 +763,7 @@ alt.opt.0162	又土	esi	-	visible	TGJ
 fast.opt.0163	口口田十	bqj	-	near-end	TGJ
 alt.opt.0164	[㇔㇐㇔㇓㇑㇆㇓㇓㇙㇏][⿲丿二丨]	wrr	-	any	TGJ
 alt.opt.0165	士豆	yor	-	before	TGJ
-alt.opt.0166	几䖝	rx	-	any	TGJ
+alt.auto.0166	几䖝	rx	-	any	TGJ
 fast.opt.0167	口口人	c	-	near-end	TGJ
 alt.opt.0168	开	gg	-	inner-end	TGJ
 alt.opt.0169	六	lo	-	second	TGJ

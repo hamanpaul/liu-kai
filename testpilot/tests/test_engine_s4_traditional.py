@@ -31,6 +31,8 @@ def tables(directory, entries, omit_last_source=False):
     pytest.param((), False, id="s3-only"),
     pytest.param(("mappings.tsv",), False, id="mappings-only"),
     pytest.param(("mappings.tsv", "readings.tsv"), False, id="optional-readings"),
+    pytest.param(("mappings.tsv", "variant-links.tsv", "roots-G.tsv", "roots-GJ.tsv", "roots-J.tsv",
+                  "components-G.tsv", "components-GJ.tsv", "components-J.tsv"), False, id="variant-links"),
     pytest.param(("mappings.tsv", "literal.tsv", "exclude.tsv", "shortcuts.tsv"), False, id="signed-lists"),
     pytest.param(("mappings.tsv",), True, id="missing-source"),
 ])
@@ -49,6 +51,16 @@ def test_traditional_metrics(tmp_path, monkeypatch, lists, missing_source):
     output.mkdir()
 
     unihan = {"Unihan_OtherMappings.txt": b"# mappings\n", "Unihan_Variants.txt": b"# variants\n"}
+    region = runpy.run_path(str(WORKLOADS / "engine_simplified.py"))
+    donors = {}
+    if "variant-links.tsv" in lists:
+        for name in region["GRAPHICS"]:
+            if name != region["HANT"]:
+                source = tmp_path / "inputs" / name
+                source.parent.mkdir(parents=True, exist_ok=True)
+                source.write_bytes(name.encode())
+                region["GRAPHICS"][name] = sha256(source.read_bytes()).hexdigest()
+                donors[name] = source.read_bytes()
 
     def full_rules(tmp, output):
         with ZipFile(tmp / "inputs/Unihan.zip", "w") as archive:
@@ -92,13 +104,15 @@ def test_traditional_metrics(tmp_path, monkeypatch, lists, missing_source):
         assert (tmp / "shortcut-tests/probe").is_file()
         flags = dict(zip(command[1::2], command[2::2], strict=True))
         assert flags["--target"] == "traditional" and (cwd / flags["--inputs"]).resolve() == tmp / "inputs"
-        assert {p.name: p.read_bytes() for p in (tmp / "inputs").glob("*.txt")} == unihan
+        assert {p.relative_to(tmp / "inputs").as_posix(): p.read_bytes()
+                for p in (tmp / "inputs").rglob("*.txt")} == {**unihan, **donors}
         assert {item.name for item in cwd.iterdir()} == {"data"}
         assert {item.name for item in (cwd / flags["--data"]).iterdir()} == base.union(lists)
         tables(cwd / flags["--out"], TRADITIONAL, missing_source)
 
     pipeline.update(ENGINE=engine, build=build)
-    modules = {"engine_full_rules.py": {"run": full_rules}, "engine_pipeline.py": pipeline}
+    modules = {"engine_full_rules.py": {"run": full_rules}, "engine_pipeline.py": pipeline,
+               "engine_simplified.py": region}
     monkeypatch.setitem(run.__globals__, "runpy", SimpleNamespace(run_path=lambda path: modules[Path(path).name]))
     monkeypatch.setitem(run.__globals__, "subprocess",
                         SimpleNamespace(run=invoke, check_output=subprocess.check_output))

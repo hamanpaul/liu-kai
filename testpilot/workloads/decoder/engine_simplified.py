@@ -11,32 +11,12 @@ from zipfile import ZipFile
 
 HANS = "graphics-bddc96d.txt"
 HANT = "animcjk-5bcfade/graphicsZhHant.txt"
-DONOR_STROKES = {
-    HANS: "a28c478b5178e98f67f510b2d52fde08a69dc664654ef43498253b9b764d46ee",
-    HANT: runpy.run_path(str(Path(__file__).with_name("engine_full_rules.py")))["INPUTS"][HANT],
-}
+GRAPHICS = runpy.run_path(str(Path(__file__).with_name("engine_release.py")))["GRAPHICS"]
+DONOR_STROKES = {name: GRAPHICS[name] for name in (HANS, HANT)}
 
 
-def stage_region(pipeline, data, inputs, graphics, digest):
-    origin = pipeline["ENGINE"] / "data"
-    # stage_data 已涵蓋 shortcuts.tsv。地區與打繁出簡另帶入讀法及其適用清單。
-    pipeline["stage_data"](origin, data)
-    rules = {p.name: p for p in origin.iterdir() if p.name in {"mappings.tsv", "readings.tsv"}}
-    for name, path in rules.items():
-        if path.is_symlink() or not path.is_file():
-            raise ValueError(f"生成資料不是一般檔案：{name}")
-        shutil.copyfile(path, data / name)
-    hashes = dict(pipeline["PUBLIC_HASHES"])
-    if "mappings.tsv" in rules:
-        # 簡中另讀繁中筆跡，日文另讀繁中與簡中筆跡。相同路徑只驗一次。
-        hashes.update(DONOR_STROKES)
-    elif "readings.tsv" in rules:
-        raise ValueError("readings.tsv 需要 mappings.tsv")
-    # Windows checkout 可能改成 CRLF。只在隔離副本還原收字表的 LF。
-    scope = data / "scope.tsv"
-    scope.write_bytes(scope.read_bytes().replace(b"\r\n", b"\n"))
+def stage_hashed_inputs(inputs, hashes):
     public = Path(os.environ["LIUKAI_BENCH_DATA"]) / "inputs"
-    hashes[graphics] = digest
     for name, expected in hashes.items():
         payload = (public / name).read_bytes()
         if sha256(payload).hexdigest() != expected:
@@ -44,6 +24,29 @@ def stage_region(pipeline, data, inputs, graphics, digest):
         dest = inputs / name
         dest.parent.mkdir(exist_ok=True)
         dest.write_bytes(payload)
+
+
+def stage_region(pipeline, data, inputs, graphics, digest):
+    origin = pipeline["ENGINE"] / "data"
+    # stage_data 已涵蓋 shortcuts.tsv。地區與打繁出簡另帶入讀法及其適用清單。
+    pipeline["stage_data"](origin, data)
+    rules = {p.name: p for p in origin.iterdir()
+             if p.name in {"mappings.tsv", "readings.tsv", "variant-links.tsv"}}
+    for name, path in rules.items():
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"生成資料不是一般檔案：{name}")
+        shutil.copyfile(path, data / name)
+    hashes = dict(pipeline["PUBLIC_HASHES"])
+    if "mappings.tsv" in rules:
+        # 啟用對應字讀法時，三區均可提供讀法。
+        hashes.update(GRAPHICS if "variant-links.tsv" in rules else DONOR_STROKES)
+    elif "readings.tsv" in rules:
+        raise ValueError("readings.tsv 需要 mappings.tsv")
+    # Windows checkout 可能改成 CRLF。只在隔離副本還原收字表的 LF。
+    scope = data / "scope.tsv"
+    scope.write_bytes(scope.read_bytes().replace(b"\r\n", b"\n"))
+    hashes[graphics] = digest
+    stage_hashed_inputs(inputs, hashes)
     with ZipFile(inputs / "Unihan.zip") as archive:
         for name in ("Unihan_IRGSources.txt", "Unihan_OtherMappings.txt", "Unihan_Variants.txt"):
             archive.extract(name, inputs)

@@ -47,4 +47,61 @@ inline void append_variant_readings(Derivations& rows, const Scope& scope, const
     }
 }
 
+// The conversion table is directional. For reading a related character we
+// accept either direction of an attested edge, but never compute its closure.
+inline std::set<std::pair<char32_t, char32_t>> variant_edges(const fs::path& path) {
+    std::ifstream input(path);
+    require(input.is_open(), "missing Unihan_Variants.txt");
+    std::set<std::pair<char32_t, char32_t>> edges;
+    std::string line;
+    while (std::getline(input, line)) {
+        if (line.empty() || line.front() == '#') continue;
+        const auto row = fields(line);
+        require(row.size() == 3, "invalid Unihan variant");
+        const auto& type = row[1];
+        if (type != "kTraditionalVariant" && type != "kSimplifiedVariant" &&
+            type != "kSemanticVariant" && type != "kSpecializedSemanticVariant" &&
+            type != "kZVariant") continue;
+        const auto source = conversion_detail::codepoint(row[0]);
+        std::istringstream targets(row[2]);
+        for (std::string token; targets >> token;) {
+            const auto target = conversion_detail::codepoint(token.substr(0, token.find('<')));
+            if (source != target) edges.emplace(std::minmax(source, target));
+        }
+    }
+    require(input.eof() && !input.bad(), "incomplete Unihan variants");
+    return edges;
+}
+
+// Snapshot before any links or literals are appended. Preserve the supplying
+// region and scalar in the rule id, including when conversion changes the text.
+inline void append_linked_readings(const fs::path& file, const fs::path& inputs, const Scope& scope,
+                                   const std::array<Derivations*, 4>& sections_out) {
+    if (!fs::exists(file)) return;
+    const auto edges = variant_edges(inputs / "Unihan_Variants.txt");
+    std::map<char32_t, std::set<std::pair<Section, std::string>>> snapshot;
+    for (const auto* group : sections_out)
+        for (const auto& row : *group)
+            if (row.origin == Origin::native && row.section != Section::tw_simplified &&
+                (row.kind == Kind::primary || row.kind == Kind::alternate || row.kind == Kind::shortcut) &&
+                row.rule_id.rfind("alt.variant.", 0) != 0 && row.rule_id.rfind("alt.link.", 0) != 0)
+                snapshot[row.text].emplace(row.section, row.code);
+    std::set<std::tuple<Section, char32_t, char32_t>> seen;
+    read_tsv(file, "section\ttext\tdonor\tsource", [&](const auto& row) {
+        const auto target = section_of(row[0]);
+        const auto form = scalar(row[1]), donor = scalar(row[2]);
+        require(form != donor && scope.count({target, form}) && snapshot.count(donor),
+                "invalid variant link");
+        require(row[3] == "reviewed" || (row[3] == "unihan" && edges.count(std::minmax(form, donor))),
+                "unverified variant link");
+        require(seen.emplace(target, form, donor).second, "duplicate variant link");
+        for (const auto& [region, code] : snapshot.at(donor)) {
+            const auto id = "alt.link." + std::string(sections.at(static_cast<unsigned>(region))) + "." +
+                            std::to_string(static_cast<unsigned>(donor));
+            sections_out.at(static_cast<unsigned>(target))->push_back(
+                {target, code, form, target, form, Kind::alternate, Origin::native, id});
+        }
+    });
+}
+
 } // namespace liukai::engine

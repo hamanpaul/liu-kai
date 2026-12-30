@@ -431,7 +431,6 @@ TRADITIONAL	淂	alt.opt.0185
 TRADITIONAL	淊	alt.opt.0011
 TRADITIONAL	淵	alt.opt.0090
 TRADITIONAL	渌	alt.opt.0050
-TRADITIONAL	渢	alt.opt.0166
 TRADITIONAL	渣	fast.opt.0225
 TRADITIONAL	渦	alt.opt.0012
 TRADITIONAL	湛	fast.opt.0506
@@ -936,8 +935,6 @@ TRADITIONAL	題	fast.opt.0580
 TRADITIONAL	額	fast.opt.0580
 TRADITIONAL	顏	alt.opt.0252
 TRADITIONAL	顛	alt.opt.0035
-TRADITIONAL	飀	alt.opt.0166
-TRADITIONAL	飆	alt.opt.0166
 TRADITIONAL	飬	alt.opt.0009
 TRADITIONAL	餘	fast.opt.side.last.full
 TRADITIONAL	餡	alt.opt.0011
@@ -2244,9 +2241,6 @@ JAPANESE	題	fast.opt.0580
 JAPANESE	額	fast.opt.0580
 JAPANESE	顏	alt.opt.0252
 JAPANESE	顛	alt.opt.0035
-JAPANESE	颪	alt.opt.0166
-JAPANESE	飃	alt.opt.0166
-JAPANESE	飆	alt.opt.0166
 JAPANESE	餡	fast.opt.0106
 JAPANESE	餮	alt.opt.0116
 JAPANESE	駅	alt.opt.0100

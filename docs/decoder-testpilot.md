@@ -1493,6 +1493,23 @@ S4-B 沿用主碼命中字的原分組，另對 421 個主碼未命中的字依�
 
 繁中末筆修正使用 `roots-T.tsv`，不繼承簡中與日文的共用修正。獨立執行 `decoder-engine-full-rules` 保留 S3 共用範圍。`decoder-engine-traditional` 會再跑合成的子樹邊界、根序驗證及地區隔離測例。
 
+### 對應字讀法
+
+`variant-links.tsv` 每列指定輸出模式、目標字、來源字和依據。這是按模式選用的字對，沒有輸入碼或排名。對應字可以提供多個讀法，各區只從引擎直接產出的主碼、異讀與簡碼取一次快照。字面、已借來的讀法、打繁出簡的結果都不能再當來源。供體字的地區與 Unicode 純量記在 `alt.link.` 來源 ID。先套用原生模式的例外，再照既有規則打繁出簡。單模式與發行產表使用相同的三區輸入。
+
+`unihan` 逐對核對既有 Unicode 17.0.0 的 `Unihan_Variants.txt`，採繁簡、語義、專門語義及 Z 異體的雙向直接關係，忽略標註與 `kSpoofingVariant`。不做傳遞閉包。沿用既有的 [Unicode 資料授權](https://www.unicode.org/license.txt)。`reviewed` 另列以下人工核過的對應，限定檔內的方向及模式。
+
+| 字對或字族 | 補充依據 |
+|---|---|
+| 勳、勲及寬、寛 | 同版 Unihan 的 `kJinmeiyoKanji` |
+| 靱、靭及鷆、鷏 | IDS 同結構，分別以刄／刃、眞／真作相同位置的異體部件 |
+| 胧、矓及绵、緜 | Unihan 的朧、綿各自連到表列的兩個字形，人工核准直接對應 |
+| 参、參與叁 | 教育部[參的異體](https://dict.variants.moe.edu.tw/dictView.jsp?ID=5140&la=0)，直接取叁的結構 |
+| 飆、飊、飇、飚、飙 | 教育部[飆的異體](https://dict.variants.moe.edu.tw/dictView.jsp?ID=75387)及 Unihan 的簡化形。風部沿用風／风的共用讀法，飊與飇可自行組碼 |
+| 馍、糢 | 馍對應饃，教育部[糢](https://dict.concised.moe.edu.tw/dictView.jsp?ID=3674&la=0&powerMode=0)收通用寫法 |
+| 游、遊 | [OpenCC 繁轉簡對照](https://github.com/BYVoid/OpenCC/blob/master/data/dictionary/TSCharacters.txt) |
+| 演、縯 | [縯的簡轉用例](https://shyyp.net/w/%E7%B8%AF)，只用於查字。Unihan 簡化形為𬙂，繁簡轉換表不變 |
+
 ## 量測解讀
 
 - 共用索引使用 `LKAI0001` 格式，由 [編譯器](../shared/decoder/compile_index.py) 建立。實驗中四個模式均以合成順位權重編譯。每份索引核對 3,817,216 組一至四鍵的完整輸入空間，並另測輔助鍵。B3 沒有取代產品匯入、長碼、詞組或個人權重的處理。

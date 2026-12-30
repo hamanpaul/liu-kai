@@ -28,6 +28,7 @@ EXCLUSION_REASONS = {
     "extra-shortcut": "generated-shortcut-absent-from-reference",
     "extra-literal": "converted-literal-absent-from-reference",
     "extra-alternate-primary": "generated-alternate-and-primary-absent-from-reference",
+    "extra-alternate-primary-shortcut": "generated-alternate-primary-and-shortcut-absent-from-reference",
     "extra-alternate-shortcut": "generated-alternate-and-shortcut-absent-from-reference",
     "extra-literal-shortcut": "converted-literal-and-shortcut-absent-from-reference",
     "extra-primary-shortcut": "generated-primary-and-shortcut-absent-from-reference",
