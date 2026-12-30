@@ -37,7 +37,7 @@ public:
     CodeTable(std::shared_ptr<const liukai::Image> image, std::size_t section)
         : index_(std::in_place, std::move(image), section) {}
     std::string code(std::uint32_t row) const {
-        return index_ ? index_->section().code(row) : std::string(rows_.key(row));
+        return index_ ? index_->layers().code(row) : std::string(rows_.key(row));
     }
     std::string text(std::uint32_t row) const {
         return index_ ? index_->text(row) : std::string(rows_.value(row));
@@ -65,8 +65,11 @@ public:
         // enumerate them. The TSF input path never allocates this list.
         if (index_) {
             if (ordered_ids_.empty()) {
-                ordered_ids_.resize(index_->section().size());
+                ordered_ids_.resize(index_->layers().size());
                 std::iota(ordered_ids_.begin(), ordered_ids_.end(), 0u);
+                // Both spans are sorted. Stable merging keeps the original rows first.
+                std::inplace_merge(ordered_ids_.begin(), ordered_ids_.begin()+index_->section().size(),
+                                   ordered_ids_.end(),[&](auto a,auto b) { return code(a)<code(b); });
             }
             return ordered_ids_;
         }
@@ -75,8 +78,8 @@ public:
     RowRange with_code(std::string_view code) const {
         const auto& ids = ordered();
         if (index_) {
-            const auto matches = index_->section().exact(code);
-            return {ids.data() + matches.first, ids.data() + matches.end};
+            const auto range=index_->layers().ordered_range(code);
+            return {ids.data()+range.first, ids.data()+range.end};
         }
         return by_code_.find(rows_, code);
     }
@@ -113,6 +116,11 @@ public:
             break;
         }
         return result;
+    }
+    RowRange assist_rows(std::string_view input) const {
+        auto rows=with_code(input);
+        if (index_) rows.last=rows.first+index_->section().exact(input).size();
+        return rows;
     }
     // Every distinct code of the text, best first.
     std::vector<std::string> codes_of(std::string_view text) const {

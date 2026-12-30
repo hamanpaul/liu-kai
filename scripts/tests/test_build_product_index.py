@@ -131,6 +131,14 @@ class ProductCompilerTests(unittest.TestCase):
         for pin in (self.compiler.BASE_SHA256, self.compiler.OVERFLOW_SHA256):
             self.assertIn(pin[:16], report.read_text(encoding="utf-8"))
 
+    def test_report_cannot_overwrite_either_overflow_file(self):
+        base = self.work / "base.a2"
+        output = self.work / "dictionary.a2"
+        extra = self.work / "extra.a2"
+        for report in (extra, self.work / "overflow.a2"):
+            with self.subTest(report=report), patch("sys.stderr"), self.assertRaises(SystemExit):
+                self.compile("product", base, output, "--overflow", extra, "--report", report)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,4 +1,5 @@
 #include "lookup_window.hpp"
+#include "../engine_loader.hpp"
 #include <filesystem>
 #include <fstream>
 #include <shellapi.h>
@@ -25,7 +26,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         const std::filesystem::path path = argc > 1 ? argv.get()[1] : installed_dictionary(instance);
         std::ifstream input(path, std::ios::binary);
         if (!input) return fail(L"找不到字表：\n" + path.wstring(), 2);
-        const Dictionary dictionary = path.extension() == L".a2"
+        const Dictionary dictionary = argc == 1 ? load_product_dictionary(path.parent_path(), source_of(input))
+            : path.extension() == L".a2"
             ? load_indexed_dictionary(source_of(input)) : load_dictionary(input);
         if (!dictionary.entries) throw std::runtime_error("dictionary contains no entries");
 

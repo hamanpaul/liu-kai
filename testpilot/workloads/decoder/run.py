@@ -399,6 +399,10 @@ def build_comparison(tmp, source, binary):
 
 
 def windows(tmp, output):
+    contract = runpy.run_path(str(HERE / "layers.py"))["fixture"](tmp)
+    binary = tmp / "layers.exe"
+    build(HERE / "windows_layers.cpp", binary, "-I", ROOT / "windows/native", "-static")
+    run(binary, tmp, contract)
     files, metrics = prepare_images(tmp, ("b3",))
     return {**metrics, **windows_profile(tmp, output, tmp / "b3.tsv", files[0])}
 

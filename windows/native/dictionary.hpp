@@ -9,10 +9,7 @@ struct Dictionary {
     Engine make_engine() const { return Engine(sections); }
 };
 
-// Keep a single immutable image, without holding the installer file open.
-inline Dictionary load_indexed_dictionary(const ByteSource& source, std::uint64_t file_size = 0) {
-    // Four sections of up to 65,535 records plus bucket and hint directories.
-    constexpr std::size_t limit = 3 * 1024 * 1024;
+inline std::string read_image(const ByteSource& source, std::uint64_t file_size, std::size_t limit) {
     if (file_size > limit) throw std::runtime_error("A2 too large");
     std::string bytes;
     bytes.reserve(static_cast<std::size_t>(file_size));
@@ -21,11 +18,19 @@ inline Dictionary load_indexed_dictionary(const ByteSource& source, std::uint64_
         if (n > chunk.size() || n > limit - bytes.size()) throw std::runtime_error("A2 too large");
         bytes.append(chunk.data(), n);
     }
-    auto image = std::make_shared<const liukai::Image>(std::move(bytes));
+    return bytes;
+}
+
+// Keep both images immutable, without holding installer files open.
+inline Dictionary load_indexed_dictionary(const ByteSource& source, std::uint64_t file_size = 0,
+                                           std::string extra = {}, bool* extra_loaded = nullptr) {
+    auto image = std::make_shared<const liukai::Image>(read_image(source,file_size,3*1024*1024),std::move(extra));
+    if (extra_loaded) *extra_loaded=image->overflow.has_value();
     Dictionary result;
     if (!image->index[0].size()) return result;
     for (std::size_t at = 0; at < section_count; ++at) {
         result.entries += image->index[at].size();
+        if (image->overflow) result.entries += (*image->overflow)[at].size();
         result.sections[at] = LazyTable<CodeTable>(CodeTable(image, at));
     }
     return result;
