@@ -28,9 +28,12 @@ void generate(int argc, char** argv) {
     const auto scope = load_scope(data / "scope.tsv");
     if (target == "full-rules")
         return generate_full(scope, data, fs::u8path(options.at("--inputs")), fs::u8path(options.at("--out")));
-    auto rows = target == "nonhan" ? generate_nonhan(scope)
-                                   : baseline(scope, data, fs::u8path(options.at("--inputs")));
-    if (target == "nonhan") {
+    // Both targets validate the signed non-Han exclusions against generated rows.
+    auto rows = generate_nonhan(scope);
+    if (target == "pipeline") {
+        const auto han = baseline(scope, data, fs::u8path(options.at("--inputs")));
+        rows.insert(rows.end(), han.begin(), han.end());
+    } else {
         // The CJK Symbols and Punctuation block also contains a numeral.
         // Reuse the standalone numeral inventory without loading Han data.
         for (const auto& [section, form] : scope) {
