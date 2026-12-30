@@ -4,6 +4,8 @@
 
 `readings.tsv` 由 `liu-kai-cli gen-readings` 自 Unicode Unihan Database 18.0.0（`Unihan_Readings.txt` 的 `kMandarin` 欄位）轉換產生。
 
+`shared/decoder/engine/data/variant-links.tsv` 中 `source` 為 `unihan` 的字對，取自同一資料庫的異體字與繁簡字欄位，適用下列同一授權。
+
 ```text
 UNICODE LICENSE V3
 

@@ -133,10 +133,10 @@ inline void finalize(Derivations& rows, const Scope& scope, const Exceptions& ex
     }), rows.end());
 }
 
-inline void write_tables(const fs::path& output, const Derivations& rows) {
+inline void write_tables(const fs::path& output, const Derivations& rows, const std::string& prefix = {}) {
     fs::create_directories(output);
-    std::ofstream table(output / "rows.tsv", std::ios::binary);
-    std::ofstream sources(output / "sources.tsv", std::ios::binary);
+    std::ofstream table(output / (prefix + "rows.tsv"), std::ios::binary);
+    std::ofstream sources(output / (prefix + "sources.tsv"), std::ios::binary);
     table.exceptions(std::ios::badbit | std::ios::failbit);
     sources.exceptions(std::ios::badbit | std::ios::failbit);
     table << "section\tcode\ttext\n";

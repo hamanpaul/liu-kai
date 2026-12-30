@@ -15,6 +15,10 @@ def register(registrar, name):
         for field in ("reason", "report_error", "artifact_dir"):
             if result.get(field):
                 click.echo(f"{field} = {result[field]}")
+        for row in result["results"]:
+            if row["result"] == "Fail":
+                comment = " ".join(row["comment"].split())
+                click.echo(f"{row['case_id']}: {row['result_type']}: {comment}", err=True)
         if result["status"] != "ok" or not result["results"] or result["unfinished_case_ids"] or (
             "Incomplete" in result.get("round_counts", ())
         ):

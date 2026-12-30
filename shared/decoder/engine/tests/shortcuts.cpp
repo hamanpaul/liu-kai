@@ -38,7 +38,7 @@ void reviewed_tests() {
     StructureReader reader(data);
     check(reader.read(U'甲').parts == U"人木八", "an exact masked subtree");
     check(reader.read(U'乙').parts.find(U'?') != std::u32string::npos, "no wildcard match");
-    check(reader.read(U'丙').parts == U"人人口" && reviewed.at(U'丙') == "tbn",
+    check(reader.read(U'丙').parts == U"人人口" && reviewed.at(U'丙') == std::set<std::string>{"tbn"},
           "native cut reused, alternate stays local");
     invalid([&] { load("甲\t木人\tT\tpart\n甲\t木八\tT\tpart\n"); });
     invalid([&] { load("木\t木人\tT\tpart\n"); });
@@ -46,6 +46,18 @@ void reviewed_tests() {
     invalid([&] { load("甲\ttb\tT\talternate\n"); });
     invalid([&] { load("甲\t木人\tT\tunknown\n"); });
     invalid([&] { load("④\t木人\tT\tsubtree\n"); });
+    invalid([&] { load("木\tab\tT\tkey\n"); });
+    invalid([&] { load("木\t[木]人\tT\tspan\n"); });
+    invalid([&] { load("木\ta\tT\tkey\n甲\t[木]人\tT\tpart\n"); });
+    auto more = load("木\ta\tT\tkey\n丙\t[木]人\tT\talternate\n丙\t人木口\tT\talternate\n");
+    check(more.at(U'丙') == std::set<std::string>{"abn","bto"}, "independent alternative cuts");
+    load("木\ta\tT\tkey\n木人\t[木]人\tT\tspan\n");
+    ShortcutRules rules;
+    load_reviewed(data, dir, 'T', &rules);
+    Derivations variants;
+    append_shortcuts(variants, rules, data, U'甲', U"口木人", "otb", 'n', false, {});
+    check(variants.size() == 1 && variants[0].code == "oab" && data.roots.at(U'木') == 't',
+          "a shared cut preserves its surrounding roots and primary key");
     std::ofstream(dir / "roots-GJ.tsv") << "root\tkey\tending\n人\tb\ti\n";
     std::ofstream(dir / "roots-T.tsv") << "root\tkey\tending\n人\tb\te\n";
     load_regional_roots(data, dir, 'T');
@@ -54,7 +66,52 @@ void reviewed_tests() {
     check(data.endings.at(U'人') == 'i', "GJ does not inherit traditional overrides");
 }
 
+void linked_tests() {
+    const fs::path dir("link-test");
+    check(fs::create_directory(dir), "fresh link tests");
+    std::ofstream(dir / "Unihan_OtherMappings.txt")
+        << "U+7532\tkJoyoKanji\t2010\nU+4E01\tkJinmeiyoKanji\t2010:U+7532\n";
+    std::ofstream(dir / "Unihan_IRGSources.txt")
+        << "U+4E01\tkCompatibilityVariant\tU+4E59\n";
+    std::ofstream(dir / "Unihan_Variants.txt")
+        << "U+7532\tkSemanticVariant\tU+4E59<kSource U+7532\n"
+        << "U+4E59\tkTraditionalVariant\tU+4E19\n"
+        << "U+7532\tkSpoofingVariant\tU+4E19\n";
+    const auto t = Section::traditional, g = Section::simplified, j = Section::japanese;
+    const Scope scope{{t,U'甲'},{g,U'乙'},{j,U'丙'},{t,U'丁'},{j,U'乙'}};
+    const auto links = dir / "variant-links.tsv";
+    const auto run = [&](std::string_view entries) {
+        std::ofstream(links) << "section\ttext\tdonor\tsource\n" << entries;
+        std::array<Derivations, 4> groups;
+        groups[0] = {{t,"ta",U'甲',t,U'甲',Kind::primary,Origin::native,"full.structure"},
+                     {t,"tk",U'丁',t,U'丁',Kind::literal,Origin::native,"literal.test"}};
+        groups[1] = {{g,"gb",U'乙',g,U'乙',Kind::shortcut,Origin::native,"shortcut.test"},
+                     {g,"gc",U'乙',g,U'乙',Kind::alternate,Origin::native,"alt.variant.1"},
+                     {g,"gl",U'乙',g,U'乙',Kind::literal,Origin::native,"literal.test"}};
+        groups[3] = {{j,"jc",U'丙',j,U'丙',Kind::alternate,Origin::native,"alt.test"},
+                     {j,"jt",U'乙',j,U'乙',Kind::alternate,Origin::native,"alt.region.T"}};
+        append_linked_readings(links, dir, scope, {&groups[0], &groups[1], &groups[2], &groups[3]});
+        return groups;
+    };
+    const auto rows = run("SIMPLIFIED\t乙\t甲\tunihan\nTRADITIONAL\t甲\t乙\tunihan\n"
+                          "JAPANESE\t丙\t乙\tunihan\n");
+    check(rows[1].size() == 4 && rows[1].back().code == "ta", "reverse annotated edge");
+    check(rows[0].size() == 3 && rows[0].back().code == "gb", "no literal or variant donor");
+    check(rows[3].size() == 3 && rows[3].back().code == "gb", "no second hop");
+    const auto regional = run("JAPANESE\t乙\t乙\tregion\n");
+    check(regional[3].size() == 3 && regional[3].back().code == "gb", "same glyph from another region");
+    const auto public_links = run("TRADITIONAL\t丁\t甲\tunihan\nTRADITIONAL\t丁\t乙\tunihan\n");
+    check(public_links[0].size() == 4, "Japanese and compatibility scalar mappings");
+    invalid([&] { run("TRADITIONAL\t甲\t甲\tregion\n"); });
+    invalid([&] { run("TRADITIONAL\t甲\t乙\tregion\n"); });
+    invalid([&] { run("TRADITIONAL\t甲\t丙\tunihan\n"); }); // spoofing only
+    invalid([&] { run("TRADITIONAL\t甲\t丁\treviewed\n"); }); // literal only
+    invalid([&] { run("TRADITIONAL\t甲\t甲\treviewed\n"); });
+    invalid([&] { run("TRADITIONAL\t甲\t乙\tunihan\nTRADITIONAL\t甲\t乙\tunihan\n"); });
+}
+
 void test() {
+    linked_tests();
     reviewed_tests();
     const auto section = Section::traditional;
     const auto directory = fs::path("synthetic-rules");

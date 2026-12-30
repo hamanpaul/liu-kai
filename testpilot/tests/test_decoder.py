@@ -210,6 +210,8 @@ def test_reference_boundaries(subject, monkeypatch, tmp_path):
         assert (decoder.BASE in child) == (key in ("a2-product", "android-package"))
         if key in readers or key == "a2-rebuild":
             assert "private" not in response["output"]
+            assert "private" not in job["_last_failure"]["comment"]
+            assert response["output"] in job["_last_failure"]["comment"]
 
 
 @pytest.mark.parametrize("case", ["windows-sandbox", "windows-upgrade", "android-upgrade"])
@@ -252,10 +254,15 @@ def test_failed_or_uncertain(subject, monkeypatch):
     worker = Mock(return_value=SimpleNamespace(returncode=2, stderr=b"failed"))
     monkeypatch.setattr(subprocess, "run", worker)
     assert not p.execute_step(case, case["steps"][0], None)["success"]
+    assert case["_last_failure"]["comment"] == "Decoder workload exited with code 2: failed"
+    worker.return_value.stderr = b""
+    case["_attempt_index"] += 1
+    assert not p.execute_step(case, case["steps"][0], None)["success"]
+    assert case["_last_failure"]["comment"] == "Decoder workload exited with code 2"
     for name in (decoder.DATA, decoder.REFERENCE):
         monkeypatch.setenv(name, "private")
-    hidden = cases["b3-compare"]
-    hidden["_attempt_index"] = 3
+    hidden = dict(cases["b3-compare"], _artifact_dir=str(Path(case["_artifact_dir"]) / "reference"))
+    worker.return_value.stderr = b"private"
     assert "private" not in p.execute_step(hidden, hidden["steps"][0], None)["output"]
     worker.side_effect = subprocess.TimeoutExpired("test", 1)
     case["_attempt_index"] += 1
@@ -289,11 +296,18 @@ def test_native_commands(cls, monkeypatch):
     runner = CliRunner()
     orch = Mock()
     monkeypatch.setattr(host_cli, "get_orchestrator", lambda ctx, name: orch)
-    result = dict(status="ok", overall="PASS", results=[{}], unfinished_case_ids=[], artifact_dir="path")
+    result = dict(status="ok", overall="PASS", results=[{"result": "Pass"}],
+                  unfinished_case_ids=[], artifact_dir="path")
     orch.run.return_value = result
     assert runner.invoke(group, [host.name, "--case", "abc", "--repeat", "2"]).exit_code == 0
     orch.run.assert_called_with(host.name, ["abc"], repeat=2)
-    result.update(overall="FAIL")
-    assert runner.invoke(group, [host.name]).exit_code == 1
+    result.update(overall="FAIL", results=[
+        {"result": "Pass", "case_id": "green"},
+        {"result": "Fail", "case_id": "abc", "result_type": "FailTest", "comment": "first line\nsecond line"},
+    ])
+    failed = runner.invoke(group, [host.name])
+    assert failed.exit_code == 1
+    assert "abc: FailTest: first line second line" in failed.output
+    assert "green" not in failed.output
     result.update(unfinished_case_ids=["abc"])
     assert runner.invoke(group, [host.name]).exit_code == 3

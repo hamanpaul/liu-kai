@@ -1,6 +1,6 @@
 # 共用拆字引擎介面（#46，步驟 0）
 
-這份契約供兩條工作線接續實作。現階段 `gen --help` 回傳 0，其他呼叫回傳 2 且不寫檔。三個模組只有宣告，`order` 和 `compare` 尚未實作。九個 TestPilot 測例用整數 `-1` 表示尚未量測。產品仍使用原來的查詢核心和字表。
+這份契約定義共用引擎的產表、排序及驗收介面。產品目前使用既有查詢核心和字表。
 
 ## 產表與來源
 
@@ -10,26 +10,31 @@
 |---|---|---|
 | `rows.tsv` | `section code text` | 每個三元組一列。`code` 為 1 至 4 個 `',.[]abcdefghijklmnopqrstuvwxyz` 內的 ASCII 字元。`text` 為一個 Unicode 純量，排除 NUL、Tab、CR、LF |
 | `sources.tsv` | `section code text input_section input_form kind origin rule_id` | 每個三元組一至多列。每個相異的完整八欄紀錄保留一次，禁止孤立來源 |
+| `overflow-rows.tsv`、`overflow-sources.tsv` | 與上述兩檔分別同欄 | 發行目標的第二層列及來源，前三欄與第一層互斥 |
 | `extensions.tsv` | `section code text` | 字表範圍外的擴充字，另檔交付，排除於五欄與 A2 驗收之外 |
 | `dictionary.tsv` | `section code text freq order` | `order` 的輸出，可直接交給 [compile_index.py](../shared/decoder/compile_index.py) |
+| `overflow-dictionary.tsv` | `section code text freq order` | `order --overflow-out` 的第二層輸出，`freq` 固定為 0，`order` 在每模式內獨立從 0 起算 |
 
 前三欄是輸出鍵。`input_section` 與 `input_form` 是實際取碼的模式與原始字形，字形與 `text` 使用相同的純量限制。`kind` 與 `origin` 各自獨立，值取 C++ 列舉的英文小寫名稱。
 
 - `kind` 為 `primary` 主碼、`alternate` 全碼備選、`shortcut` 簡碼、`kana` 假名、`bopomofo` 注音、`literal` 字面例外。每個輸入模式與字形最多一個不同的主碼。
 - `origin` 為 `native` 本模式、`converted` 繁碼轉簡、`self` 併入的簡體自形碼。本模式的輸入模式及字形等於輸出。後兩者的輸出模式為 `TW_SIMPLIFIED`，分別保留 `TRADITIONAL` 與 `SIMPLIFIED` 的原始輸入、碼、`kind` 和規則 ID。即使繁簡同形也按來源辨識。
 - `rule_id` 是穩定、非空的規則或清單識別碼，僅用 ASCII 字母、數字、點、連字號、底線。簡碼以 `shortcut.<style>` 連回適用清單，字面例外以 `literal.<reason>` 連回原因。多項規則命中同一候選時逐項保留，禁止把主碼、備選與簡碼互相覆蓋。
-- `gen` 以模式、碼的 ASCII 字典序、字的純量值輸出，來源再依其餘欄位的列舉順序、純量值或 ASCII 序排序。此順序只供重現與追溯。候選順序由 `order` 決定。
+- `gen` 以模式及碼的 ASCII 字典序輸出。第一層組內按字的純量值排列，由 `order` 決定正式候選順序。第二層組內直接依候選順序排列。各候選的來源再依其餘欄位的列舉順序、純量值或 ASCII 序排序。
 
 ## 資料與例外
 
-`--data` 指向 `shared/decoder/engine/data/` 的工作副本。只有共用字根與簡速字根映射、至少兩字共用的部件切法以及下列清單可進版控。禁止逐字預拆、具名字形特判、歷代備選聯集、舊索引及待查清單進入生成器。
+`--data` 指向 `shared/decoder/engine/data/` 的工作副本。共用規則及審核過的結構拆法可進版控。獨立拆法記錄字根序列，對應字只記適用範圍與依據。禁止把歷代備選聯集、舊索引、核對用字碼及待查清單交給生成器。
 
 | 檔案 | 欄位 | 用途 |
 |---|---|---|
 | `scope.tsv` | `section text` | 各模式收字集合，只列字 |
 | `shortcuts.tsv` | `section text style` | 每種簡碼樣式一列，`style` 是樣式 ID，字碼由通用規則計算。全碼不得使用適用清單 |
 | `literal.tsv` | `section code text reason` | 核准的字面例外（含符號），原因使用穩定分類 ID |
-| `exclude.tsv` | `section code text reason` | 核准排除的多產，逐類統計。先處理共通規則誤判 |
+| `readings.tsv` | `section text rule_id` | 第一層採用的選用讀法及投影。同一條選用替換也可在清單外產生第二層候選 |
+| `components-reviewed.tsv` | `component parts modes use` | 審核過的部件、子樹、根段、局部字根及獨立拆法 |
+| `variant-links.tsv` | `section text donor source` | 指定可直接借用讀法的字對及依據，含跨區同字及打繁出簡 |
+| `exclude.tsv` | `section code text reason` | 第一層排除的多產，逐類統計。發行目標保留符合第二層條件的漢字列。非漢字排除適用於兩層 |
 | `order.tsv` | `section code op text rank count value` | 僅供排序和權重覆寫使用 |
 
 對每個目標模式先依收字範圍產生碼與來源，再套排除、加字面例外。S6 的輸入是已完成這些步驟的 S4 與 S5 結果。相同模式內的重複鍵、無效樣式、範圍外項目、沒有生成對象的排除、可由規則生成的冗餘例外、排除與字面例外衝突均報錯。簡碼適用鍵含樣式，字面例外與排除鍵各取前三欄。跨模式合併須保留全部來源。S3 單測通用全碼，略過簡碼、字面例外與排除。
@@ -49,18 +54,36 @@
 
 `order` 是模式內從 0 起算的最終行號。預設首位權重為 `100 - 所有較早模式同碼的列數`，有 `head` 時以其值替代。`freq` 為首位權重減 `rank`，跨片段持續累計，再套 `freq` 覆寫。最終權重範圍為 0 至 127。
 
+### 發行候選分層
+
+第一層是現行字表的 71,897 列，保留五欄原值及順序。第二層加入 `mappings.tsv` 的 `alt.opt.*`、`fast.opt.*` 在適用清單外算得的碼，以及 `exclude.tsv` 排除的漢字多產。選用替換沿用各模式與結構條件，逐次直接套在原讀法。打繁出簡沿用轉換規則和打繁出簡的收字範圍，來源保留原模式及字形。`projections.hpp` 的 14 條投影僅依第一層清單啟用。
+
+對應字沿用[一次取讀法的規則](decoder-testpilot.md#對應字讀法)。在拆分兩層前，從三區的直接讀法取一次快照。字面、其他借碼及清單外的選用讀法都不當供體。對應字多產的漢字碼也進第二層，保留 `alt.link.<來源模式>.<十進位碼位>`。打繁出簡先保留直接指定的 `native` 讀法，再合併繁中轉入的 `converted` 和簡中自形的 `self` 讀法。相同候選只列一次，各條來源分開保存。最後以輸出模式的第一層判斷選字鍵。
+
+每個模式的同碼候選最多兩頁，每頁 10 字。`gen` 保留第一層所有列，並由第二層依既有順序補到兩層共 20 字。第一層已達 20 字時，該碼沒有第二層候選。超額候選及其全部來源一併移除，三個平台共用同一產表結果。
+
+第二層同碼沿用通用排序，依類別、有無較長字母碼、Unihan 字頻及 Unicode 純量值排序。較長字母碼依截取前本模式兩層的候選判斷，以保留原有順序。第一層的 `order.tsv` 覆寫與權重只套用在第一層。
+
+### 產品查詢契約
+
+- 一般碼的完整碼查詢以模式及碼分組，先照第一層的原序列出全部候選，再依第二層的 `order` 接上該碼的候選。每層可獨立索引。排序及分頁時保留兩層的先後。
+- 兩頁上限僅適用於同碼候選。同音、注音及萬用字元查詢沿用各自的查詢規則。
+- 各模式分別以第一層判斷是否觸發選字，選字鍵的第 2 至 9 位也只從第一層取值。保留第一層原有字碼的優先權。按鍵依第一層判定為選字時，即使第二層可接成字根，仍先選字。第二層移除這些選字碼的全部候選。
+- 判斷能否繼續接字根、前綴是否有效、智慧鍵盤是否留白及下一鍵提示時，查本模式兩層的聯集。Android 用於續接判斷的 `hasPrefix` 查兩層，`vrsf` 選字分支沿用第一層的判斷。
+- 查碼（由字反查字碼）、推薦碼，以及同音字排序使用的最短碼，均從本模式第一層的字碼中取值。只有該字在第一層完全沒有碼時，才改用本模式第二層的字碼。
+
 ## 命令列與資料隔離
 
 `gen`、其模組和 `order` 使用無平台 API 的 C++17，規則與模組實作放在標頭。`compare` 和測例 workload 使用 Python。下列是實作後共用的呼叫契約。
 
 ```text
 gen --target TARGET --data DIR --out DIR [--inputs DIR] [--extensions FILE]
-order --rows FILE --rules FILE --inputs DIR --out FILE
+order --rows FILE --rules FILE --inputs DIR --out FILE [--overflow-rows FILE --overflow-out FILE]
 python compare.py --target TARGET --rows FILE --sources FILE --out DIR [--bridge DIR | --ordered FILE]
 ```
 
 - `gen` 的 `TARGET` 為 `pipeline`、`nonhan`、`full-rules`、`traditional`、`simplified`、`tw-simplified`、`japanese` 或 `release`。`pipeline` 產四模式的 S1 基線，`nonhan` 產非漢字，`full-rules` 僅產繁中通用全碼，四個模式目標各產指定模式，`release` 產全部模式。輸出目錄接收 `rows.tsv`、`sources.tsv`。除 `nonhan` 外須指定已驗證的公開輸入目錄。`--extensions` 僅供 `release` 另存擴充字。
-- `order` 讀三欄列、`--rules` 指定的 `order.tsv` 與 `--inputs` 內的 Unihan 字頻資料，寫五欄 TSV。不得增刪候選。`gen` 和 `order` 均不接受原表參數。
+- `release` 讀取 `--inputs` 內的 `Unihan_OtherMappings.txt` 與 `Unihan_Readings.txt` 排第二層，並額外寫出已截取的 `overflow-rows.tsv` 和 `overflow-sources.tsv`。`order` 讀三欄列、`--rules` 指定的 `order.tsv` 及同一份 Unihan 排序資料，寫第一層五欄 TSV。成對指定 `--overflow-rows`、`--overflow-out` 時，依第二層三欄列的組內順序寫出五欄檔。`gen` 和 `order` 均不接受原表參數。
 - `compare` 的 `TARGET` 同 `gen`。只有這個程序從自己的環境變數 `LIUKAI_REFERENCE_TSV` 讀取固定基準。預設以三欄集合比對目標範圍，依來源分類，輸出 `report.json`、`missing.tsv`、`extra.tsv`，後兩檔與 `rows.tsv` 同格式。未能說明的缺列列為未分類欠帳，禁止靠碼長推斷用途。逐模式、逐類計數，缺少來源以輸出鍵計數。
 - `--bridge` 僅供管線自驗，在獨立暫存目錄寫出補齊缺列、扣除多產的三欄 `rows.tsv`，不回寫原始生成結果或偽造來源。`--ordered` 對四模式五欄逐列比較，包含行尾缺列、多列。兩參數互斥。有效比對即使發現差異也回傳 0，差異由指標判定。格式錯誤、輸入缺失或雜湊不符回傳非零，不採計數值。
 - S1 自驗依序為四模式 `gen`、`compare --bridge`、臨時列的 `order`、原始列及來源搭配 `compare --ordered`。此時只驗管線，保留各模式實際欠帳。S8 在無舊表、舊索引與待查檔的工作區完成 `gen` 和 `order`，固定輸出雜湊後才執行 `compare --ordered`，禁用補列。驗收共 71,897 列（依模式為 29,022、14,654、14,478、13,743），另用既有 A2 編譯器驗收雜湊。

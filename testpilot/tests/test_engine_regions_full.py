@@ -168,7 +168,7 @@ def test_region_shortcuts(generator, tmp_path, monkeypatch, target, graphics):
         for code, (kind, rule) in sorted(expected.items())]
 
 
-@pytest.mark.parametrize("name", ["mappings.tsv", "shortcuts.tsv", "readings.tsv"])
+@pytest.mark.parametrize("name", ["mappings.tsv", "shortcuts.tsv", "readings.tsv", "variant-links.tsv"])
 def test_region_rejects_linked_rules(tmp_path, monkeypatch, name):
     origin, data = tmp_path / "data", tmp_path / "staged"
     origin.mkdir()
@@ -243,6 +243,33 @@ def test_readings_release_staging(tmp_path, monkeypatch):
         stage(PIPELINE, origin, data)
 
 
+def test_variant_links_stage_all_regions(tmp_path, monkeypatch):
+    origin, public = tmp_path / "engine/data", tmp_path / "inputs"
+    data, inputs, release = tmp_path / "data", tmp_path / "staged", tmp_path / "release"
+    for folder in (origin, public, data, inputs, release):
+        folder.mkdir(parents=True)
+    for name in ("scope.tsv", "mappings.tsv", "variant-links.tsv", "order.tsv"):
+        (origin / name).write_bytes(name.encode())
+    with ZipFile(public / "Unihan.zip", "w") as archive:
+        for name in ("Unihan_IRGSources.txt", "Unihan_OtherMappings.txt", "Unihan_Variants.txt"):
+            archive.writestr(name, b"# synthetic\n")
+    for name in REGIONS["GRAPHICS"]:
+        path = public / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(name.encode())
+        monkeypatch.setitem(REGIONS["GRAPHICS"], name, sha256(path.read_bytes()).hexdigest())
+    monkeypatch.setenv("LIUKAI_BENCH_DATA", str(tmp_path))
+    hashes = {"Unihan.zip": sha256((public / "Unihan.zip").read_bytes()).hexdigest()}
+    graphics = REGIONS["HANS"]
+    STAGE_REGION(dict(PIPELINE, ENGINE=origin.parent, PUBLIC_HASHES=hashes), data, inputs,
+                 graphics, REGIONS["GRAPHICS"][graphics])
+    assert all((inputs / name).read_bytes() == name.encode() for name in REGIONS["GRAPHICS"])
+    stage = runpy.run_path(str(WORK / "engine_release.py"))["stage_rules"]
+    assert "variant-links.tsv" in stage(PIPELINE, origin, release)
+    for folder in (release, data):
+        assert (folder / "variant-links.tsv").read_bytes() == b"variant-links.tsv"
+
+
 @pytest.fixture
 def optional_generator(generator, tmp_path):
     # 林、森共用相同合成根序，驗證選用範圍只到指定模式與字。
@@ -264,6 +291,7 @@ def optional_generator(generator, tmp_path):
     (tmp_path / "ids.txt").write_bytes("U+6797\t林\t⿲木日月\nU+68EE\t森\t⿲木日月\n".encode())
     (tmp_path / "Unihan_IRGSources.txt").write_bytes(b"U+6797\tkTotalStrokes\t8\n")
     (tmp_path / "Unihan_OtherMappings.txt").write_bytes(b"U+6797\tkBigFive\tA440\n")
+    (tmp_path / "Unihan_Readings.txt").write_bytes(b"# synthetic Unihan\n")
     (tmp_path / "Unihan_Variants.txt").write_bytes(b"# synthetic Unihan\n")
     for name in (*REGIONS["DONOR_STROKES"], "animcjk-5bcfade/graphicsJa.txt"):
         (tmp_path / name).parent.mkdir(exist_ok=True)
@@ -279,7 +307,7 @@ def optional_generator(generator, tmp_path):
 
 
 @pytest.mark.parametrize("target", ["traditional", "simplified", "japanese", "tw-simplified", "release"])
-def test_readings_only_emit_selected_rules(optional_generator, tmp_path, target):
+def test_first_layer_only_emits_selected_readings(optional_generator, tmp_path, target):
     result = optional_generator(target, (
         "TRADITIONAL\t林\talt.opt.001\nTRADITIONAL\t林\tfast.opt.002\n"
         "SIMPLIFIED\t林\tfast.opt.002\nSIMPLIFIED\t森\talt.opt.001\n"
@@ -306,12 +334,13 @@ def test_readings_only_emit_selected_rules(optional_generator, tmp_path, target)
             "tdu", "qdu", "tdr", "qdr", "tu", "xdu", "tha"}
 
 
-def test_no_readings_list_disables_optional_rules(optional_generator, tmp_path):
+def test_no_readings_list_keeps_optional_rules_in_overflow_only(optional_generator, tmp_path):
     result = optional_generator("release")
     assert result.returncode == 0, result.stderr
     sources = (tmp_path / "out/sources.tsv").read_text(encoding="utf-8")
     assert ".opt." not in sources
     assert "shortcut.style.ht" in sources and "alt.pair.alt.left--alt.right" in sources
+    assert "alt.opt.001" in (tmp_path / "out/overflow-sources.tsv").read_text(encoding="utf-8")
 
 
 def test_independent_cut_never_combines(optional_generator, tmp_path):

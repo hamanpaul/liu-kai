@@ -29,7 +29,7 @@ def frozen_rows(tmp, output):
 def traditional_rows(tmp, pipeline, env):
     engine = pipeline["ENGINE"]
     allowed = {"mappings.tsv", "readings.tsv", "literal.tsv", "exclude.tsv", "shortcuts.tsv",
-               "components-reviewed.tsv", "roots-T.tsv"}
+               "components-reviewed.tsv", "roots-T.tsv", "variant-links.tsv"}
     lists = {p.name: p for p in (engine / "data").iterdir() if p.name in allowed}
     if "mappings.tsv" not in lists:
         if "readings.tsv" in lists:
@@ -43,6 +43,12 @@ def traditional_rows(tmp, pipeline, env):
 
     # Reuse the verified inputs and binary, keeping S4 lists out of the S3 run.
     inputs = tmp / "inputs"
+    if "variant-links.tsv" in lists:
+        region = runpy.run_path(str(HERE / "engine_simplified.py"))
+        region["stage_hashed_inputs"](inputs, {name: digest for name, digest in region["GRAPHICS"].items()
+                                               if name != region["HANT"]})
+        regional = {f"{kind}-{mode}.tsv" for kind in ("roots", "components") for mode in ("G", "J", "GJ")}
+        lists.update((p.name, p) for p in (engine / "data").iterdir() if p.name in regional)
     with ZipFile(inputs / "Unihan.zip") as archive:
         for name in ("Unihan_OtherMappings.txt", "Unihan_Variants.txt"):
             archive.extract(name, inputs)
