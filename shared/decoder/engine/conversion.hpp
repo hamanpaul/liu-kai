@@ -63,12 +63,13 @@ inline Derivations generate_tw_simplified(const Derivations& traditional,
     const auto variants = conversion_detail::read_simplified_variants(unihan_variants);
     constexpr auto section = Section::tw_simplified;
     std::map<char32_t, std::set<std::string>> self_codes;
-    std::set<char32_t> self_with_long_code;
+    std::map<char32_t, std::size_t> longest_self_code;
     for (const auto& source : simplified) {
         require(source.section == Section::simplified, "invalid simplified derivation");
         if (!scope.count({section, source.text})) continue;
         self_codes[source.text].insert(source.code);
-        if (source.code.size() > conversion_detail::short_code_limit) self_with_long_code.insert(source.text);
+        auto& length = longest_self_code[source.text];
+        length = std::max(length, source.code.size());
     }
     const auto has_self_code = [&](char32_t text, const std::string& code) {
         const auto entry = self_codes.find(text);
@@ -81,8 +82,12 @@ inline Derivations generate_tw_simplified(const Derivations& traditional,
         const auto emit = [&](char32_t target) {
             if (!scope.count({section, target})) return;
             converted_codes[target].insert(source.code);
-            if (source.code.size() > conversion_detail::short_code_limit && self_with_long_code.count(target) &&
-                !has_self_code(target, source.code)) return;
+            const auto own = longest_self_code.find(target);
+            if (own != longest_self_code.end() && !has_self_code(target, source.code)) {
+                if (source.code.size() > conversion_detail::short_code_limit &&
+                    own->second > conversion_detail::short_code_limit) return;
+                if (source.kind == Kind::primary && own->second >= source.code.size()) return;
+            }
             auto row = source;
             row.section = section;
             row.text = target;
@@ -110,8 +115,14 @@ inline Derivations generate_tw_simplified(const Derivations& traditional,
     for (const auto& source : simplified) {
         if (!scope.count({section, source.text})) continue;
         const auto converted = converted_codes.find(source.text);
-        if (source.code.size() <= conversion_detail::short_code_limit && converted != converted_codes.end() &&
-            !converted->second.count(source.code)) continue;
+        if (converted != converted_codes.end() && !converted->second.count(source.code)) {
+            if (source.code.size() <= conversion_detail::short_code_limit) continue;
+            // A v extension cannot inherit a suppressed two-key self code.
+            if (source.code.size() == conversion_detail::short_code_limit + 1 && source.code.back() == 'v') {
+                const auto prefix = source.code.substr(0, conversion_detail::short_code_limit);
+                if (has_self_code(source.text, prefix) && !converted->second.count(prefix)) continue;
+            }
+        }
         auto row = source;
         row.section = section;
         row.origin = Origin::self;

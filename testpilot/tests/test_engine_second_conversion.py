@@ -38,6 +38,12 @@ int main(int argc, char** argv) {
                                   Kind::alternate, Origin::native, "root.alternate"});
             simplified.push_back({Section::simplified, "ghi", U'\u4e02', Section::simplified, U'\u4e02',
                                   Kind::literal, Origin::native, "literal.sample"});
+            simplified.push_back({Section::simplified, "gh", U'\u4e02', Section::simplified, U'\u4e02',
+                                  Kind::alternate, Origin::native, "root.alternate"});
+            simplified.push_back({Section::simplified, "ghv", U'\u4e02', Section::simplified, U'\u4e02',
+                                  Kind::shortcut, Origin::native, "shortcut.style.htv"});
+            simplified.push_back({Section::simplified, "efg", U'\u4e05', Section::simplified, U'\u4e05',
+                                  Kind::primary, Origin::native, "root.primary"});
             simplified.push_back({Section::simplified, "hij", U'\u4e06', Section::simplified, U'\u4e06',
                                   Kind::primary, Origin::native, "root.primary"});
         }
@@ -142,6 +148,9 @@ def test_short_keys_and_ambiguous_targets_use_mode_evidence(probe, tmp_path):
     assert "TW_SIMPLIFIED\tghi\t丂" in rows
     assert "TW_SIMPLIFIED\tab\t𠀀" not in rows
     assert "TW_SIMPLIFIED\tf\t丂" not in rows
+    assert "TW_SIMPLIFIED\tghv\t丂" not in rows
+    assert "TW_SIMPLIFIED\te\t丅" not in rows
+    assert "TW_SIMPLIFIED\tefg\t丅" in rows
     assert "TW_SIMPLIFIED\thij\t丆" not in rows
     assert "TW_SIMPLIFIED\txyz\t丂" not in rows
     assert "TW_SIMPLIFIED\txyz\t𠀀" in rows
