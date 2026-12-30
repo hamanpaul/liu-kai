@@ -14,7 +14,7 @@ def test_release_appends_rule_readings_without_claiming_selection_keys(tmp_path)
     data.mkdir()
     inputs.mkdir()
     (inputs / "animcjk-5bcfade").mkdir()
-    forms = "林杉森松桐枝梅柳村"
+    forms = "林杉森松桐枝梅柳村柏杏"
     files = {
         data / "scope.tsv": "section\ttext\n" + "".join(f"{SECTION}\t{form}\n" for form in forms)
         + f"{CONVERTED}\t字\n",
@@ -26,7 +26,7 @@ def test_release_appends_rule_readings_without_claiming_selection_keys(tmp_path)
         + "fast.opt.qv\t木木\tq\tv\tany\tT\n",
         data / "readings.tsv": f"section\ttext\trule_id\n{SECTION}\t林\talt.opt.reading\n",
         data / "literal.tsv": "section\tcode\ttext\treason\n"
-        + "".join(f"{SECTION}\tx\t{form}\tfixture\n" for form in forms)
+        + "".join(f"{SECTION}\tx\t{form}\tfixture\n" for form in "林森桐枝梅柳村柏杏")
         + f"{SECTION}\txr\t林\tfixture\n{SECTION}\tq\t林\tfixture\n",
         data / "exclude.tsv": f"section\tcode\ttext\treason\n{SECTION}\tttn\t松\tfixture\n"
         f"{CONVERTED}\tabn\t字\tfixture\n",
@@ -83,3 +83,28 @@ def test_release_appends_rule_readings_without_claiming_selection_keys(tmp_path)
     sources = entries("overflow-sources.tsv")
     assert {tuple(row[:3]) for row in sources} == {tuple(row[:3]) for row in second}
     assert [CONVERTED, "xv", "字", SECTION, "林", "shortcut", "converted", "shortcut.fast.opt.xv"] in sources
+
+    def next_roots(rows, section, prefix):
+        return {code[len(prefix)] for mode, code, *_ in rows
+                if mode == section and len(code) > len(prefix) and code.startswith(prefix)}
+
+    assert next_roots(first, CONVERTED, "a") == set()
+    assert next_roots(first + second, CONVERTED, "a") == {"b"}
+    assert next_roots(first + second, CONVERTED, "ab") == {"n"}
+    assert next_roots(first + second, SECTION, "x") == {"r"}
+    assert "v" in next_roots(first + second, CONVERTED, "x")
+    for section, code, *_ in second:
+        for length, key in enumerate(code):
+            assert key in next_roots(first + second, section, code[:length])
+
+    def reverse_codes(rows, section, text):
+        return {code for mode, code, candidate, *_ in rows if mode == section and candidate == text}
+
+    first_codes = reverse_codes(first, SECTION, "杉")
+    assert first_codes == {"ttn"}
+    assert "qv" in reverse_codes(second, SECTION, "杉")
+    assert min(first_codes or reverse_codes(second, SECTION, "杉"), key=len) == "ttn"
+    assert reverse_codes(first, SECTION, "松") == set()
+    fallback_codes = reverse_codes(first, SECTION, "松") or reverse_codes(second, SECTION, "松")
+    assert fallback_codes == {"abn", "qv", "ttn", "xr"}
+    assert min(map(len, fallback_codes)) == 2
