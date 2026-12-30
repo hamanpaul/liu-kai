@@ -1,0 +1,13 @@
+id: decoder-engine-release
+name: 驗證獨立產表的五欄、來源、欠帳及 A2 雜湊
+steps:
+  - id: run
+    action: engine-release
+    timeout: 900
+pass_criteria:
+  - {metric: row_mismatch, equals: 0}
+  - {metric: a2_hash_match, equals: 1}
+  - {metric: reference_free, equals: 1}
+  - {metric: missing_sources, equals: 0}
+  - {metric: unresolved, equals: 0}
+  - {metric: unexcluded_extra, equals: 0}

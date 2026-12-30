@@ -1,0 +1,11 @@
+id: decoder-windows-upgrade
+name: 沙盒驗證升級失敗回滾與 0.1.6 輸入，再升級至 A2，核對相容字表、八項實際輸入及卸載清理
+steps:
+  - id: run
+    action: windows-upgrade
+    timeout: 900
+pass_criteria:
+  - {metric: installed_image, equals: 1}
+  - {metric: os_input_cases, equals: 8}
+  - {metric: focus_shift, equals: 1}
+  - {metric: upgraded_and_removed, equals: 1}

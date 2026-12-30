@@ -1,0 +1,31 @@
+id: hw-a2-product
+name: 內建 A2 的繁中單碼與多碼皆能上屏
+description: 使用 APK 內建索引，逐字輸入 a、oek 和 ci，核對實際輸入框內容。
+topology:
+  devices:
+    EMU:
+      role: dut
+      transport: adb
+      note: Android 模擬器（testbed.yaml 的 serial）
+preconditions:
+  table: bundled
+mutates_table: true
+steps:
+- id: st
+  action: ime_state
+  target: EMU
+- id: type
+  action: keys
+  target: EMU
+  keys: [a, SPACE, o, e, k, SPACE, c, i, SPACE]
+- id: read
+  action: read_field
+  target: EMU
+  field: plain
+pass_criteria:
+- field: st.table_loaded
+  operator: equals
+  value: true
+- field: read.text
+  operator: equals
+  value: 對嘸中

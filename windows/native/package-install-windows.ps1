@@ -45,7 +45,7 @@ try {
         throw '套件 manifest 不是有效的 x64 發佈格式。'
     }
     # 恰好 12 列、不得重複，又全部屬於這 12 個名稱，就代表沒有缺檔。
-    $names = 'BoshiamyTsf.dll', 'LiuKaiLookup.exe', 'LiuKaiSettings.exe', 'dictionary.tsv', 'readings.tsv',
+    $names = 'BoshiamyTsf.dll', 'LiuKaiLookup.exe', 'LiuKaiSettings.exe', 'dictionary.a2', 'readings.tsv',
         'recommended-codes.tsv', 'recommended-codes-source.json', 'phonetic-candidates.tsv',
         'phonetic-candidates-source.json', 'THIRD_PARTY_NOTICES.md' |
         ForEach-Object { "versions/$($manifest.version)/x64/$_" }

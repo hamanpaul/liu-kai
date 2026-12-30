@@ -14,7 +14,7 @@ static std::filesystem::path installed_dictionary(HINSTANCE instance) {
     std::wstring executable(32768, L'\0');
     const DWORD length = GetModuleFileNameW(instance, executable.data(), executable.size());
     if (!length || length >= executable.size()) throw std::runtime_error("could not locate executable directory");
-    return std::filesystem::path(executable.c_str()).replace_filename(L"dictionary.tsv");
+    return std::filesystem::path(executable.c_str()).replace_filename(L"dictionary.a2");
 }
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
@@ -25,7 +25,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int) {
         const std::filesystem::path path = argc > 1 ? argv.get()[1] : installed_dictionary(instance);
         std::ifstream input(path, std::ios::binary);
         if (!input) return fail(L"找不到字表：\n" + path.wstring(), 2);
-        const Dictionary dictionary = load_dictionary(input);
+        const Dictionary dictionary = path.extension() == L".a2"
+            ? load_indexed_dictionary(source_of(input)) : load_dictionary(input);
         if (!dictionary.entries) throw std::runtime_error("dictionary contains no entries");
 
         RecommendedCodes recommended;

@@ -15,14 +15,7 @@ class Lookup {
     const CodeTable& table(Mode mode) const { return dictionary_.sections[static_cast<std::size_t>(mode)].get(); }
     // '?' matches one character of the code, '*' any number of them.
     static bool wildcard(std::string_view pattern, std::string_view code) {
-        std::size_t p = 0, c = 0, star = pattern.npos, retry = 0;
-        while (c < code.size()) {
-            if (p < pattern.size() && (pattern[p] == '?' || pattern[p] == code[c])) { ++p; ++c; }
-            else if (p < pattern.size() && pattern[p] == '*') { star = p++; retry = c; }
-            else if (star != pattern.npos) { p = star + 1; c = ++retry; }
-            else return false;
-        }
-        return pattern.find_first_not_of('*', p) == pattern.npos;
+        return liukai::wildcard(pattern, code);
     }
 
 public:
@@ -31,8 +24,7 @@ public:
     explicit Lookup(Dictionary&&) = delete;
 
     std::vector<std::string> text(const std::string& value, Mode mode) const {
-        const auto codes = table(mode).codes_of(value);
-        std::vector<std::string> result(codes.begin(), codes.end());
+        auto result = table(mode).codes_of(value);
         std::sort(result.begin(), result.end());
         return result;
     }

@@ -1,0 +1,20 @@
+id: decoder-b3-compare
+name: 核對 B2 和 B3 的配對、首選及完整候選順序
+steps:
+  - id: run
+    action: compare
+    timeout: 300
+pass_criteria:
+  - {metric: ref_pairs, equals: 71897}
+  - {metric: ref_keys, equals: 56620}
+  - {metric: hit, equals: 29343}
+  - {metric: usable, equals: 27888}
+  - {metric: top, equals: 22901}
+  - {metric: full, equals: 18694}
+  - {metric: full_loss, equals: 286}
+  - {metric: extra_keys, equals: 38229}
+  - {metric: different_lists, equals: 37926}
+  - {metric: lost_hits, equals: 0}
+  - {metric: geometry, equals: 397}
+  - {metric: order, equals: 206}
+  - {metric: short, equals: 301}

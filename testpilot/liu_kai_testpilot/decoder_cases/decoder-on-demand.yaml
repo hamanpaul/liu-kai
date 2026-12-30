@@ -1,0 +1,18 @@
+id: decoder-on-demand
+name: 用固定 B2 主表與 B3 增量比較單查、按需查詢與每鍵雙查
+steps:
+  - id: run
+    action: demand
+    timeout: 360
+pass_criteria:
+  - {metric: b2_pairs, equals: 79806}
+  - {metric: extension_pairs, equals: 6345}
+  - {metric: extension_keys, equals: 6018}
+  - {metric: probes_per_index, equals: 3817216}
+  - {metric: demand_0_reads, equals: 0}
+  - {metric: eager_0_reads, equals: 96271}
+  - {metric: demand_1_reads, equals: 256}
+  - {metric: demand_10_reads, equals: 2565}
+  - {metric: demand_100_reads, equals: 25656}
+  - {metric: main_100_reads, equals: 0}
+  - {metric: samples, equals: 972}

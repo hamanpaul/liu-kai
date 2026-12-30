@@ -1,0 +1,9 @@
+id: decoder-engine-pipeline
+name: 核對管線自驗的五欄列序及產表隔離
+steps:
+  - id: run
+    action: engine-pipeline
+    timeout: 900
+pass_criteria:
+  - {metric: row_mismatch, equals: 0}
+  - {metric: reference_free, equals: 1}

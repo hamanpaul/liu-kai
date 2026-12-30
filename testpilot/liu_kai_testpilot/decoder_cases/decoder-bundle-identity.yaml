@@ -1,0 +1,8 @@
+id: decoder-bundle-identity
+name: 離線核對 Android 0.1.5 封裝字表與 Windows 0.1.6 四模式的內容與權重
+steps:
+  - id: run
+    action: bundle
+    timeout: 300
+pass_criteria:
+  - {metric: bundle_identical, equals: 1}

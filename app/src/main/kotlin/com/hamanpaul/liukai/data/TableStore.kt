@@ -1,8 +1,12 @@
 package com.hamanpaul.liukai.data
 
 import android.content.Context
+import com.hamanpaul.liukai.BuildConfig
+import com.hamanpaul.liukai.core.engine.Language
 import com.hamanpaul.liukai.core.reading.Readings
 import com.hamanpaul.liukai.core.table.*
+import com.hamanpaul.liukai.decoder.NativeIndex
+import com.hamanpaul.liukai.decoder.NativeTable
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
@@ -13,7 +17,26 @@ import java.nio.file.StandardCopyOption.*
  * 已載入的字表，給 IME 與設定頁使用。[bundled]：目前字表來自 APK 內建（尚未匯入其他字表）；
  * [stamp]：編譯時字表檔與自訂字詞的變更戳記。
  */
-class LoadedTables(val image: TableImage, val bundled: Boolean, internal val stamp: Long)
+class LoadedTables(
+    val traditional: CodeLookup,
+    val readings: Readings,
+    val others: Map<Language, CodeLookup>,
+    val report: String,
+    val bundled: Boolean,
+    internal val stamp: Long,
+)
+
+/** APK 內的資料只開一次，所有輸入與分析工作階段共用，生命週期跟隨程序。 */
+private class BuiltIn(context: Context) {
+    private val index = NativeIndex(context.assets.open("dictionary.a2").readAllAndClose())
+    private val base = NativeTable(index, Language.TRADITIONAL.ordinal)
+    private val others = Language.entries.drop(1).associateWith { NativeTable(index, it.ordinal) }
+    private val readings = Readings.loadBundled()
+    private val report = context.assets.open("dictionary-report.txt").readAllAndClose().toString(Charsets.UTF_8)
+
+    fun load(phrases: List<UserPhrase>, stamp: Long) =
+        LoadedTables(base.withUserPhrases(phrases), readings, others, report, true, stamp)
+}
 
 /** 讀完整個串流後關閉；讀取失敗也會關閉。 */
 fun InputStream.readAllAndClose(): ByteArray = use { it.readBytes() }
@@ -47,6 +70,7 @@ object TableStore {
     private const val BUNDLED_FLAG = "table.bundled"
 
     private var cached: LoadedTables? = null
+    private var builtIn: BuiltIn? = null
 
     private fun file(context: Context, name: String) = File(context.filesDir, name)
 
@@ -84,21 +108,30 @@ object TableStore {
     @Synchronized
     fun load(context: Context): LoadedTables? {
         val table = file(context, TABLE)
-        seedBundled(context.filesDir) { context.assets.open("bundled.liutable") }
+        if (!BuildConfig.BUNDLED_A2) seedBundled(context.filesDir) { context.assets.open("bundled.liutable") }
+        val bundled = file(context, BUNDLED_FLAG).exists()
+        // An old seeded copy may be superseded by the new APK. An explicitly
+        // imported table always wins, even if the import is unreadable.
+        val phrases = UserPhraseStore.stamp(context)
+        if (BuildConfig.BUNDLED_A2 && (if (table.exists()) bundled else !file(context, SEEDED_MARKER).exists())) {
+            cached?.let { if (it.bundled && it.stamp == phrases) return it }
+            val source = builtIn ?: BuiltIn(context).also { builtIn = it }
+            return source.load(UserPhraseStore.load(context), phrases).also { cached = it }
+        }
         if (!table.exists()) {
             cached = null
             return null
         }
         // 字表檔或自訂字詞（加字加詞）有變更時重新編譯
-        val stamp = stamp(table) * 31 + UserPhraseStore.stamp(context)
-        cached?.let { if (it.stamp == stamp) return it }
+        val stamp = stamp(table) * 31 + phrases
+        cached?.let { if (it.bundled == bundled && it.stamp == stamp) return it }
         // 編譯結果存在快取目錄，下次啟動直接對應到記憶體；app 更新（APK 檔變更）後重新編譯
         val imageStamp = stamp * 31 + File(context.packageCodePath).lastModified()
         val image = TableImage.open(image(context), imageStamp) {
             val bundle = TableBundle.read(table.readBytes().inputStream())
             TableImage.compile(bundle, UserPhraseStore.load(context), Readings.loadBundled())
         }
-        return LoadedTables(image, file(context, BUNDLED_FLAG).exists(), stamp).also { cached = it }
+        return LoadedTables(image.traditional, image.readings, image.others, image.report, bundled, stamp).also { cached = it }
     }
 
     @Synchronized

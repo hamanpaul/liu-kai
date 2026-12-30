@@ -1,5 +1,6 @@
 # Gradle / Android
 .gradle/
+.cxx/
 build/
 local.properties
 *.iml
@@ -17,3 +18,5 @@ liu70_*
 liu5.db
 *.lime
 e2e-out/
+# TestPilot Core creates a default testbed during CLI discovery.
+/configs/testbed.yaml

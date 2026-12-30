@@ -1,0 +1,10 @@
+id: decoder-android-package
+name: 建置含 A2 的 Android APK，檢查四種 ABI 及共用產品雜湊
+steps:
+  - id: run
+    action: android-package
+    timeout: 900
+pass_criteria:
+  - {metric: image_verified, equals: 1}
+  - {metric: abis, equals: 4}
+  - {metric: dictionary_bytes, equals: 587912}

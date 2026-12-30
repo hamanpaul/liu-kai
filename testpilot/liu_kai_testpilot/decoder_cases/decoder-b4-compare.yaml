@@ -1,0 +1,19 @@
+id: decoder-b4-compare
+name: 凍結 B4 後核對兩種部件策略的字碼、首選與完整候選
+steps:
+  - id: run
+    action: b4-compare
+    timeout: 360
+pass_criteria:
+  - {metric: b3_hit, equals: 29343}
+  - {metric: b4_lost_hits, equals: 0}
+  - {metric: b4_generated, equals: 102229}
+  - {metric: compact_generated, equals: 42100}
+  - {metric: b4_alias, equals: 1}
+  - {metric: b4_hit, equals: 29837}
+  - {metric: b4_full, equals: 18652}
+  - {metric: b4_top, equals: 23144}
+  - {metric: b4_extra_keys, equals: 47634}
+  - {metric: compact_hit, equals: 26120}
+  - {metric: compact_full, equals: 17976}
+  - {metric: compact_extra_keys, equals: 10045}

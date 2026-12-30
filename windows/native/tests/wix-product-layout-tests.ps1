@@ -10,7 +10,10 @@ if(-not $LegacyMigration){
 }
 $view=$db.OpenView('SELECT `FileName` FROM `File`');$view.Execute();$actual=@()
 while($row=$view.Fetch()){$parts=$row.StringData(1).Split('|');$actual+= $parts[$parts.Length-1]}
-$expected=@('LiuKaiInstaller.exe','LiuKaiRegister.exe','branding.dll','package-manifest.json','BoshiamyTsf.dll','LiuKaiLookup.exe','LiuKaiSettings.exe','dictionary.tsv','readings.tsv','recommended-codes.tsv','recommended-codes-source.json','phonetic-candidates.tsv','phonetic-candidates-source.json','THIRD_PARTY_NOTICES.md','recover-legacy-profile.ps1','legacy-prepared-root.ps1','legacy-recovery-policy.ps1','legacy-recovery-observe.ps1','legacy-recovery-transaction.ps1','legacy-recovery-adapter.ps1','legacy-recovery-backup.ps1','legacy-recovery-registry.ps1','legacy-owner-marker.ps1','legacy-history-probe.exe','collect-install-diagnostics.ps1')
+$expected=@('LiuKaiInstaller.exe','LiuKaiRegister.exe','branding.dll','package-manifest.json','BoshiamyTsf.dll','LiuKaiLookup.exe','LiuKaiSettings.exe','dictionary.a2','readings.tsv','recommended-codes.tsv','recommended-codes-source.json','phonetic-candidates.tsv','phonetic-candidates-source.json','THIRD_PARTY_NOTICES.md','recover-legacy-profile.ps1','legacy-prepared-root.ps1','legacy-recovery-policy.ps1','legacy-recovery-observe.ps1','legacy-recovery-transaction.ps1','legacy-recovery-adapter.ps1','legacy-recovery-backup.ps1','legacy-recovery-registry.ps1','legacy-owner-marker.ps1','legacy-history-probe.exe','collect-install-diagnostics.ps1')
+# The R64 migration patch only updates its uninstall action. Its original
+# payload must retain the TSV, while every newly built MSI must contain A2.
+if($LegacyMigration){$expected[$expected.IndexOf('dictionary.a2')]='dictionary.tsv'}
 if($actual.Count -ne $expected.Count -or @($actual|Select-Object -Unique).Count -ne $expected.Count){throw 'Unexpected MSI file count or duplicate names.'}
 foreach($name in $expected){if($name -cnotin $actual){throw "Expected MSI payload file missing: $name"}}
 $view=$db.OpenView('SELECT `Condition` FROM `LaunchCondition`');$view.Execute();$conditions=@()
@@ -45,6 +48,21 @@ if(-not $LegacyMigration){
 }
 $view=$db.OpenView('SELECT * FROM `InstallExecuteSequence`');$view.Execute();$sequence=@{}
 while($row=$view.Fetch()){$sequence[$row.StringData(1)]=[pscustomobject]@{condition=$row.StringData(2);order=$row.IntegerData(3)}}
+if(-not $LegacyMigration){
+  # The sequence alone cannot distinguish deferred work from commit-only work.
+  foreach($case in @(@('UndoUpgradeView',17665),@('CreateUpgradeView',17409),@('CommitUpgradeView',17921))){
+    $name=$case[0]
+    if($actions[$name][0] -ne $case[1] -or $actions[$name][1] -cne 'UserContext' -or $actions[$name][2] -cne $name -or
+       $sequence[$name].condition -cne 'NOT Installed AND WIX_UPGRADE_DETECTED AND LIUKAIPREVIOUSTABLE'){
+      throw "Invalid upgrade compatibility action: $name"
+    }
+  }
+  if(-not ($sequence['RecoverLegacyOrphan'].order -lt $sequence['UndoUpgradeView'].order -and
+           $sequence['UndoUpgradeView'].order -lt $sequence['CreateUpgradeView'].order -and
+           $sequence['CreateUpgradeView'].order -lt $sequence['RegisterFresh'].order -and
+           $sequence['RegisterFresh'].order -lt $sequence['CommitUpgradeView'].order -and
+           $sequence['CommitUpgradeView'].order -lt $sequence['InstallFinalize'].order)){throw 'Invalid upgrade compatibility order.'}
+}
 if(-not ($sequence['InstallInitialize'].order -lt $sequence['CaptureUserContext'].order -and $sequence['CaptureUserContext'].order -lt $sequence['PrepareFreshRegistration'].order -and $sequence['PrepareFreshRegistration'].order -lt $sequence['ValidateUserContext'].order -and $sequence['ValidateUserContext'].order -lt $sequence['RollbackFresh'].order -and $sequence['InstallFiles'].order -lt $sequence['CollectInstallFailure'].order -and $sequence['CollectInstallFailure'].order -lt $sequence['RollbackFresh'].order -and $sequence['RollbackFresh'].order -lt $sequence['RecoverLegacyOrphan'].order -and $sequence['RecoverLegacyOrphan'].order -lt $sequence['RegisterFresh'].order -and $sequence['RegisterFresh'].order -lt $sequence['InstallFinalize'].order)){throw 'Invalid registration action order.'}
 if(-not $LegacyMigration){
   if(-not ($sequence['RegisterFresh'].order -lt $sequence['ResumeDoctorAfterUpgrade'].order -and $sequence['ResumeDoctorAfterUpgrade'].order -lt $sequence['InstallFinalize'].order)){throw 'Invalid Doctor resume action order.'}

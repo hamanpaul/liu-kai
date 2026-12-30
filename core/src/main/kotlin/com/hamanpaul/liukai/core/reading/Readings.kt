@@ -1,5 +1,6 @@
 package com.hamanpaul.liukai.core.reading
 
+import com.hamanpaul.liukai.core.table.CodeLookup
 import com.hamanpaul.liukai.core.table.CompiledTable
 import com.hamanpaul.liukai.core.table.TableEntry
 
@@ -23,11 +24,11 @@ class Readings internal constructor(data: Lazy<CompiledTable>) {
         return Long.MAX_VALUE
     }
 
-    fun homophones(ch: String, table: CompiledTable): List<String> =
+    fun homophones(ch: String, table: CodeLookup): List<String> =
         of(ch).firstOrNull()?.let { homophonesByReading(it, table) }.orEmpty()
 
     /** Look up characters whose first (primary) reading exactly matches [readingKey]. */
-    fun homophonesByReading(readingKey: String, table: CompiledTable): List<String> {
+    fun homophonesByReading(readingKey: String, table: CodeLookup): List<String> {
         val found = ArrayList<Homophone>()
         data.eachRowOf(readingKey) { row ->
             val text = data.code(row)
@@ -39,15 +40,8 @@ class Readings internal constructor(data: Lazy<CompiledTable>) {
     }
 
     /** 字表沒有這個字時為 null。 */
-    private fun homophoneOf(text: String, grade: Long, table: CompiledTable): Homophone? {
-        val codes = ArrayList<String>()
-        var freq = 0L
-        table.eachRowOf(text) {
-            codes += table.code(it)
-            freq = maxOf(freq, table.freq(it))
-        }
-        return codes.firstOrNull()?.let { Homophone(text, grade, it, freq) }
-    }
+    private fun homophoneOf(text: String, grade: Long, table: CodeLookup): Homophone? =
+        table.readingRank(text)?.let { (code, frequency) -> Homophone(text, grade, code, frequency) }
 
     private class Homophone(val text: String, val grade: Long, val code: String, val freq: Long)
 
@@ -69,7 +63,8 @@ class Readings internal constructor(data: Lazy<CompiledTable>) {
         }
 
         /** 讀取打包在 core 內的 `/readings.tsv`（由 cli gen-readings 產生，隨 core 一起發佈）。 */
-        fun loadBundled(): Readings =
-            parse(Readings::class.java.getResource("/readings.tsv")!!.readText().lineSequence())
+        fun loadBundled(): Readings = Readings(lazy {
+            parse(Readings::class.java.getResource("/readings.tsv")!!.readText().lineSequence()).data
+        })
     }
 }

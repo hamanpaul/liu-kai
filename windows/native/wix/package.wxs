@@ -25,6 +25,11 @@
     <Property Id="LIUKAIRUNTIMEVERSION" Value="$(var.RuntimeVersion)" />
     <Property Id="MSIRESTARTMANAGERCONTROL" Value="DisableShutdown" />
     <Property Id="LIUKAIBUNDLEUPGRADE" Secure="yes" />
+    <Property Id="LIUKAIPREVIOUSTABLE" Secure="yes">
+      <DirectorySearch Id="FindPreviousTables" Path="[ProgramFiles64Folder]LiuKai\versions" Depth="2">
+        <FileSearch Name="dictionary.tsv" />
+      </DirectorySearch>
+    </Property>
     <Property Id="LIUKAISAFEREMOVAL" Secure="yes">
       <RegistrySearch Id="FindSafeRemoval" Root="HKLM" Key="Software\LiuKai\MSI\{7E8341DC-CE5A-4A3A-A6BC-2C5E70FEFC39}"
                       Name="SafeRetire" Type="raw" />
@@ -48,6 +53,12 @@
     <CustomAction Id="ValidateUserContext" BinaryRef="UserContext" DllEntry="ValidateUserContext" Execute="deferred"
         TerminalServerAware="yes" />
     <CustomAction Id="PrepareFreshRegistration" BinaryRef="UserContext" DllEntry="PrepareFreshRegistration" />
+    <CustomAction Id="UndoUpgradeView" BinaryRef="UserContext" DllEntry="UndoUpgradeView" Execute="rollback"
+        TerminalServerAware="yes" />
+    <CustomAction Id="CreateUpgradeView" BinaryRef="UserContext" DllEntry="CreateUpgradeView" Execute="deferred"
+        TerminalServerAware="yes" />
+    <CustomAction Id="CommitUpgradeView" BinaryRef="UserContext" DllEntry="CommitUpgradeView" Execute="commit"
+        TerminalServerAware="yes" />
     <CustomAction Id="RecoverLegacyOrphan" BinaryRef="UserContext" DllEntry="RecoverLegacyOrphan" Execute="deferred"
         TerminalServerAware="yes" />
     <CustomAction Id="RegisterFresh" BinaryRef="UserContext" DllEntry="RegisterFresh" Execute="deferred"
@@ -86,8 +97,14 @@
       <Custom Action="CollectInstallFailure" After="InstallFiles" Condition="NOT Installed" />
       <Custom Action="RollbackFresh" After="CollectInstallFailure" Condition="NOT Installed" />
       <Custom Action="RecoverLegacyOrphan" After="RollbackFresh" Condition="NOT Installed" />
-      <Custom Action="RegisterFresh" After="RecoverLegacyOrphan" Condition="NOT Installed" />
-      <Custom Action="ResumeDoctorAfterUpgrade" After="RegisterFresh"
+      <Custom Action="UndoUpgradeView" After="RecoverLegacyOrphan"
+          Condition="NOT Installed AND WIX_UPGRADE_DETECTED AND LIUKAIPREVIOUSTABLE" />
+      <Custom Action="CreateUpgradeView" After="UndoUpgradeView"
+          Condition="NOT Installed AND WIX_UPGRADE_DETECTED AND LIUKAIPREVIOUSTABLE" />
+      <Custom Action="RegisterFresh" After="CreateUpgradeView" Condition="NOT Installed" />
+      <Custom Action="CommitUpgradeView" After="RegisterFresh"
+          Condition="NOT Installed AND WIX_UPGRADE_DETECTED AND LIUKAIPREVIOUSTABLE" />
+      <Custom Action="ResumeDoctorAfterUpgrade" After="CommitUpgradeView"
           Condition="NOT Installed AND WIX_UPGRADE_DETECTED AND LIUKAIDOCTORCAPABLE = &quot;1&quot;" />
       <Custom Action="PrepareRemoval" After="InstallInitialize" Condition="REMOVE=&quot;ALL&quot;" />
       <Custom Action="UndoDoctorStopForUpgrade" Before="StopDoctorForUpgrade"
@@ -149,7 +166,10 @@
               <Component Id="Tsf"><File Id="TsfFile" Source="$(var.RuntimeRoot)\BoshiamyTsf.dll" /></Component>
               <Component Id="Lookup"><File Source="$(var.RuntimeRoot)\LiuKaiLookup.exe" /></Component>
               <Component Id="Settings"><File Source="$(var.RuntimeRoot)\LiuKaiSettings.exe" /></Component>
-              <Component Id="Dictionary"><File Source="$(var.RuntimeRoot)\dictionary.tsv" /></Component>
+              <Component Id="DictionaryA2">
+                <File Source="$(var.RuntimeRoot)\dictionary.a2" />
+                <RemoveFile Id="RemoveUpgradeView" Name="dictionary.tsv" On="uninstall" />
+              </Component>
               <Component Id="Readings"><File Source="$(var.RuntimeRoot)\readings.tsv" /></Component>
               <Component Id="RecommendedCodes"><File Source="$(var.RuntimeRoot)\recommended-codes.tsv" /></Component>
               <Component Id="RecommendedSource">

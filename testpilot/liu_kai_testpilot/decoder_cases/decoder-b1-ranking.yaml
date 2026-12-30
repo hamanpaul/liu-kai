@@ -1,0 +1,18 @@
+id: decoder-b1-ranking
+name: 比較原始 B1、混合加權、分層加權及等輸出的查詢時間
+steps:
+  - id: run
+    action: ranking
+    timeout: 300
+pass_criteria:
+  - {metric: plain_hit, equals: 19750}
+  - {metric: blended_hit, equals: 19750}
+  - {metric: layered_hit, equals: 19750}
+  - {metric: plain_top, equals: 15335}
+  - {metric: blended_top, equals: 15377}
+  - {metric: layered_top, equals: 15495}
+  - {metric: plain_full, equals: 12655}
+  - {metric: blended_full, equals: 12737}
+  - {metric: layered_full, equals: 12730}
+  - {metric: probes_per_index, equals: 3817216}
+  - {metric: rounds, equals: 9}

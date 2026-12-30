@@ -217,6 +217,27 @@ internal class SettingsRaceDeviceProbe private constructor(private val inst: Ins
 
     // ---- Doctor 診斷 ----
 
+    /** 還原的預覽排在下一次 UI 回呼，但頁面先關閉。不得重開已取消的預覽。 */
+    private fun doctorPreviewClosing() {
+        val restored = page()
+        val state = Bundle().apply {
+            putBundle("doctor-export", Bundle().apply {
+                putLong("token", 7L)
+                putLong("epoch", doctor.status().epoch)
+                putLong("expires", Long.MAX_VALUE)
+            })
+        }
+        main {
+            check(restored.root.isAttachedToWindow)
+            val section = DoctorSettingsSection(host, restored.root, state)
+            check(Bundle().also(section::saveState).containsKey("doctor-export"))
+            section.detach(changingConfiguration = false)
+            check(!Bundle().also(section::saveState).containsKey("doctor-export"))
+        }
+        settle()
+        check(!dialogShows("診斷 ZIP 預覽")) { "a dismissed page reopened the cancelled Doctor preview" }
+    }
+
     /** 對話框關閉前連按兩次只清除一次；1970 年以前的問題時間不能標記。 */
     private fun doctorDialogs() {
         val page = page()
@@ -482,6 +503,7 @@ internal class SettingsRaceDeviceProbe private constructor(private val inst: Ins
             liveDraft()
             control(DoctorUiOperation.DISABLE) { doctor.setEnabled(false, subscription) }
             doctorDialogs()
+            doctorPreviewClosing()
             performanceClosing()
             performanceExpiry()
             performanceSaves()

@@ -2,7 +2,10 @@
 #define BOSHIAMY_CODE_TABLE_HPP
 #include "modes.hpp"
 #include "text_rows.hpp"
+#include "indexed_table.hpp"
 #include <cctype>
+#include <numeric>
+#include <optional>
 
 namespace boshiamy {
 // Section names in dictionary order; Fast shares Traditional.
@@ -26,13 +29,23 @@ class CodeTable {
     TextRows rows_;
     mutable RowIndex<ByKey> by_code_;
     mutable RowIndex<ByText> by_text_;
+    std::optional<IndexedTable> index_;
+    mutable std::vector<std::uint32_t> ordered_ids_;
 
 public:
-    std::string_view code(std::uint32_t row) const { return rows_.key(row); }
-    std::string_view text(std::uint32_t row) const { return rows_.value(row); }
+    CodeTable() = default;
+    CodeTable(std::shared_ptr<const liukai::Image> image, std::size_t section)
+        : index_(std::in_place, std::move(image), section) {}
+    std::string code(std::uint32_t row) const {
+        return index_ ? index_->section().code(row) : std::string(rows_.key(row));
+    }
+    std::string text(std::uint32_t row) const {
+        return index_ ? index_->text(row) : std::string(rows_.value(row));
+    }
     void reserve(std::size_t rows, std::size_t bytes) { rows_.reserve(rows, bytes); }
 
     void push(std::string_view code, std::string_view text) {
+        if (index_) throw std::logic_error("read-only A2 section");
         const auto upper = [](unsigned char c) { return c >= 'A' && c <= 'Z'; };
         if (std::any_of(code.begin(), code.end(), upper)) {
             std::string lower(code);
@@ -48,12 +61,26 @@ public:
     // Every row, ordered by code; rows of one code keep their source order.
     const std::vector<std::uint32_t>& ordered() const {
         std::lock_guard<std::mutex> lock(row_order_mutex());
+        // Row ids are already sorted in A2. Only the lookup and analysis tools
+        // enumerate them. The TSF input path never allocates this list.
+        if (index_) {
+            if (ordered_ids_.empty()) {
+                ordered_ids_.resize(index_->section().size());
+                std::iota(ordered_ids_.begin(), ordered_ids_.end(), 0u);
+            }
+            return ordered_ids_;
+        }
         return by_code_.build(rows_);
     }
     RowRange with_code(std::string_view code) const {
-        ordered();
+        const auto& ids = ordered();
+        if (index_) {
+            const auto matches = index_->section().exact(code);
+            return {ids.data() + matches.first, ids.data() + matches.end};
+        }
         return by_code_.find(rows_, code);
     }
+private:
     RowRange with_text(std::string_view text) const {
         {
             std::lock_guard<std::mutex> lock(row_order_mutex());
@@ -61,14 +88,17 @@ public:
         }
         return by_text_.find(rows_, text);
     }
-    std::string_view best_code(std::string_view text) const {
+public:
+    std::string best_code(std::string_view text) const {
+        if (index_) return index_->best_code(text);
         const auto rows = with_text(text);
-        return rows.empty() ? std::string_view{} : code(*rows.first);
+        return rows.empty() ? std::string{} : code(*rows.first);
     }
     // The rows a typed code lists. An unassigned code ending in V R S F W L C B
     // picks its base code's 2nd to 9th row instead. shown(text) filters rows.
     template<class Shown>
     std::vector<std::uint32_t> typed(std::string_view input, Shown shown) const {
+        if (index_) return index_->typed(input, shown);
         std::vector<std::uint32_t> result;
         const auto exact = with_code(input);
         for (const auto row : exact)
@@ -85,8 +115,9 @@ public:
         return result;
     }
     // Every distinct code of the text, best first.
-    std::vector<std::string_view> codes_of(std::string_view text) const {
-        std::vector<std::string_view> result;
+    std::vector<std::string> codes_of(std::string_view text) const {
+        if (index_) return index_->codes_of(text);
+        std::vector<std::string> result;
         for (const auto row : with_text(text))
             if (result.empty() || result.back() != code(row)) result.push_back(code(row));
         return result;

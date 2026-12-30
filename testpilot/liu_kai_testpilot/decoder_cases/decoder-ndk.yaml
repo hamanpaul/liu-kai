@@ -1,0 +1,8 @@
+id: decoder-ndk
+name: Android NDK 交叉編譯 ARM 與 x86 的 32 位元和 64 位元版本
+steps:
+  - id: run
+    action: ndk
+    timeout: 300
+pass_criteria:
+  - {metric: abis, equals: 4}

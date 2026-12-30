@@ -1,0 +1,8 @@
+id: decoder-windows-gradle-delta
+name: 比對 Windows 執行原始版與本版 Gradle core 測試的失敗清單
+steps:
+  - id: run
+    action: windows-delta
+    timeout: 900
+pass_criteria:
+  - {metric: new_failures, equals: 0}

@@ -169,7 +169,9 @@ fi
 if [ ! -x "$VENV/bin/testpilot" ]; then
   log "建立 TestPilot 環境 $VENV"
   uv venv -q "$VENV" --python 3.12
-  VIRTUAL_ENV="$VENV" uv pip install -q -e "$ROOT/testpilot[test]"
+fi
+if ! "$VENV/bin/python" -c 'from importlib.metadata import version; assert version("testpilot-core")=="1.0.0" and version("liu-kai-testpilot")=="1.0.0"' 2>/dev/null; then
+  VIRTUAL_ENV="$VENV" uv pip install -q "testpilot-core @ https://github.com/hamanpaul/testpilot-core/releases/download/v1.0.0/testpilot_core-1.0.0-py3-none-any.whl" -e "$ROOT/testpilot[test]"
 fi
 create_avd
 boot_emulator
@@ -186,17 +188,25 @@ if [ ${#CASES[@]} -eq 0 ]; then
   install_apk "$INSTRUMENTATION_APK"
   # 先驗證輸入分析 fixture，再執行可能透過 IME 改寫資料的 TestPilot 案例。
   ADB_EXE="$ADB_EXE" bash "$ROOT/scripts/analysis-device-regressions.sh" "$SERIAL" "$COVERAGE_DIR"
+  if [ -n "${LIUKAI_A2_BASE:-}" ]; then
+    mkdir -p "$ROOT/e2e-out"
+    decoder_run=$(mktemp -d "$ROOT/e2e-out/decoder-XXXXXXXX")
+    (cd "$ROOT" && ADB_EXE="$ADB_EXE" LIUKAI_EMULATOR="$SERIAL" "$VENV/bin/testpilot" \
+        --root "$decoder_run" liu_kai_decoder --case decoder-android-storage)
+    find "$decoder_run" -name decoder-a2.ec -size +0c -exec cp {} "$COVERAGE_DIR/decoder-a2.ec" \;
+    test -s "$COVERAGE_DIR/decoder-a2.ec"
+  fi
 fi
 select_test_ime
 
 log "執行 TestPilot 案例"
-mkdir -p "$ROOT/e2e-out"
+mkdir -p "$ROOT/e2e-out" "$ROOT/build/testpilot"
 touch "$ROOT/e2e-out/.run-start"
 set +e
-(cd "$ROOT" && LIU_KAI_TESTBED="$ROOT/testpilot/testbed.yaml" "$VENV/bin/testpilot" run liu_kai "${CASES[@]}")
+(cd "$ROOT" && LIU_KAI_TESTBED="$ROOT/testpilot/testbed.yaml" "$VENV/bin/testpilot" --root "$ROOT/build/testpilot" run liu_kai "${CASES[@]}")
 status=$?
 set -e
-# testpilot 的結束碼不反映案例判定：以本次產生的 report.json 為準，沒有產生報告也算失敗
+# 保留 TestPilot 1.0 結束碼，另核對這次的裝置證據報告。
 latest=$(find "$ROOT/testpilot/reports" -mindepth 1 -maxdepth 1 -type d -newer "$ROOT/e2e-out/.run-start" 2>/dev/null | sort | tail -1)
 if [ -z "$latest" ]; then
   log "本次執行沒有產生報告"

@@ -14,7 +14,7 @@ $manifest=Get-Content -LiteralPath (Join-Path $bundle 'release-manifest.json') -
 if($manifest.format -cne 'liukai-release-v1' -or $manifest.version -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$' -or
    $manifest.version.Contains('..')) {throw 'Invalid release identity.'}
 $prefix='package/versions/'+$manifest.version+'/x64/'
-foreach($name in @('BoshiamyTsf.dll','dictionary.tsv')) {
+foreach($name in @('BoshiamyTsf.dll','dictionary.a2')) {
     $relative=$prefix+$name
     $rows=@($manifest.files | Where-Object {$_.path -ceq $relative})
     if($rows.Count -ne 1) {throw 'Release is missing a unique input-method file.'}
@@ -32,7 +32,7 @@ $stdout=Join-Path $sandbox 'stdout.txt';$stderr=Join-Path $sandbox 'stderr.txt'
 $child=Start-Process -FilePath $test -ArgumentList @('"'+$sandbox+'"','"'+$dll+'"') `
     -WindowStyle Hidden -Wait -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
 $output=Get-Content -LiteralPath $stdout -Raw
-if($child.ExitCode -ne 0 -or $output -notmatch 'packaged TSF DLL committed two Chinese characters') {
+if($child.ExitCode -ne 0 -or $output -notmatch 'packaged TSF DLL committed three Chinese characters') {
     $failure=Get-Content -LiteralPath $stderr -Raw
     throw ('Isolated TSF binary test failed: '+$failure)
 }

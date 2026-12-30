@@ -1,0 +1,19 @@
+id: decoder-b3-speed
+name: 逐碼核對共用索引後量測 B2 與 B3 的同輸出查詢
+steps:
+  - id: run
+    action: benchmark
+    timeout: 360
+pass_criteria:
+  - {metric: b2_pairs, equals: 79806}
+  - {metric: b2_keys, equals: 63925}
+  - {metric: b2_reverse, equals: 40074}
+  - {metric: b3_assists, equals: 551408}
+  - {metric: stroke_queries, equals: 53991}
+  - {metric: exact_queries, equals: 62908}
+  - {metric: reverse_queries, equals: 34317}
+  - {metric: b3_pairs, equals: 86151}
+  - {metric: b3_keys, equals: 68926}
+  - {metric: b3_reverse, equals: 40074}
+  - {metric: probes_per_index, equals: 3817216}
+  - {metric: rounds, equals: 9}

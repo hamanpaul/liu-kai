@@ -1,0 +1,10 @@
+id: decoder-windows-package
+name: Windows 封裝的 A2 雜湊、TSF 實際上屏、舊版清單與卸載交易
+steps:
+  - id: run
+    action: windows-package
+    timeout: 360
+pass_criteria:
+  - {metric: image_verified, equals: 1}
+  - {metric: tsf_verified, equals: 1}
+  - {metric: inventory_verified, equals: 1}

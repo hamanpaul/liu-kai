@@ -1,0 +1,13 @@
+id: decoder-android
+name: Android 模擬器實際載入 JNI、反查與輸入候選
+steps:
+  - id: run
+    action: android
+    timeout: 300
+pass_criteria:
+  - {metric: events, equals: 396}
+  - {metric: keys, equals: 13}
+  - {metric: prefixes, equals: 86}
+  - {metric: reverse, equals: 11}
+  - {metric: absent, equals: 12}
+  - {metric: verified, equals: 1}

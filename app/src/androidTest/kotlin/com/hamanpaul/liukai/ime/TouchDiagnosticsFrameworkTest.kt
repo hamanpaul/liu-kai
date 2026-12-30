@@ -56,6 +56,7 @@ class TouchDiagnosticsFrameworkTest : Instrumentation() {
     private var doctorControllerBoundaries = false
     private var doctorManualLocalReport = false
     private var settingsBoundaries = false
+    private var decoderProbe = false
 
     override fun onCreate(arguments: Bundle?) {
         super.onCreate(arguments)
@@ -103,6 +104,7 @@ class TouchDiagnosticsFrameworkTest : Instrumentation() {
         doctorControllerBoundaries = arguments?.getString("mode") == "doctor-controller-boundaries"
         doctorManualLocalReport = arguments?.getString("mode") == "doctor-local-report-manual"
         settingsBoundaries = arguments?.getString("mode") == "settings-boundaries"
+        decoderProbe = arguments?.getString("mode") == "decoder-a2"
         start()
     }
 
@@ -110,7 +112,9 @@ class TouchDiagnosticsFrameworkTest : Instrumentation() {
         super.onStart()
         try {
             removeOwnTasks()
-            val message = if (analysisMode != null) {
+            val message = if (decoderProbe) {
+                DecoderDeviceProbe.run(targetContext)
+            } else if (analysisMode != null) {
                 AnalysisDeviceProbe.run(this, checkNotNull(analysisMode), analysisFixtureId)
             } else if (performanceUiLifecycleCase != null) {
                 PerformanceUiLifecycleDeviceProbe.run(this, checkNotNull(performanceUiLifecycleCase))

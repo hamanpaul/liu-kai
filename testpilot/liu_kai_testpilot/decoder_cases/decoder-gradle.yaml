@@ -1,0 +1,8 @@
+id: decoder-gradle
+name: 共用查詢介面變更後的 Kotlin 回歸、覆蓋率和 Android 建置
+steps:
+  - id: run
+    action: gradle
+    timeout: 900
+pass_criteria:
+  - {metric: verified, equals: 1}

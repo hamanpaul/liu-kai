@@ -1,0 +1,10 @@
+id: decoder-engine-japanese
+name: 核對日文新字體的欠帳及多產
+steps:
+  - id: run
+    action: engine-japanese
+    timeout: 900
+pass_criteria:
+  - {metric: japanese_debt, equals: 0}
+  - {metric: unexcluded_extra, equals: 0}
+  - {metric: reference_free, equals: 1}

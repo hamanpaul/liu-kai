@@ -1,0 +1,15 @@
+id: decoder-han-scope
+name: 僅用公開字形資料驗證 Unicode 17.0 全體統一漢字的主碼生成範圍
+steps:
+  - id: run
+    action: han-scope
+    timeout: 300
+pass_criteria:
+  - {metric: han_total, equals: 101996}
+  - {metric: han_generated, equals: 86253}
+  - {metric: han_partial, equals: 164}
+  - {metric: han_unresolved, equals: 15743}
+  - {metric: han_unknown_shape, equals: 14223}
+  - {metric: han_unknown_root, equals: 962}
+  - {metric: han_missing_tail, equals: 558}
+  - {metric: han_reproducible, equals: 1}

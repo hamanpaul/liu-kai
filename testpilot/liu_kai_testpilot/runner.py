@@ -12,26 +12,20 @@ class LiuKaiRunner:
         self.plugin = plugin
         self.clock = clock
 
-    def run(
-        self,
-        orchestrator: Any,
-        plugin_name: str,
-        case_ids: list[str] | None,
-        dut_fw_ver: str | None,
-        provider_config: dict[str, Any] | None,
-    ) -> dict[str, Any]:
+    def run(self, context: Any) -> dict[str, Any]:
+        """Core 1.0 掌管重試與判定，另保留現有裝置證據報告。"""
         started = self.clock()
-        cases = self.plugin.prepare_run(case_ids).cases
         rows = []
-        for case in cases:
-            outcome = self.plugin.run_pipeline(case, case["topology"])
+        for case in context.cases:
+            self.plugin.evidence.pop(case["id"], None)
+            outcome = context.run_case(case).retry
             evidence = self.plugin.evidence.get(case["id"], {})
             rows.append(
                 {
                     "case_id": case["id"],
                     "name": case["name"],
-                    "verdict": bool(outcome["verdict"]),
-                    "comment": outcome["comment"],
+                    "verdict": outcome.verdict,
+                    "comment": outcome.comment,
                     "setup": evidence.get("setup", []),
                     "steps": evidence.get("steps", []),
                     "criteria": evidence.get("criteria", []),
@@ -41,7 +35,7 @@ class LiuKaiRunner:
         overall = "PASS" if rows and passed == len(rows) else "FAIL"
         report = self._write(started, rows, passed, overall)
         return {
-            "plugin": plugin_name,
+            "plugin": context.plugin_name,
             "overall": overall,
             "results": [{"case_id": r["case_id"], "verdict": r["verdict"], "comment": r["comment"]} for r in rows],
             "report": str(report),

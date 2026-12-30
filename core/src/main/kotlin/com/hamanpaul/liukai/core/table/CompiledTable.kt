@@ -11,7 +11,7 @@ import java.util.TreeSet
  * [data] 配置（原生位元組順序）：列數、字元數（int）；各列頻率（long）；各列起點與總結尾、輸出字索引（int）；
  * 字元區先放字根集，之後每列為碼長、字碼、輸出字。
  */
-class CompiledTable internal constructor(internal val data: ByteBuffer) {
+class CompiledTable internal constructor(internal val data: ByteBuffer) : CodeLookup {
     private val size = part(0).getInt()
     private val freqs = part(8).asLongBuffer()
     private val starts = IntArray(size + 1).also { part(8 + size * 8).asIntBuffer().get(it) }
@@ -20,8 +20,8 @@ class CompiledTable internal constructor(internal val data: ByteBuffer) {
 
     private fun part(offset: Int) = data.duplicate().position(offset).slice().order(ByteOrder.nativeOrder())
 
-    val alphabet: Set<Char> = (0 until starts[0]).mapTo(HashSet()) { chars[it] }
-    val maxCodeLength: Int = if (size == 0) 0 else codeLength(size - 1)
+    override val alphabet: Set<Char> = (0 until starts[0]).mapTo(HashSet()) { chars[it] }
+    override val maxCodeLength: Int = if (size == 0) 0 else codeLength(size - 1)
 
     internal fun codeLength(row: Int): Int = chars[starts[row]].code
     internal fun code(row: Int): String = String(chars, starts[row] + 1, codeLength(row))
@@ -69,21 +69,21 @@ class CompiledTable internal constructor(internal val data: ByteBuffer) {
     }
 
     /** 候選順序即來源順位。 */
-    fun candidates(code: String): List<String> = ArrayList<String>().apply { eachRow(code.length, code) { add(text(it)) } }
+    override fun candidates(code: String): List<String> = ArrayList<String>().apply { eachRow(code.length, code) { add(text(it)) } }
 
-    fun isCode(code: String): Boolean {
+    override fun isCode(code: String): Boolean {
         eachRow(code.length, code) { return true }
         return false
     }
 
     /** 是否有任何字碼以 prefix 開頭（含完全相等）。 */
-    fun hasPrefix(prefix: String): Boolean {
+    override fun hasPrefix(prefix: String): Boolean {
         for (length in prefix.length..maxCodeLength) eachRow(length, prefix) { return true }
         return false
     }
 
     /** 以 prefix 為前綴的較長字碼的下一個字根（智慧鍵盤用）。 */
-    fun nextChars(prefix: String): Set<Char> {
+    override fun nextChars(prefix: String): Set<Char> {
         val out = HashSet<Char>()
         for (length in prefix.length + 1..maxCodeLength) {
             var last = -1
@@ -105,13 +105,23 @@ class CompiledTable internal constructor(internal val data: ByteBuffer) {
     }
 
     /** 字的所有字碼，短碼優先。 */
-    fun codesOf(text: String): List<String> = ArrayList<String>().apply { eachRowOf(text) { add(code(it)) } }
+    override fun codesOf(text: String): List<String> = ArrayList<String>().apply { eachRowOf(text) { add(code(it)) } }
+
+    override fun readingRank(text: String): Pair<String, Long>? {
+        var shortest: String? = null
+        var maximum = 0L
+        eachRowOf(text) {
+            if (shortest == null) shortest = code(it)
+            maximum = maxOf(maximum, freq(it))
+        }
+        return shortest?.let { it to maximum }
+    }
 
     /**
      * 萬用字元查字：`*`（many）比對零到多個字根。
      * 回傳 (輸出字, 字碼)，同字只留第一次（短碼優先），最多 limit 筆。
      */
-    fun wildcard(pattern: String, limit: Int, many: Char = '*'): List<Pair<String, String>> {
+    override fun wildcard(pattern: String, limit: Int, many: Char): List<Pair<String, String>> {
         val prefix = pattern.substringBefore(many)
         val out = LinkedHashMap<String, String>()
         (pattern.count { it != many }..maxCodeLength).forEach { length ->

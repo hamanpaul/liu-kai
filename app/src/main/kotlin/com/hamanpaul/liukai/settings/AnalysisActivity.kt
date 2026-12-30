@@ -409,7 +409,7 @@ class AnalysisActivity : Activity() {
             if (current !== tables) texts.clear()
             tables = current
             if (current == null) return emptyMap()
-            val hints = AnalysisHints(current.image.traditional, current.image.readings)
+            val hints = AnalysisHints(current.traditional, current.readings)
             for (record in records) texts.getOrPut(record.key) {
                 hints.describe(record, ::readable)?.let { "\n$it" }.orEmpty()
             }

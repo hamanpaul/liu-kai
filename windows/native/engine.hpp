@@ -44,18 +44,20 @@ struct Outcome {
 };
 
 // Copying an Engine copies only the typing state; the tables are shared.
-class Engine {
+template<class Table>
+class InputEngine {
+    using Code = decltype(std::declval<const Table&>().best_code(std::string_view{}));
 public:
-    using Sections = std::array<LazyTable<CodeTable>, section_count>;
+    using Sections = std::array<LazyTable<Table>, section_count>;
 
-    Engine() = default;
-    explicit Engine(const Sections& sections) { tables_->sections = sections; }
+    InputEngine() = default;
+    explicit InputEngine(const Sections& sections) { tables_->sections = sections; }
 
     void add(std::string_view code, const std::vector<std::string>& texts, Mode mode = Mode::Traditional) {
         auto& table = edit().sections[section_of(mode)];
-        CodeTable changed = table.get();
+        Table changed = table.get();
         for (const auto& text : texts) changed.push(code, text);
-        table = LazyTable<CodeTable>(std::move(changed));
+        table = LazyTable<Table>(std::move(changed));
     }
     void set_readings(Readings readings) {
         edit().readings = std::move(readings);
@@ -299,7 +301,7 @@ private:
         if (tables_.use_count() > 1) tables_ = std::make_shared<Tables>(*tables_);
         return *tables_;
     }
-    const CodeTable& table() const { return tables_->sections[section_of(mode_)].get(); }
+    const Table& table() const { return tables_->sections[section_of(mode_)].get(); }
     std::size_t row_count() const { return outcome_.layout_candidates ? outcome_.layout_candidates->size() : 0; }
     bool shown(std::string_view text) const {
         return show_extensions_ || !extension_filter::contains_extension_han(text);
@@ -338,18 +340,18 @@ private:
         return false;
     }
 
-    static std::string joined(const std::vector<std::string_view>& codes) {
+    static std::string joined(const std::vector<Code>& codes) {
         std::string result;
-        for (const auto code : codes) result.append(result.empty() ? "" : " / ").append(code);
+        for (const auto& code : codes) result.append(result.empty() ? "" : " / ").append(code);
         return result;
     }
     // The recommended code, only if it really types the text.
-    std::string recommended(const std::string& text, const std::vector<std::string_view>& codes) const {
+    std::string recommended(const std::string& text, const std::vector<Code>& codes) const {
         auto code = tables_->recommended.get(text, mode_);
         return std::find(codes.begin(), codes.end(), code) == codes.end() ? std::string{} : code;
     }
     // The codes the user asked to be shown for a text; empty when there is none.
-    std::string reverse_code(const std::string& text, const std::vector<std::string_view>& codes) const {
+    std::string reverse_code(const std::string& text, const std::vector<Code>& codes) const {
         switch (reverse_mode_) {
         case ReverseMode::Recommended: return recommended(text, codes);
         case ReverseMode::All: return joined(codes);
@@ -372,7 +374,7 @@ private:
         } else if (reverse_mode_ != ReverseMode::Associated) {
             // Shortest keeps every minimum-length tie.
             const bool all = reverse_mode_ == ReverseMode::All;
-            for (const auto code : table().codes_of(preview_))
+            for (const auto& code : table().codes_of(preview_))
                 if (all || preview_codes_.empty() || code.size() == preview_codes_[0].size())
                     preview_codes_.emplace_back(code);
             std::sort(preview_codes_.begin(), preview_codes_.end());
@@ -403,7 +405,7 @@ private:
     }
     // Same-reading characters by school grade, then by shortest code.
     std::vector<std::string> ranked_homophones(std::string_view reading, std::string_view excluded = {}) const {
-        std::vector<std::tuple<int, std::size_t, std::string_view, std::string_view>> ranks;
+        std::vector<std::tuple<int, std::size_t, Code, std::string_view>> ranks;
         tables_->readings.each_with_primary(reading, [&](std::string_view text, int grade) {
             const auto code = table().best_code(text);
             if (text != excluded && !code.empty()) ranks.emplace_back(grade, code.size(), code, text);
@@ -552,5 +554,6 @@ private:
         return result;
     }
 };
+using Engine = InputEngine<CodeTable>;
 } // namespace boshiamy
 #endif

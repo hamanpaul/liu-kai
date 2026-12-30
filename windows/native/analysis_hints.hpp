@@ -28,20 +28,20 @@ public:
         }
         for (std::size_t key = 0; key < used.size(); ++key)
             if (used[key]) keys_ += static_cast<char>(key);
-        table.with_text({});
+        table.best_code({});
         readings_.empty();
     }
 
     const std::string& keys() const { return keys_; }
     std::size_t longest_code() const { return longest_code_; }
     const Readings& readings() const { return readings_; }
-    std::vector<std::string_view> codes(std::string_view character) const { return codes_.get().codes_of(character); }
+    std::vector<std::string> codes(std::string_view character) const { return codes_.get().codes_of(character); }
     bool has(std::string_view code) const { return !codes_.get().with_code(code).empty(); }
 
     /** 同一碼的字，依候選順序。 */
-    std::vector<std::string_view> texts(std::string_view code) const {
+    std::vector<std::string> texts(std::string_view code) const {
         const auto& table = codes_.get();
-        std::vector<std::string_view> result;
+        std::vector<std::string> result;
         for (const auto row : table.with_code(code))
             if (std::find(result.begin(), result.end(), table.text(row)) == result.end())
                 result.push_back(table.text(row));
@@ -158,7 +158,7 @@ inline std::vector<std::string> key_sequences(const HintTable& table, const std:
     for (const auto character : text) {
         std::vector<std::string> longer;
         for (const auto& keys : result)
-            for (const auto code : table.codes(character)) longer.push_back((keys + std::string(code)) += ' ');
+            for (const auto& code : table.codes(character)) longer.push_back((keys + code) += ' ');
         result = std::move(longer);
     }
     return result;

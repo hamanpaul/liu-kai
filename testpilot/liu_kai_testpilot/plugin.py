@@ -39,7 +39,11 @@ def _wslpath(path: str) -> str:
 
 
 class Plugin(PluginBase):
-    api_version = "1.2"
+    api_version = "2.0"
+
+    def register_cli(self, registrar):
+        from liu_kai_testpilot.host_cli import register
+        register(registrar, self.name)
 
     def __init__(
         self,
@@ -59,7 +63,7 @@ class Plugin(PluginBase):
 
     @property
     def version(self) -> str:
-        return "0.1.0"
+        return "1.0.0"
 
     def report_formats(self) -> list[str]:
         return ["json", "md"]
@@ -176,7 +180,7 @@ class Plugin(PluginBase):
         self._evidence(case)["criteria"] = details
         return ok
 
-    def teardown(self, case: dict[str, Any], topology: Any) -> None:
+    def teardown(self, case: dict[str, Any], topology: Any) -> dict[str, str] | None:
         steps = [
             {"action": "keys", "keys": ["ESCAPE"]},
             {"action": "shell", "command": "settings put system user_rotation 0"},
@@ -185,8 +189,13 @@ class Plugin(PluginBase):
             steps.append({"action": "pref", "reset": True})
         # 案例自訂的清除步驟（例如刪除加字加詞的檔案）
         steps += case.get("cleanup", [])
+        failed = []
         for step in steps:
-            self.executor.execute(step)
+            if not self.executor.execute(step)["success"]:
+                failed.append(step["action"])
         self.executor.rotation = 0
-        if case.get("mutates_table"):
+        if failed or case.get("mutates_table"):
             self._applied_table = None
+        if failed:
+            return {"status": "failed", "reason_code": "cleanup_failed", "comment": ", ".join(failed)}
+        return None

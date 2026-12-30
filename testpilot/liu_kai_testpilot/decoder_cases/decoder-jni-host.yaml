@@ -1,0 +1,8 @@
+id: decoder-jni-host
+name: JVM 驗證共用索引的 JNI 查詢、反查與 Unicode
+steps:
+  - id: run
+    action: jni
+    timeout: 120
+pass_criteria:
+  - {metric: verified, equals: 1}

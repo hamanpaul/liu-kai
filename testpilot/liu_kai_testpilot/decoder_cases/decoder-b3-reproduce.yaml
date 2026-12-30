@@ -1,0 +1,10 @@
+id: decoder-b3-reproduce
+name: 在隔離環境生成兩次 B3 並核對凍結雜湊
+steps:
+  - id: run
+    action: reproduce
+    timeout: 300
+pass_criteria:
+  - {metric: identical, equals: 1}
+  - {metric: pairs, equals: 86151}
+  - {metric: keys, equals: 68926}

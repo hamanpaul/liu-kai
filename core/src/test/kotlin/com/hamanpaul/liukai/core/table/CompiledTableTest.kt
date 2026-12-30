@@ -10,6 +10,15 @@ class CompiledTableTest {
     private val t = Fixtures.traditional
 
     @Test
+    fun `同音排序以最短碼及最高頻率為準`() {
+        val lookup: CodeLookup = CompiledTable.build(listOf(
+            TableEntry("zz", "海", 47), TableEntry("x", "海", 3), TableEntry("a", "海", 1),
+        ))
+        assertEquals("a" to 47L, lookup.readingRank("海"))
+        assertEquals(null, lookup.readingRank("河"))
+    }
+
+    @Test
     fun `候選依來源順位`() {
         assertEquals(listOf("日", "月"), t.candidates("ba"))
         assertEquals(12, t.candidates("a").size)

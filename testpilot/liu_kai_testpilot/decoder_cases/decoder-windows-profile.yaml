@@ -1,0 +1,10 @@
+id: decoder-windows-profile
+name: 以相同 B3 資料核對 Windows 查詢、載入、私有記憶體和工作集
+steps:
+  - id: run
+    action: windows
+    timeout: 300
+pass_criteria:
+  - {metric: keys, equals: 68926}
+  - {metric: pairs, equals: 86151}
+  - {metric: strokes, equals: 99740}

@@ -8,6 +8,8 @@ param(
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\build-common.ps1"
 $repo = Resolve-Existing "$PSScriptRoot\.."
+Assert-Build (-not [string]::IsNullOrWhiteSpace($env:LIUKAI_A2_BASE)) 'Set LIUKAI_A2_BASE to the verified A2 index.'
+$base = Resolve-Existing $env:LIUKAI_A2_BASE
 $bin = Resolve-Existing $ToolchainBin
 $compiler = Resolve-Existing "$bin\g++.exe"
 $windres = Resolve-Existing "$bin\windres.exe"
@@ -53,7 +55,12 @@ try {
     $branding = "$work\branding.dll"
     & "$PSScriptRoot\build-branding.ps1" -Architecture x64 -Compiler $compiler -ResourceCompiler $windres `
         -OutputDll $branding
-    foreach ($name in $packageAssets) { Copy-Item -LiteralPath "$repo\assets\$name" -Destination $x64 }
+    Invoke-Native 'A2 compilation failed.' {
+        & python -I -S -B -X utf8 "$repo\..\shared\decoder\compile_index.py" product $base "$x64\dictionary.a2"
+    }
+    foreach ($name in $packageAssets) {
+        if ($name -ne 'dictionary.a2') { Copy-Item -LiteralPath "$repo\assets\$name" -Destination $x64 }
+    }
     & "$PSScriptRoot\package-windows.ps1" -X64Only -X64BuildDir $x64 -CLI64Path $cli -BrandingDLLPath $branding `
         -AssetDir $x64 -Version $Version -OutputDir "$seed\package"
     Write-ReleaseManifest $seed $Version

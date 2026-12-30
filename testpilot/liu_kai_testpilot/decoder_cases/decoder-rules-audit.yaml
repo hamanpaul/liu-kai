@@ -1,0 +1,83 @@
+id: decoder-rules-audit
+name: 核對獨立生成的主碼與規則聯集，分列缺碼、多出配對及候選順序
+steps:
+  - id: run
+    action: rules-audit
+    timeout: 420
+pass_criteria:
+  - {metric: repeatable, equals: 1}
+  - {metric: section_examples, equals: 3}
+  - {metric: grid_examples, equals: 5}
+  - {metric: grid_generated, equals: 40066}
+  - {metric: grid_outside, equals: 215}
+  - {metric: walls_examples, equals: 20}
+  - {metric: walls_generated, equals: 40066}
+  - {metric: walls_outside, equals: 568}
+  - {metric: marks_examples, equals: 24}
+  - {metric: marks_generated, equals: 40066}
+  - {metric: marks_outside, equals: 919}
+  - {metric: boundary_examples, equals: 38}
+  - {metric: boundary_generated, equals: 40066}
+  - {metric: boundary_outside, equals: 1440}
+  - {metric: layout_examples, equals: 105}
+  - {metric: layout_generated, equals: 40066}
+  - {metric: layout_outside, equals: 1703}
+  - {metric: families_examples, equals: 124}
+  - {metric: families_generated, equals: 40066}
+  - {metric: families_outside, equals: 2100}
+  - {metric: outlines_examples, equals: 147}
+  - {metric: outlines_generated, equals: 40066}
+  - {metric: outlines_outside, equals: 2462}
+  - {metric: source_ref_pairs, equals: 71897}
+  - {metric: source_hit, equals: 37713}
+  - {metric: source_missing, equals: 34184}
+  - {metric: source_extra, equals: 176697}
+  - {metric: source_ref_keys, equals: 56620}
+  - {metric: source_top, equals: 26821}
+  - {metric: source_full, equals: 17328}
+  - {metric: canonical_hit, equals: 25996}
+  - {metric: canonical_top, equals: 20193}
+  - {metric: canonical_full, equals: 17675}
+  - {metric: qualified_hit, equals: 25994}
+  - {metric: qualified_top, equals: 20193}
+  - {metric: qualified_full, equals: 17674}
+  - {metric: shape_answers, equals: 5867}
+  - {metric: shape_baseline_hits, equals: 4139}
+  - {metric: shape_hits, equals: 3253}
+  - {metric: shape_lost_hits, equals: 1328}
+  - {metric: shape_new_hits, equals: 442}
+  - {metric: traced_beyond_source, equals: 0}
+  - {metric: traced_full, equals: 17663}
+  - {metric: traced_hit, equals: 25970}
+  - {metric: traced_lost_hits, equals: 26}
+  - {metric: traced_new_hits, equals: 0}
+  - {metric: traced_outside, equals: 0}
+  - {metric: traced_top, equals: 20179}
+  - {metric: confirmed_full, equals: 17675}
+  - {metric: confirmed_top, equals: 20193}
+  - {metric: confirmed_hit, equals: 25996}
+  - {metric: confirmed_new_hits, equals: 0}
+  - {metric: confirmed_lost_hits, equals: 0}
+  - {metric: confirmed_outside, equals: 0}
+  - {metric: engine_direct, equals: 39995}
+  - {metric: engine_fallback, equals: 71}
+  - {metric: engine_blank, equals: 16}
+  - {metric: engine_outside, equals: 40}
+  - {metric: engine_direct_hits, equals: 25989}
+  - {metric: engine_fallback_hits, equals: 25}
+  - {metric: engine_hit, equals: 26014}
+  - {metric: engine_new_hits, equals: 34}
+  - {metric: engine_lost_hits, equals: 16}
+  - {metric: engine_top, equals: 20212}
+  - {metric: engine_full, equals: 17694}
+  - {metric: engine_both_valid, equals: 13}
+  - {metric: engine_gain_only, equals: 21}
+  - {metric: engine_loss_only, equals: 3}
+  - {metric: engine_beyond_source, equals: 30}
+  - {metric: engine_union_hit, equals: 37743}
+  - {metric: engine_union_missing, equals: 34154}
+  - {metric: engine_union_extra, equals: 176707}
+  - {metric: terminal_agree, equals: 3493}
+  - {metric: terminal_conflict, equals: 2374}
+  - {metric: terminal_recovered, equals: 0}
+  - {metric: terminal_unresolved, equals: 291}

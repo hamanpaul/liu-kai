@@ -1,0 +1,9 @@
+id: decoder-release-parity
+name: 純 B3 上線前須逐碼核對四種模式的候選和順序
+steps:
+  - id: run
+    action: compare
+    timeout: 300
+pass_criteria:
+  - {metric: different_lists, equals: 0}
+  - {metric: extra_keys, equals: 0}

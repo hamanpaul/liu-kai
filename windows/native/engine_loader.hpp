@@ -33,20 +33,26 @@ inline std::filesystem::path registered_directory() {
     return std::filesystem::path(server).parent_path();
 }
 
-// Null without a usable dictionary. Everything but the traditional table is
-// optional: it is read when first needed, and a broken one only disables
-// itself. All engines in the process share one copy of the tables for as long
-// as the files on disk stay the same.
+// Use legacy TSV only in pre-A2 directories. An invalid A2 is never masked.
+inline bool has_index(const std::filesystem::path& directory) {
+    return directory.is_absolute() &&
+        GetFileAttributesW((directory / L"dictionary.a2").c_str()) != INVALID_FILE_ATTRIBUTES;
+}
+
+// Null without a usable dictionary. All engines in the process share one
+// immutable A2 image. Readings and phonetic data remain lazy.
 //
 // An upgrade removes this version's tables while running processes keep its
 // DLL loaded; tables first needed after that come from the registered version.
 inline std::unique_ptr<Engine> load_engine_from(const std::filesystem::path& directory,
                                                 std::filesystem::path (*registered)() = registered_directory) {
-    static constexpr const wchar_t* names[] = {
-        L"dictionary.tsv", L"readings.tsv", L"phonetic-candidates.tsv", L"recommended-codes.tsv"};
+    if (!directory.is_absolute()) return nullptr;
+    const bool indexed = has_index(directory);
+    const std::array<const wchar_t*, 4> names = {
+        indexed ? L"dictionary.a2" : L"dictionary.tsv", L"readings.tsv", L"phonetic-candidates.tsv", L"recommended-codes.tsv"};
     struct Loaded {
         std::filesystem::path directory;
-        std::array<std::uint64_t, 8> stamps{};
+        std::array<std::uint64_t, 9> stamps{};
         Engine engine;
     };
     static std::mutex mutex;
@@ -54,7 +60,8 @@ inline std::unique_ptr<Engine> load_engine_from(const std::filesystem::path& dir
 
     auto loaded = std::make_unique<Loaded>();
     loaded->directory = directory;
-    for (std::size_t at = 0; at < 4; ++at) {
+    loaded->stamps.back() = indexed;
+    for (std::size_t at = 0; at < names.size(); ++at) {
         WIN32_FILE_ATTRIBUTE_DATA data{};
         if (!GetFileAttributesExW((directory / names[at]).c_str(), GetFileExInfoStandard, &data)) continue;
         const auto& written = data.ftLastWriteTime;
@@ -71,9 +78,10 @@ inline std::unique_ptr<Engine> load_engine_from(const std::filesystem::path& dir
                 return source ? source : source_of(registered() / names[name]);
             };
         };
-        auto [sections, entries] = load_dictionary(dictionary, 0);
+        auto [sections, entries] = indexed ? load_indexed_dictionary(dictionary, loaded->stamps[0])
+                                          : load_dictionary(dictionary, 0);
         if (!entries) return nullptr;
-        for (std::size_t at = 1; at < sections.size(); ++at)
+        for (std::size_t at = 1; !indexed && at < sections.size(); ++at)
             sections[at] = LazyTable<CodeTable>(
                 [open = later(0), at] { return load_dictionary(open(), at).sections[at].get(); });
         auto& engine = loaded->engine = Engine(sections);
