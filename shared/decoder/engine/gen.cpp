@@ -13,7 +13,7 @@ using namespace liukai::engine;
 constexpr std::string_view usage =
     "gen --target TARGET --data DIR --out DIR [--inputs DIR] [--extensions FILE]\n"
     "TARGET: pipeline | nonhan | full-rules | traditional | simplified | "
-    "tw-simplified | japanese | release\n";
+    "tw-simplified | japanese | release | product\n";
 
 void generate(int argc, char** argv) {
     std::map<std::string, std::string> options;
@@ -28,13 +28,14 @@ void generate(int argc, char** argv) {
     const auto& target = options.at("--target");
     const bool native = target == "traditional" || target == "simplified" || target == "japanese";
     const bool converted = target == "tw-simplified";
-    const bool release = target == "release";
+    const bool emit_overflow = target == "release";
+    const bool release = emit_overflow || target == "product";
     const bool complete = native || converted;
     require(complete || release || target == "pipeline" || target == "nonhan" || target == "full-rules",
             "target not implemented");
     require(target == "nonhan" || options.count("--inputs"), "missing --inputs");
     const auto extension_option = options.find("--extensions");
-    require(release || extension_option == options.end(), "--extensions requires release");
+    require(emit_overflow || extension_option == options.end(), "--extensions requires release");
     const auto output = fs::u8path(options.at("--out"));
     fs::path extensions;
     if (extension_option != options.end()) {
@@ -123,7 +124,7 @@ void generate(int argc, char** argv) {
     Derivations overflow;
     if (release || linked)
         overflow = append_release(rows, scope, data, fs::u8path(options.at("--inputs")), exclusions, literals,
-                                  recoveries, release);
+                                  recoveries, emit_overflow);
     else
         finalize(rows, output_scope, exclusions, literals);
     if (linked)
@@ -132,7 +133,7 @@ void generate(int argc, char** argv) {
         }), rows.end());
     if (!extensions.empty()) write_extensions(extensions, scope, data, fs::u8path(options.at("--inputs")), rows);
     write_tables(output, rows);
-    if (release) write_tables(output, overflow, "overflow-");
+    if (emit_overflow) write_tables(output, overflow, "overflow-");
     std::map<std::string, std::size_t> counts;
     for (const auto& item : exclusions) ++counts[item.second];
     for (const auto& [reason, count] : counts) std::clog << "excluded\t" << reason << '\t' << count << '\n';

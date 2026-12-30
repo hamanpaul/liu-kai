@@ -1,6 +1,5 @@
 """驗證獨立產表的五欄、來源、欠帳及 A2 雜湊。"""
 from hashlib import sha256
-from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -8,16 +7,13 @@ import runpy
 import shutil
 import subprocess
 import sys
-from zipfile import ZipFile
 
 
 HERE = Path(__file__).resolve().parent
 A2_SHA256 = "3f1de18e3e25524d14e71602272f21d95a039af905664f571647283415b07e6a"
-GRAPHICS = {
-    "animcjk-5bcfade/graphicsZhHant.txt": "0ef2ff93d3b9724b6bb12d2d8c805bf075e911bd0c11e69b774339808e02c7c8",
-    "graphics-bddc96d.txt": "a28c478b5178e98f67f510b2d52fde08a69dc664654ef43498253b9b764d46ee",
-    "animcjk-5bcfade/graphicsJa.txt": "60d53220b3b09935c912a8cf1b7d3ba256af0803b7b0abb3b1bb1ba5f1c3e795",
-}
+PIPELINE = runpy.run_path(str(HERE / "engine_pipeline.py"))
+GRAPHICS = {name: digest for name, digest in PIPELINE["PRODUCT_HASHES"].items()
+            if name not in PIPELINE["PUBLIC_HASHES"]}
 CHISE = {
     f"chise-705448f/IDS-UCS-Ext-{block}.txt": digest
     for block, digest in zip("GHIJ", (
@@ -29,40 +25,14 @@ CHISE = {
 }
 
 
-def stage_public(pipeline, inputs):
+def stage_public(inputs):
     public = Path(os.environ["LIUKAI_BENCH_DATA"]) / "inputs"
     staged = set()
-    for name, digest in {**pipeline["PUBLIC_HASHES"], **GRAPHICS, **CHISE}.items():
+    for name, digest in {**PIPELINE["PRODUCT_HASHES"], **CHISE}.items():
         raw = (public / name).read_bytes()
         if sha256(raw).hexdigest() != digest:
             raise ValueError(f"{name} SHA-256 不符")
-        if name == "Unihan.zip":
-            members = (*pipeline["UNIHAN_FILES"], "Unihan_IRGSources.txt")
-            with ZipFile(BytesIO(raw)) as archive:
-                for member in members:
-                    (inputs / member).write_bytes(archive.read(member))
-            staged.update(members)
-        else:
-            path = inputs / name
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(raw)
-            staged.add(name)
-    return staged
-
-
-def stage_rules(pipeline, origin, data):
-    staged = pipeline["stage_data"](origin, data)
-    for name in ("mappings.tsv", "order.tsv", "readings.tsv", "variant-links.tsv", "recoveries.tsv"):
-        source = origin / name
-        if name in {"readings.tsv", "variant-links.tsv", "recoveries.tsv"} and not source.is_symlink() and not source.exists():
-            continue
-        if not source.is_file() or source.is_symlink():
-            raise ValueError(f"缺少一般資料檔 {name}")
-        shutil.copyfile(source, data / name)
-        staged.add(name)
-    for name in ("scope.tsv", "order.tsv"):
-        path = data / name
-        path.write_bytes(path.read_bytes().replace(b"\r\n", b"\n"))
+        staged.update(PIPELINE["PRODUCT"]["stage_input"](inputs, name, raw))
     return staged
 
 
@@ -95,17 +65,16 @@ def order_rows(command, workspace, env):
 
 
 def run(tmp, output, *, reference):
-    pipeline = runpy.run_path(str(HERE / "engine_pipeline.py"))
-    engine = pipeline["ENGINE"]
-    env = pipeline["clean_environment"]()
+    engine = PIPELINE["ENGINE"]
+    env = PIPELINE["clean_environment"]()
     workspace = tmp / "generation"
     data, inputs, out, bin_dir = workspace / "data", workspace / "inputs", workspace / "out", tmp / "bin"
     for directory in (data, inputs, out, bin_dir):
         directory.mkdir(parents=True)
-    staged = {f"data/{name}" for name in stage_rules(pipeline, engine / "data", data)}
-    staged.update(f"inputs/{name}" for name in stage_public(pipeline, inputs))
-    gen = pipeline["build"](engine / "gen.cpp", bin_dir, env)
-    order = pipeline["build"](engine / "order.cpp", bin_dir, env)
+    staged = {f"data/{name}" for name in PIPELINE["PRODUCT"]["stage_rules"](engine / "data", data)}
+    staged.update(f"inputs/{name}" for name in stage_public(inputs))
+    gen = PIPELINE["build"](engine / "gen.cpp", bin_dir, env)
+    order = PIPELINE["build"](engine / "order.cpp", bin_dir, env)
     verify_workspace(workspace, staged)
     subprocess.run([*gen, "--target", "release", "--data", "data", "--inputs", "inputs", "--out", "out",
                     "--extensions", "out/extensions.tsv"], cwd=workspace, env=env, check=True)
@@ -121,7 +90,7 @@ def run(tmp, output, *, reference):
     manifest = {"sha256": digests, "expected_a2_sha256": A2_SHA256, "order_error": order_error}
     (output / "generation.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
                                             encoding="utf-8", newline="\n")
-    report = pipeline["compare"]("release", out / "rows.tsv", out / "sources.tsv", output,
+    report = PIPELINE["compare"]("release", out / "rows.tsv", out / "sources.tsv", output,
                                  reference=reference, cwd=tmp, env=env,
                                  flags=("--ordered", out / "dictionary.tsv"))
     if any(sha256((out / name).read_bytes()).hexdigest() != digest for name, digest in digests.items()):

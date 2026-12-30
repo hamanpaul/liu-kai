@@ -225,22 +225,22 @@ def test_cross_region_primaries(generator, tmp_path, target):
 
 
 def test_readings_release_staging(tmp_path, monkeypatch):
-    stage = runpy.run_path(str(WORK / "engine_release.py"))["stage_rules"]
+    stage = PIPELINE["PRODUCT"]["stage_rules"]
     origin, data = tmp_path / "origin", tmp_path / "data"
     origin.mkdir()
     data.mkdir()
     for name in ("scope.tsv", "mappings.tsv", "order.tsv"):
         (origin / name).touch()
-    assert "readings.tsv" not in stage(PIPELINE, origin, data)
+    assert "readings.tsv" not in stage(origin, data)
     readings = origin / "readings.tsv"
     readings.write_bytes("section\ttext\trule_id\nTRADITIONAL\t林\talt.opt.001\n".encode())
     assert "readings.tsv" not in PIPELINE["stage_data"](origin, data)
     assert not (data / readings.name).exists()
-    assert readings.name in stage(PIPELINE, origin, data)
+    assert readings.name in stage(origin, data)
     assert (data / readings.name).read_bytes() == readings.read_bytes()
     monkeypatch.setattr(Path, "is_symlink", lambda path: path == readings)
     with pytest.raises(ValueError, match="readings.tsv"):
-        stage(PIPELINE, origin, data)
+        stage(origin, data)
 
 
 def test_variant_links_stage_all_regions(tmp_path, monkeypatch):
@@ -264,8 +264,8 @@ def test_variant_links_stage_all_regions(tmp_path, monkeypatch):
     STAGE_REGION(dict(PIPELINE, ENGINE=origin.parent, PUBLIC_HASHES=hashes), data, inputs,
                  graphics, REGIONS["GRAPHICS"][graphics])
     assert all((inputs / name).read_bytes() == name.encode() for name in REGIONS["GRAPHICS"])
-    stage = runpy.run_path(str(WORK / "engine_release.py"))["stage_rules"]
-    assert "variant-links.tsv" in stage(PIPELINE, origin, release)
+    stage = PIPELINE["PRODUCT"]["stage_rules"]
+    assert "variant-links.tsv" in stage(origin, release)
     for folder in (release, data):
         assert (folder / "variant-links.tsv").read_bytes() == b"variant-links.tsv"
 
@@ -341,6 +341,17 @@ def test_no_readings_list_keeps_optional_rules_in_overflow_only(optional_generat
     assert ".opt." not in sources
     assert "shortcut.style.ht" in sources and "alt.pair.alt.left--alt.right" in sources
     assert "alt.opt.001" in (tmp_path / "out/overflow-sources.tsv").read_text(encoding="utf-8")
+
+
+def test_product_matches_release_first_layer(optional_generator, tmp_path):
+    release = optional_generator("release", "TRADITIONAL\t林\talt.opt.001\n")
+    assert release.returncode == 0, release.stderr
+    (tmp_path / "out").rename(tmp_path / "release")
+    product = optional_generator("product")
+    assert product.returncode == 0, product.stderr
+    assert {path.name for path in (tmp_path / "out").iterdir()} == {"rows.tsv", "sources.tsv"}
+    for name in ("rows.tsv", "sources.tsv"):
+        assert (tmp_path / "out" / name).read_bytes() == (tmp_path / "release" / name).read_bytes()
 
 
 def test_independent_cut_never_combines(optional_generator, tmp_path):

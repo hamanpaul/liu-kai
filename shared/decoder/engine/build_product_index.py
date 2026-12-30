@@ -1,0 +1,143 @@
+"""Generate the approved first-layer product index from pinned public inputs."""
+import argparse
+from hashlib import sha256
+from http.client import HTTPException
+from io import BytesIO
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from urllib.request import urlopen
+from zipfile import BadZipFile, ZipFile
+
+
+ENGINE = Path(__file__).resolve().parent
+PUBLIC_INPUTS = ENGINE / "public-inputs.json"
+UNIHAN_FILES = ("Unihan_OtherMappings.txt", "Unihan_Readings.txt", "Unihan_Variants.txt")
+GEN_DATA = {"scope.tsv", "shortcuts.tsv", "exclude.tsv", "literal.tsv"}
+
+
+def clean_environment():
+    return {name: value for name, value in os.environ.items() if not name.upper().startswith("LIUKAI_")}
+
+
+def build(source, build_dir, env):
+    name = source.stem + (".exe" if os.name == "nt" else "")
+    binary = build_dir / name
+    subprocess.run([env.get("CXX", "g++"), "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror",
+                    "-pedantic-errors", source, "-o", binary], cwd=build_dir, env=env, check=True)
+    return [binary]
+
+
+def stage_data(origin, destination):
+    names = set()
+    if not (origin / "scope.tsv").is_file():
+        raise ValueError("缺少收字範圍")
+    for path in origin.iterdir():
+        if path.name in GEN_DATA or (path.suffix == ".tsv" and path.name.startswith(("roots", "components"))):
+            if not path.is_file() or path.is_symlink():
+                raise ValueError(f"生成資料不是一般檔案：{path.name}")
+            shutil.copyfile(path, destination / path.name)
+            names.add(path.name)
+    return names
+
+
+def stage_rules(origin, data):
+    staged = stage_data(origin, data)
+    for name in ("mappings.tsv", "order.tsv", "readings.tsv", "variant-links.tsv", "recoveries.tsv"):
+        source = origin / name
+        if name in {"readings.tsv", "variant-links.tsv", "recoveries.tsv"} and not source.is_symlink() and not source.exists():
+            continue
+        if not source.is_file() or source.is_symlink():
+            raise ValueError(f"缺少一般資料檔 {name}")
+        shutil.copyfile(source, data / name)
+        staged.add(name)
+    for name in ("scope.tsv", "order.tsv"):
+        path = data / name
+        path.write_bytes(path.read_bytes().replace(b"\r\n", b"\n"))
+    return staged
+
+
+def stage_input(inputs, name, payload):
+    if name == "Unihan.zip":
+        members = (*UNIHAN_FILES, "Unihan_IRGSources.txt")
+        with ZipFile(BytesIO(payload)) as archive:
+            for member in members:
+                (inputs / member).write_bytes(archive.read(member))
+        return set(members)
+    path = inputs / name
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(payload)
+    return {name}
+
+
+def download(url):
+    with urlopen(url, timeout=60) as response:
+        return response.read()
+
+
+def cached_input(cache, name, pin):
+    path = cache / name
+    try:
+        payload = path.read_bytes()
+    except FileNotFoundError:
+        try:
+            payload = download(pin["url"])
+        except (OSError, HTTPException) as error:
+            raise ValueError(f"download {name} failed: {error}") from error
+        if sha256(payload).hexdigest() != pin["sha256"]:
+            raise ValueError(f"download {name}: SHA-256 mismatch (expected {pin['sha256']})")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(prefix="download-", dir=path.parent) as temporary:
+            partial = Path(temporary) / path.name
+            partial.write_bytes(payload)
+            partial.replace(path)
+        return payload
+    if sha256(payload).hexdigest() != pin["sha256"]:
+        raise ValueError(f"cache {name}: SHA-256 mismatch (expected {pin['sha256']})")
+    return payload
+
+
+def build_product(cache, output):
+    cache.mkdir(parents=True, exist_ok=True)
+    output = output.absolute()
+    output.parent.mkdir(parents=True, exist_ok=True)
+    env = clean_environment()
+    with TemporaryDirectory(prefix="product-index-", dir=output.parent) as temporary:
+        work = Path(temporary)
+        for folder in ("data", "inputs", "out"):
+            (work / folder).mkdir()
+        pins = json.loads(PUBLIC_INPUTS.read_text(encoding="utf-8"))
+        for name, pin in pins.items():
+            stage_input(work / "inputs", name, cached_input(cache, name, pin))
+        stage_rules(ENGINE / "data", work / "data")
+        gen = build(ENGINE / "gen.cpp", work, env)
+        order = build(ENGINE / "order.cpp", work, env)
+        subprocess.run([*gen, "--target", "product", "--data", "data", "--inputs", "inputs", "--out", "out"],
+                       cwd=work, env=env, check=True)
+        subprocess.run([*order, "--rows", "out/rows.tsv", "--rules", "data/order.tsv",
+                        "--inputs", "inputs", "--out", "out/ordered.tsv"], cwd=work, env=env, check=True)
+        compiler = [sys.executable, "-I", "-S", "-B", "-X", "utf8", ENGINE.parent / "compile_index.py"]
+        subprocess.run([*compiler, "out/ordered.tsv", "out/generated.a2"], cwd=work, env=env, check=True)
+        subprocess.run([*compiler, "product", "out/generated.a2", "out/approved.a2"], cwd=work, env=env, check=True)
+        (work / "out/approved.a2").replace(output)
+    return sha256(output.read_bytes()).hexdigest()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cache", type=Path, required=True, help="directory for verified public inputs")
+    parser.add_argument("--output", type=Path, required=True, help="path to the generated A2 index")
+    args = parser.parse_args()
+    try:
+        digest = build_product(args.cache, args.output)
+    except (ValueError, OSError, BadZipFile, subprocess.CalledProcessError) as error:
+        parser.exit(1, f"{parser.prog}: {error}\n")
+    print(f"{digest}  {args.output}")
+
+
+if __name__ == "__main__":
+    main()

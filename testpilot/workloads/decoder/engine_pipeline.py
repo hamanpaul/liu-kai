@@ -4,6 +4,7 @@ from io import BytesIO
 import json
 import os
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import sys
@@ -12,26 +13,15 @@ from zipfile import ZipFile
 
 ENGINE = Path(__file__).resolve().parents[3] / "shared/decoder/engine"
 REFERENCE = "LIUKAI_REFERENCE_TSV"
-PUBLIC_HASHES = {
-    "Unihan.zip": "f7a48b2b545acfaa77b2d607ae28747404ce02baefee16396c5d2d7a8ef34b5e",
-    "ids.txt": "bfc70a8c09f9f5616ebf0543bd6681e67314e9f7ae2307e5ae8c6f15bdc5c6a6",
-}
-UNIHAN_FILES = ("Unihan_OtherMappings.txt", "Unihan_Readings.txt", "Unihan_Variants.txt")
-GEN_DATA = {"scope.tsv", "shortcuts.tsv", "exclude.tsv", "literal.tsv"}
+PRODUCT = runpy.run_path(str(ENGINE / "build_product_index.py"))
+PRODUCT_HASHES = {name: pin["sha256"] for name, pin in
+                  json.loads(PRODUCT["PUBLIC_INPUTS"].read_text(encoding="utf-8")).items()}
+PUBLIC_HASHES = {name: PRODUCT_HASHES[name] for name in ("Unihan.zip", "ids.txt")}
+UNIHAN_FILES = PRODUCT["UNIHAN_FILES"]
+clean_environment = PRODUCT["clean_environment"]
+build = PRODUCT["build"]
+stage_data = PRODUCT["stage_data"]
 COMPARE = [sys.executable, "-B", "-I", "-S", "-X", "utf8", ENGINE / "compare.py"]
-
-
-def clean_environment():
-    return {name: value for name, value in os.environ.items() if not name.upper().startswith("LIUKAI_")}
-
-
-def build(source, build_dir, env):
-    name = source.stem + (".exe" if os.name == "nt" else "")
-    binary = build_dir / name
-    subprocess.run([env.get("CXX", "g++"), "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror",
-                    "-pedantic-errors", source, "-o", binary],
-                   cwd=build_dir, env=env, check=True)
-    return [binary]
 
 
 def stage_public(destination):
@@ -47,19 +37,6 @@ def stage_public(destination):
         for name in UNIHAN_FILES:
             (destination / name).write_bytes(archive.read(name))
     return {"ids.txt", *UNIHAN_FILES}
-
-
-def stage_data(origin, destination):
-    names = set()
-    if not (origin / "scope.tsv").is_file():
-        raise ValueError("缺少收字範圍")
-    for path in origin.iterdir():
-        if path.name in GEN_DATA or (path.suffix == ".tsv" and path.name.startswith(("roots", "components"))):
-            if not path.is_file() or path.is_symlink():
-                raise ValueError(f"生成資料不是一般檔案：{path.name}")
-            shutil.copyfile(path, destination / path.name)
-            names.add(path.name)
-    return names
 
 
 def generate(command, workspace, target, env, *, data_names, input_names=()):

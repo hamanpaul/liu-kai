@@ -70,6 +70,8 @@ python shared/decoder/engine/apply_signoff.py <新版核准清單.tsv>
 
 ## 獨立產表與擴充字
 
+產品建置從 repo 根目錄執行 `python shared/decoder/engine/build_product_index.py --cache build/decoder/public-inputs --output build/decoder/dictionary.a2`。指令使用 `gen --target product` 產出四模式第一層，交由 `order` 排序及 `compile_index.py` 編碼並核對核准雜湊。公開輸入由 [固定版本清單](../shared/decoder/engine/public-inputs.json) 指定。
+
 `gen --target release` 一次產出四模式。打繁出簡使用已各自套用例外的繁中與簡中漢字來源。`decoder-engine-release` 先將規則資料與驗過雜湊的公開輸入放進隔離目錄，執行 `gen`、`order` 與 A2 編譯器，再固定產物雜湊。只有後續的 `compare` 程序取得固定基準。若完整排序覆寫無法套用，案例會保留錯誤並另量純通用排序的五欄差異。
 
 發行目標另產第二層 `overflow-rows.tsv` 與 `overflow-sources.tsv`。`gen` 依通用排序取足兩層合計 20 字，`order` 保留第二層組內順序並寫成 `overflow-dictionary.tsv`。固定基準的五欄比較及 A2 驗收使用第一層產物。合成測例執行兩次發行產表與排序，比較全部輸出位元組，並驗證同碼上限、候選去重和選字鍵優先。產品的查詢順序與前綴判斷見 [產品查詢契約](decoder-engine-interfaces.md#產品查詢契約)。
