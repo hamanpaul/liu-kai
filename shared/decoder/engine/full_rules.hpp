@@ -222,7 +222,7 @@ inline PrimaryCodes read_primaries(const Scope& scope, const fs::path& directory
                     const bool self = destination == Section::tw_simplified;
                     output->push_back({destination, std::move(candidate), form, section, form, Kind::shortcut,
                                        self ? Origin::self : Origin::native,
-                                       (self ? "recover.tw-self." : "recover.") + method});
+                                       (self ? "shortcut.recover.tw-self." : "shortcut.recover.") + method});
                 }
                 ++recovered;
             }

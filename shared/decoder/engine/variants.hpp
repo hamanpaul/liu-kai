@@ -104,7 +104,7 @@ inline void append_linked_readings(const fs::path& file, const fs::path& inputs,
             if (row.origin == Origin::native && row.section != Section::tw_simplified &&
                 (row.kind == Kind::primary || row.kind == Kind::alternate || row.kind == Kind::shortcut) &&
                 row.rule_id.rfind("alt.variant.", 0) != 0 && row.rule_id.rfind("alt.link.", 0) != 0 &&
-                row.rule_id.rfind("alt.region.", 0) != 0 && row.rule_id.rfind("recover.", 0) != 0)
+                row.rule_id.rfind("alt.region.", 0) != 0 && row.rule_id.rfind("shortcut.recover.", 0) != 0)
                 snapshot[row.text].emplace(row.section, row.code);
     std::set<std::tuple<Section, char32_t, char32_t>> seen;
     read_tsv(file, "section\ttext\tdonor\tsource", [&](const auto& row) {

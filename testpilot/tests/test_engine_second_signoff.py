@@ -114,9 +114,12 @@ def test_recovered_codes(generator, tmp_path, form, method, code):
     target = "tw-simplified" if tw_self else "traditional"
     subprocess.run([*generator, "--target", target, "--data", ".", "--inputs", ".",
                     "--out", "out"], cwd=tmp_path, env=PIPELINE["clean_environment"](), check=True)
-    sources = (tmp_path / "out/sources.tsv").read_text(encoding="utf-8").splitlines()
+    rows, sources = ((tmp_path / f"out/{name}.tsv").read_bytes() for name in ("rows", "sources"))
+    compare = runpy.run_path(str(ENGINE / "compare.py"))
+    compare["read_sources"](sources, set(compare["read_rows"](rows, "generated")))
+    rule = method if method.startswith("recover.donor.") else f"shortcut.{method}"
     assert f"{section}\t{code}\t{form}\t{source}\t{form}\t" in "\n".join(
-        line for line in sources if line.endswith(f"\t{method}"))
+        line for line in sources.decode().splitlines() if line.endswith(f"\t{rule}"))
 
 
 @pytest.mark.parametrize(("row", "error"), [

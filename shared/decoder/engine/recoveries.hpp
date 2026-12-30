@@ -275,13 +275,15 @@ inline Plan load(const fs::path& file, const fs::path& inputs, const Scope& scop
 inline void append_readings(const std::vector<Donor>& readings, const std::array<Derivations*, 4>& groups,
                             const Exceptions& exclusions) {
     if (readings.empty()) return;
-    using DonorKey = std::tuple<Section, char32_t, std::string>;
+    using DonorKey = std::tuple<Section, char32_t, std::string_view>;
     std::map<DonorKey, std::set<std::string>> snapshot;
     for (const auto& donor : readings) snapshot.try_emplace({donor.region, donor.donor, donor.rule});
     for (const auto* group : groups) {
         for (const auto& row : *group) {
             if (row.origin != Origin::native || exclusions.count(row_key(row))) continue;
-            const auto found = snapshot.find({row.section, row.text, row.rule_id});
+            auto id = std::string_view(row.rule_id);
+            if (id.rfind("shortcut.recover.", 0) == 0) id.remove_prefix(std::string_view("shortcut.").size());
+            const auto found = snapshot.find({row.section, row.text, id});
             if (found != snapshot.end()) found->second.insert(row.code);
         }
     }
@@ -290,9 +292,10 @@ inline void append_readings(const std::vector<Donor>& readings, const std::array
         require(codes.size() == 1, "missing or ambiguous recovery donor");
         auto code = donor.cut.empty() ? *codes.begin() : cut_code(*codes.begin(), donor.cut);
         require(!code.empty(), "recovery cut does not match donor reading");
+        const bool cut = !donor.cut.empty();
         groups.at(static_cast<unsigned>(donor.target))->push_back(
             {donor.target, std::move(code), donor.form, donor.target, donor.form,
-             donor.cut.empty() ? Kind::alternate : Kind::shortcut, Origin::native, donor.id});
+             cut ? Kind::shortcut : Kind::alternate, Origin::native, cut ? "shortcut." + donor.id : donor.id});
     }
 }
 
