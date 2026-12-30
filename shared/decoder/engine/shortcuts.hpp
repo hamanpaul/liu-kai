@@ -112,17 +112,34 @@ inline void append_shortcuts(Derivations& rows, const ShortcutRules& rules, cons
     };
     std::string keys;
     for (auto part : parts) keys += tail::lookup(data.roots, part);
-    // Replace just one span of the original reading. Substitutions never
-    // feed another rule, and omitted middle keys cannot create candidates.
+    // Both spans must match the original reading. Never feed a replacement
+    // back into the matcher. Compose once, after all substitutions.
+    struct Match { std::size_t start, end; const RootMapping* rule; };
+    std::vector<Match> earlier;
     for (std::size_t i = 0; i < parts.size(); ++i) {
         const auto group = rules.by_first.find(parts[i]);
         if (group == rules.by_first.end()) continue;
         for (const auto& rule : group->second) {
             const auto end = i + rule.roots.size();
             if ((rule.common_only && !common) || !rule.applies(parts, i)) continue;
-            const auto replaced = keys.substr(0, i) + rule.keys + keys.substr(end);
-            const auto code = formula::compose(replaced, end == parts.size() && rule.tail ? rule.tail : tail);
+            const auto suffix = rule.keys + keys.substr(end);
+            const auto ending = end == parts.size() && rule.tail ? rule.tail : tail;
+            const auto code = formula::compose(keys.substr(0, i) + suffix, ending);
             if (!code.empty() && code != primary) emit(code, rule.kind, rule.id);
+            for (const auto& left : earlier) {
+                if (left.end > i) continue;
+                const auto combined = keys.substr(0, left.start) + left.rule->keys +
+                                      keys.substr(left.end, i - left.end) + suffix;
+                const auto pair = formula::compose(combined, ending);
+                if (pair.empty() || pair == primary) continue;
+                const bool fast = left.rule->kind == Kind::shortcut || rule.kind == Kind::shortcut;
+                emit(pair, fast ? Kind::shortcut : Kind::alternate,
+                     (fast ? "shortcut.pair." : "alt.pair.") + left.rule->id + "--" + rule.id);
+            }
+            // Only a general, non-expanding replacement may lead a pair.
+            // It cannot push the second span past the visible prefix.
+            if (!rule.common_only && rule.keys.size() <= rule.roots.size())
+                earlier.push_back({i, end, &rule});
         }
     }
     const auto selected = rules.styles.find(form);

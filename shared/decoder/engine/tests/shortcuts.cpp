@@ -43,8 +43,21 @@ void test() {
     check(apply(U"人木","btn",'n').empty(), "noninitial only");
     auto nonterminal = apply(U"木人口","tbo",'o');
     check(!nonterminal.empty() && nonterminal.front().code == "hoo", "nonterminal uses original tail");
-    auto b = apply(U"木人木人口","tbto",'o');
+    Derivations b, pairs;
+    for (const auto& row : apply(U"木人木人口","tbto",'o')) {
+        (row.rule_id.find(".pair.") == std::string::npos ? b : pairs).push_back(row);
+    }
     check(b.size() == 3 && b[0].code == "htbo" && b[2].code == "tbho", "replace once before truncation");
+    check(pairs.size() == 2 && pairs[0].code == "hho" && pairs[1].code == "tvho" &&
+          pairs[1].rule_id == "shortcut.pair.alt.2--shortcut.fast.1", "two disjoint original spans");
+    const auto joined = apply(U"木人口木人","tbot",'n');
+    check(std::any_of(joined.begin(), joined.end(), [](const auto& row) {
+        return row.code == "hoh" && row.rule_id == "shortcut.pair.shortcut.fast.1--shortcut.fast.1";
+    }), "preserve intervening roots");
+    const auto both = apply(U"木人木人","tbtb",'n');
+    check(std::any_of(both.begin(), both.end(), [](const auto& row) {
+        return row.code == "hha" && row.kind == Kind::shortcut;
+    }), "only the last replacement supplies the ending");
     auto last = apply(U"木木木人","tttb",'n');
     check(!last.empty() && last.back().code == "tttv", "visible tail after third root");
     auto fragment = apply(std::u32string{U'口',id},"oxo",'o');
@@ -63,6 +76,11 @@ void test() {
     rules = load("fast.1\t木人\th\t-\tcommon.end\n");
     check(apply(U"木人","tbn",'n').empty() && apply(U"木人","tbn",'n',true).size() == 1 &&
           apply(U"木人口","tbo",'o',true).empty(), "common class and position must both match");
+    rules = load("fast.1\t木人\th\t-\tcommon.any\nalt.2\t木\tab\t-\tany\nalt.3\t口\tx\t-\tany\n");
+    const auto restricted = apply(U"木人口","tbo",'o',true);
+    check(restricted.size() == 3 && std::none_of(restricted.begin(), restricted.end(), [](const auto& row) {
+        return row.rule_id.find(".pair.") != std::string::npos;
+    }), "conditional and expanding prefixes stay single");
     rules = load("fast.1\t木人\th\t-\tbefore!口八\n");
     check(apply(U"木人", "tbn", 'n').empty() && apply(U"木人口", "tbo", 'o').empty() &&
           apply(U"木人八", "tbb", 'n').empty() && apply(U"木人人", "tbb", 'n').size() == 1,
