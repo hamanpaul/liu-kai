@@ -200,6 +200,13 @@ class StructureReader {
                 size += n;
                 span.children.push_back(tree.children[j]);
                 if (j == i || (!aligned && (i || j+1 != children.size()))) continue;
+                // Flattening a row/column can turn a whole fragment into a
+                // contiguous run of siblings. Match the same IDS, never keys.
+                if (auto fragment = fragments.find(span); fragment != fragments.end()) {
+                    best = fragment->second;
+                    next = j + 1;
+                    continue;
+                }
                 auto it = shapes.find(span);
                 if (it != shapes.end() && it->second && width(it->second) == size) {
                     best = it->second;
@@ -324,7 +331,8 @@ class StructureReader {
     }
 
     // 9. A three-sided frame is one outside root even if it closes last.
-    static Reading open_frame(const Node& node, const std::vector<Reading>& items, Reading sequence) {
+    Reading open_frame(const Node& node, const std::vector<Reading>& items, Reading sequence) const {
+        if (node.symbol == U'⿶' && data.late.count(node.children.front().symbol)) return sequence;
         if ((node.symbol == U'⿵' || node.symbol == U'⿶' || node.symbol == U'⿷') &&
             items[0].parts.size() == 1 && items[0].parts[0] != U'?')
             return joined(items[0],items[1]);
@@ -441,6 +449,23 @@ class StructureReader {
         return cut;
     }
 
+    // An enclosure can itself contain a pair of legs. In that use the
+    // outside is a frame plus those legs, not the standalone numeral.
+    std::optional<Reading> nested_frame(const Node& node, const Reading& inside) const {
+        const auto& outside = node.children.front();
+        if (!outside.leaf() || !data.numerals.count(outside.symbol)) return {};
+        const auto shape = single(outside.symbol);
+        if (!shape || shape->symbol != U'⿴') return {};
+        Reading result;
+        for (const auto& part : shape->children) {
+            if (!part.leaf() || !data.roots.count(part.symbol)) return {};
+            result.parts += part.symbol;
+        }
+        structure::add(result, inside);
+        result.terminal = result.parts.front();
+        return result;
+    }
+
     Reading visit(const Node& node) {
         if (node.leaf()) return read(node.symbol);
         if (auto it = fragments.find(node); it != fragments.end()) return atom(it->second);
@@ -472,6 +497,9 @@ class StructureReader {
         if (rules.enabled(1)) result = largest(expanded,items);
         else for (const auto& child : items) structure::add(result,child);
         if (result.parts.size() == 1) return result;
+        if (rules.enabled(8) && node.symbol == U'⿴') {
+            if (auto split = nested_frame(node, items[1])) return *split;
+        }
         if ((node.symbol == U'⿻' || node.symbol == U'⿴') && rules.enabled(13)) {
             if (auto split = symmetric(node, items)) return *split;
         }

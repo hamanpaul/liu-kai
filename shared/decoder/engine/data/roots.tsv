@@ -39,7 +39,6 @@ root	key	ending	role
 三	s	e	numeral
 上	f	e	-
 下	f	a	-
-丌	r	i	-
 不	b	a	-
 与	e	e	-
 丑	e	e	-
@@ -62,11 +61,11 @@ root	key	ending	role
 乂	x	x	-
 乃	r	p	-
 乇	g	l	-
-乎	h	a	-
+乎	h	j	-
 乙	z	?	-
 乚	l	l	-
 乛	y	y	-
-九	k	?	numeral
+九	k	l	numeral
 也	a	l	-
 习	e	y	-
 乡	w	p	-
@@ -93,7 +92,7 @@ root	key	ending	role
 兂	k	l	-
 入	b	n	-
 八	b	n	numeral
-六	l	?	numeral
+六	l	a	numeral
 兼	q	n	-
 冂	n	y	-
 冃	d	o	-
@@ -104,7 +103,7 @@ root	key	ending	role
 冘	k	l	-
 冫	b	a	-
 几	r	l	-
-凵	u	i	-
+凵	u	i	late
 刀	d	p	-
 刁	y	e	-
 刂	r	i	-
@@ -117,7 +116,6 @@ root	key	ending	role
 卂	z	?	-
 千	g	j	-
 卅	s	j	-
-卆	j	?	-
 升	x	j	-
 午	w	j	-
 半	b	j	-
@@ -130,7 +128,7 @@ root	key	ending	role
 又	u	n	-
 口	o	o	-
 史	c	x	-
-囗	o	o	-
+囗	o	?	fixed-tail
 四	f	o	numeral
 土	y	e	-
 士	y	e	-
@@ -154,7 +152,6 @@ root	key	ending	role
 尣	r	?	-
 尸	c	y	-
 尹	e	l	-
-尺	k	n	-
 屮	e	?	-
 屯	e	l	-
 山	e	i	-
@@ -237,7 +234,7 @@ root	key	ending	role
 皮	p	x	-
 皿	f	e	-
 目	m	o	-
-矛	m	i	-
+矛	m	p	-
 禾	h	n	-
 立	l	e	-
 竹	z	i	-
@@ -255,7 +252,7 @@ root	key	ending	role
 至	p	?	-
 臼	g	e	-
 與	e	?	-
-舟	z	a	-
+舟	z	a	fixed-tail
 艸	r	?	-
 艹	r	?	-
 虍	z	l	-
@@ -265,7 +262,7 @@ root	key	ending	role
 西	c	o	-
 覀	c	?	-
 见	n	l	-
-角	n	j	-
+角	n	e	-
 言	i	o	-
 訁	i	o	-
 讠	i	l	-
@@ -302,7 +299,6 @@ root	key	ending	role
 鱼	u	e	-
 鸟	n	e	-
 黃	k	?	-
-黄	k	?	-
 黽	x	l	-
 龰	z	n	-
 龴	t	y	-
@@ -360,14 +356,17 @@ root	key	ending	role
 𰀪	m	?	-
 ⿰丶丨	y	i	fragment
 ⿰丶丿	y	p	fragment
+⿰丿丨	r	i	fragment
 ⿰二二	w	?	fragment
 ⿰爿片	d	y	fragment
 ⿰片爿	h	i	fragment
 ⿰𠄌⿺乀丿	k	?	fragment
 ⿱一屮	e	i	fragment
 ⿱一𣥂	s	p	fragment
+⿱丶⑤	a	?	fragment
 ⿱卌一	f	e	fragment
 ⿱𠀎八	j	n	fragment
+⿱𦘒一	e	e	fragment
 ⿲丨二丨	h	e	fragment
 ⿲丿二丨	h	e	fragment
 ⿴囗⺌	q	o	fragment

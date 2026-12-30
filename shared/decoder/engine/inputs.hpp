@@ -25,6 +25,7 @@ inline void load_inventory(RuleData& data, const fs::path& directory, bool compo
             data.endings.emplace(form, row[2][0]);
         }
         if (row[3] == "numeral") data.numerals.insert(form);
+        else if (row[3] == "fixed-tail") data.fixed_endings.insert(form);
         else if (row[3] == "late") data.late.insert(form);
         else if (row[3] == "dot") data.dots.insert(form);
         else if (row[3] == "wall") data.walls.insert(form);

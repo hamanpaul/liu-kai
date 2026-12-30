@@ -30,6 +30,10 @@ inline bool test_structure(unsigned id) {
         // A shape without its own scalar is reusable across named hosts.
         const char32_t fragment = 0x110000;
         d.roots[fragment] = 'x';
+        d.fragments[U"⿱木口"] = fragment;
+        if (!pair(U"⿳人木口", std::u32string{U'人', fragment}, U"人木口") ||
+            read(U"⿲人木口").parts != U"人木口") return false;
+        d.fragments.clear();
         d.fragments[U"⿻十口"] = fragment;
         if (!pair(U"⿰木⿻十口", std::u32string{U'木', fragment}, U"木十口") ||
             !pair(U"⿱⿻十口人", std::u32string{fragment, U'人'}, U"十口人") ||
@@ -57,6 +61,9 @@ inline bool test_structure(unsigned id) {
     }
     case 4:
         d.late.insert(U'辶');
+        d.late.insert(U'凵');
+        d.roots[U'凵'] = 'u';
+        if (!pair(U"⿶凵木", U"木凵", U"凵木")) return false;
         return pair(U"⿺辶⿱木口", U"木口辶", U"辶木口") && read(U"⿰辶木").parts == U"辶木"
             && read(U"⿺⿰辶人口").parts == U"辶人口" && read(U"⿰木口人").parts == U"?";
     case 5:
@@ -85,6 +92,10 @@ inline bool test_structure(unsigned id) {
     }
     case 8: {
         if (read(U"⿴囗木").terminal != U'囗' || read(U"⿴囗木", id).terminal) return false;
+        d.numerals.insert(U'田');
+        d.ids[U'田'] = {U"⿴囗人"};
+        if (!pair(U"⿴田木", U"囗人木", U"田木") || read(U"田").parts != U"田") return false;
+        d.ids.erase(U'田');
         add(U'田', {{{0,600},{0,0}}, {{0,600},{600,600},{600,0}}, {{100,300},{500,300}},
                    {{300,800},{300,-200}}, {{0,0},{600,0}}});
         if (read(U"⿱木田").parts != U"木田") return false;

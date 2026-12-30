@@ -10,7 +10,9 @@ namespace liukai::engine {
 // occurs at the end of a compound. Do not infer it from a partial stroke.
 inline void refine_endings(RuleData& data, const geo::Strokes& strokes) {
     for (const auto& [root, glyph] : strokes) {
-        if (!data.roots.count(root)) continue;
+        // A fixed tail may deliberately leave the closing frame unmarked,
+        // allowing the inside root to supply the completion key.
+        if (!data.roots.count(root) || data.fixed_endings.count(root)) continue;
         const auto& paths = glyph.original;
         char ending = geo::whole_relation(paths, geo::tail(glyph.sampled));
         if (ending != 'o') {
