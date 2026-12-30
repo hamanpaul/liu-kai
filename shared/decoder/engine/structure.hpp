@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <optional>
+#include <stdexcept>
 #include <string_view>
 #include <tuple>
 
@@ -142,7 +143,7 @@ class StructureReader {
     RuleSet rules;
     const geo::Strokes* strokes;
     const geo::Segmenter* segments;
-    std::map<Node, char32_t> shapes;
+    std::map<Node, char32_t> shapes, fragments;
     std::map<char32_t, Reading> cache;
     std::set<char32_t> active;
 
@@ -442,6 +443,7 @@ class StructureReader {
 
     Reading visit(const Node& node) {
         if (node.leaf()) return read(node.symbol);
+        if (auto it = fragments.find(node); it != fragments.end()) return atom(it->second);
         std::vector<Reading> items;
         Node expanded{node.symbol, {}};
         for (const auto& child : node.children) {
@@ -515,6 +517,15 @@ public:
                              const geo::Strokes* medians = nullptr, const geo::Segmenter* matcher = nullptr)
         : data(inventory), rules(settings), strokes(medians), segments(matcher) {
         if (!rules.enabled(1)) return;
+        // A stroke sequence alone cannot identify a shape in arbitrary text.
+        // Only complete IDS subtrees can match outside a declared component.
+        for (const auto& [shape, root] : data.fragments) {
+            if (std::all_of(shape.begin(), shape.end(), [](char32_t c) { return c >= 0x31c0 && c <= 0x31e5; }))
+                continue;
+            const auto node = structure::parse(shape);
+            if (!node || node->leaf() || !fragments.emplace(*node, root).second)
+                throw std::invalid_argument("invalid or duplicate fragment shape");
+        }
         for (const auto& entry : data.roots) {
             auto node = single(entry.first);
             if (node && !node->leaf()) {

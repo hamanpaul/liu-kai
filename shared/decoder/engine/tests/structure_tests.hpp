@@ -27,6 +27,13 @@ inline bool test_structure(unsigned id) {
     };
     switch (id) {
     case 1: {
+        // A shape without its own scalar is reusable across named hosts.
+        const char32_t fragment = 0x110000;
+        d.roots[fragment] = 'x';
+        d.fragments[U"⿻十口"] = fragment;
+        if (!pair(U"⿰木⿻十口", std::u32string{U'木', fragment}, U"木十口") ||
+            !pair(U"⿱⿻十口人", std::u32string{fragment, U'人'}, U"十口人") ||
+            read(U"⿻口十").parts != U"口十") return false;
         d.roots[U'林'] = 'a';
         d.widths[U'林'] = 8;
         d.ids[U'林'] = {U"⿰木木"};

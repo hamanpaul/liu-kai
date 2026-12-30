@@ -33,6 +33,13 @@ inline Derivations full_rules(const Scope& scope, const fs::path& directory, con
     for (const auto& entry : data.roots) roots += entry.first;
     const geo::Segmenter segments(strokes, roots);
     StructureReader reader(data, {}, &strokes, &segments);
+    // Derive stable provenance from the shape, never from its in-memory ID.
+    std::map<char32_t, std::string> fragment_ids;
+    for (const auto& [shape, id] : data.fragments) {
+        std::string name = "fragment";
+        for (auto part : shape) name += "." + std::to_string(static_cast<unsigned>(part));
+        fragment_ids.emplace(id, std::move(name));
+    }
     Derivations rows;
     for (const auto& [section, form] : scope) {
         if (section != Section::traditional) continue;
@@ -44,6 +51,11 @@ inline Derivations full_rules(const Scope& scope, const fs::path& directory, con
                         geo::whole_relation(found->second.original, geo::tail(found->second.sampled)));
         if (code.empty()) continue;
         rows.push_back({section, code, form, section, form, Kind::primary, Origin::native, "full.structure"});
+        for (auto part : reading.parts) {
+            auto it = fragment_ids.find(part);
+            if (it != fragment_ids.end())
+                rows.push_back({section, code, form, section, form, Kind::primary, Origin::native, it->second});
+        }
         for (auto component : reading.used_components) {
             rows.push_back({section, code, form, section, form, Kind::primary, Origin::native,
                             "component." + std::to_string(static_cast<unsigned>(component))});

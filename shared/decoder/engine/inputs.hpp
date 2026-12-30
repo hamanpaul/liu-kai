@@ -8,7 +8,15 @@ namespace liukai::engine {
 
 inline void load_inventory(RuleData& data, const fs::path& directory, bool components) {
     read_tsv(directory / "roots.tsv", "root\tkey\tending\trole", [&](const auto& row) {
-        auto form = scalar(row[0]);
+        char32_t form;
+        if (row[3] == "fragment") {
+            if (!components) return;
+            const auto shape = decode_utf8(row[0]);
+            require(shape.size() > 1 && shape.find_first_of(U"[]") == shape.npos, "invalid fragment");
+            // Stay disjoint from every Unicode scalar, including user-defined glyphs.
+            form = static_cast<char32_t>(0x110000 + data.fragments.size());
+            require(data.fragments.emplace(shape, form).second, "duplicate fragment");
+        } else form = scalar(row[0]);
         require(row[1].size() == 1 && row[1][0] >= 'a' && row[1][0] <= 'z', "invalid root key");
         require(data.roots.emplace(form, row[1][0]).second, "duplicate root");
         if (row[2] != "?") {
@@ -20,13 +28,27 @@ inline void load_inventory(RuleData& data, const fs::path& directory, bool compo
         else if (row[3] == "late") data.late.insert(form);
         else if (row[3] == "dot") data.dots.insert(form);
         else if (row[3] == "wall") data.walls.insert(form);
-        else require(row[3] == "-", "invalid root role");
+        else require(row[3] == "-" || row[3] == "fragment", "invalid root role");
     });
     require(!data.roots.empty(), "empty inventory");
     if (components) {
         read_tsv(directory / "components.tsv", "component\tparts", [&](const auto& row) {
             const auto shape = scalar(row[0]);
-            auto parts = decode_utf8(row[1]);
+            const auto text = decode_utf8(row[1]);
+            std::u32string parts;
+            for (std::size_t i = 0; i < text.size(); ++i) {
+                if (text[i] != U'[') {
+                    parts += text[i];
+                    continue;
+                }
+                const auto end = text.find(U']', i + 1);
+                require(end != text.npos, "unclosed fragment");
+                const auto it = data.fragments.find(text.substr(i + 1, end - i - 1));
+                require(it != data.fragments.end() && it->first.find(shape) == it->first.npos,
+                        "unknown or recursive fragment");
+                parts += it->second;
+                i = end;
+            }
             require(parts.size() > 1 && parts.find(shape) == parts.npos, "invalid component cut");
             for (auto part : parts) require(data.roots.count(part), "component contains unknown root");
             require(data.components.emplace(shape, std::move(parts)).second, "duplicate component");

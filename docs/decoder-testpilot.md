@@ -4,6 +4,14 @@
 
 目前優先完成[純引擎規則與相容性核對](#引擎開發期間的驗證)。本階段只執行該節的案例。以下其餘指令保留供後續效能及平台驗證使用。
 
+### S3 繁中全碼與共用部件
+
+`decoder-engine-full-rules` 產生 `lessons.json`，列出 13 個規則模組、固定 147 例、來源與輸出雜湊。部件切法的使用字數扣除部件本身，同字重複使用只算一次。每項切法和片段字根都要至少兩字共用。
+
+`roots.tsv` 中的 `fragment` 表示沒有獨立字元的字根。`components.tsv` 用方括號界定這類字根，例如 `[⿻廿二]八`。完整 IDS 子樹可由大根優先規則比對。只有筆形序列的字根缺少空間關係，限部件表明示的切法使用。來源以片段的各個 Unicode 碼位組成穩定 ID，和載入順序無關。
+
+`decoder-engine-traditional` 先隔離產表並驗證上述兩個雜湊，再由 `compare --target full-rules` 讀取基準。`report.json` 的 `full_rules` 同時列出主碼及任一全碼命中率。此階段不生成簡碼，測例仍保留後續階段的零欠帳條件。
+
 ## 環境
 
 從 repo 根目錄執行。以下使用 PowerShell、CPython 3.11.9、JDK 17 與 MinGW-w64 的 g++。Linux 的執行檔位於 `testpilot/.venv/bin`。用 `CXX` 指定支援 GCC 旗標的單一編譯器路徑，並將其工具目錄加入 PATH。CI 使用合成資料。

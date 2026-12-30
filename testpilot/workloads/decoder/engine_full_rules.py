@@ -97,7 +97,7 @@ def run(tmp, output):
             raise ValueError("invalid full-rules rows")
         keys = set(raw_keys[1:])
         verified, generated = set(), {}
-        usage = {}
+        usage, fragments = {}, {}
         raw_sources = sources.decode().splitlines()
         if raw_sources[0] != "section\tcode\ttext\tinput_section\tinput_form\tkind\torigin\trule_id":
             raise ValueError("invalid source header")
@@ -114,9 +114,16 @@ def run(tmp, output):
                 component = chr(int(rule.split(".")[1]))
                 if component != form:
                     usage.setdefault(component, set()).add(form)
+            if rule.startswith("fragment."):
+                shape = "".join(chr(int(value)) for value in rule.split(".")[1:])
+                fragments.setdefault(shape, set()).add(form)
         cuts = (tmp / "engine/data/components.tsv").read_text(encoding="utf-8").splitlines()[1:]
         report["component_users"] = {line[0]: len(usage.get(line[0], ())) for line in cuts}
         report["unshared_components"] = [part for part, count in report["component_users"].items() if count < 2]
+        roots = (tmp / "engine/data/roots.tsv").read_text(encoding="utf-8").splitlines()[1:]
+        report["fragment_users"] = {line.split("\t")[0]: len(fragments.get(line.split("\t")[0], ()))
+                                    for line in roots if line.endswith("\tfragment")}
+        report["unshared_components"].extend(part for part, count in report["fragment_users"].items() if count < 2)
         if keys != verified:
             raise ValueError("missing lesson provenance")
         for form, code in examples.items():
