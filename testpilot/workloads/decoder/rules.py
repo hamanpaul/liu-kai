@@ -36,7 +36,7 @@ MAXIMUM = ("maximal", "maximal_tail", "maximal_inner", "regional_inner")
 RADICALS = ("radical_shape", "radical_sound", "radical_meaning")
 ROOT_TRIALS = ("unified", "proven", "qualified")
 LESSONS = {"engine": "SECTIONS", "grid": "FRAMES", "walls": "WALLS", "marks": "DOTS",
-           "boundary": "BOUNDARY", "layout": "FURTHER", "families": "FAMILIES"}
+           "boundary": "BOUNDARY", "layout": "FURTHER", "families": "FAMILIES", "outlines": "OUTLINES"}
 READERS = tuple(LESSONS)
 PRIMARY_TRIALS = (*ROOT_TRIALS, "traced", "confirmed", *READERS)
 DIRECT = ("initial", "completed", "angled", "sealed", "canonical", *PRIMARY_TRIALS)
@@ -50,6 +50,8 @@ REGIONAL_ORDER = "58b50d8dde36a8397e79aec1068cba3ec4dd46a5866922f52d0d3fd040d4b5
 REGIONAL_FREEZE = "a2142bb312616c0939808ee67143287848385dd0df4d1aea7bb0725d45486181"
 FILLED_ORDER = "693ead70f44e455d11e3ee1eba97e7a591e9224a6e912812b48f0b1f53a936d5"
 TRANSFER_FREEZE = {
+    "outlines_direct": "1d4e314bbaee7bd55cd4659ee2e4fba1f1f738518ffaacca406926f773ffc5b8",
+    "outlines_order": "0a92f392d1253d06a37ea5692e2829e7b0590284dfc0529dfd2f85b8f7108235",
     "families_direct": "fb9b4642832cc0a88b78e2e2b92e01115a0608d6cc0a8623dc2f01eb8aaaead1",
     "families_order": "75dc16d444030587fbacb7cbbf8e5930dbbc025c40e9bbd32d206d738a771a33",
     "layout_direct": "c973779377c83ddc93219ba061558a1341cf5b799d4f7c57f809b14031a62294",
@@ -846,6 +848,12 @@ def audit(tmp, output, here, decoder, build, reader, write, python):
         # One matching spelling and a complete set of spellings are distinct.
         coverage[name] = gap["han_fidelity"](han_rows(entries), han_rows(combined), shipped_han)
     write(output / "reader-coverage.json", coverage)
+    gaps = gap["gap_groups"](combined, truth, han.fullmatch)
+    missing = gaps["missing_targets"]
+    if (gaps["total"] != result[READERS[-1] + "_union_missing"]
+            or missing.get("only", 0) + missing.get("multiple", 0) != coverage[READERS[-1]]["by_mode"]["missed"]):
+        raise ValueError("inconsistent reader gap counts")
+    write(output / "reader-gaps.json", gaps)
     return result
 
 

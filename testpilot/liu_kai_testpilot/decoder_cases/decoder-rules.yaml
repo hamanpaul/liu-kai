@@ -117,6 +117,9 @@ pass_criteria:
   - {metric: families_readings, equals: 40066}
   - {metric: families_source_proposed, equals: 216510}
   - {metric: families_examples, equals: 124}
+  - {metric: outlines_readings, equals: 40066}
+  - {metric: outlines_source_proposed, equals: 216872}
+  - {metric: outlines_examples, equals: 147}
   - {metric: strokes_G_proven_merge, equals: 2}
   - {metric: strokes_J_proven_merge, equals: 155}
   - {metric: strokes_T_proven_merge, equals: 654}

@@ -732,7 +732,7 @@ def section_reader(single, roots, flatten, cuts, clusters, *, regroup=False):
     return split
 
 
-def family_sections(local, roots, fallback, earlier):
+def family_sections(local, roots, fallback, earlier, *, outlines=False):
     """Name complete sections before assigning letters. No substring substitutions."""
     # These pieces have no standalone IDS leaf. ASCII is rejected by parse(),
     # so these internal labels cannot be confused with a written character.
@@ -742,11 +742,13 @@ def family_sections(local, roots, fallback, earlier):
     keys = labels | roots
     sections, extra = earlier.copy(), {}
 
-    def cut(name, expr, raw, parts, *, nested=False):
+    def cut(name, expr, raw, parts, *, nested=False, letter=None):
         if (name in roots or name in earlier or local.get(name) != (expr,)
                 or fallback.get(name, raw if nested else None) != raw or not all(c in roots for c in raw)
-                or not all(c in keys for c in parts)):
+                or not letter and not all(c in keys for c in parts)):
             return
+        if letter:
+            keys[name] = letter
         if name not in fallback:
             extra[name] = raw
         sections[name] = parts
@@ -768,6 +770,20 @@ def family_sections(local, roots, fallback, earlier):
         cut("興", "⿶⿳𦥑一八同", "𦥑冂一口一八", clasped_frame + "一八")
     if local.get("卅") == ("⿻川一",) and "卅" in roots and "川" in roots:
         keys["卅"] = keys["川"]
+    if outlines:
+        # Recognize only the whole configurations. Neither the two counts
+        # nor a loose occurrence of 爿, 广 or the cluster 中一口 is sufficient.
+        facing, tiered, antlers, right_wall = "P", "T", "A", "R"
+        keys.update({facing: "f", tiered: "m", antlers: "l", right_wall: "l"})
+        cut("北", "⿰③匕", "爿匕", facing + "匕")
+        cut("婁", "⿱⑧女", "中一口女", tiered + "女")
+        cut("鹿", "⿸⿸广⿻コ⿰丨丨比", "广コ丨丨比", antlers + "比")
+        if local.get("𦚏") == ("⿱立月",):
+            cut("龍", "⿰𦚏⑦", "立月匕三", "立月" + right_wall)
+        cut("万", "⿱一⿰丿𠃌", "一丿𠃌", "万", letter="v")
+        cut("吂", "⿱亡口", "亡口", "吂", letter="f")
+        if "曲" in roots and local.get("曲") == ("曲",):
+            keys["曲"] = "f"
     return sections, keys, fallback | extra if extra else fallback
 
 
@@ -823,10 +839,10 @@ def primary_reader(local, roots, fallback, widths, paths, signature, optics, clu
     return read
 
 
-PRIMARY_STAGES = ("engine", "grid", "walls", "marks", "boundary", "layout", "families")
+PRIMARY_STAGES = ("engine", "grid", "walls", "marks", "boundary", "layout", "families", "outlines")
 
 
-def regional_reader(local, roots, fallback, build, paths, signature, optics, grids, rewrites):
+def regional_reader(local, roots, fallback, build, paths, signature, optics, grids, rewrites, *, contacts=None):
     """Compose section rules once per region. Earlier stages are blind controls."""
     read = build(fallback)
     walls = independent_sections(local, roots, grids)
@@ -845,34 +861,41 @@ def regional_reader(local, roots, fallback, build, paths, signature, optics, gri
     corrected = roots.copy()
     if "尢" in roots and "九" in roots:
         corrected["尢"] = roots["九"]
-    families, family_keys, extended = family_sections(local, corrected, shapes, layout)
-    grouped = current if extended is shapes else build(extended)
-    grouped_enclosure = special_enclosure(local, family_keys, extended, sections=families)
-    stages = dict(zip(PRIMARY_STAGES, (None, grids, walls, marks, boundary, layout, families), strict=True))
+    stages = dict(zip(PRIMARY_STAGES[:5], (None, grids, walls, marks, boundary), strict=True))
+    variants = {"layout": (current, layout, enclosure, corrected)}
+    for name in ("families", "outlines"):
+        groups, keymap, extended = family_sections(local, corrected, shapes, layout, outlines=name == "outlines")
+        reader = current if extended is shapes else build(extended)
+        variants[name] = reader, groups, special_enclosure(local, keymap, extended, sections=groups), keymap
 
     def resolve(form, stage=PRIMARY_STAGES[-1]):
-        sections = stages[stage]
         revised = stage not in ("engine", "grid", "walls")
         keys = corrected if revised else roots
-        if sections is families:
-            keys = family_keys
-            sequence = grouped(form, sections, enclosure=grouped_enclosure, regroup=True, alphabet=keys)
-        elif sections is boundary or sections is layout:
-            sequence = current(form, sections, enclosure=enclosure, regroup=sections is layout)
+        if stage in variants:
+            grouped, sections, frame, keys = variants[stage]
+            sequence = grouped(form, sections, enclosure=frame, regroup=True, alphabet=keys)
+        elif stage == "boundary":
+            sections = boundary
+            sequence = current(form, sections, enclosure=enclosure)
         else:
+            sections = stages[stage]
             sequence = read(form, sections)
         # Recut primitives no longer own their old terminal. A dot read
         # first can still be the last written stroke.
         terminal = None
         if sections is not None and sections is not grids and form in roots and sequence != form:
             terminal = sequence[-1]
-        dotted_hook = sections is families and form == "弋" and sequence == "丶𫠠"
+        dotted_hook = stage in ("families", "outlines") and form == "弋" and sequence == "丶𫠠"
         if revised and (form in dotted or dotted_hook):
             terminal = "丶"
         # A final 日 closes a rectangle even though its last stroke is horizontal.
-        elif ((sections is layout or sections is families) and len(sequence) <= 2
-              and sequence.endswith("日") and "口" in roots):
+        elif stage in variants and len(sequence) <= 2 and sequence.endswith("日") and "口" in roots:
             terminal = "口"
+        elif stage == "outlines" and len(sequence) <= 2:
+            if sequence[-1] in ("万", "吂") and sequence[-1] in sections:
+                terminal = shapes[sequence[-1]][-1]
+            elif contacts and not terminal:
+                terminal = {"j": "十", "x": "乂"}.get(contacts.get(sequence[-1]))
         return sequence, keys, terminal
 
     return resolve

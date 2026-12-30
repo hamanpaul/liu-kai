@@ -319,8 +319,13 @@ def features(geo, strokes, optics, structure, crossing, embedded, data, extra, d
         def build(shapes):
             return structure.primary_reader(local[r], visual[r], shapes, sizes,
                                             traces, geo.signature, optics, inventory.clusters)
+        # Only open silhouettes with a possible through-stroke. A vertical
+        # through a closed box (中) is a distinct section, as is a final dot.
+        contacts = {c: crossing.through_tail(geo, originals[r][c])
+                    for c in "女又耳巾冊册弗身尹力刀才" if c in originals[r] and c in visual[r]}
         primary_roots[r] = structure.regional_reader(local[r], visual[r], fallback[r], build,
-                                                     originals[r], geo.signature, optics, grids, inventory.rewrites)
+                                                     originals[r], geo.signature, optics, grids, inventory.rewrites,
+                                                     contacts=contacts)
         extended_keys[r] = mapping | visual[r]
         selected[r] = {token: expressions[r][token] if expressions[r][token] in forms else forms[0]
                        for token, forms in local[r].items()}

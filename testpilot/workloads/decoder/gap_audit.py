@@ -60,6 +60,27 @@ def summarize(proposals, missing, han):
             "non_han": dict(sorted(others.items()))}
 
 
+def gap_groups(proposals, truth, han):
+    """Disjoint counts of missing codes, without guessing their intended use."""
+    expected = Counter((m, c) for m, _, c in truth)
+    found = {(m, c) for m, _, c in proposals & truth}
+    lengths, targets = defaultdict(Counter), defaultdict(set)
+    missing = truth - proposals
+    for mode, key, char in missing:
+        item = mode, char
+        if not han(char):
+            group = "non_han"
+        elif item in found:
+            group = "partial"
+        else:
+            group = "only" if expected[item] == 1 else "multiple"
+        targets[group].add(item)
+        lengths[group][len(key)] += 1
+    return {"total": len(missing), "lengths": dict(lengths),
+            "missing_pairs": {g: sum(counts.values()) for g, counts in lengths.items()},
+            "missing_targets": {g: len(items) for g, items in targets.items()}}
+
+
 def recovery(baseline, branches, truth, han):
     """Credit the first recovery per mode and character, never expose rows."""
     lengths = defaultdict(set)
@@ -153,6 +174,17 @@ def fidelity(stat, reference, baseline, table):
 
 
 def tests():
+    # Code counts and character counts cannot be interchanged. Another
+    # spelling or a match in a second mode is no proof for this missing row.
+    goals = {(0, "a", "甲"), (0, "az", "甲"), (1, "a", "甲"), (1, "b", "乙"),
+             (1, "bb", "乙"), (0, "c", "丙"), (0, "z", "。")}
+    offered = {(0, "a", "甲"), (0, "c", "丙"), (1, "cc", "乙")}
+    counts = gap_groups(offered, goals, lambda c: c != "。")
+    assert counts["total"] == 5
+    assert counts["missing_pairs"] == {"only": 1, "multiple": 2, "partial": 1, "non_han": 1}
+    assert counts["missing_targets"] == {"only": 1, "multiple": 1, "partial": 1, "non_han": 1}
+    assert counts["lengths"]["multiple"] == {1: 1, 2: 1}
+    assert gap_groups(goals, goals, lambda c: True)["total"] == 0
     # Full pair coverage alone must not hide order or extra-key changes.
     base = {("T", "a"): ["甲", "乙"], ("S", "a"): ["甲"]}
     stat = runpy.run_path(str(Path(__file__).parent / "b3/evaluate.py"))["stat"]

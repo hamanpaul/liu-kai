@@ -34,6 +34,28 @@ def check_bars(decoder):
     assert verify(geo, [bar, [(300, 300), (100, 0)], stem], "j") == ""
     assert verify(geo, [bar, folded], "o") == "o"
     assert verify(geo, [bar, folded], "n") == "n"
+    # Unlike a free segment in a final hook, the top of a previous fold
+    # can genuinely be pierced by the final slash (力, as opposed to 刀).
+    cap = [(0, 200), (300, 200), (285, 40), (260, 55)]
+    falling = [(210, 340), (155, 134), (20, 0)]
+    for k in (0.25, 1, 5):
+        def contact(*strokes):
+            paths = [[(x*k + 10, y*k - 50) for x, y in p] for p in strokes]
+            return crossing.through_tail(geo, paths)
+        assert contact(cap, falling) == "x"
+        assert contact(cap, [(188, 198), (155, 134), (20, 0)]) == ""
+        assert contact(cap, stem) == contact(stem, bar) == "j"
+        assert contact(slash, bar) == "x"
+        assert not contact(bar, folded)
+        assert not contact(bar, [(210, 305), (200, 140), (202, 211), (200, 0)])
+        assert not contact(bar, [(200, 175), (200, 0)])
+        assert not contact(stem, [(50, 300), (350, 0)], bar)
+        assert not contact(stem, [(170, 150)])
+        assert not contact(stem, [])
+        base = [(0, 0), (200, 0)]
+        assert not contact([(0, 100), (100, 0), (200, 100)], base)
+        assert not contact([(0, 100), (200, 100)], [(100, 200), (100, 0), (130, 0)])
+        assert contact([(0, 100), (100, 0), (200, -100)], base) == "x"
     classify = crossing.classify_bars
 
     def detect(*strokes, scale=1, dx=0, dy=0):
@@ -876,8 +898,62 @@ def check_families(decoder, primary):
     assert [line.split("\t")[-1] for line in output.splitlines()] == list(FAMILIES.values())
 
 
+def check_silhouettes(decoder, primary):
+    structure = runpy.run_path(str(decoder / "structure.py"))
+    inventory = runpy.run_path(str(decoder / "roots.py"))
+    optics = SimpleNamespace(**runpy.run_path(str(decoder / "visual_order.py")))
+    roots, ending = inventory["family"], inventory["ending"]
+    shapes = {
+        "婁": "⿱⑧女", "樓": "⿰木婁", "屢": "⿸尸婁",
+        "龍": "⿰𦚏⑦", "𦚏": "⿱立月", "龐": "⿸广龍", "籠": "⿱竹龍",
+        "鹿": "⿸⿸广⿻コ⿰丨丨比", "塵": "⿸鹿土", "麓": "⿱林鹿", "林": "⿰木木",
+        "北": "⿰③匕", "背": "⿱北⺼", "吂": "⿱亡口", "曲": "曲", "曹": "⿱⿻一曲日",
+        "萬": "⿱艹禺", "万": "⿱一⿰丿𠃌", "奴": "⿰女又", "布": "⿸𠂇巾",
+        "劣": "⿱少力", "初": "⿰衤刀", "聞": "⿵門耳", "取": "⿸耳又",
+        "女": "女", "又": "又", "力": "力", "巾": "巾", "耳": "耳", "刀": "刀",
+        "妄": "⿱亡女", "好": "⿰女子", "\ue291": "⿱⑧女", "\ue292": "⿰亡口",
+        "\ue293": "⿰爿匕", "\ue294": "⿰𦚏⑦", "\ue295": "⿰門婁",
+    }
+    local = {c: (expr,) for c, expr in shapes.items()}
+    _, derive = inventory["reader"]({c: [(v, "T")] for c, v in shapes.items()}, "T")
+    base = {c: derive(c)[0][1] for c in shapes}
+    contacts = {"女": "x", "又": "x", "耳": "j", "力": "x", "巾": "j"}
+
+    def resolve(forms=local, raw=base, detected=contacts):
+        def build(parts):
+            return structure["primary_reader"](forms, roots, parts, {}, {}, None, optics, inventory["clusters"])
+        return structure["regional_reader"](forms, roots, raw, build, {}, None, optics, {}, inventory["rewrites"],
+                                             contacts=detected)
+
+    read = resolve()
+    assert read("好")[2] is None and read("妄")[2] == "乂"
+    assert read("初")[2] is None and read("劣")[2] == "乂"
+    assert read("聞")[2] == "十" and read("布")[2] == "十"
+    assert read("奴")[2] == "乂" and read("奴", "families")[2] is None
+    assert resolve(detected={})("奴")[2] is None
+    assert resolve(detected={"又": "o"})("奴")[2] is None
+    for c in "萬\ue291\ue292\ue293\ue294":
+        assert read(c)[0] == read(c, "families")[0]
+    assert resolve(raw=base | {"婁": "口一口女"})("樓")[0] == base["樓"]
+    assert resolve(forms=local | {"𦚏": ("⿱月立",)})("龍")[0] == base["龍"]
+    assert resolve(forms=local | {"北": ("⿰③匕", "⿰爿匕")})("背")[0] == base["背"]
+    assert "万" not in resolve(forms=local | {"万": ("⿰一丁",)})("万")[1]
+    assert "吂" not in resolve(raw=base | {"吂": "口亡"})("吂")[1]
+    assert read("曹")[0] == "廿罒日" and read("曲")[1]["曲"] == "f"
+    assert read("曲", "families")[1]["曲"] == "q" and read("爿")[1]["爿"] == "g"
+    records = []
+    for c in OUTLINES:
+        parts, mapping, last = read(c)
+        letters = "".join(mapping.get(p, "?") for p in parts)
+        records.append(f"{ord(c)} {letters} {ending.get(last or c, '?')} {ending.get(parts[-1], '?')} ? 0\n")
+    output = subprocess.check_output([primary], input="".join(records).encode("ascii")).decode("ascii")
+    for c, row in zip(OUTLINES, output.splitlines(), strict=True):
+        assert row.split("\t")[-1] == OUTLINES[c], (c, row, OUTLINES[c])
+
+
 def check_sections(decoder, primary):
     """Exercise published structures and invented forms with the same reader."""
+    check_silhouettes(decoder, primary)
     check_families(decoder, primary)
     check_layouts(decoder, primary)
     check_frames(decoder, primary)
@@ -928,6 +1004,12 @@ FAMILIES = {"州": "yyy", "洲": "wyyy", "酬": "eyyy", "棋": "tkb", "期": "kb
             "醉": "ejj", "萃": "rjj", "代": "pax", "式": "axi", "試": "iaxi",
             "偽": "pwf", "興": "seb", "學": "snz", "覺": "snmr",
             "其": "kbn", "卒": "jjj", "為": "wfa", "弋": "axa"}
+
+
+OUTLINES = {"曲": "fo", "女": "gx", "又": "ux", "力": "dx", "刀": "dp", "耳": "rj", "巾": "nj",
+            "奴": "gux", "劣": "sdx", "聞": "mrj", "取": "rux", "妄": "fgx", "布": "xnj",
+            "樓": "tmg", "屢": "cmg", "龍": "lul", "籠": "zlul", "龐": "llul",
+            "塵": "lby", "麓": "ttlb", "北": "ffl", "背": "ffu", "万": "vy"}
 
 
 def check_root_reader(decoder):
