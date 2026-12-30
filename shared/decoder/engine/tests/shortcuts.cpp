@@ -38,7 +38,7 @@ void reviewed_tests() {
     StructureReader reader(data);
     check(reader.read(U'甲').parts == U"人木八", "an exact masked subtree");
     check(reader.read(U'乙').parts.find(U'?') != std::u32string::npos, "no wildcard match");
-    check(reader.read(U'丙').parts == U"人人口" && reviewed.at(U'丙') == "tbn",
+    check(reader.read(U'丙').parts == U"人人口" && reviewed.at(U'丙') == std::set<std::string>{"tbn"},
           "native cut reused, alternate stays local");
     invalid([&] { load("甲\t木人\tT\tpart\n甲\t木八\tT\tpart\n"); });
     invalid([&] { load("木\t木人\tT\tpart\n"); });
@@ -46,6 +46,18 @@ void reviewed_tests() {
     invalid([&] { load("甲\ttb\tT\talternate\n"); });
     invalid([&] { load("甲\t木人\tT\tunknown\n"); });
     invalid([&] { load("④\t木人\tT\tsubtree\n"); });
+    invalid([&] { load("木\tab\tT\tkey\n"); });
+    invalid([&] { load("木\t[木]人\tT\tspan\n"); });
+    invalid([&] { load("木\ta\tT\tkey\n甲\t[木]人\tT\tpart\n"); });
+    auto more = load("木\ta\tT\tkey\n丙\t[木]人\tT\talternate\n丙\t人木口\tT\talternate\n");
+    check(more.at(U'丙') == std::set<std::string>{"abn","bto"}, "independent alternative cuts");
+    load("木\ta\tT\tkey\n木人\t[木]人\tT\tspan\n");
+    ShortcutRules rules;
+    load_reviewed(data, dir, 'T', &rules);
+    Derivations variants;
+    append_shortcuts(variants, rules, data, U'甲', U"口木人", "otb", 'n', false, {});
+    check(variants.size() == 1 && variants[0].code == "oab" && data.roots.at(U'木') == 't',
+          "a shared cut preserves its surrounding roots and primary key");
     std::ofstream(dir / "roots-GJ.tsv") << "root\tkey\tending\n人\tb\ti\n";
     std::ofstream(dir / "roots-T.tsv") << "root\tkey\tending\n人\tb\te\n";
     load_regional_roots(data, dir, 'T');

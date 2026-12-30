@@ -37,9 +37,6 @@ TRADITIONAL	厴	厣	unihan
 TRADITIONAL	参	叁	reviewed
 TRADITIONAL	參	叁	reviewed
 TRADITIONAL	叢	丛	unihan
-TRADITIONAL	啓	啟	unihan
-TRADITIONAL	啟	启	unihan
-TRADITIONAL	啟	啓	unihan
 TRADITIONAL	喪	丧	unihan
 TRADITIONAL	嗶	哔	unihan
 TRADITIONAL	嘗	尝	unihan
@@ -108,7 +105,6 @@ TRADITIONAL	户	戶	unihan
 TRADITIONAL	户	戸	unihan
 TRADITIONAL	挲	挱	unihan
 TRADITIONAL	捏	揑	unihan
-TRADITIONAL	揑	捏	unihan
 TRADITIONAL	撾	挝	unihan
 TRADITIONAL	擁	拥	unihan
 TRADITIONAL	擊	击	unihan
@@ -135,7 +131,6 @@ TRADITIONAL	會	会	unihan
 TRADITIONAL	村	邨	unihan
 TRADITIONAL	果	菓	unihan
 TRADITIONAL	桿	杆	unihan
-TRADITIONAL	梨	棃	unihan
 TRADITIONAL	極	极	unihan
 TRADITIONAL	槓	杠	unihan
 TRADITIONAL	樂	乐	unihan
@@ -171,7 +166,6 @@ TRADITIONAL	燦	灿	unihan
 TRADITIONAL	爍	烁	unihan
 TRADITIONAL	爺	爷	unihan
 TRADITIONAL	牽	牵	unihan
-TRADITIONAL	犁	犂	unihan
 TRADITIONAL	獎	奖	unihan
 TRADITIONAL	獎	奨	unihan
 TRADITIONAL	獎	奬	unihan
@@ -339,7 +333,6 @@ TRADITIONAL	關	关	unihan
 TRADITIONAL	關	関	unihan
 TRADITIONAL	關	闗	unihan
 TRADITIONAL	陝	陕	unihan
-TRADITIONAL	陰	隂	unihan
 TRADITIONAL	階	阶	unihan
 TRADITIONAL	隱	隐	unihan
 TRADITIONAL	隸	隷	unihan
@@ -522,6 +515,7 @@ SIMPLIFIED	向	嚮	unihan
 SIMPLIFIED	吓	嚇	unihan
 SIMPLIFIED	吨	噸	unihan
 SIMPLIFIED	听	聽	unihan
+SIMPLIFIED	启	啓	unihan
 SIMPLIFIED	启	啟	unihan
 SIMPLIFIED	吴	吳	unihan
 SIMPLIFIED	吴	呉	unihan
@@ -572,6 +566,7 @@ SIMPLIFIED	够	夠	unihan
 SIMPLIFIED	头	頭	unihan
 SIMPLIFIED	夸	誇	unihan
 SIMPLIFIED	夺	奪	unihan
+SIMPLIFIED	奂	奐	unihan
 SIMPLIFIED	奋	奮	unihan
 SIMPLIFIED	奸	姦	unihan
 SIMPLIFIED	妇	婦	unihan
@@ -595,6 +590,7 @@ SIMPLIFIED	将	將	unihan
 SIMPLIFIED	尔	爾	unihan
 SIMPLIFIED	尘	塵	unihan
 SIMPLIFIED	尝	嘗	unihan
+SIMPLIFIED	尴	尷	unihan
 SIMPLIFIED	尸	屍	unihan
 SIMPLIFIED	尽	儘	unihan
 SIMPLIFIED	层	層	unihan
@@ -739,7 +735,6 @@ SIMPLIFIED	样	樣	unihan
 SIMPLIFIED	桩	樁	unihan
 SIMPLIFIED	梁	樑	unihan
 SIMPLIFIED	梦	夢	unihan
-SIMPLIFIED	梨	棃	unihan
 SIMPLIFIED	检	檢	unihan
 SIMPLIFIED	棹	櫂	unihan
 SIMPLIFIED	椁	槨	unihan
@@ -814,7 +809,6 @@ SIMPLIFIED	熏	燻	unihan
 SIMPLIFIED	熔	鎔	unihan
 SIMPLIFIED	爷	爺	unihan
 SIMPLIFIED	牵	牽	unihan
-SIMPLIFIED	犁	犂	unihan
 SIMPLIFIED	犷	獷	unihan
 SIMPLIFIED	犹	猶	unihan
 SIMPLIFIED	狸	貍	unihan
@@ -888,14 +882,12 @@ SIMPLIFIED	系	繫	unihan
 SIMPLIFIED	纤	縴	unihan
 SIMPLIFIED	纤	纖	unihan
 SIMPLIFIED	线	線	unihan
-SIMPLIFIED	绉	縐	unihan
 SIMPLIFIED	绣	繡	unihan
 SIMPLIFIED	绦	絛	unihan
 SIMPLIFIED	继	繼	unihan
 SIMPLIFIED	续	續	unihan
 SIMPLIFIED	绵	緜	reviewed
 SIMPLIFIED	绷	繃	unihan
-SIMPLIFIED	绺	綹	unihan
 SIMPLIFIED	缆	纜	unihan
 SIMPLIFIED	缙	縉	unihan
 SIMPLIFIED	缠	纏	unihan
@@ -990,6 +982,7 @@ SIMPLIFIED	购	購	unihan
 SIMPLIFIED	贸	貿	unihan
 SIMPLIFIED	赃	贓	unihan
 SIMPLIFIED	赃	贜	unihan
+SIMPLIFIED	赊	賒	unihan
 SIMPLIFIED	赢	贏	unihan
 SIMPLIFIED	赵	趙	unihan
 SIMPLIFIED	赶	趕	unihan
@@ -1036,7 +1029,6 @@ SIMPLIFIED	钥	鑰	unihan
 SIMPLIFIED	钵	缽	unihan
 SIMPLIFIED	钻	鑽	unihan
 SIMPLIFIED	铁	鐵	unihan
-SIMPLIFIED	铅	鉛	unihan
 SIMPLIFIED	铧	鏵	unihan
 SIMPLIFIED	铲	鏟	unihan
 SIMPLIFIED	锈	鏽	unihan
@@ -1077,7 +1069,6 @@ SIMPLIFIED	馍	糢	reviewed
 SIMPLIFIED	驴	驢	unihan
 SIMPLIFIED	骂	罵	unihan
 SIMPLIFIED	验	驗	unihan
-SIMPLIFIED	骤	驟	unihan
 SIMPLIFIED	魇	魘	unihan
 SIMPLIFIED	鳄	鱷	unihan
 SIMPLIFIED	鳏	鰥	unihan
@@ -1135,7 +1126,6 @@ JAPANESE	厲	厉	unihan
 JAPANESE	參	叁	reviewed
 JAPANESE	双	雙	unihan
 JAPANESE	叢	丛	unihan
-JAPANESE	啓	啟	unihan
 JAPANESE	喚	唤	unihan
 JAPANESE	喪	丧	unihan
 JAPANESE	嘆	叹	unihan
@@ -1226,7 +1216,6 @@ JAPANESE	時	时	unihan
 JAPANESE	晋	晉	unihan
 JAPANESE	會	会	unihan
 JAPANESE	村	邨	unihan
-JAPANESE	梨	棃	unihan
 JAPANESE	極	极	unihan
 JAPANESE	構	构	unihan
 JAPANESE	樂	乐	unihan
@@ -1258,7 +1247,6 @@ JAPANESE	潔	洁	unihan
 JAPANESE	潜	潛	unihan
 JAPANESE	瀉	泻	unihan
 JAPANESE	瀏	浏	unihan
-JAPANESE	瀦	潴	unihan
 JAPANESE	炉	爐	unihan
 JAPANESE	点	點	unihan
 JAPANESE	無	无	unihan
@@ -1296,7 +1284,6 @@ JAPANESE	称	稱	unihan
 JAPANESE	種	种	unihan
 JAPANESE	稱	称	unihan
 JAPANESE	積	积	unihan
-JAPANESE	穩	稳	unihan
 JAPANESE	窗	窓	unihan
 JAPANESE	窩	窝	unihan
 JAPANESE	窮	穷	unihan
@@ -1373,7 +1360,6 @@ JAPANESE	讒	谗	unihan
 JAPANESE	讓	让	unihan
 JAPANESE	貭	質	unihan
 JAPANESE	買	买	unihan
-JAPANESE	賊	贼	unihan
 JAPANESE	賛	贊	unihan
 JAPANESE	賣	卖	unihan
 JAPANESE	購	购	unihan
