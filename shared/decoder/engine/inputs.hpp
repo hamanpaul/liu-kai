@@ -104,7 +104,7 @@ inline void load_widths(RuleData& data, const fs::path& file, char region) {
 
 // Use explicit local expressions in preference to untagged ones. Other
 // regional shapes must never be combined into a candidate union.
-inline void load_ids(RuleData& data, const fs::path& file, char region) {
+inline void load_ids(RuleData& data, const fs::path& file, char region, RuleData* variants = nullptr) {
     std::ifstream in(file);
     require(in.is_open(), "missing ids.txt");
     std::string line;
@@ -117,10 +117,12 @@ inline void load_ids(RuleData& data, const fs::path& file, char region) {
         for (std::size_t i = 2; i < row.size(); ++i) {
             const auto& expr = row[i];
             auto tag = expr.find('[');
-            if (tag != expr.npos && expr.find(region, tag) == expr.npos) continue;
+            const bool foreign = tag != expr.npos && expr.find(region, tag) == expr.npos;
+            if (foreign && (!variants || expr.find_first_of("TGJ", tag) == expr.npos)) continue;
             auto parts = decode_utf8(std::string_view(expr).substr(0, tag));
             if (parts.empty() || (parts.size() == 1 && parts.front() == form)) continue;
-            (tag == expr.npos ? common : local).push_back(std::move(parts));
+            if (foreign) variants->ids[form].push_back(std::move(parts));
+            else (tag == expr.npos ? common : local).push_back(std::move(parts));
         }
         auto& choices = local.empty() ? common : local;
         if (!choices.empty()) data.ids.emplace(form, std::move(choices));

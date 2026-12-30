@@ -22,17 +22,67 @@ inline void refine_endings(RuleData& data, const geo::Strokes& strokes) {
     }
 }
 
+// 用當地筆跡驗證整棵左右或上下結構。每個子部件必須依序覆蓋自己的
+// 筆段，且相鄰部件的中心沿軸排列。無法驗證的交疊、包圍形不推測。
+inline bool regional_match(const structure::Node& node, const geo::Strokes& strokes,
+                           const geo::Paths& paths, std::size_t& offset) {
+    if (node.leaf()) {
+        const auto it = strokes.find(node.symbol);
+        if (it == strokes.end()) return false;
+        for (const auto& stroke : it->second.sampled) {
+            const char direction = geo::direction(stroke);
+            if (direction == '?' || offset == paths.size() || geo::direction(paths[offset++]) != direction)
+                return false;
+        }
+        return true;
+    }
+    if (!structure::axis(node.symbol)) return false;
+    std::optional<double> previous;
+    for (const auto& child : node.children) {
+        const auto start = offset;
+        if (!regional_match(child, strokes, paths, offset) || start == offset) return false;
+        const auto box = structure::bounds(paths, start, offset);
+        const double position = node.symbol == U'⿰' ? box.left + box.right : -(box.low + box.top);
+        if (previous && *previous >= position) return false;
+        previous = position;
+    }
+    return true;
+}
+
+inline void reconcile_region(RuleData& data, const RuleData& variants, const geo::Strokes& strokes) {
+    for (const auto& [form, expressions] : variants.ids) {
+        const auto glyph = strokes.find(form);
+        if (glyph == strokes.end() || data.roots.count(form) || data.components.count(form)) continue;
+        const auto& paths = glyph->second.sampled;
+        auto matches = [&](const std::optional<structure::Node>& tree) {
+            std::size_t offset = 0;
+            return tree && !tree->leaf() && regional_match(*tree, strokes, paths, offset) && offset == paths.size();
+        };
+        const auto local = data.ids.find(form);
+        if (local != data.ids.end() && std::any_of(local->second.begin(), local->second.end(),
+                [&](const auto& expr) { return matches(structure::parse(expr)); }))
+            continue;
+        std::map<structure::Node, std::u32string> choices;
+        for (const auto& expr : expressions) {
+            auto tree = structure::parse(expr);
+            if (matches(tree)) choices.emplace(std::move(*tree), expr);
+        }
+        if (choices.size() == 1) data.ids[form] = {choices.begin()->second};
+    }
+}
+
 inline Derivations full_rules(const Scope& scope, const fs::path& directory, const fs::path& inputs,
                               Section target = Section::traditional) {
     require(target != Section::tw_simplified, "expected native section");
     const char region = target == Section::traditional ? 'T' : target == Section::simplified ? 'G' : 'J';
     const auto graphics = region == 'T' ? "animcjk-5bcfade/graphicsZhHant.txt"
                         : region == 'G' ? "graphics-bddc96d.txt" : "animcjk-5bcfade/graphicsJa.txt";
-    RuleData data;
+    RuleData data, variants;
     load_inventory(data, directory, true, region);
-    load_ids(data, inputs / "ids.txt", region);
+    load_ids(data, inputs / "ids.txt", region, region == 'T' ? nullptr : &variants);
     load_widths(data, inputs / "Unihan_IRGSources.txt", region);
     const auto strokes = geo::load_strokes(inputs / graphics);
+    reconcile_region(data, variants, strokes);
     refine_endings(data, strokes);
     std::u32string roots;
     for (const auto& entry : data.roots) roots += entry.first;
