@@ -6,6 +6,7 @@
 namespace liukai::engine {
 
 enum class Big5Class { all, common, outside };
+enum class Application { combinable, independent, listed };
 
 struct RootMapping {
     std::u32string roots;
@@ -16,6 +17,7 @@ struct RootMapping {
     std::u32string skip_next;
     Big5Class group;
     char32_t component;
+    Application application;
 
     bool applies(std::u32string_view parts, std::size_t start) const {
         const auto end = start + roots.size();
@@ -41,6 +43,7 @@ struct ShortcutRules {
     Section mode = Section::traditional;
     std::map<char32_t, std::vector<RootMapping>> by_first;
     std::map<char32_t, std::set<std::string>> styles;
+    std::map<char32_t, std::set<std::string>> readings;
 };
 
 inline ShortcutRules load_shortcuts(const fs::path& dir, const RuleData& data, const Scope& scope,
@@ -49,6 +52,7 @@ inline ShortcutRules load_shortcuts(const fs::path& dir, const RuleData& data, c
     rules.mode = mode;
     const char region = mode == Section::traditional ? 'T' : mode == Section::simplified ? 'G' : 'J';
     std::set<std::string> ids;
+    std::map<std::string, std::string> listed_modes;
     std::set<std::tuple<std::u32string, std::string, char, std::string, std::u32string, Big5Class, char32_t>> seen;
     read_tsv(dir / "mappings.tsv", "rule_id\troots\tkeys\ttail\tposition\tmodes", [&](const auto& row) {
         const auto& id = row[0];
@@ -56,6 +60,9 @@ inline ShortcutRules load_shortcuts(const fs::path& dir, const RuleData& data, c
         require(modes == "T" || modes == "G" || modes == "J" || modes == "TG" || modes == "TJ" ||
                 modes == "GJ" || modes == "TGJ", "invalid mapping modes");
         require(ids.insert(id).second, "duplicate mapping ID");
+        const bool listed = id.rfind("alt.opt.", 0) == 0 || id.rfind("fast.opt.", 0) == 0;
+        const bool independent = id.rfind("alt.auto.", 0) == 0 || id.rfind("fast.auto.", 0) == 0;
+        if (listed) listed_modes.emplace(id, modes);
         if (modes.find(region) == modes.npos) return;
         const char32_t component = row[1].rfind("@", 0) == 0 ? scalar(row[1].substr(1)) : 0;
         require(!component || data.components.count(component), "unknown mapped component");
@@ -98,8 +105,25 @@ inline ShortcutRules load_shortcuts(const fs::path& dir, const RuleData& data, c
         require(seen.emplace(roots, keys, tail, position, skip, group, component).second, "duplicate mapping");
         rules.by_first[roots.front()].push_back(
             {roots, keys, fast ? "shortcut." + id : id, fast ? Kind::shortcut : Kind::alternate,
-             tail, position, std::move(skip), group, component});
+             tail, position, std::move(skip), group, component,
+             listed ? Application::listed : independent ? Application::independent : Application::combinable});
     });
+    const auto readings = dir / "readings.tsv";
+    if (fs::exists(readings)) {
+        read_tsv(readings, "section\ttext\trule_id", [&](const auto& row) {
+            const auto section = section_of(row[0]);
+            const auto form = scalar(row[1]);
+            require(section != Section::tw_simplified && scope.count({section, form}), "reading outside scope");
+            const auto it = listed_modes.find(row[2]);
+            const char tag = section == Section::traditional ? 'T' : section == Section::simplified ? 'G' : 'J';
+            require(it != listed_modes.end() && it->second.find(tag) != std::string::npos,
+                    "unknown or inapplicable reading ID");
+            if (section == mode) {
+                const auto id = row[2].rfind("fast.", 0) == 0 ? "shortcut." + row[2] : row[2];
+                require(rules.readings[form].insert(id).second, "duplicate reading");
+            }
+        });
+    }
     const auto list = dir / "shortcuts.tsv";
     if (fs::exists(list)) {
         read_tsv(list, "section\ttext\tstyle", [&](const auto& row) {
@@ -143,11 +167,15 @@ inline void append_shortcuts(Derivations& rows, const ShortcutRules& rules, cons
     // back into the matcher. Compose once, after all substitutions.
     struct Match { std::size_t start, end; const RootMapping* rule; };
     std::vector<Match> earlier;
+    const auto selected_readings = rules.readings.find(form);
+    std::map<std::string_view, std::string> applied;
     const auto group_id = common ? Big5Class::common : Big5Class::outside;
     for (std::size_t i = 0; i < parts.size(); ++i) {
         const auto group = rules.by_first.find(parts[i]);
         if (group == rules.by_first.end()) continue;
         for (const auto& rule : group->second) {
+            if (rule.application == Application::listed &&
+                (selected_readings == rules.readings.end() || !selected_readings->second.count(rule.id))) continue;
             const auto end = i + rule.roots.size();
             if (rule.group != Big5Class::all && rule.group != group_id) continue;
             if (rule.component && !components.count(rule.component)) continue;
@@ -162,7 +190,15 @@ inline void append_shortcuts(Derivations& rows, const ShortcutRules& rules, cons
             const auto suffix = rule.keys + keys.substr(end);
             const auto ending = end == parts.size() && rule.tail ? rule.tail : tail;
             const auto code = formula::compose(keys.substr(0, i) + suffix, ending);
-            if (!code.empty() && code != primary) emit(code, rule.kind, rule.id);
+            if (!code.empty() && code != primary) {
+                if (rule.application == Application::listed) {
+                    const auto inserted = applied.emplace(rule.id, code);
+                    require(inserted.first->second == code, "ambiguous reading");
+                }
+                emit(code, rule.kind, rule.id);
+            }
+            // A single alternative cut must never feed either side of a pair.
+            if (rule.application != Application::combinable) continue;
             for (const auto& left : earlier) {
                 if (left.end > i) continue;
                 const auto combined = keys.substr(0, left.start) + left.rule->keys +
@@ -179,6 +215,8 @@ inline void append_shortcuts(Derivations& rows, const ShortcutRules& rules, cons
                 earlier.push_back({i, end, &rule});
         }
     }
+    require(selected_readings == rules.readings.end() || applied.size() == selected_readings->second.size(),
+            "reading does not match form");
     const auto selected = rules.styles.find(form);
     if (selected == rules.styles.end()) return;
     for (const auto& style : selected->second) {

@@ -114,6 +114,7 @@ def test_region_shortcuts(generator, tmp_path, monkeypatch, target, graphics):
     ).encode())
     (origin / "shortcuts.tsv").write_bytes(
         "section\ttext\tstyle\nSIMPLIFIED\t林\tstyle.drop\nJAPANESE\t林\tstyle.htv\n".encode())
+    (origin / "readings.tsv").write_bytes(b"section\ttext\trule_id\n")
     (origin / "literal.tsv").write_bytes((
         "section\tcode\ttext\treason\nTRADITIONAL\tq\t林\tt\n"
         "SIMPLIFIED\tx\t林\tg\nJAPANESE\ty\t林\tj\n"
@@ -143,6 +144,7 @@ def test_region_shortcuts(generator, tmp_path, monkeypatch, target, graphics):
     STAGE_REGION(pipeline, data, inputs, graphics, sha256((public / graphics).read_bytes()).hexdigest())
     assert {p.name: p.read_bytes() for p in inputs.glob("Unihan_*.txt")} == files
     assert not (data / "order.tsv").exists()
+    assert (data / "readings.tsv").read_bytes() == (origin / "readings.tsv").read_bytes()
     assert all((inputs / name).read_bytes() == (public / name).read_bytes() for name in REGIONS["DONOR_STROKES"])
     (public / REGIONS["HANT"]).write_bytes(b"wrong strokes")
     with pytest.raises(ValueError, match="graphicsZhHant"):
@@ -166,7 +168,7 @@ def test_region_shortcuts(generator, tmp_path, monkeypatch, target, graphics):
         for code, (kind, rule) in sorted(expected.items())]
 
 
-@pytest.mark.parametrize("name", ["mappings.tsv", "shortcuts.tsv"])
+@pytest.mark.parametrize("name", ["mappings.tsv", "shortcuts.tsv", "readings.tsv"])
 def test_region_rejects_linked_rules(tmp_path, monkeypatch, name):
     origin, data = tmp_path / "data", tmp_path / "staged"
     origin.mkdir()
@@ -220,3 +222,133 @@ def test_cross_region_primaries(generator, tmp_path, target):
         f"{section}\t{code}\t{c}\t{section}\t{c}\talternate\tnative\talt.region.{region}"
         for c, code, region in expected}
     assert all("\t丁\t" not in line for line in sources if "\tprimary\t" in line)
+
+
+def test_readings_release_staging(tmp_path, monkeypatch):
+    stage = runpy.run_path(str(WORK / "engine_release.py"))["stage_rules"]
+    origin, data = tmp_path / "origin", tmp_path / "data"
+    origin.mkdir()
+    data.mkdir()
+    for name in ("scope.tsv", "mappings.tsv", "order.tsv"):
+        (origin / name).touch()
+    assert "readings.tsv" not in stage(PIPELINE, origin, data)
+    readings = origin / "readings.tsv"
+    readings.write_bytes("section\ttext\trule_id\nTRADITIONAL\t林\talt.opt.001\n".encode())
+    assert "readings.tsv" not in PIPELINE["stage_data"](origin, data)
+    assert not (data / readings.name).exists()
+    assert readings.name in stage(PIPELINE, origin, data)
+    assert (data / readings.name).read_bytes() == readings.read_bytes()
+    monkeypatch.setattr(Path, "is_symlink", lambda path: path == readings)
+    with pytest.raises(ValueError, match="readings.tsv"):
+        stage(PIPELINE, origin, data)
+
+
+@pytest.fixture
+def optional_generator(generator, tmp_path):
+    # 林、森共用相同合成根序，驗證選用範圍只到指定模式與字。
+    sections = ("TRADITIONAL", "SIMPLIFIED", "TW_SIMPLIFIED", "JAPANESE")
+    (tmp_path / "scope.tsv").write_bytes(("section\ttext\n" + "".join(
+        f"{section}\t{form}\n" for section in sections for form in "林森木")).encode())
+    (tmp_path / "roots.tsv").write_bytes(
+        "root\tkey\tending\trole\n木\tt\tn\t-\n日\td\to\t-\n月\tu\te\t-\n".encode())
+    (tmp_path / "components.tsv").write_bytes(b"component\tparts\n")
+    (tmp_path / "mappings.tsv").write_bytes((
+        "rule_id\troots\tkeys\ttail\tposition\tmodes\n"
+        "alt.left\t木\tq\t-\tstart\tTGJ\n"
+        "alt.right\t月\tr\t-\tend\tTGJ\n"
+        "alt.opt.001\t木\tx\t-\tstart\tTGJ\n"
+        "fast.opt.002\t日月\th\ta\tend\tTGJ\n"
+        "alt.opt.003\t日\ty\t-\tinner\tJ\n"
+    ).encode())
+    (tmp_path / "shortcuts.tsv").write_bytes("section\ttext\tstyle\nTRADITIONAL\t林\tstyle.ht\n".encode())
+    (tmp_path / "ids.txt").write_bytes("U+6797\t林\t⿲木日月\nU+68EE\t森\t⿲木日月\n".encode())
+    (tmp_path / "Unihan_IRGSources.txt").write_bytes(b"U+6797\tkTotalStrokes\t8\n")
+    (tmp_path / "Unihan_OtherMappings.txt").write_bytes(b"U+6797\tkBigFive\tA440\n")
+    (tmp_path / "Unihan_Variants.txt").write_bytes(b"# synthetic Unihan\n")
+    for name in (*REGIONS["DONOR_STROKES"], "animcjk-5bcfade/graphicsJa.txt"):
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / name).write_bytes('{"character":"一","medians":[[[0,0],[100,0]]]}\n'.encode())
+
+    def generate(target, entries=None):
+        if entries is not None:
+            (tmp_path / "readings.tsv").write_bytes(("section\ttext\trule_id\n" + entries).encode())
+        return subprocess.run([*generator, "--target", target, "--data", ".", "--inputs", ".", "--out", "out"],
+                              cwd=tmp_path, env=PIPELINE["clean_environment"](), capture_output=True)
+
+    return generate
+
+
+@pytest.mark.parametrize("target", ["traditional", "simplified", "japanese", "tw-simplified", "release"])
+def test_readings_only_emit_selected_rules(optional_generator, tmp_path, target):
+    result = optional_generator(target, (
+        "TRADITIONAL\t林\talt.opt.001\nTRADITIONAL\t林\tfast.opt.002\n"
+        "SIMPLIFIED\t林\tfast.opt.002\nSIMPLIFIED\t森\talt.opt.001\n"
+        "JAPANESE\t森\talt.opt.003\n"))
+    assert result.returncode == 0, result.stderr
+    sources = (tmp_path / "out/sources.tsv").read_text(encoding="utf-8").splitlines()[1:]
+    expected = {
+        "TRADITIONAL\txdu\t林\tTRADITIONAL\t林\talternate\tnative\talt.opt.001",
+        "TRADITIONAL\ttha\t林\tTRADITIONAL\t林\tshortcut\tnative\tshortcut.fast.opt.002",
+        "SIMPLIFIED\ttha\t林\tSIMPLIFIED\t林\tshortcut\tnative\tshortcut.fast.opt.002",
+        "SIMPLIFIED\txdu\t森\tSIMPLIFIED\t森\talternate\tnative\talt.opt.001",
+        "JAPANESE\ttyu\t森\tJAPANESE\t森\talternate\tnative\talt.opt.003",
+        "TW_SIMPLIFIED\ttha\t林\tTRADITIONAL\t林\tshortcut\tconverted\tshortcut.fast.opt.002",
+        "TW_SIMPLIFIED\ttha\t林\tSIMPLIFIED\t林\tshortcut\tself\tshortcut.fast.opt.002",
+        "TW_SIMPLIFIED\txdu\t森\tSIMPLIFIED\t森\talternate\tself\talt.opt.001",
+    }
+    section = target.replace("-", "_").upper()
+    assert {line for line in sources if ".opt." in line} == {
+        line for line in expected if target == "release" or line.startswith(section + "\t")}
+    if target == "traditional":
+        # 兩項通用替換仍可配對。選用規則不當左端、右端，也不彼此配對。
+        rows = (tmp_path / "out/rows.tsv").read_text(encoding="utf-8").splitlines()[1:]
+        assert {row.split("\t")[1] for row in rows if row.endswith("\t林")} == {
+            "tdu", "qdu", "tdr", "qdr", "tu", "xdu", "tha"}
+
+
+def test_no_readings_list_disables_optional_rules(optional_generator, tmp_path):
+    result = optional_generator("release")
+    assert result.returncode == 0, result.stderr
+    sources = (tmp_path / "out/sources.tsv").read_text(encoding="utf-8")
+    assert ".opt." not in sources
+    assert "shortcut.style.ht" in sources and "alt.pair.alt.left--alt.right" in sources
+
+
+def test_independent_cut_never_combines(optional_generator, tmp_path):
+    with (tmp_path / "mappings.tsv").open("ab") as f:
+        f.write("alt.auto.004\t木\tz\t-\tbefore\tTGJ\n".encode())
+    result = optional_generator("traditional")
+    assert result.returncode == 0, result.stderr
+    lines = (tmp_path / "out/sources.tsv").read_text(encoding="utf-8").splitlines()
+    assert {line.split("\t")[1] for line in lines if ".auto." in line} == {"zdu"}
+
+
+def test_reading_cannot_select_occurrence(optional_generator, tmp_path):
+    (tmp_path / "ids.txt").write_bytes("U+6797\t林\t⿲木木月\n".encode())
+    with (tmp_path / "mappings.tsv").open("ab") as f:
+        f.write("alt.opt.005\t木\tz\t-\tany\tTGJ\n".encode())
+    result = optional_generator("traditional", "TRADITIONAL\t林\talt.opt.005\n")
+    assert result.returncode == 2 and b"ambiguous reading" in result.stderr
+
+
+def test_regional_reading_needs_mapping_table(optional_generator, tmp_path):
+    (tmp_path / "mappings.tsv").rename(tmp_path / "no-mappings.tsv")
+    result = optional_generator("simplified", "SIMPLIFIED\t林\talt.opt.001\n")
+    assert result.returncode == 2 and b"requires mappings.tsv" in result.stderr
+
+
+@pytest.mark.parametrize("entries", [
+    "TRADITIONAL\t林\talt.opt.001\n" * 2,
+    "TRADITIONAL\t林\talt.opt.999\n",
+    "TRADITIONAL\t林\talt.left\n",
+    "TRADITIONAL\t林\talt.opt.003\n",
+    "TRADITIONAL\t林\tstyle.ht\n",
+    "TRADITIONAL\t林\talt.opt.001\txdu\n",
+    "TRADITIONAL\t木\tfast.opt.002\n",
+    "TRADITIONAL\t明\talt.opt.001\n",
+    "TW_SIMPLIFIED\t林\talt.opt.001\n",
+])
+def test_invalid_reading_list(optional_generator, tmp_path, entries):
+    result = optional_generator("release", entries)
+    assert result.returncode == 2
+    assert not (tmp_path / "out/rows.tsv").exists()

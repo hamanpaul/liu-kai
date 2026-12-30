@@ -30,6 +30,7 @@ def tables(directory, entries, omit_last_source=False):
 @pytest.mark.parametrize(("lists", "missing_source"), [
     pytest.param((), False, id="s3-only"),
     pytest.param(("mappings.tsv",), False, id="mappings-only"),
+    pytest.param(("mappings.tsv", "readings.tsv"), False, id="optional-readings"),
     pytest.param(("mappings.tsv", "literal.tsv", "exclude.tsv", "shortcuts.tsv"), False, id="signed-lists"),
     pytest.param(("mappings.tsv",), True, id="missing-source"),
 ])

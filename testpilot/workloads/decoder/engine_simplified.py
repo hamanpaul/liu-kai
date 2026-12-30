@@ -19,16 +19,19 @@ DONOR_STROKES = {
 
 def stage_region(pipeline, data, inputs, graphics, digest):
     origin = pipeline["ENGINE"] / "data"
-    # stage_data 已涵蓋 shortcuts.tsv。只在地區工作負載另帶入簡碼映射。
+    # stage_data 已涵蓋 shortcuts.tsv。地區與打繁出簡另帶入讀法及其適用清單。
     pipeline["stage_data"](origin, data)
-    mappings = origin / "mappings.tsv"
-    if mappings.is_symlink() or (mappings.exists() and not mappings.is_file()):
-        raise ValueError("生成資料不是一般檔案：mappings.tsv")
+    rules = {p.name: p for p in origin.iterdir() if p.name in {"mappings.tsv", "readings.tsv"}}
+    for name, path in rules.items():
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"生成資料不是一般檔案：{name}")
+        shutil.copyfile(path, data / name)
     hashes = dict(pipeline["PUBLIC_HASHES"])
-    if mappings.is_file():
+    if "mappings.tsv" in rules:
         # 簡中另讀繁中筆跡，日文另讀繁中與簡中筆跡。相同路徑只驗一次。
         hashes.update(DONOR_STROKES)
-        shutil.copyfile(mappings, data / mappings.name)
+    elif "readings.tsv" in rules:
+        raise ValueError("readings.tsv 需要 mappings.tsv")
     # Windows checkout 可能改成 CRLF。只在隔離副本還原收字表的 LF。
     scope = data / "scope.tsv"
     scope.write_bytes(scope.read_bytes().replace(b"\r\n", b"\n"))

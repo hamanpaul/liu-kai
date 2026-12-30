@@ -28,9 +28,11 @@ def frozen_rows(tmp, output):
 
 def traditional_rows(tmp, pipeline, env):
     engine = pipeline["ENGINE"]
-    allowed = {"mappings.tsv", "literal.tsv", "exclude.tsv", "shortcuts.tsv"}
+    allowed = {"mappings.tsv", "readings.tsv", "literal.tsv", "exclude.tsv", "shortcuts.tsv"}
     lists = {p.name: p for p in (engine / "data").iterdir() if p.name in allowed}
     if "mappings.tsv" not in lists:
+        if "readings.tsv" in lists:
+            raise ValueError("readings.tsv requires mappings.tsv")
         return None
 
     tests = tmp / "shortcut-tests"

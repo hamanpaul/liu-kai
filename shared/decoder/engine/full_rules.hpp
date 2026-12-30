@@ -89,6 +89,8 @@ using PrimaryCodes = std::map<char32_t, std::string>;
 inline PrimaryCodes read_primaries(const Scope& scope, const fs::path& directory, const fs::path& inputs,
                                    Section target, Derivations* output = nullptr, bool with_shortcuts = false) {
     require(output || !with_shortcuts, "shortcuts require output");
+    if (output && !with_shortcuts && target != Section::traditional)
+        require(!fs::exists(directory / "readings.tsv"), "readings.tsv requires mappings.tsv");
     require(target != Section::tw_simplified, "expected native section");
     const char region = target == Section::traditional ? 'T' : target == Section::simplified ? 'G' : 'J';
     const auto graphics = region == 'T' ? "animcjk-5bcfade/graphicsZhHant.txt"
@@ -115,7 +117,7 @@ inline PrimaryCodes read_primaries(const Scope& scope, const fs::path& directory
         fragment_ids.emplace(id, std::move(name));
     }
     PrimaryCodes codes;
-    std::size_t styled = 0;
+    std::size_t styled = 0, listed = 0;
     for (const auto& entry : scope) {
         const auto section = entry.first;
         const auto form = entry.second;
@@ -141,6 +143,7 @@ inline PrimaryCodes read_primaries(const Scope& scope, const fs::path& directory
             append_shortcuts(rows, rules, data, form, parts, code, last.size() == 2 ? last.back() : '?',
                              common.count(form) != 0, reading.used_components);
             styled += rules.styles.count(form);
+            listed += rules.readings.count(form);
         }
         for (auto part : reading.parts) {
             auto it = fragment_ids.find(part);
@@ -153,6 +156,7 @@ inline PrimaryCodes read_primaries(const Scope& scope, const fs::path& directory
         }
     }
     require(styled == rules.styles.size(), "shortcut without primary reading");
+    require(listed == rules.readings.size(), "reading without primary reading");
     if (with_shortcuts && target != Section::simplified)
         append_variant_readings(*output, scope, inputs, common, target);
     return codes;
