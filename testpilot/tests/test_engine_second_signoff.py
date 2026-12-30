@@ -48,7 +48,15 @@ def test_replay_replaces_batch_and_preserves_earlier_signoff(data):
         "exclude.tsv": first["exclude.tsv"],
         "shortcuts.tsv": first["shortcuts.tsv"],
         "readings.tsv": b"section\ttext\trule_id\n",
+        "recoveries.tsv": b"section\ttext\tmethod\n",
     }
+
+
+def test_replay_keeps_recovery_method_only(data):
+    apply(data, "TRADITIONAL\ttt\t林\t適用清單\trecover.roots.12")
+    assert (data / "recoveries.tsv").read_bytes() == (
+        "section\ttext\tmethod\nTRADITIONAL\t林\trecover.roots.12\n".encode())
+    assert b"tt" not in (data / "literal.tsv").read_bytes()
 
 
 @pytest.mark.parametrize("second", ["字面\tunclassified", "排除\textra-primary"])
@@ -64,6 +72,44 @@ def test_replay_rejects_duplicate_key_before_writing(data, second):
 def generator(tmp_path_factory):
     return PIPELINE["build"](ENGINE / "gen.cpp", tmp_path_factory.mktemp("signoff-gen"),
                              PIPELINE["clean_environment"]())
+
+
+@pytest.mark.parametrize(("form", "method", "code"), [
+    ("杯", "recover.donor.unihan.TRADITIONAL.26408.full.structure", "tn"),
+    ("森", "recover.roots.23", "td"),
+    ("丁", "recover.letter.last", "dn"),
+    ("杕", "recover.sound-last.head", "td"),
+    ("困", "recover.shape.head-full-last", "on"),
+    ("林", "recover.full-ends", "tn"),
+])
+def test_recovered_codes(generator, tmp_path, form, method, code):
+    graphics = '{"character":"一","medians":[[[0,0],[100,0]]]}\n'
+    files = {
+        "scope.tsv": "section\ttext\n" + "".join(f"TRADITIONAL\t{c}\n" for c in "木杯森丁杕困林"),
+        "roots.tsv": "root\tkey\tending\trole\n木\tt\tn\t-\n一\te\te\t-\n大\td\tx\t-\n"
+                     "丁\tt\tn\t-\n囗\to\to\t-\n",
+        "components.tsv": "component\tparts\n",
+        "mappings.tsv": "rule_id\troots\tkeys\ttail\tposition\tmodes\n",
+        "ids.txt": "U+676F\t杯\t⿰木一\nU+68EE\t森\t⿲一木大\nU+6755\t杕\t⿰木大\n"
+                   "U+56F0\t困\t⿰囗木\nU+6797\t林\t⿰木木\n",
+        "Unihan_IRGSources.txt": "U+6728\tkTotalStrokes\t4\n",
+        "Unihan_OtherMappings.txt": "U+6728\tkBigFive\tA440\n",
+        "Unihan_Variants.txt": "U+676F\tkSemanticVariant\tU+6728\n",
+        "Unihan_Readings.txt": "U+4E01\tkMandarin\tdé\nU+5927\tkMandarin\tdà\n",
+        "animcjk-5bcfade/graphicsZhHant.txt": graphics,
+        "animcjk-5bcfade/graphicsJa.txt": graphics,
+        "graphics-bddc96d.txt": graphics,
+        "recoveries.tsv": f"section\ttext\tmethod\nTRADITIONAL\t{form}\t{method}\n",
+    }
+    for name, value in files.items():
+        path = tmp_path / name
+        path.parent.mkdir(exist_ok=True)
+        path.write_bytes(value.encode())
+    subprocess.run([*generator, "--target", "traditional", "--data", ".", "--inputs", ".",
+                    "--out", "out"], cwd=tmp_path, env=PIPELINE["clean_environment"](), check=True)
+    sources = (tmp_path / "out/sources.tsv").read_text(encoding="utf-8").splitlines()
+    assert f"TRADITIONAL\t{code}\t{form}\tTRADITIONAL\t{form}\t" in "\n".join(
+        line for line in sources if line.endswith(f"\t{method}"))
 
 
 @pytest.mark.parametrize(("row", "error"), [
