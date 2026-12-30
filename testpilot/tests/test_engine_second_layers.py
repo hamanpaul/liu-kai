@@ -127,3 +127,67 @@ def test_release_appends_rule_readings_without_claiming_selection_keys(tmp_path)
     fallback_codes = reverse_codes(first, SECTION, "松") or reverse_codes(second, SECTION, "松")
     assert fallback_codes == {"abn", "qv", "ttn", "xr"}
     assert min(map(len, fallback_codes)) == 2
+
+
+def test_release_caps_each_exact_code_in_existing_order(tmp_path):
+    data, inputs = tmp_path / "data", tmp_path / "inputs"
+    data.mkdir()
+    inputs.mkdir()
+    (inputs / "animcjk-5bcfade").mkdir()
+    derived = [chr(0x5B70 + offset) for offset in range(24)]
+    literals = [chr(0x5C00 + offset) for offset in range(20)]
+    files = {
+        data / "scope.tsv": "section\ttext\n" + "".join(f"{SECTION}\t{form}\n" for form in derived + literals),
+        data / "roots.tsv": "root\tkey\tending\trole\n木\tt\tn\t-\n",
+        data / "components.tsv": "component\tparts\n",
+        data / "mappings.tsv": "rule_id\troots\tkeys\ttail\tposition\tmodes\n"
+        "alt.opt.long\t木木\tab\t-\tany\tT\nfast.opt.short\t木木\ta\tb\tany\tT\n",
+        data / "literal.tsv": "section\tcode\ttext\treason\n" + "".join(
+            f"{SECTION}\t{code}\t{form}\tfixture\n"
+            for code, forms in (("ttn", literals), ("abn", literals[:3]), ("abcd", derived[-2:-1]))
+            for form in forms
+        ),
+        data / "exclude.tsv": "section\tcode\ttext\treason\n"
+        + "".join(f"{SECTION}\tttn\t{form}\tfixture\n" for form in derived),
+        data / "order.tsv": "section\tcode\top\ttext\trank\tcount\tvalue\n",
+        inputs / "ids.txt": "".join(f"U+{ord(form):04X}\t{form}\t⿰木木\n" for form in derived),
+        inputs / "Unihan_IRGSources.txt": f"U+{ord(derived[0]):04X}\tkTotalStrokes\t8\n",
+        inputs / "Unihan_OtherMappings.txt": f"U+{ord(derived[-1]):04X}\tkBigFive\tA441\n",
+        inputs / "Unihan_Variants.txt": "",
+        inputs / "Unihan_Readings.txt": f"U+{ord(derived[-3]):04X}\tkHanyuPinlu\tfixture(10)\n",
+    }
+    for name in ("animcjk-5bcfade/graphicsZhHant.txt", "graphics-bddc96d.txt",
+                 "animcjk-5bcfade/graphicsJa.txt"):
+        files[inputs / name] = '{"character":"一","medians":[[[0,0],[100,0]]]}\n'
+    for path, content in files.items():
+        path.write_text(content, encoding="utf-8", newline="\n")
+
+    env = PIPELINE["clean_environment"]()
+    gen, order = (PIPELINE["build"](PIPELINE["ENGINE"] / name, tmp_path, env)
+                  for name in ("gen.cpp", "order.cpp"))
+
+    def generate(output):
+        subprocess.run([*gen, "--target", "release", "--inputs", inputs, "--data", data,
+                        "--out", output], cwd=tmp_path, env=env, check=True, capture_output=True)
+        subprocess.run([*order, "--rows", output / "rows.tsv", "--rules", data / "order.tsv",
+                        "--inputs", inputs, "--out", output / "dictionary.tsv",
+                        "--overflow-rows", output / "overflow-rows.tsv",
+                        "--overflow-out", output / "overflow-dictionary.tsv"],
+                       env=env, check=True, capture_output=True)
+        return {path.name: path.read_bytes() for path in output.iterdir()}
+
+    artifacts = generate(tmp_path / "first")
+    assert artifacts == generate(tmp_path / "second")
+
+    def keys(name):
+        return [tuple(line.split("\t")[:3]) for line in artifacts[name].decode().splitlines()[1:]]
+
+    first = keys("dictionary.tsv")
+    second = keys("overflow-rows.tsv")
+    assert len([row for row in first + second if row[:2] == (SECTION, "abn")]) == 20
+    assert [text for mode, code, text in first + second if (mode, code) == (SECTION, "ttn")] == literals
+    ranked = [derived[-1], derived[-3], *derived[:-3]]
+    assert second == [(SECTION, code, text) for code, remaining in (("ab", 20), ("abn", 17))
+                      for text in ranked[:remaining]]
+    assert keys("overflow-dictionary.tsv") == second
+    assert set(keys("overflow-sources.tsv")) == set(second)
