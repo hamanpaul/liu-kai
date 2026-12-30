@@ -77,7 +77,8 @@ def verify_workspace(workspace, expected):
 
 
 def order_rows(command, workspace, env):
-    arguments = [*command, "--rows", "out/rows.tsv", "--inputs", "inputs", "--out", "out/dictionary.tsv"]
+    arguments = [*command, "--rows", "out/rows.tsv", "--inputs", "inputs", "--out", "out/dictionary.tsv",
+                 "--overflow-rows", "out/overflow-rows.tsv", "--overflow-out", "out/overflow-dictionary.tsv"]
     result = subprocess.run([*arguments, "--rules", "data/order.tsv"], cwd=workspace, env=env,
                             capture_output=True, encoding="utf-8", errors="replace")
     if result.returncode == 0:
@@ -85,6 +86,7 @@ def order_rows(command, workspace, env):
     # 在待簽清單尚缺候選時，完整名次與位置覆寫可能無法套用。
     # 另用純通用排序量出真實差異，報告保留正式排序的失敗。
     (workspace / "out/dictionary.tsv").unlink(missing_ok=True)
+    (workspace / "out/overflow-dictionary.tsv").unlink(missing_ok=True)
     (workspace / "out/no-overrides.tsv").write_bytes(
         b"section\tcode\top\ttext\trank\tcount\tvalue\n"
     )
@@ -108,14 +110,14 @@ def run(tmp, output, *, reference):
     subprocess.run([*gen, "--target", "release", "--data", "data", "--inputs", "inputs", "--out", "out",
                     "--extensions", "out/extensions.tsv"], cwd=workspace, env=env, check=True)
     extensions = ("extensions.tsv", "extensions-confidence.tsv")
-    generated = ("rows.tsv", "sources.tsv", *extensions)
+    generated = ("rows.tsv", "sources.tsv", "overflow-rows.tsv", "overflow-sources.tsv", *extensions)
     verify_workspace(workspace, staged | {f"out/{name}" for name in generated})
     order_error = order_rows(order, workspace, env)
     compiler = engine.parent / "compile_index.py"
     subprocess.run([sys.executable, "-B", "-I", "-S", "-X", "utf8", compiler,
                     "out/dictionary.tsv", "out/dictionary.a2"], cwd=workspace, env=env, check=True)
     digests = {name: sha256((out / name).read_bytes()).hexdigest()
-               for name in (*generated, "dictionary.tsv", "dictionary.a2")}
+               for name in (*generated, "dictionary.tsv", "dictionary.a2", "overflow-dictionary.tsv")}
     manifest = {"sha256": digests, "expected_a2_sha256": A2_SHA256, "order_error": order_error}
     (output / "generation.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n",
                                             encoding="utf-8", newline="\n")

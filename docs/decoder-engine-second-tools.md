@@ -65,6 +65,8 @@ python shared/decoder/engine/apply_signoff.py <新版核准清單.tsv>
 
 `gen --target release` 一次產出四模式。打繁出簡使用已各自套用例外的繁中與簡中漢字來源。`decoder-engine-release` 先將規則資料與驗過雜湊的公開輸入放進隔離目錄，執行 `gen`、`order` 與 A2 編譯器，再固定產物雜湊。只有後續的 `compare` 程序取得固定基準。若完整排序覆寫無法套用，案例會保留錯誤並另量純通用排序的五欄差異。
 
+發行目標另產第二層 `overflow-rows.tsv` 與 `overflow-sources.tsv`，由 `order` 的第二層參數產出 `overflow-dictionary.tsv`。五欄比較及 A2 驗收使用第一層產物。合成測例執行兩次發行產表與排序，比較全部輸出位元組，並驗證同碼接續、候選去重和選字鍵優先。產品的查詢順序與前綴判斷見 [產品查詢契約](decoder-engine-interfaces.md#產品查詢契約)。
+
 `--extensions FILE` 另製作三欄擴充字表和同目錄的 `<檔名主體>-confidence.tsv`。繁中、簡中、日文以 CJKVI 與 CHISE G–J 的結構產主碼，打繁出簡併入單向轉換與簡中自形碼。四模式收字範圍內已出現的字一律排除。這兩份輸出排除於五欄與 A2 驗收之外。
 
 信心表按模式、碼和字列出分級。`observed` 表示字根、具名部件、片段與尾根都曾出現在同來源模式保留的結構主碼中。`unverified` 列出未出現的部件，`?` 代表截長時省去的未解部件。同一碼有多條來源時合併其未驗證部件。分級衡量部件使用證據，擴充字自身的拆法或字碼尚待逐字核對。

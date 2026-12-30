@@ -146,7 +146,7 @@ Category category(char32_t scalar, const std::map<char32_t, Category>& big5) {
     return Category::symbol;
 }
 
-void sort_group_candidates(Rows& rows, const fs::path& inputs) {
+void sort_group_candidates(Rows& rows, Rows* overflow, const fs::path& inputs) {
     std::map<char32_t, Category> big5;
     read_unihan(inputs / "Unihan_OtherMappings.txt", "kBigFive", [&](char32_t scalar, std::string_view value) {
         if (!value.empty() && value.back() == '\'') value.remove_suffix(1);
@@ -175,8 +175,8 @@ void sort_group_candidates(Rows& rows, const fs::path& inputs) {
         frequencies.emplace(scalar, total);
     });
 
-    for (auto& groups : rows) {
-        std::map<char32_t, std::size_t> longest;
+    using Lengths = std::map<char32_t, std::size_t>;
+    const auto record_lengths = [](const Groups& groups, Lengths& longest) {
         for (const auto& [code, candidates] : groups) {
             if (code.find_first_not_of("abcdefghijklmnopqrstuvwxyz") != code.npos) continue;
             for (const auto& candidate : candidates) {
@@ -184,6 +184,8 @@ void sort_group_candidates(Rows& rows, const fs::path& inputs) {
                 length = std::max(length, code.size());
             }
         }
+    };
+    const auto sort_groups = [&](Groups& groups, const Lengths& longest) {
         for (auto& [code, candidates] : groups) {
             if (candidates.size() == 1) continue;
             const bool alphabetic = code.find_first_not_of("abcdefghijklmnopqrstuvwxyz") == code.npos;
@@ -200,6 +202,15 @@ void sort_group_candidates(Rows& rows, const fs::path& inputs) {
             std::sort(candidates.begin(), candidates.end(), [&](const Candidate& a, const Candidate& b) {
                 return key(a) < key(b);
             });
+        }
+    };
+    for (std::size_t section = 0; section < rows.size(); ++section) {
+        Lengths longest;
+        record_lengths(rows[section], longest);
+        sort_groups(rows[section], longest);
+        if (overflow) {
+            record_lengths((*overflow)[section], longest);
+            sort_groups((*overflow)[section], longest);
         }
     }
 }
@@ -371,16 +382,33 @@ void write_ordered(Rows& rows, const Rules& rules, const fs::path& path) {
     if (!output) throw std::runtime_error("無法寫入排序結果");
 }
 
+void write_overflow(const Rows& rows, const fs::path& path) {
+    std::ofstream output(path, std::ios::binary);
+    output.exceptions(std::ios::badbit | std::ios::failbit);
+    // Weight is neutral. The position preserves arbitrary-size groups.
+    output << "section\tcode\ttext\tfreq\torder\n";
+    for (std::size_t section = 0; section < rows.size(); ++section) {
+        std::size_t position = 0;
+        for (const auto& [code, candidates] : rows[section])
+            for (const auto& candidate : candidates)
+                output << section_names[section] << '\t' << code << '\t' << candidate.text
+                       << "\t0\t" << position++ << '\n';
+    }
+    output.close();
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
-    constexpr std::string_view usage = "order --rows FILE --rules FILE --inputs DIR --out FILE\n";
+    constexpr std::string_view usage = "order --rows FILE --rules FILE --inputs DIR --out FILE"
+                                       " [--overflow-rows FILE --overflow-out FILE]\n";
     if (argc == 2 && std::string_view(argv[1]) == "--help") {
         std::cout << usage;
         return 0;
     }
     try {
-        const std::set<std::string_view> flags{"--rows", "--rules", "--inputs", "--out"};
+        const std::set<std::string_view> flags{
+            "--rows", "--rules", "--inputs", "--out", "--overflow-rows", "--overflow-out"};
         std::map<std::string_view, fs::path> args;
         for (int i = 1; i + 1 < argc; i += 2) {
             const std::string_view flag(argv[i]);
@@ -388,20 +416,36 @@ int main(int argc, char** argv) {
                 throw std::runtime_error("參數無效或重複");
             }
         }
-        if (argc != 9 || args.size() != flags.size()) throw std::runtime_error("缺少必要的參數");
+        const bool layered = args.count("--overflow-rows") && args.count("--overflow-out");
+        if ((argc != 9 && argc != 13) || !args.count("--rows") || !args.count("--rules") ||
+            !args.count("--inputs") || !args.count("--out") || (argc == 13 && !layered)) {
+            throw std::runtime_error("缺少必要的參數");
+        }
         const auto output = fs::weakly_canonical(args.at("--out"));
-        for (const auto& input : {args.at("--rows"), args.at("--rules"),
-                                  args.at("--inputs") / "Unihan_Readings.txt",
-                                  args.at("--inputs") / "Unihan_OtherMappings.txt"}) {
-            if (output == fs::weakly_canonical(input) ||
-                (fs::exists(output) && fs::exists(input) && fs::equivalent(output, input))) {
-                throw std::runtime_error("輸出不得覆寫輸入");
-            }
+        std::vector<fs::path> inputs{args.at("--rows"), args.at("--rules"),
+                                    args.at("--inputs") / "Unihan_Readings.txt",
+                                    args.at("--inputs") / "Unihan_OtherMappings.txt"};
+        const auto check_output = [&](const fs::path& path) {
+            for (const auto& input : inputs)
+                if (path == fs::weakly_canonical(input) ||
+                    (fs::exists(path) && fs::exists(input) && fs::equivalent(path, input)))
+                    throw std::runtime_error("輸出不得覆寫輸入或其他輸出");
+        };
+        if (layered) inputs.push_back(args.at("--overflow-rows"));
+        check_output(output);
+        std::optional<Rows> overflow;
+        fs::path overflow_output;
+        if (layered) {
+            inputs.push_back(output);
+            overflow_output = fs::weakly_canonical(args.at("--overflow-out"));
+            check_output(overflow_output);
+            overflow = read_rows(args.at("--overflow-rows"));
         }
         auto rows = read_rows(args.at("--rows"));
-        sort_group_candidates(rows, args.at("--inputs"));
+        sort_group_candidates(rows, overflow ? &*overflow : nullptr, args.at("--inputs"));
         const auto rules = read_rules(args.at("--rules"), rows);
         write_ordered(rows, rules, output);
+        if (overflow) write_overflow(*overflow, overflow_output);
     } catch (const std::exception& error) {
         std::cerr << usage << "order：" << error.what() << '\n';
         return 2;

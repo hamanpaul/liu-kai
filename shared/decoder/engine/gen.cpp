@@ -42,7 +42,7 @@ void generate(int argc, char** argv) {
         const auto table = fs::weakly_canonical(extensions);
         const auto confidence = fs::weakly_canonical(extension_confidence_path(extensions));
         require(table != confidence, "extension outputs overlap");
-        for (const auto* name : {"rows.tsv", "sources.tsv"}) {
+        for (const auto* name : {"rows.tsv", "sources.tsv", "overflow-rows.tsv", "overflow-sources.tsv"}) {
             const auto path = fs::weakly_canonical(output / name);
             require(table != path && confidence != path, "extension output overlaps release table");
         }
@@ -114,12 +114,14 @@ void generate(int argc, char** argv) {
                                                 scope, inputs / "Unihan_Variants.txt");
         rows.insert(rows.end(), han.begin(), han.end());
     }
+    Derivations overflow;
     if (release)
-        append_release(rows, scope, data, fs::u8path(options.at("--inputs")), exclusions, literals);
+        overflow = append_release(rows, scope, data, fs::u8path(options.at("--inputs")), exclusions, literals);
     else
         finalize(rows, output_scope, exclusions, literals);
     if (!extensions.empty()) write_extensions(extensions, scope, data, fs::u8path(options.at("--inputs")), rows);
     write_tables(output, rows);
+    if (release) write_tables(output, overflow, "overflow-");
     std::map<std::string, std::size_t> counts;
     for (const auto& item : exclusions) ++counts[item.second];
     for (const auto& [reason, count] : counts) std::clog << "excluded\t" << reason << '\t' << count << '\n';
