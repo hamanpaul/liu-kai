@@ -184,7 +184,8 @@ inline std::string style_code(std::string_view style, const std::string& keys,
 
 inline void append_shortcuts(Derivations& rows, const ShortcutRules& rules, const RuleData& data,
                              char32_t form, std::u32string_view parts, const std::string& primary,
-                             char tail, bool common, const std::set<char32_t>& components) {
+                             char tail, bool common, const std::set<char32_t>& components,
+                             Derivations* overflow = nullptr) {
     const auto emit = [&](const std::string& code, Kind kind, const std::string& id) {
         rows.push_back({rules.mode, code, form, rules.mode, form, kind, Origin::native, id});
     };
@@ -201,8 +202,9 @@ inline void append_shortcuts(Derivations& rows, const ShortcutRules& rules, cons
         const auto group = rules.by_first.find(parts[i]);
         if (group == rules.by_first.end()) continue;
         for (const auto& rule : group->second) {
-            if (rule.application == Application::listed &&
-                (selected_readings == rules.readings.end() || !selected_readings->second.count(rule.id))) continue;
+            const bool unlisted = rule.application == Application::listed &&
+                (selected_readings == rules.readings.end() || !selected_readings->second.count(rule.id));
+            if (unlisted && !overflow) continue;
             const auto end = i + rule.roots.size();
             if (rule.group != Big5Class::all && rule.group != group_id) continue;
             if (rule.component && !components.count(rule.component)) continue;
@@ -221,11 +223,14 @@ inline void append_shortcuts(Derivations& rows, const ShortcutRules& rules, cons
             if (!rule.after_cut.empty() && !code.empty())
                 code = style_code(rule.after_cut, replaced, code, ending, true);
             if (!code.empty() && code != primary) {
-                if (rule.application == Application::listed) {
+                if (unlisted) {
+                    overflow->push_back({rules.mode, code, form, rules.mode, form,
+                                         rule.kind, Origin::native, rule.id});
+                } else if (rule.application == Application::listed) {
                     const auto inserted = applied.emplace(rule.id, code);
                     require(inserted.first->second == code, "ambiguous reading");
                 }
-                emit(code, rule.kind, rule.id);
+                if (!unlisted) emit(code, rule.kind, rule.id);
             }
             // A single alternative cut must never feed either side of a pair.
             if (rule.application != Application::combinable) continue;

@@ -157,8 +157,14 @@ class Plugin(PluginBase):
         if run.returncode:
             # Never echo interpreter diagnostics containing a private reference path.
             if REFERENCE in env or PATCH in env:
-                return {"success": False, "output": "Check public input hashes and offline reference or patch version"}
-            return {"success": False, "output": run.stderr.decode("utf-8", "replace")[:1600]}
+                diagnostic = "Check public input hashes and offline reference or patch version"
+            else:
+                diagnostic = run.stderr.decode("utf-8", "replace")[:1600].strip()
+            comment = f"Decoder workload exited with code {run.returncode}"
+            if diagnostic:
+                comment += f": {diagnostic}"
+            fail(case, "FailTest", comment)
+            return {"success": False, "output": diagnostic}
         metrics = json.loads((output / "metrics.json").read_bytes())
         return {"success": True, "metrics": metrics, "output": json.dumps(metrics, sort_keys=True)}
 

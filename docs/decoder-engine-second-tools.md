@@ -38,12 +38,14 @@ python shared/decoder/engine/apply_signoff.py <新版核准清單.tsv>
 
 核准清單的五欄依序為「模式、碼、字、處置、原因分類」。工具檢查重複的模式、碼、字組合與收字範圍，保留早期以 `symbol`、`kana-*`、`bopomofo-*` 記錄的例外，依新版清單重寫四個檔案。模式依繁中、簡中、打繁出簡、日文排序，其餘欄依碼位排序。四檔使用 UTF-8、LF。
 
-| 正式檔案 | 12-30 核准列 | 既有列 | 合計 |
+| 正式檔案 | 跨字規則核准列 | 既有列 | 合計 |
 |---|---:|---:|---:|
-| `literal.tsv` | 4,891 | 5,452 | 10,343 |
-| `exclude.tsv` | 1,739 | 4 | 1,743 |
+| `literal.tsv` | 2,667 | 5,452 | 8,119 |
+| `exclude.tsv` | 2,501 | 4 | 2,505 |
 | `shortcuts.tsv` | 1,829 | 0 | 1,829 |
-| `readings.tsv` | 2,300 | 0 | 2,300 |
+| `readings.tsv` | 2,289 | 0 | 2,289 |
+
+另有 1,648 列 `variant-links.tsv` 決定可借用讀法的字對，含 29 列打繁出簡的直接對應。重寫上述四檔時保留這份規則資料。
 
 字面理由說明規則尚無法推出核准碼、引擎未拆出主碼、繁簡合併篩掉核准碼，或為相容保留與教材不同的碼。排除理由標明產碼類型及該碼未收於固定基準。原因沿用產表器可讀取的英文字元格式。兩份適用表只保存模式、字、樣式或讀法 ID，碼由現有規則產生。
 
@@ -53,7 +55,7 @@ python shared/decoder/engine/apply_signoff.py <新版核准清單.tsv>
 
 `gen --target tw-simplified` 先各自產生繁中、簡中的漢字碼，套用各自模式的清單，再交由 `generate_tw_simplified` 合併。繁中產碼查一次 `Unihan_Variants.txt` 的 `kSimplifiedVariant`，逐一輸出落在打繁出簡收字範圍的字。查無映射時保留原字並套用同一範圍。簡中自形碼沿用打繁出簡收字範圍。每筆保留原字、碼、類型及規則識別碼，分別標記為 `converted`、`self`。
 
-非漢字與已核准的打繁出簡清單由目標模式處理。`rows.tsv` 依字碼去重，`sources.tsv` 保留各條生成途徑。TestPilot 的 `decoder-engine-tw-simplified` 在隔離目錄產表，再以 `compare` 讀取固定字表並回報欠帳及多產。
+打繁出簡另保留直接指定的對應字讀法，來自三個原生模式共用的結構讀法快照。非漢字與已核准的打繁出簡清單由目標模式處理。`rows.tsv` 依字碼去重，`sources.tsv` 保留各條生成途徑。TestPilot 的 `decoder-engine-tw-simplified` 在隔離目錄產表，再以 `compare` 讀取固定字表並回報欠帳及多產。
 
 一對多的各個收字範圍內目標各自檢查自形碼。已有繁中轉換碼的字沿用繁中一、二鍵配置，簡中同碼仍列入來源。
 
@@ -64,6 +66,8 @@ python shared/decoder/engine/apply_signoff.py <新版核准清單.tsv>
 ## 獨立產表與擴充字
 
 `gen --target release` 一次產出四模式。打繁出簡使用已各自套用例外的繁中與簡中漢字來源。`decoder-engine-release` 先將規則資料與驗過雜湊的公開輸入放進隔離目錄，執行 `gen`、`order` 與 A2 編譯器，再固定產物雜湊。只有後續的 `compare` 程序取得固定基準。若完整排序覆寫無法套用，案例會保留錯誤並另量純通用排序的五欄差異。
+
+發行目標另產第二層 `overflow-rows.tsv` 與 `overflow-sources.tsv`，由 `order` 的第二層參數產出 `overflow-dictionary.tsv`。五欄比較及 A2 驗收使用第一層產物。合成測例執行兩次發行產表與排序，比較全部輸出位元組，並驗證同碼接續、候選去重和選字鍵優先。產品的查詢順序與前綴判斷見 [產品查詢契約](decoder-engine-interfaces.md#產品查詢契約)。
 
 `--extensions FILE` 另製作三欄擴充字表和同目錄的 `<檔名主體>-confidence.tsv`。繁中、簡中、日文以 CJKVI 與 CHISE G–J 的結構產主碼，打繁出簡併入單向轉換與簡中自形碼。四模式收字範圍內已出現的字一律排除。這兩份輸出排除於五欄與 A2 驗收之外。
 

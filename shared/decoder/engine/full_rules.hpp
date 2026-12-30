@@ -162,7 +162,8 @@ inline auto prepare_native(RuleData& data, const fs::path& dir, char region, con
 // A donor reads only structural primaries, never another region's alternatives.
 // Each call releases its stroke data and structure cache before the next region.
 inline PrimaryCodes read_primaries(const Scope& scope, const fs::path& directory, const fs::path& inputs,
-                                   Section target, Derivations* output = nullptr, bool with_shortcuts = false) {
+                                   Section target, Derivations* output = nullptr, bool with_shortcuts = false,
+                                   Derivations* overflow = nullptr) {
     require(output || !with_shortcuts, "shortcuts require output");
     if (output && !with_shortcuts && target != Section::traditional)
         require(!fs::exists(directory / "readings.tsv"), "readings.tsv requires mappings.tsv");
@@ -227,7 +228,7 @@ inline PrimaryCodes read_primaries(const Scope& scope, const fs::path& directory
                                                          : std::u32string_view(reading.parts);
             const auto last = compose(parts.substr(parts.size() - 1));
             append_shortcuts(rows, rules, data, form, parts, code, last.size() == 2 ? last.back() : '?',
-                             common.count(form) != 0, reading.used_components);
+                             common.count(form) != 0, reading.used_components, overflow);
             append_projections(rows, rules, data, reader, form, reading, code);
             styled += rules.styles.count(form);
             listed += rules.readings.count(form) + rules.projections.count(form);
@@ -251,9 +252,10 @@ inline PrimaryCodes read_primaries(const Scope& scope, const fs::path& directory
 }
 
 inline Derivations full_rules(const Scope& scope, const fs::path& directory, const fs::path& inputs,
-                              Section target = Section::traditional, bool with_shortcuts = false) {
+                              Section target = Section::traditional, bool with_shortcuts = false,
+                              Derivations* overflow = nullptr) {
     Derivations rows;
-    const auto local = read_primaries(scope, directory, inputs, target, &rows, with_shortcuts);
+    const auto local = read_primaries(scope, directory, inputs, target, &rows, with_shortcuts, overflow);
     if (!with_shortcuts || target == Section::traditional) return rows;
 
     const auto donor = [&](Section region) {

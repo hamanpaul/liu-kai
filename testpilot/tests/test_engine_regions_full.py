@@ -306,7 +306,7 @@ def optional_generator(generator, tmp_path):
 
 
 @pytest.mark.parametrize("target", ["traditional", "simplified", "japanese", "tw-simplified", "release"])
-def test_readings_only_emit_selected_rules(optional_generator, tmp_path, target):
+def test_first_layer_only_emits_selected_readings(optional_generator, tmp_path, target):
     result = optional_generator(target, (
         "TRADITIONAL\t林\talt.opt.001\nTRADITIONAL\t林\tfast.opt.002\n"
         "SIMPLIFIED\t林\tfast.opt.002\nSIMPLIFIED\t森\talt.opt.001\n"
@@ -333,12 +333,13 @@ def test_readings_only_emit_selected_rules(optional_generator, tmp_path, target)
             "tdu", "qdu", "tdr", "qdr", "tu", "xdu", "tha"}
 
 
-def test_no_readings_list_disables_optional_rules(optional_generator, tmp_path):
+def test_no_readings_list_keeps_optional_rules_in_overflow_only(optional_generator, tmp_path):
     result = optional_generator("release")
     assert result.returncode == 0, result.stderr
     sources = (tmp_path / "out/sources.tsv").read_text(encoding="utf-8")
     assert ".opt." not in sources
     assert "shortcut.style.ht" in sources and "alt.pair.alt.left--alt.right" in sources
+    assert "alt.opt.001" in (tmp_path / "out/overflow-sources.tsv").read_text(encoding="utf-8")
 
 
 def test_independent_cut_never_combines(optional_generator, tmp_path):
