@@ -60,6 +60,16 @@ inline Derivations generate_tw_simplified(const Derivations& traditional,
                                           const std::filesystem::path& unihan_variants) {
     const auto variants = conversion_detail::read_simplified_variants(unihan_variants);
     constexpr auto section = Section::tw_simplified;
+    std::map<char32_t, std::set<std::string>> self_codes;
+    for (const auto& source : simplified) {
+        require(source.section == Section::simplified, "invalid simplified derivation");
+        if (scope.count({section, source.text})) self_codes[source.text].insert(source.code);
+    }
+    const auto has_self_code = [&](char32_t text, const std::string& code) {
+        const auto entry = self_codes.find(text);
+        return entry != self_codes.end() && entry->second.count(code);
+    };
+    std::map<char32_t, std::set<std::string>> converted_codes;
     Derivations output;
     for (const auto& source : traditional) {
         require(source.section == Section::traditional, "invalid traditional derivation");
@@ -69,15 +79,32 @@ inline Derivations generate_tw_simplified(const Derivations& traditional,
             row.section = section;
             row.text = target;
             row.origin = Origin::converted;
+            converted_codes[target].insert(source.code);
             output.push_back(std::move(row));
         };
         const auto found = variants.find(source.text);
-        if (found == variants.end()) emit(source.text);
-        else for (const auto target : found->second) emit(target);
+        if (found == variants.end()) {
+            emit(source.text);
+            continue;
+        }
+        std::vector<char32_t> targets;
+        for (const auto target : found->second)
+            if (scope.count({section, target})) targets.push_back(target);
+        const bool has_preferred_target = found->second.count(source.text) ||
+            std::any_of(targets.begin(), targets.end(), [&](char32_t target) {
+                return has_self_code(target, source.code);
+            });
+        for (const auto target : targets) {
+            if (targets.size() > 1 && has_preferred_target && target != source.text &&
+                !has_self_code(target, source.code)) continue;
+            emit(target);
+        }
     }
     for (const auto& source : simplified) {
-        require(source.section == Section::simplified, "invalid simplified derivation");
         if (!scope.count({section, source.text})) continue;
+        const auto converted = converted_codes.find(source.text);
+        if (source.code.size() <= 2 && converted != converted_codes.end() &&
+            !converted->second.count(source.code)) continue;
         auto row = source;
         row.section = section;
         row.origin = Origin::self;

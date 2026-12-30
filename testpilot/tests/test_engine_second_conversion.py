@@ -31,6 +31,14 @@ int main(int argc, char** argv) {
     if (argc == 4) {
         simplified.push_back({Section::simplified, "f", U'\u4e02', Section::simplified, U'\u4e02',
                               Kind::primary, Origin::native, "root.primary"});
+        if (std::string_view(argv[3]) == "selection") {
+            simplified.push_back({Section::simplified, "ab", U'\u4e02', Section::simplified, U'\u4e02',
+                                  Kind::alternate, Origin::native, "root.alternate"});
+            simplified.push_back({Section::simplified, "ghi", U'\u4e02', Section::simplified, U'\u4e02',
+                                  Kind::literal, Origin::native, "literal.sample"});
+            simplified.push_back({Section::simplified, "hij", U'\u4e06', Section::simplified, U'\u4e06',
+                                  Kind::primary, Origin::native, "root.primary"});
+        }
     }
     try {
         auto converted = generate_tw_simplified(traditional, simplified, scope, argv[1]);
@@ -119,3 +127,19 @@ def test_conversion_adds_scoped_self_codes_with_original_source(probe, tmp_path)
     assert "TW_SIMPLIFIED\tf\t丂\n" in (output / "rows.tsv").read_text(encoding="utf-8")
     assert "TW_SIMPLIFIED\tf\t丂\tSIMPLIFIED\t丂\tprimary\tself\troot.primary\n" in (
         output / "sources.tsv").read_text(encoding="utf-8")
+
+
+def test_short_keys_and_ambiguous_targets_use_mode_evidence(probe, tmp_path):
+    unihan = tmp_path / "Unihan_Variants.txt"
+    unihan.write_text("U+4E00\tkSimplifiedVariant\tU+4E02 U+20000\n", encoding="utf-8")
+    output = tmp_path / "out"
+    subprocess.run([probe, unihan, output, "selection"], check=True, capture_output=True)
+    rows = (output / "rows.tsv").read_text(encoding="utf-8").splitlines()[1:]
+    assert "TW_SIMPLIFIED\tab\t丂" in rows
+    assert "TW_SIMPLIFIED\tghi\t丂" in rows
+    assert "TW_SIMPLIFIED\tab\t𠀀" not in rows
+    assert "TW_SIMPLIFIED\tf\t丂" not in rows
+    assert "TW_SIMPLIFIED\thij\t丆" not in rows
+    sources = (output / "sources.tsv").read_text(encoding="utf-8")
+    assert "TW_SIMPLIFIED\tab\t丂\tSIMPLIFIED\t丂\talternate\tself\troot.alternate\n" in sources
+    assert "TW_SIMPLIFIED\tab\t丂\tTRADITIONAL\t一\tprimary\tconverted\troot.primary\n" in sources

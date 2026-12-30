@@ -33,3 +33,5 @@
 `gen --target tw-simplified` 先各自產生繁中、簡中的漢字碼，套用各自模式的清單，再交由 `generate_tw_simplified` 合併。繁中產碼查一次 `Unihan_Variants.txt` 的 `kSimplifiedVariant`，逐一輸出落在打繁出簡收字範圍的字。查無映射時保留原字並套用同一範圍。簡中自形碼沿用打繁出簡收字範圍。每筆保留原字、碼、類型及規則識別碼，分別標記為 `converted`、`self`。
 
 非漢字與已核准的打繁出簡清單由目標模式處理。`rows.tsv` 依字碼去重，`sources.tsv` 保留各條生成途徑。TestPilot 的 `decoder-engine-tw-simplified` 在隔離目錄產表，再以 `compare` 讀取固定字表並回報欠帳及多產。
+
+一對多先按收字範圍限縮。若有同形字或簡中有同字同碼，保留得到支持的目標。無法區分時保留收字範圍內的所有目標。已有繁中轉換碼的字沿用繁中一、二鍵配置，簡中同碼仍列入來源。
