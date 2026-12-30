@@ -57,6 +57,7 @@ def verify(apk):
         require(archive.namelist().count(table) == 1, "Expected exactly one bundled dictionary in the distribution APK")
         require(sha256(archive.read(table)).hexdigest() == TABLE_SHA256,
                 "Packaged dictionary differs from the approved release dictionary")
+        require(archive.namelist().count("assets/THIRD_PARTY_NOTICES.md") == 1, "Missing license notices")
         extra = "assets/overflow.a2"
         require(archive.namelist().count(extra) == 1 and sha256(archive.read(extra)).hexdigest() == OVERFLOW_SHA256,
                 "Missing or unapproved overflow index")

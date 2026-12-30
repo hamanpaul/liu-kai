@@ -144,6 +144,12 @@ abstract class BundleTableTask @Inject constructor(private val execOps: ExecOper
     @get:Optional @get:InputFile
     abstract val overflow: RegularFileProperty
 
+    @get:Optional @get:Input
+    abstract val sourceCommit: Property<String>
+
+    @get:InputFiles
+    abstract val noticeSources: ConfigurableFileCollection
+
     @get:InputFile
     abstract val compiler: RegularFileProperty
 
@@ -166,6 +172,11 @@ abstract class BundleTableTask @Inject constructor(private val execOps: ExecOper
                 executable = if (File.separatorChar == '\\') "python" else "python3"
                 args("-I", "-S", "-B", "-X", "utf8", compiler.get().asFile, "product", base.get().asFile,
                     File(dir, "dictionary.a2"), "--overflow", overflow.get().asFile, "--report", File(dir, "dictionary-report.txt"))
+            }
+            execOps.exec {
+                executable = if (File.separatorChar == '\\') "python" else "python3"
+                args("-I", "-S", "-B", "-X", "utf8", compiler.get().asFile.resolveSibling("engine/build_notices.py"),
+                    "--commit", sourceCommit.get(), "--output", File(dir, "THIRD_PARTY_NOTICES.md"))
             }
             return
         }
@@ -200,6 +211,10 @@ val tableDir = providers.gradleProperty("liukai.tableDir")
 val bundleTable by tasks.registering(BundleTableTask::class) {
     compiler.set(rootProject.layout.projectDirectory.file("shared/decoder/compile_index.py"))
     if (a2Base.isPresent) {
+        sourceCommit.set(doctorGitHead)
+        noticeSources.from(rootProject.files("shared/decoder/engine/build_notices.py",
+            "shared/decoder/engine/public-inputs.json", "shared/decoder/engine/licenses",
+            "windows/assets/THIRD_PARTY_NOTICES.md"))
         base.set(rootProject.file(a2Base.get()))
         overflow.set(rootProject.file(a2Base.get()).resolveSibling("overflow.a2"))
     } else {

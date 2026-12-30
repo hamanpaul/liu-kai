@@ -6,7 +6,7 @@
 
 - 上游整份資料與生成字表均不提交至 Git。發行建置取得固定版本的公開原檔並核對 SHA-256，快取命中時也重驗雜湊。
 - 第一層與 repo 已公開的字表相同。改由引擎生成第一層不增加新的散布內容。
-- 第二層保守視為含上游衍生內容。產品開始內含第二層時，Windows 安裝檔與 Android APK 均須隨附 CHISE／CJKVI（GPL-2.0-or-later）、Arphic Public License、Unicode License 的聲明與全文，並指明對應來源，包括發行 commit 與固定輸入。聲明檔於接入第二層的下一批製作。
+- 第二層保守視為含上游衍生內容。產品開始內含第二層時，Windows 安裝檔與 Android APK 均須隨附 CHISE／CJKVI（GPL-2.0-or-later）、Arphic Public License、Unicode License 的聲明與全文，並指明對應來源，包括發行 commit 與固定輸入。兩端封裝時由 [build_notices.py](../shared/decoder/engine/build_notices.py) 產生同一份聲明。
 - 擴充字檔不進產品。
 - 專案程式碼授權（根目錄 `LICENSE`）在本次裁決範圍之外，待使用者決定。
 

@@ -288,15 +288,19 @@ if ($LASTEXITCODE) { throw '獨立重建未通過' }
 
 ## 產品索引
 
-Windows 與 Android 正式封裝共用引擎產出的第一層索引。在乾淨 checkout 的根目錄，用 Python 3.11 以上和支援 C++17 的 `g++`（Windows 用 MinGW-w64）執行下列指令。可用 `CXX` 指定相容編譯器的執行檔。
+Windows 與 Android 正式封裝共用同一輪引擎產出的兩層索引。在乾淨 checkout 的根目錄，用 Python 3.11 以上和支援 C++17 的 `g++`（Windows 用 MinGW-w64）執行下列指令。可用 `CXX` 指定相容編譯器的執行檔。
 
 ```text
 python shared/decoder/engine/build_product_index.py --cache build/decoder/public-inputs --output build/decoder/dictionary.a2
 ```
 
-Linux 可使用 `python3`。指令依[固定公開輸入清單](../shared/decoder/engine/public-inputs.json)下載、核對 SHA-256，並以核對過的原始檔填入本機快取。再次執行會重驗快取；缺檔才下載，雜湊不符會停止，移除損壞檔後可重跑。產表和排序在輸出目錄下的暫存目錄執行，完成後只留下通過核准雜湊 `3f1de18e3e25524d14e71602272f21d95a039af905664f571647283415b07e6a` 的 A2 及公開輸入快取。產品生成無須 `windows/assets/dictionary.tsv`、私有資料或相容重建例外表。
+Linux 可使用 `python3`。指令依[固定公開輸入清單](../shared/decoder/engine/public-inputs.json)下載、核對 SHA-256，並以核對過的原始檔填入本機快取。再次執行會重驗快取；缺檔才下載，雜湊不符會停止，移除損壞檔後可重跑。產表和排序在輸出目錄下的暫存目錄執行，完成後只留下通過核准雜湊 `3f1de18e3e25524d14e71602272f21d95a039af905664f571647283415b07e6a` 的第一層索引、同目錄的第二層索引和公開輸入快取。產品生成無須 `windows/assets/dictionary.tsv`、私有資料或相容重建例外表。
 
-兩端封裝的 `compile_index.py product` 再核對同一雜湊。`decoder-a2-product` 另以唯讀的 `windows/assets/dictionary.tsv` 獨立編譯，逐位元組驗收。繁中 `pyy` 保留為無候選的合法前綴，「佳」仍只反查到 `ve`。
+兩端封裝的 `compile_index.py product --overflow` 會再核對兩個雜湊。第二層 `overflow.a2` 的 SHA-256 為 `cad1a0331dbe6852c40e2ba38a52cf1735e1060ebffd6fa057fe95420c5a22b5`。兩端隨附的 `THIRD_PARTY_NOTICES.md` 由 `build_notices.py` 依提交、固定輸入和授權原文產生。
+
+兩層合計每碼至多 20 字。繁中 `a` 依序列出「對、奪」，`aby` 可輸出「坐」。原有輔選優先。第二層缺失或損壞時仍可使用第一層，Windows 發出偵錯訊息，Android 在字表報告說明。共用契約資料見 [layers.tsv](../shared/testdata/decoder/layers.tsv)，`decoder-engine-release` 另核對全表與選字。
+
+`decoder-a2-product` 另以唯讀的 `windows/assets/dictionary.tsv` 獨立編譯，逐位元組驗收。繁中 `pyy` 保留為無候選的合法前綴，「佳」仍只反查到 `ve`。
 
 ```powershell
 $env:LIUKAI_A2_BASE = (Resolve-Path 'build/decoder/dictionary.a2').Path
@@ -316,7 +320,7 @@ $env:LIUKAI_REFERENCE_SETUP = (Resolve-Path 'liu-kai-windows-0.1.6-x64-setup.exe
 
 兩個沙盒案例先在主機編譯既有輸入測試宿主並驗證測試契約，只在新建的沙盒內安裝。測試包唯讀，只有此次的 `guest/` 輸出資料夾可寫。結束時只停止此次建立的沙盒。升級案例核對舊版安裝檔 SHA-256、過渡檔雜湊、重開機清理排程及卸載後目錄，不重啟主機。
 
-Windows 建置需指定 `LIUKAI_A2_BASE`。GitHub Actions 的 Windows installer workflow 執行同一產表指令，依固定輸入清單快取公開下載檔。安裝包的主字表只含 `dictionary.a2`。舊目錄可繼續讀取 TSV。若目錄內已有 A2 但內容毀損，禁止切到同目錄的舊檔。升級時由已核對雜湊的 A2 產生相容資料，測試包若沿用 0.1.6 或以前的版號，僅在解除安裝時移除，不為可能重用的舊版路徑排定開機刪除。
+Windows 建置需指定 `LIUKAI_A2_BASE`。GitHub Actions 的 Windows installer workflow 執行同一產表指令，依固定輸入清單快取公開下載檔。安裝包內含 `dictionary.a2` 和 `overflow.a2`。舊目錄可繼續讀取 TSV。若目錄內已有 A2 但內容毀損，禁止切到同目錄的舊檔。升級時由已核對雜湊的 A2 產生相容資料，測試包若沿用 0.1.6 或以前的版號，僅在解除安裝時移除，不為可能重用的舊版路徑排定開機刪除。
 
 Android 發行建置需要 `LIUKAI_A2_BASE`、NDK 27.0.12077973 和 CMake 3.22.1。未設定時保留原有的本地字表及無字表開發建置。內建 A2 只載入一次，自訂詞在繁中查詢時合併，匯入的字表優先，清除後回到內建資料。以 TestPilot 的 Kotlin 逐鍵測例和原先 `CompiledTable` 的合併結果對照，涵蓋同碼優先、長碼、反查、同音排序、萬用字及翻頁。
 

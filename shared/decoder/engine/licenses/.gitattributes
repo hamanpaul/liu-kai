@@ -1,0 +1,3 @@
+# Preserve upstream license bytes, including two original spaces at line ends.
+ARPHICPL.TXT text eol=lf whitespace=-blank-at-eol
+GPL-2.0.txt text eol=lf

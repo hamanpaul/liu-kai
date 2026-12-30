@@ -59,8 +59,11 @@ try {
     Invoke-Native 'A2 compilation failed.' {
         & python -I -S -B -X utf8 "$repo\..\shared\decoder\compile_index.py" product $base "$x64\dictionary.a2" --overflow $overflow
     }
+    Invoke-Native 'Third-party notices generation failed.' {
+        & python -I -S -B -X utf8 "$repo\..\shared\decoder\engine\build_notices.py" --commit $SourceCommit --output "$x64\THIRD_PARTY_NOTICES.md"
+    }
     foreach ($name in $packageAssets) {
-        if ($name -notin 'dictionary.a2', 'overflow.a2') { Copy-Item -LiteralPath "$repo\assets\$name" -Destination $x64 }
+        if ($name -notin 'dictionary.a2', 'overflow.a2', 'THIRD_PARTY_NOTICES.md') { Copy-Item -LiteralPath "$repo\assets\$name" -Destination $x64 }
     }
     & "$PSScriptRoot\package-windows.ps1" -X64Only -X64BuildDir $x64 -CLI64Path $cli -BrandingDLLPath $branding `
         -AssetDir $x64 -Version $Version -OutputDir "$seed\package"
