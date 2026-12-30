@@ -1,0 +1,103 @@
+#pragma once
+
+#include "inputs.hpp"
+#include "tail.hpp"
+
+namespace liukai::engine {
+
+struct RootMapping {
+    std::u32string roots;
+    std::string keys, id;
+    Kind kind;
+    char tail;
+    bool inner;
+};
+
+struct ShortcutRules {
+    std::map<char32_t, std::vector<RootMapping>> by_first;
+    std::map<char32_t, std::set<std::string>> styles;
+};
+
+inline ShortcutRules load_shortcuts(const fs::path& dir, const RuleData& data, const Scope& scope) {
+    ShortcutRules rules;
+    std::set<std::string> ids;
+    std::set<std::tuple<std::u32string, std::string, char, bool>> seen;
+    read_tsv(dir / "mappings.tsv", "rule_id\troots\tkeys\ttail\tposition", [&](const auto& row) {
+        const auto& id = row[0];
+        const auto roots = root_sequence(data, row[1]);
+        const auto& keys = row[2];
+        const bool fast = keys.size() < roots.size();
+        require(identifier(id) && id.rfind(fast ? "fast." : "alt.", 0) == 0 &&
+                ids.insert(id).second, "invalid or duplicate mapping ID");
+        require(!keys.empty() && keys.size() <= 3 &&
+                keys.find_first_not_of("abcdefghijklmnopqrstuvwxyz") == keys.npos, "invalid replacement");
+        require(row[3] == "-" || (row[3].size() == 1 && row[3][0] >= 'a' && row[3][0] <= 'z'),
+                "invalid completion key");
+        require(row[4] == "any" || row[4] == "inner", "invalid position");
+        const bool inner = row[4] == "inner";
+        const char tail = row[3] == "-" ? 0 : row[3][0];
+        require(seen.emplace(roots, keys, tail, inner).second, "duplicate mapping");
+        rules.by_first[roots.front()].push_back(
+            {roots, keys, fast ? "shortcut." + id : id, fast ? Kind::shortcut : Kind::alternate, tail, inner});
+    });
+    const auto list = dir / "shortcuts.tsv";
+    if (fs::exists(list)) {
+        read_tsv(list, "section\ttext\tstyle", [&](const auto& row) {
+            const auto mode = section_of(row[0]);
+            const auto form = scalar(row[1]);
+            require(scope.count({mode, form}), "shortcut outside scope");
+            if (mode == Section::traditional)
+                require(rules.styles[form].insert(row[2]).second, "duplicate shortcut style");
+        });
+    }
+    return rules;
+}
+
+inline std::string style_code(std::string_view style, const std::string& keys,
+                              const std::string& full, char tail) {
+    require(!keys.empty(), "empty shortcut input");
+    const std::string ends{keys.front(), keys.back()};
+    if (style == "style.ht" && keys.size() >= 3) return ends;
+    if (style == "style.drop" && keys.size() == 2 && full.size() == 3) return keys;
+    if (style == "style.htv" && keys.size() >= 2) return ends + 'v';
+    if (full.size() == 4) {
+        if (style == "style.124") return full.substr(0, 2) + full.back();
+        if (style == "style.123") return full.substr(0, 3);
+        if (style == "style.134") return full.front() + full.substr(2);
+        if (style == "style.12b" && tail != '?') return full.substr(0, 2) + tail;
+        if (style == "style.1tb" && tail != '?') return ends + tail;
+    }
+    throw std::invalid_argument("unknown or inapplicable shortcut style");
+}
+
+inline void append_shortcuts(Derivations& rows, const ShortcutRules& rules, const RuleData& data,
+                             char32_t form, std::u32string_view parts, const std::string& primary, char tail) {
+    const auto emit = [&](const std::string& code, Kind kind, const std::string& id) {
+        rows.push_back({Section::traditional, code, form, Section::traditional, form, kind, Origin::native, id});
+    };
+    std::string keys;
+    for (auto part : parts) keys += tail::lookup(data.roots, part);
+    // Replace just one span of the original reading. Substitutions never
+    // feed another rule, and omitted middle keys cannot create candidates.
+    for (std::size_t i = 0; i < parts.size(); ++i) {
+        const auto group = rules.by_first.find(parts[i]);
+        if (group == rules.by_first.end()) continue;
+        for (const auto& rule : group->second) {
+            const auto end = i + rule.roots.size();
+            if ((rule.inner && !i) || (i >= 3 && end != parts.size()) ||
+                parts.substr(i, rule.roots.size()) != rule.roots) continue;
+            const auto replaced = keys.substr(0, i) + rule.keys + keys.substr(end);
+            const auto code = formula::compose(replaced, end == parts.size() && rule.tail ? rule.tail : tail);
+            if (!code.empty() && code != primary) emit(code, rule.kind, rule.id);
+        }
+    }
+    const auto selected = rules.styles.find(form);
+    if (selected == rules.styles.end()) return;
+    for (const auto& style : selected->second) {
+        const auto code = style_code(style, keys, primary, tail);
+        require(valid_code(code) && code != primary, "redundant or invalid shortcut");
+        emit(code, Kind::shortcut, "shortcut." + style);
+    }
+}
+
+} // namespace liukai::engine

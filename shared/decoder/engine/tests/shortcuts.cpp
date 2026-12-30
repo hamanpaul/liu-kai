@@ -1,0 +1,83 @@
+#include "../shortcuts.hpp"
+
+#include <iostream>
+
+using namespace liukai::engine;
+
+namespace {
+void check(bool ok, const char* label) {
+    if (!ok) throw std::runtime_error(label);
+}
+
+template<class F> void invalid(F f) {
+    try { f(); } catch (const std::exception&) { return; }
+    throw std::runtime_error("expected invalid input");
+}
+
+void test() {
+    const auto section = Section::traditional;
+    const auto directory = fs::path("synthetic-rules");
+    check(fs::create_directory(directory), "expected a fresh test directory");
+    Scope scope{{section, U'例'}};
+    RuleData data;
+    const char32_t id = 0x110000;
+    data.roots = {{U'木','t'}, {U'口','o'}, {U'人','b'}, {U'八','b'}, {id,'x'}};
+    data.fragments[U"⿻木口"] = id;
+    const std::string header = "rule_id\troots\tkeys\ttail\tposition\n";
+    const auto load = [&](const std::string& lines) {
+        std::ofstream(directory / "mappings.tsv", std::ios::binary) << header << lines;
+        return load_shortcuts(directory, data, scope);
+    };
+    const std::string rule = "fast.1\t木人\th\ta\tany\n";
+    auto rules = load(rule + "alt.2\t人\tv\t-\tinner\nalt.3\t[⿻木口]\tr\t-\tany\n");
+    const auto apply = [&](std::u32string_view parts, const std::string& full, char tail) {
+        Derivations out;
+        append_shortcuts(out, rules, data, U'例', parts, full, tail);
+        return out;
+    };
+    auto a = apply(U"木人", "tbn", 'n');
+    check(a.size() == 2 && a[0].kind == Kind::shortcut && a[0].code == "ha" && a[0].rule_id == "shortcut.fast.1" &&
+          a[1].kind == Kind::alternate && a[1].code == "tvn", "tail override");
+    check(apply(U"木八","tbn",'n').empty(), "same key, different root");
+    check(apply(U"人木","btn",'n').empty(), "noninitial only");
+    auto nonterminal = apply(U"木人口","tbo",'o');
+    check(!nonterminal.empty() && nonterminal.front().code == "hoo", "nonterminal uses original tail");
+    auto b = apply(U"木人木人口","tbto",'o');
+    check(b.size() == 3 && b[0].code == "htbo" && b[2].code == "tbho", "replace once before truncation");
+    auto last = apply(U"木木木人","tttb",'n');
+    check(!last.empty() && last.back().code == "tttv", "visible tail after third root");
+    auto fragment = apply(std::u32string{U'口',id},"oxo",'o');
+    check(fragment.size() == 1 && fragment.front().rule_id == "alt.3", "fragment");
+    check(apply(U"木人","tbn",'?').size() == 1, "unresolved ending");
+    auto gap = apply(U"木人口?八","tbob",'n');
+    check(gap.size() == 1 && gap.front().code == "tvob", "shortening exposes an unknown root");
+    invalid([&] { load(rule + rule); });
+    invalid([&] { load(rule + "fast.4\t木人\th\ta\tany\n"); });
+    invalid([&] { load("fast.4\t木人\tb\t-\tfirst\n"); });
+    invalid([&] { load("alt.4\t[⿻口木]\tx\t-\tany\n"); });
+    invalid([&] { load("fast.5\t木\tb\t-\tany\n"); });
+    for (auto [style, expected] : std::map<std::string, std::string>{
+            {"ht","ad"}, {"htv","adv"}, {"124","abd"}, {"123","abc"},
+            {"134","acd"}, {"12b","abn"}, {"1tb","adn"}})
+        check(style_code("style." + style, "abcxd", "abcd", 'n') == expected, "listed style");
+    check(style_code("style.drop","ab","abn",'n') == "ab", "drop ending");
+    invalid([&] { style_code("style.12b","abcd","abcd",'?'); });
+    invalid([&] { style_code("style.ht","ab","abe",'e'); });
+    invalid([&] { style_code("style.rank","abc","abc",'e'); });
+    std::ofstream(directory / "shortcuts.tsv") << "section\ttext\tstyle\nTRADITIONAL\t例\tstyle.ht\n";
+    rules = load(rule);
+    auto listed = apply(U"口木八", "otb", 'n');
+    check(listed.size() == 1 && listed.front().code == "ob" &&
+          listed.front().rule_id == "shortcut.style.ht", "opt-in style");
+    std::ofstream(directory / "shortcuts.tsv") << "section\ttext\tstyle\nTRADITIONAL\t木\tstyle.ht\n";
+    invalid([&] { load(rule); });
+}
+}
+
+int main() {
+    try { test(); }
+    catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+}

@@ -6,6 +6,29 @@
 
 namespace liukai::engine {
 
+// Named roots and bracketed fragments have the same identity in component
+// cuts and sequence substitutions. Never match by the root's key alone.
+inline std::u32string root_sequence(const RuleData& data, std::string_view input, char32_t parent = 0) {
+    const auto text = decode_utf8(input);
+    std::u32string parts;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        if (text[i] != U'[') {
+            require(data.roots.count(text[i]) && text[i] != parent, "unknown or recursive root");
+            parts += text[i];
+            continue;
+        }
+        const auto end = text.find(U']', i + 1);
+        require(end != text.npos, "unclosed fragment");
+        const auto it = data.fragments.find(text.substr(i + 1, end - i - 1));
+        require(it != data.fragments.end() && it->first.find(parent) == it->first.npos,
+                "unknown or recursive fragment");
+        parts += it->second;
+        i = end;
+    }
+    require(!parts.empty(), "empty root sequence");
+    return parts;
+}
+
 inline void load_inventory(RuleData& data, const fs::path& directory, bool components) {
     read_tsv(directory / "roots.tsv", "root\tkey\tending\trole", [&](const auto& row) {
         char32_t form;
@@ -35,23 +58,8 @@ inline void load_inventory(RuleData& data, const fs::path& directory, bool compo
     if (components) {
         read_tsv(directory / "components.tsv", "component\tparts", [&](const auto& row) {
             const auto shape = scalar(row[0]);
-            const auto text = decode_utf8(row[1]);
-            std::u32string parts;
-            for (std::size_t i = 0; i < text.size(); ++i) {
-                if (text[i] != U'[') {
-                    parts += text[i];
-                    continue;
-                }
-                const auto end = text.find(U']', i + 1);
-                require(end != text.npos, "unclosed fragment");
-                const auto it = data.fragments.find(text.substr(i + 1, end - i - 1));
-                require(it != data.fragments.end() && it->first.find(shape) == it->first.npos,
-                        "unknown or recursive fragment");
-                parts += it->second;
-                i = end;
-            }
-            require(parts.size() > 1 && parts.find(shape) == parts.npos, "invalid component cut");
-            for (auto part : parts) require(data.roots.count(part), "component contains unknown root");
+            auto parts = root_sequence(data, row[1], shape);
+            require(parts.size() > 1, "invalid component cut");
             require(data.components.emplace(shape, std::move(parts)).second, "duplicate component");
         });
     }

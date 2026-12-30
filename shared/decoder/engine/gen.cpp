@@ -22,30 +22,54 @@ void generate(int argc, char** argv) {
     }
     require(options.count("--target") && options.count("--data") && options.count("--out"), "missing option");
     const auto& target = options.at("--target");
-    require(target == "pipeline" || target == "nonhan" || target == "full-rules", "target not implemented");
+    require(target == "pipeline" || target == "nonhan" || target == "full-rules" ||
+            target == "traditional", "target not implemented");
     require(target == "nonhan" || options.count("--inputs"), "missing --inputs");
     const fs::path data = fs::u8path(options.at("--data"));
     const auto scope = load_scope(data / "scope.tsv");
     if (target == "full-rules")
         return generate_full(scope, data, fs::u8path(options.at("--inputs")), fs::u8path(options.at("--out")));
-    // Both targets validate the signed non-Han exclusions against generated rows.
-    auto rows = generate_nonhan(scope);
+    const bool traditional = target == "traditional";
+    Scope selected;
+    if (traditional) {
+        for (const auto& entry : scope)
+            if (entry.first == Section::traditional) selected.insert(entry);
+    }
+    const Scope& output_scope = traditional ? selected : scope;
+    auto rows = generate_nonhan(output_scope);
     if (target == "pipeline") {
         const auto han = baseline(scope, data, fs::u8path(options.at("--inputs")));
         rows.insert(rows.end(), han.begin(), han.end());
     } else {
         // The CJK Symbols and Punctuation block also contains a numeral.
         // Reuse the standalone numeral inventory without loading Han data.
-        for (const auto& [section, form] : scope) {
+        for (const auto& [section, form] : output_scope) {
             if (form < 0x3000 || form > 0x303f) continue;
             const auto code = liukai::formula::primary(form, {}, '?', '?', '?', false);
             if (!code.empty())
                 rows.push_back({section, code, form, section, form, Kind::primary, Origin::native, "baseline.root"});
         }
     }
-    const auto exclusions = read_exceptions(data / "exclude.tsv", scope);
-    const auto literals = read_exceptions(data / "literal.tsv", scope);
-    finalize(rows, scope, exclusions, literals);
+    if (traditional) {
+        const auto han = full_rules(scope, data, fs::u8path(options.at("--inputs")), true);
+        rows.insert(rows.end(), han.begin(), han.end());
+    }
+    const auto exceptions = [&](const char* name) {
+        auto entries = read_exceptions(data / name, scope);
+        // S1's baseline and S2 both generate the non-Han inventory. Only
+        // the complete mode can validate exceptions against S4 Han rules.
+        for (auto it = entries.begin(); it != entries.end();) {
+            const auto& key = it->first;
+            const bool applies = traditional ? std::get<0>(key) == Section::traditional
+                                             : !han_form(std::get<2>(key));
+            if (applies) ++it;
+            else it = entries.erase(it);
+        }
+        return entries;
+    };
+    const auto exclusions = exceptions("exclude.tsv");
+    const auto literals = exceptions("literal.tsv");
+    finalize(rows, output_scope, exclusions, literals);
     write_tables(fs::u8path(options.at("--out")), rows);
     std::map<std::string, std::size_t> counts;
     for (const auto& item : exclusions) ++counts[item.second];

@@ -1,9 +1,11 @@
-"""S3 compares the same frozen, provenance-checked rows as engine-full-rules."""
+"""Keep S3 full-code metrics independent of S4 shortcuts and exceptions."""
 from collections import Counter, defaultdict
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import runpy
+import shutil
 import subprocess
 
 HERE = Path(__file__).resolve().parent
@@ -21,6 +23,34 @@ def frozen_rows(tmp, output):
         if sha256(path.read_bytes()).hexdigest() != manifest[path.stem + "_sha256"]:
             raise ValueError("full-rules output changed after generation")
     return rows, sources
+
+
+def traditional_rows(tmp, pipeline, env):
+    engine = pipeline["ENGINE"]
+    allowed = {"mappings.tsv", "literal.tsv", "exclude.tsv", "shortcuts.tsv"}
+    lists = {p.name: p for p in (engine / "data").iterdir() if p.name in allowed}
+    if "mappings.tsv" not in lists:
+        return None
+
+    tests = tmp / "shortcut-tests"
+    tests.mkdir()
+    probe = pipeline["build"](engine / "tests/shortcuts.cpp", tmp, env)
+    subprocess.run(probe, cwd=tests, env=env, check=True)
+
+    # Reuse the verified inputs and binary, keeping S4 lists out of the S3 run.
+    work = tmp / "traditional"
+    data = work / "data"
+    data.mkdir(parents=True)
+    for name in ("scope.tsv", "roots.tsv", "components.tsv"):
+        shutil.copyfile(tmp / "engine/data" / name, data / name)
+    for name, source in lists.items():
+        if source.is_symlink() or not source.is_file():
+            raise ValueError(f"invalid generation data: {name}")
+        shutil.copyfile(source, data / name)
+    gen = tmp / ("gen.exe" if os.name == "nt" else "gen")
+    subprocess.run([gen, "--target", "traditional", "--inputs", "../inputs",
+                    "--data", "data", "--out", "result"], cwd=work, env=env, check=True)
+    return work / "result/rows.tsv", work / "result/sources.tsv"
 
 
 def classify(output, rows, gaps, totals):
@@ -70,16 +100,21 @@ def run(tmp, output, *, reference):
     probe = pipeline["build"](pipeline["ENGINE"] / "tests/component_gaps.cpp", tmp, env)
     parts = subprocess.check_output(probe, cwd=tmp, env=env, encoding="utf-8")
     gaps = dict(line.split("\t") for line in parts.splitlines())
-    report = pipeline["compare"]("full-rules", rows, sources, output, reference=reference,
-                                 cwd=tmp, env=env)
-    totals = report["totals"]
-    if totals["missing_source"]:
-        raise ValueError("missing full-rules provenance")
-    classify(output, rows, gaps, totals)
+    traditional = traditional_rows(tmp, pipeline, env)
+
+    def compare(target, rows, sources, destination):
+        report = pipeline["compare"](target, rows, sources, destination, reference=reference, cwd=tmp, env=env)
+        if report["totals"]["missing_source"]:
+            raise ValueError(f"missing {target} provenance")
+        return report
+
+    full = compare("full-rules", rows, sources, output)
+    classify(output, rows, gaps, full["totals"])
+    report = compare("traditional", *traditional, output / "traditional") if traditional else full
     return {
-        **report["full_rules"],
-        "traditional_debt": totals["missing"],
+        **full["full_rules"],
+        "traditional_debt": report["totals"]["missing"],
         "unclassified_debt": report["sections"]["TRADITIONAL"]["missing_by_class"].get("unclassified", 0),
-        "unexcluded_extra": totals["extra"],
+        "unexcluded_extra": report["totals"]["extra"],
         "reference_free": 1,
     }
