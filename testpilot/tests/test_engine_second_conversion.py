@@ -137,7 +137,7 @@ def test_conversion_adds_scoped_self_codes_with_original_source(probe, tmp_path)
         output / "sources.tsv").read_text(encoding="utf-8")
 
 
-def test_short_keys_and_ambiguous_targets_use_mode_evidence(probe, tmp_path):
+def test_short_keys_and_each_variant_use_mode_evidence(probe, tmp_path):
     unihan = tmp_path / "Unihan_Variants.txt"
     unihan.write_text("U+4E00\tkSimplifiedVariant\tU+4E02 U+20000\n"
                       "U+4E01\tkSimplifiedVariant\tU+4E02 U+20000\n", encoding="utf-8")
@@ -146,7 +146,7 @@ def test_short_keys_and_ambiguous_targets_use_mode_evidence(probe, tmp_path):
     rows = (output / "rows.tsv").read_text(encoding="utf-8").splitlines()[1:]
     assert "TW_SIMPLIFIED\tab\t丂" in rows
     assert "TW_SIMPLIFIED\tghi\t丂" in rows
-    assert "TW_SIMPLIFIED\tab\t𠀀" not in rows
+    assert "TW_SIMPLIFIED\tab\t𠀀" in rows
     assert "TW_SIMPLIFIED\tf\t丂" not in rows
     assert "TW_SIMPLIFIED\tghv\t丂" not in rows
     assert "TW_SIMPLIFIED\te\t丅" not in rows

@@ -97,19 +97,8 @@ inline Derivations generate_tw_simplified(const Derivations& traditional,
         const auto found = variants.find(source.text);
         if (found == variants.end()) {
             emit(source.text);
-            continue;
-        }
-        std::vector<char32_t> targets;
-        for (const auto target : found->second)
-            if (scope.count({section, target})) targets.push_back(target);
-        const bool has_preferred_target = found->second.count(source.text) ||
-            std::any_of(targets.begin(), targets.end(), [&](char32_t target) {
-                return has_self_code(target, source.code);
-            });
-        for (const auto target : targets) {
-            if (targets.size() > 1 && has_preferred_target && target != source.text &&
-                !has_self_code(target, source.code)) continue;
-            emit(target);
+        } else {
+            for (const auto target : found->second) emit(target);
         }
     }
     for (const auto& source : simplified) {
