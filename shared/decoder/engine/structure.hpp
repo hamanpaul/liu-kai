@@ -144,6 +144,7 @@ class StructureReader {
     const geo::Strokes* strokes;
     const geo::Segmenter* segments;
     std::map<Node, char32_t> shapes, fragments;
+    std::map<Node, std::u32string> subtree_cuts;
     std::map<char32_t, Reading> cache;
     std::set<char32_t> active;
 
@@ -469,6 +470,7 @@ class StructureReader {
     Reading visit(const Node& node) {
         if (node.leaf()) return read(node.symbol);
         if (auto it = fragments.find(node); it != fragments.end()) return atom(it->second);
+        if (auto it = subtree_cuts.find(node); it != subtree_cuts.end()) return {it->second, 0, {}};
         std::vector<Reading> items;
         Node expanded{node.symbol, {}};
         for (const auto& child : node.children) {
@@ -553,6 +555,11 @@ public:
             const auto node = structure::parse(shape);
             if (!node || node->leaf() || !fragments.emplace(*node, root).second)
                 throw std::invalid_argument("invalid or duplicate fragment shape");
+        }
+        for (const auto& [expr, parts] : data.subtree_cuts) {
+            const auto node = structure::parse(expr);
+            if (!node || node->leaf() || fragments.count(*node) || !subtree_cuts.emplace(*node, parts).second)
+                throw std::invalid_argument("invalid or duplicate reviewed subtree");
         }
         for (const auto& entry : data.roots) {
             auto node = single(entry.first);

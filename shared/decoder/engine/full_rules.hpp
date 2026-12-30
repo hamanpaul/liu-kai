@@ -84,6 +84,50 @@ inline void reconcile_region(RuleData& data, const RuleData& variants, const geo
 
 using PrimaryCodes = std::map<char32_t, std::string>;
 
+// Reviewed cuts consist solely of existing root identities. Only a part or
+// an exact IDS subtree propagates into other words. Never treat a stroke
+// count such as ④ as a standalone name or as a pattern matching any leaf.
+inline std::map<char32_t, std::string> load_reviewed(RuleData& data, const fs::path& dir, char region) {
+    std::map<char32_t, std::string> alternate;
+    const auto file = dir / "components-reviewed.tsv";
+    if (!fs::exists(file)) return alternate;
+    read_tsv(file, "component\tparts\tmodes\tuse", [&](const auto& row) {
+        const auto& modes = row[2];
+        require(modes == "T" || modes == "G" || modes == "J" || modes == "TG" ||
+                modes == "TJ" || modes == "GJ" || modes == "TGJ", "invalid reviewed modes");
+        if (modes.find(region) == modes.npos) return;
+        if (row[3] == "subtree") {
+            const auto tree = decode_utf8(row[0]);
+            const auto node = structure::parse(tree);
+            const auto parts = root_sequence(data, row[1]);
+            require(node && !node->leaf() && parts.size() > 1 &&
+                    data.subtree_cuts.emplace(tree, parts).second, "invalid reviewed subtree");
+            return;
+        }
+        const auto c = scalar(row[0]);
+        const auto parts = root_sequence(data, row[1], c);
+        require(han_form(c) && parts.size() > 1, "invalid reviewed component");
+        if (row[3] == "alternate") {
+            // A second reading has no stroke trace of its own. Use the
+            // declared root endings, before refining the primary reading.
+            const auto code = full_code(data, {}, c, parts, 0);
+            require(valid_code(code) && alternate.emplace(c, code).second, "invalid reviewed alternative");
+        } else {
+            require(row[3] == "part" && !data.roots.count(c) && data.components.emplace(c, parts).second,
+                    "invalid or duplicate reviewed component");
+        }
+    });
+    return alternate;
+}
+
+// Native generation and extension evidence must resolve the same primary.
+inline auto prepare_native(RuleData& data, const fs::path& dir, char region, const geo::Strokes& strokes) {
+    auto alternatives = load_reviewed(data, dir, region);
+    refine_endings(data, strokes);
+    load_regional_roots(data, dir, region);
+    return alternatives;
+}
+
 // A donor reads only structural primaries, never another region's alternatives.
 // Each call releases its stroke data and structure cache before the next region.
 inline PrimaryCodes read_primaries(const Scope& scope, const fs::path& directory, const fs::path& inputs,
@@ -103,8 +147,11 @@ inline PrimaryCodes read_primaries(const Scope& scope, const fs::path& directory
     reconcile_region(data, variants, strokes);
     const auto rules = with_shortcuts ? load_shortcuts(directory, data, scope, target) : ShortcutRules{};
     const auto common = with_shortcuts ? common_big5(inputs / "Unihan_OtherMappings.txt") : std::set<char32_t>{};
-    refine_endings(data, strokes);
-    load_regional_roots(data, directory, region);
+    // The standalone S3 probe must match its isolated shared inventory even
+    // when invoked directly on a directory containing native supplements.
+    const bool native = with_shortcuts || !output || target != Section::traditional;
+    const auto reviewed = native ? prepare_native(data, directory, region, strokes) : PrimaryCodes{};
+    if (!native) refine_endings(data, strokes);
     std::u32string roots;
     for (const auto& entry : data.roots) roots += entry.first;
     const geo::Segmenter segments(strokes, roots);
@@ -117,7 +164,7 @@ inline PrimaryCodes read_primaries(const Scope& scope, const fs::path& directory
         fragment_ids.emplace(id, std::move(name));
     }
     PrimaryCodes codes;
-    std::size_t styled = 0, listed = 0;
+    std::size_t styled = 0, listed = 0, alternatives = 0;
     for (const auto& entry : scope) {
         const auto section = entry.first;
         const auto form = entry.second;
@@ -136,6 +183,12 @@ inline PrimaryCodes read_primaries(const Scope& scope, const fs::path& directory
         if (!output) continue;
         auto& rows = *output;
         rows.push_back({section, code, form, section, form, Kind::primary, Origin::native, "full.structure"});
+        if (auto alt = reviewed.find(form); alt != reviewed.end()) {
+            require(alt->second != code, "redundant reviewed alternative");
+            rows.push_back({section, alt->second, form, section, form, Kind::alternate, Origin::native,
+                            "alt.reviewed." + std::to_string(static_cast<unsigned>(form))});
+            ++alternatives;
+        }
         if (with_shortcuts) {
             const auto parts = data.numerals.count(form) ? std::u32string_view(&form, 1)
                                                          : std::u32string_view(reading.parts);
@@ -157,6 +210,7 @@ inline PrimaryCodes read_primaries(const Scope& scope, const fs::path& directory
         }
     }
     require(styled == rules.styles.size(), "shortcut without primary reading");
+    require(!output || alternatives == reviewed.size(), "reviewed alternative without primary reading");
     require(listed == rules.readings.size() + rules.projections.size(), "reading without primary reading");
     if (with_shortcuts && target != Section::simplified)
         append_variant_readings(*output, scope, inputs, common, target);

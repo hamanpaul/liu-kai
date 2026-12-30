@@ -34,6 +34,7 @@ template<class Consumer>
 inline void read_regional_tables(const fs::path& directory, char region, const std::string& prefix,
                                  std::string_view header, Consumer consume) {
     for (const auto& suffix : {std::string("GJ"), std::string(1, region)}) {
+        if (region == 'T' && suffix == "GJ") continue;
         const auto file = directory / (prefix + suffix + ".tsv");
         if (fs::exists(file)) read_tsv(file, header, consume);
     }
@@ -41,7 +42,6 @@ inline void read_regional_tables(const fs::path& directory, char region, const s
 
 // 當地字根保留原本的角色。明列的尾類優先於筆跡推測，包含數字作部件時的尾類。
 inline void load_regional_roots(RuleData& data, const fs::path& directory, char region) {
-    if (region == 'T') return;
     std::set<char32_t> seen;
     read_regional_tables(directory, region, "roots-", "root\tkey\tending", [&](const auto& row) {
         const auto root = scalar(row[0]);

@@ -1,4 +1,5 @@
 #include "../shortcuts.hpp"
+#include "../full_rules.hpp"
 #include "../variants.hpp"
 
 #include <iostream>
@@ -15,7 +16,46 @@ template<class F> void invalid(F f) {
     throw std::runtime_error("expected invalid input");
 }
 
+void reviewed_tests() {
+    RuleData data;
+    data.roots = {{U'木','t'}, {U'人','b'}, {U'八','b'}, {U'口','o'}};
+    data.endings[U'人'] = 'n';
+    data.ids[U'甲'] = {U"⿰人⿱木④"};
+    data.ids[U'乙'] = {U"⿰口⿱八④"};
+    data.ids[U'丙'] = {U"⿱丁口"};
+    const fs::path dir("reviewed-test");
+    check(fs::create_directory(dir), "fresh reviewed test");
+    auto load = [&](const std::string& rows) {
+        std::ofstream(dir / "components-reviewed.tsv")
+            << "component\tparts\tmodes\tuse\n" << rows;
+        RuleData local = data;
+        return load_reviewed(local, dir, 'T');
+    };
+    const std::string spec = "⿱木④\t木八\tTG\tsubtree\n丁\t人人\tT\tpart\n"
+                             "丁\t木木\tJ\tpart\n丙\t木人\tT\talternate\n";
+    load(spec);
+    const auto reviewed = prepare_native(data, dir, 'T', {});
+    StructureReader reader(data);
+    check(reader.read(U'甲').parts == U"人木八", "an exact masked subtree");
+    check(reader.read(U'乙').parts.find(U'?') != std::u32string::npos, "no wildcard match");
+    check(reader.read(U'丙').parts == U"人人口" && reviewed.at(U'丙') == "tbn",
+          "native cut reused, alternate stays local");
+    invalid([&] { load("甲\t木人\tT\tpart\n甲\t木八\tT\tpart\n"); });
+    invalid([&] { load("木\t木人\tT\tpart\n"); });
+    invalid([&] { load("甲\t木人\tTT\tpart\n"); });
+    invalid([&] { load("甲\ttb\tT\talternate\n"); });
+    invalid([&] { load("甲\t木人\tT\tunknown\n"); });
+    invalid([&] { load("④\t木人\tT\tsubtree\n"); });
+    std::ofstream(dir / "roots-GJ.tsv") << "root\tkey\tending\n人\tb\ti\n";
+    std::ofstream(dir / "roots-T.tsv") << "root\tkey\tending\n人\tb\te\n";
+    load_regional_roots(data, dir, 'T');
+    check(data.endings.at(U'人') == 'e', "traditional does not inherit GJ overrides");
+    load_regional_roots(data, dir, 'J');
+    check(data.endings.at(U'人') == 'i', "GJ does not inherit traditional overrides");
+}
+
 void test() {
+    reviewed_tests();
     const auto section = Section::traditional;
     const auto directory = fs::path("synthetic-rules");
     check(fs::create_directory(directory), "expected a fresh test directory");

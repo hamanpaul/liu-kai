@@ -63,8 +63,7 @@ inline Derivations native(Section section, char region, const fs::path& graphics
     load_widths(data, inputs / "Unihan_IRGSources.txt", region);
     const auto strokes = geo::load_strokes(inputs / graphics);
     reconcile_region(data, variants, strokes);
-    refine_endings(data, strokes);
-    load_regional_roots(data, data_dir, region);
+    prepare_native(data, data_dir, region, strokes);
     std::u32string roots;
     for (const auto& entry : data.roots) roots += entry.first;
     const geo::Segmenter segments(strokes, roots);

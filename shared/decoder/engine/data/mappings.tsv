@@ -6,7 +6,7 @@ fast.004	[㇐㇓]冂〢	r	i	any	TGJ
 alt.005	宀八	nr	-	before!人	TGJ
 fast.006	丶十冂[⿻二丨]	i	-	any	TGJ
 alt.007	[㇐㇑㇕㇐]	jc	-	any	TGJ
-alt.008	亼龴	ap	-	any	TGJ
+alt.008	亼龴	ap	i	any	TGJ
 fast.009	土丿日	h	-	any	TGJ
 alt.010	巴	cl	-	any	TGJ
 alt.011	丿大	gn	-	any	TGJ
@@ -426,7 +426,7 @@ alt.b8.011	匕目	jm	-	outside.before	TGJ
 fast.b8.012	厶人	u	a	outside.any	TGJ
 fast.b8.013	艹日勹人乚	rdb	-	outside.second	TGJ
 alt.b9.001	@出	eu	-	outside.visible	TGJ
-alt.s57a.001	亽龴	ap	-	any	GJ
+alt.s57a.001	亽龴	ap	i	any	GJ
 fast.s57a.002	土丿日	yd	-	short	GJ
 alt.s57a.003	𣂑一	po	-	any	GJ
 alt.s57a.004	土方攵	hnp	-	any	GJ
