@@ -31,9 +31,10 @@ void test() {
     };
     const std::string rule = "fast.1\t木人\th\ta\tany\n";
     auto rules = load(rule + "alt.2\t人\tv\t-\tinner\nalt.3\t[⿻木口]\tr\t-\tany\n");
-    const auto apply = [&](std::u32string_view parts, const std::string& full, char tail, bool common = false) {
+    const auto apply = [&](std::u32string_view parts, const std::string& full, char tail,
+                           bool common = false, const std::set<char32_t>& used = {}) {
         Derivations out;
-        append_shortcuts(out, rules, data, U'例', parts, full, tail, common);
+        append_shortcuts(out, rules, data, U'例', parts, full, tail, common, used);
         return out;
     };
     auto a = apply(U"木人", "tbn", 'n');
@@ -74,6 +75,11 @@ void test() {
     invalid([&] { load("fast.1\t木人\th\t-\tany!口口\n"); });
     invalid([&] { load("fast.1\t木人\th\t-\tcommon.\n"); });
     invalid([&] { load("fast.1\t木人\th\t-\tunknown.any\n"); });
+    invalid([&] { load("fast.1\t@林\th\t-\tany\n"); });
+    data.components[U'林'] = U"木木";
+    rules = load("fast.1\t@林\th\t-\toutside.visible\n");
+    check(apply(U"木木","ttn",'n').empty() && apply(U"木木","ttn",'n',false,{U'林'}).size() == 1 &&
+          apply(U"木人","tbn",'n',false,{U'林'}).empty(), "require both a named cut and matching roots");
     rules = load("fast.1\t木人\th\t-\toutside.any\n");
     check(apply(U"木人","tbn",'n').size() == 1 && apply(U"木人","tbn",'n',true).empty(),
           "outside the common Big5 interval");

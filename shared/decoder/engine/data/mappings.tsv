@@ -99,7 +99,6 @@ alt.097	文厂	lp	-	any
 fast.098	士冖一	yn	-	any
 fast.099	門十田小	m	n	any
 alt.100	鬼	pqu	-	inner
-alt.101	士豆	yo	-	inner
 fast.102	⺊日十	q	-	any
 fast.103	冃罒又	m	-	any
 fast.104	口上[㇕㇐]又	o	-	any
@@ -250,7 +249,6 @@ alt.248	[㇐㇐㇓]乀目	qam	-	any
 fast.249	凵𠘧	r	-	any
 fast.250	丰丰山	f	-	any
 alt.251	夂人	pp	-	any
-alt.252	豆十	ob	-	any
 alt.253	亚	ee	-	any
 alt.254	十彐	ze	-	any
 fast.255	宀一龰	nz	-	any
@@ -306,7 +304,6 @@ alt.304	𠂊小	vs	-	any
 fast.305	冫弓冫	mm	-	any
 fast.306	艹亼	r	-	near-end
 fast.307	十冂小	j	n	short
-fast.308	口口口朩	l	t	second
 alt.b1.001	日皿	obf	-	any
 alt.b1.002	乛龰⺼	fbu	-	any
 fast.b1.003	丿干丿干	bk	-	any
@@ -428,3 +425,4 @@ alt.b8.010	米〢	rm	-	outside.any
 alt.b8.011	匕目	jm	-	outside.before
 fast.b8.012	厶人	u	a	outside.any
 fast.b8.013	艹日勹人乚	rdb	-	outside.second
+alt.b9.001	@出	eu	-	outside.visible

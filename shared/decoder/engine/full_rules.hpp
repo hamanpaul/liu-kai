@@ -76,7 +76,7 @@ inline Derivations full_rules(const Scope& scope, const fs::path& directory, con
                                                          : std::u32string_view(reading.parts);
             const auto last = compose(parts.substr(parts.size() - 1));
             append_shortcuts(rows, rules, data, form, parts, code, last.size() == 2 ? last.back() : '?',
-                             common.count(form) != 0);
+                             common.count(form) != 0, reading.used_components);
             styled += rules.styles.count(form);
         }
         for (auto part : reading.parts) {

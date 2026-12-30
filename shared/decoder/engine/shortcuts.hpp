@@ -15,6 +15,7 @@ struct RootMapping {
     std::string position;
     std::u32string skip_next;
     Big5Class group;
+    char32_t component;
 
     bool applies(std::u32string_view parts, std::size_t start) const {
         const auto end = start + roots.size();
@@ -44,10 +45,12 @@ struct ShortcutRules {
 inline ShortcutRules load_shortcuts(const fs::path& dir, const RuleData& data, const Scope& scope) {
     ShortcutRules rules;
     std::set<std::string> ids;
-    std::set<std::tuple<std::u32string, std::string, char, std::string, std::u32string, Big5Class>> seen;
+    std::set<std::tuple<std::u32string, std::string, char, std::string, std::u32string, Big5Class, char32_t>> seen;
     read_tsv(dir / "mappings.tsv", "rule_id\troots\tkeys\ttail\tposition", [&](const auto& row) {
         const auto& id = row[0];
-        const auto roots = root_sequence(data, row[1]);
+        const char32_t component = row[1].rfind("@", 0) == 0 ? scalar(row[1].substr(1)) : 0;
+        require(!component || data.components.count(component), "unknown mapped component");
+        const auto roots = component ? data.components.at(component) : root_sequence(data, row[1]);
         const auto& keys = row[2];
         const bool style = keys.rfind("style.", 0) == 0;
         const bool fast = style || keys.size() < roots.size();
@@ -83,10 +86,10 @@ inline ShortcutRules load_shortcuts(const fs::path& dir, const RuleData& data, c
             require(std::adjacent_find(skip.begin(), skip.end()) == skip.end(), "duplicate following root");
         }
         const char tail = row[3] == "-" ? 0 : row[3][0];
-        require(seen.emplace(roots, keys, tail, position, skip, group).second, "duplicate mapping");
+        require(seen.emplace(roots, keys, tail, position, skip, group, component).second, "duplicate mapping");
         rules.by_first[roots.front()].push_back(
             {roots, keys, fast ? "shortcut." + id : id, fast ? Kind::shortcut : Kind::alternate,
-             tail, position, std::move(skip), group});
+             tail, position, std::move(skip), group, component});
     });
     const auto list = dir / "shortcuts.tsv";
     if (fs::exists(list)) {
@@ -121,7 +124,7 @@ inline std::string style_code(std::string_view style, const std::string& keys,
 
 inline void append_shortcuts(Derivations& rows, const ShortcutRules& rules, const RuleData& data,
                              char32_t form, std::u32string_view parts, const std::string& primary,
-                             char tail, bool common) {
+                             char tail, bool common, const std::set<char32_t>& components) {
     const auto emit = [&](const std::string& code, Kind kind, const std::string& id) {
         rows.push_back({Section::traditional, code, form, Section::traditional, form, kind, Origin::native, id});
     };
@@ -138,6 +141,7 @@ inline void append_shortcuts(Derivations& rows, const ShortcutRules& rules, cons
         for (const auto& rule : group->second) {
             const auto end = i + rule.roots.size();
             if (rule.group != Big5Class::all && rule.group != group_id) continue;
+            if (rule.component && !components.count(rule.component)) continue;
             if (!rule.applies(parts, i)) continue;
             if (rule.keys.rfind("style.", 0) == 0) {
                 // The span licenses a whole-reading shortcut, never an
