@@ -11,6 +11,7 @@ ENGINE = Path(__file__).resolve().parents[3] / "shared/decoder/engine"
 NDK_VERSION = "27.0.12077973"
 ANDROID_TARGET = "aarch64-linux-android30"
 PROBE = r"""
+#include "nonhan.hpp"
 #include "scope.hpp"
 
 #if __cplusplus != 201703L || !defined(__STRICT_ANSI__)
@@ -27,7 +28,7 @@ PROBE = r"""
 int main(int argc, char** argv) {
     if (argc != 2) return 2;
     const auto scope = liukai::engine::load_scope(argv[1]);
-    return scope.count({liukai::engine::Section::traditional, U'\u5b57'}) == 1 ? 0 : 1;
+    return liukai::engine::generate_nonhan(scope).empty() ? 1 : 0;
 }
 """
 
