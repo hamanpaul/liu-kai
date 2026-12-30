@@ -1069,6 +1069,15 @@ def main(action, output):
             kwargs = {"reference": Path(reference)} if action in ENGINE_COMPARE else {}
             workload = HERE / (action.replace("-", "_") + ".py")
             metrics = runpy.run_path(str(workload))["run"](tmp, output, **kwargs)
+        elif action in ("android-layers", "windows-layers"):
+            root = Path(os.environ["LIUKAI_LAYER_INPUTS"])
+            profile = runpy.run_path(str(HERE / "layer_profile.py"))
+            if action == "android-layers":
+                metrics = profile["profile"](root, output / "android-profile.json", emulator()[0])
+            else:
+                old = baseline(tmp, "windows/native/*.hpp", "shared/decoder/index.hpp",
+                               commit="a95dbe1b5b7406577d85de8c86877e86cb8f4688")
+                metrics = profile["windows"](root, output / "windows-profile.json", tmp, old)
         elif action == "contract":
             metrics = contract(tmp)
         elif action == "a2-contract":

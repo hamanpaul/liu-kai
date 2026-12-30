@@ -54,6 +54,8 @@ REQUIREMENTS = {
     "android-upgrade": (APK, RELEASE_APK, "ANDROID_HOME", "JAVA_HOME"),
     "android-profile": (APK, RELEASE_APK, "ANDROID_HOME", "JAVA_HOME"),
     "android-storage": ("ANDROID_HOME",),
+    "android-layers": ("LIUKAI_LAYER_INPUTS", "ANDROID_HOME"),
+    "windows-layers": ("LIUKAI_LAYER_INPUTS",),
     "reproduce": (DATA,),
     "compare": (DATA, REFERENCE),
     "ranking": (DATA, REFERENCE),
@@ -124,15 +126,15 @@ class Plugin(PluginBase):
             for filename in files:
                 if not (Path(os.environ[DATA]) / filename).is_file():
                     return fail(case, "FailEnv", f"Missing {DATA}/{filename}")
-        if action in ("windows", "windows-delta", "windows-events", "windows-package", "windows-sandbox",
+        if action in ("windows", "windows-layers", "windows-delta", "windows-events", "windows-package", "windows-sandbox",
                       "windows-upgrade", "layouts") and sys.platform != "win32":
             return fail(case, "FailEnv", "Windows with MinGW-w64 required")
         if action in (*ENGINE_INPUTS, "contract", "benchmark", "ranking", "demand", "b4", "b4-compare",
                       "a2-compat", "a2-rebuild", "a2-product", "han-scope", "han-extensions", "jni", "windows", "events",
-                      "windows-events", "windows-package", "windows-sandbox", "windows-upgrade",
+                      "windows-events", "windows-package", "windows-layers", "windows-sandbox", "windows-upgrade",
                       "control", "layouts", "shortcuts", "rules", "rules-audit", "rules-compare") and not shutil.which(os.environ.get("CXX", "g++")):
             return fail(case, "FailEnv", "C++17 compiler not found. Set CXX.")
-        if action in ("android", "android-storage", "android-upgrade", "android-profile") and not re.fullmatch(
+        if action in ("android", "android-storage", "android-upgrade", "android-profile", "android-layers") and not re.fullmatch(
                 r"emulator-\d+", os.getenv("LIUKAI_EMULATOR", "")):
             return fail(case, "FailEnv", "Set LIUKAI_EMULATOR to a running Android emulator serial")
         return True
@@ -145,7 +147,7 @@ class Plugin(PluginBase):
         cmd = [sys.executable, "-B", "-I", "-X", "utf8", "testpilot/workloads/decoder/run.py",
                step["action"], str(output)]
         env = os.environ.copy()
-        for key in (DATA, REFERENCE, APK, RELEASE_APK, PATCH, BASE, SETUP):
+        for key in (DATA, REFERENCE, APK, RELEASE_APK, PATCH, BASE, SETUP, "LIUKAI_LAYER_INPUTS"):
             if key in REQUIREMENTS[step["action"]]:
                 env[key] = str(Path(env[key]).resolve())
             else:

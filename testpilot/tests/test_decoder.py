@@ -99,6 +99,8 @@ def test_environment(subject, monkeypatch, tmp_path):
     assert p.verify_env(cases["android"], None)
     assert p.verify_env(cases["android-upgrade"], None)
     assert p.verify_env(cases["android-profile"], None)
+    monkeypatch.setenv("LIUKAI_LAYER_INPUTS", str(tmp_path))
+    assert p.verify_env(cases["android-layers"], None)
     monkeypatch.setattr(decoder.sys, "platform", "linux")
     assert not p.verify_env(cases["windows-profile"], None)
     assert not p.verify_env(cases["windows-layouts"], None)
@@ -187,7 +189,7 @@ def test_engine_dispatch_and_isolation(action, monkeypatch, tmp_path):
 def test_reference_boundaries(subject, monkeypatch, tmp_path):
     p, cases = subject
     for name in (decoder.DATA, decoder.REFERENCE, decoder.APK, decoder.RELEASE_APK, decoder.PATCH, decoder.BASE,
-                 decoder.SETUP):
+                 decoder.SETUP, "LIUKAI_LAYER_INPUTS"):
         monkeypatch.setenv(name, str(tmp_path / name))
     readers = {"b1-ranking", "b3-compare", "release-parity", "offline-control", "shortcuts", "rules-audit", "rules-compare",
                "bundle-identity", "windows-layouts", "b4-compare", "b4-release-parity", "a2-compat", "a2-product"} | ENGINE_READERS
@@ -205,6 +207,7 @@ def test_reference_boundaries(subject, monkeypatch, tmp_path):
         signed = key in ("android-release", "android-upgrade", "android-profile")
         assert (decoder.APK in child) == (key == "bundle-identity" or signed)
         assert (decoder.RELEASE_APK in child) == signed
+        assert ("LIUKAI_LAYER_INPUTS" in child) == (key in ("android-layers", "windows-layers"))
         assert (decoder.SETUP in child) == (key == "windows-upgrade")
         assert (decoder.PATCH in child) == (key == "a2-rebuild")
         assert (decoder.BASE in child) == (key in ("a2-product", "android-package"))

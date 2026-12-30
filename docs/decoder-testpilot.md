@@ -2,7 +2,14 @@
 
 [議題 #46](https://github.com/hamanpaul/liu-kai/issues/46) 的 C++17 核心位於 [shared/decoder](../shared/decoder)。測試從 [YAML 案例](../testpilot/liu_kai_testpilot/decoder_cases) 進入，透過 [plugin](../testpilot/liu_kai_testpilot/decoder.py) 呼叫 [repo 內的工作程式](../testpilot/workloads/decoder)。Windows 建置會封裝產品 A2。實驗字碼、測量程式及建置用例外表不進入輸入法。
 
-目前優先完成[純引擎規則與相容性核對](#引擎開發期間的驗證)。本階段只執行該節的案例。以下其餘指令保留供後續效能及平台驗證使用。
+### 產品雙層候選
+
+[`layers.tsv`](../shared/testdata/decoder/layers.tsv) 是 Windows 與 Android 的共同測例。依[產品查詢契約](decoder-engine-interfaces.md#產品查詢契約)核對首層、第二層、選字、前綴、反查與同音。另執行 `decoder-engine-release` 比對發行資料。
+
+使用 TestPilot 1.0.0，從 `testpilot` 目錄執行 `testpilot --root <報告目錄> liu_kai_decoder --case <案例>`。以下兩個量測案例都用環境變數 `LIUKAI_LAYER_INPUTS` 指向成對的未追蹤測試產物。基準版為 `a95dbe1`，對照版為雙層產品。每輪重播第一層四模式的 56,620 組完整碼、195,512 個字根鍵。只核對索引與重播條件，時間不設門檻。
+
+- `decoder-windows-layers` 從 `baseline` 和 `final` 各讀取 `source/bundle/package/versions/<版本>/x64`。保留基準提交以供擷取標頭。以相同編譯器建置兩支測量程式，暖身後交替啟動，各取 12 輪，記錄載入、首鍵後的行程私有位元組及字根鍵耗時。
+- `decoder-android-layers` 使用 `apk-before` 和 `apk-after` 兩份工作目錄。兩邊都以本版的 [LayerProfile.kt](../testpilot/workloads/decoder/kotlin/LayerProfile.kt) 執行 `:core:decoderProbeJar :app:assembleRelease`，以 `d8 --min-api 30 --lib <SDK>/platforms/android-35/android.jar --output build/layer-profile core/build/libs/decoder-probe.jar` 產生探針（先建輸出目錄）。用 `ADB_EXE` 和 `LIUKAI_EMULATOR` 指定已開機的 x86_64 模擬器。各啟動三次獨立 ART 行程，從未簽署 APK 讀取索引與對應原生程式庫，量載入後私有記憶體及包含下一鍵查詢的按鍵耗時。
 
 ### S3 繁中全碼與共用部件
 
