@@ -72,7 +72,7 @@ class NoticeTests(unittest.TestCase):
         self.assertTrue(text.startswith(shared))
         wix = text.removeprefix(shared)
         license = (ROOT / "windows/native/wix/ui/LICENSE.TXT").read_text(encoding="utf-8")
-        for marker in (license.rstrip(), "Copyright (c) .NET Foundation and contributors.",
+        for marker in (license.rstrip(), "Copyright (c) .NET Foundation and contributors. All rights reserved.",
                        "https://github.com/wixtoolset/wix/tree/v6.0.2",
                        f"https://github.com/hamanpaul/liu-kai/tree/{COMMIT}/windows/native/wix"):
             self.assertIn(marker, wix)

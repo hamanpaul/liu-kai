@@ -81,7 +81,7 @@ Windows 安裝程式以 WiX Toolset 6.0.2 建置，內含它的 Burn 引擎與�
 - [Liu-Kai 安裝程式原始碼]({REPOSITORY}/tree/{commit}/windows/native/wix)
 
 ```text
-Copyright (c) .NET Foundation and contributors.
+Copyright (c) .NET Foundation and contributors. All rights reserved.
 
 {license.rstrip()}
 ```
