@@ -70,9 +70,9 @@ inline std::array<char,5> unpack(Row key) {
     return s;
 }
 inline Row checksum(std::string_view bytes) {
-    // CRC-32 slicing by four. Check the same bytes, skipping the stored CRC.
+    // CRC-32 slicing by sixteen. Check the same bytes, skipping the stored CRC.
     static constexpr auto table=[] {
-        std::array<std::array<Row,256>,4> result{};
+        std::array<std::array<Row,256>,16> result{};
         for (Row i=0;i<256;++i) {
             Row c=i;
             for (auto& slice:result) {
@@ -84,10 +84,16 @@ inline Row checksum(std::string_view bytes) {
     }();
     Row result=0xffffffffu;
     for (auto part:{bytes.substr(0,28),bytes.substr(32)}) {
-        while (part.size()>=4) {
-            const auto word=result^u32(reinterpret_cast<Bytes>(part.data()));
-            result=table[3][word&255]^table[2][(word>>8)&255]^table[1][(word>>16)&255]^table[0][word>>24];
-            part.remove_prefix(4);
+        while (part.size()>=16) {
+            const auto p=reinterpret_cast<Bytes>(part.data());
+            Row next=0;
+            for (unsigned i=0;i<4;++i) {
+                const auto word=u32(p+4*i)^(i ? 0 : result);
+                const auto slice=&table[12-4*i];
+                next^=slice[3][word&255]^slice[2][(word>>8)&255]^slice[1][(word>>16)&255]^slice[0][word>>24];
+            }
+            result=next;
+            part.remove_prefix(16);
         }
         for (unsigned char c:part) result=table[0][(result^c)&255]^(result>>8);
     }
@@ -141,55 +147,68 @@ class Section {
         }
         return lo;
     }
+    // Fixed strides keep the format checks out of the per-row loops.
+    template<bool Overflow,Row Stride>
     bool validate() noexcept {
+        const auto records=records_,reverse=reverse_;
+        const auto word=[records](Row row) { return detail::u32(records+Stride*row); };
+        const auto value=[records](Row row) {
+            const auto p=records+Stride*row+4;
+            return Stride==6 ? detail::u16(p) : detail::u32(p);
+        };
+        const auto scalar=[](Row v) { return v&(Overflow ? 0x3fffffffu : 0x7fffffffu); };
+        // Only one- and two-key codes have an empty suffix and need the bucket.
+        const auto code_length=[&](Row row) {
+            const auto low=word(row)>>22;
+            return low ? 3+Row((low&31)!=0) : Row(detail::length(full_key(row)));
+        };
         if (bucket(0)!=0 || bucket(1024)!=n_) return false;
         std::bitset<131072> seen;
-        Row lastKey=0, lastOrder=0;
         // Check every boundary and hint before using them in a binary search.
         for (Row b=0;b<1024;++b) {
-            const auto end=bucket(b+1);
-            if (bucket(b)>end || end>n_) return false;
-            if (bucket(b)!=end) {
-                const auto first=b>>5, second=b&31;
-                if (!first) return false;
-                starts_[0]|=1u<<(first-1);
-                if (second) starts_[first]|=1u<<(second-1);
-            }
-            for (Row i=bucket(b);i<end;++i) {
+            const auto begin=bucket(b),end=bucket(b+1);
+            if (begin>end || end>n_) return false;
+            if (begin==end) continue;
+            const auto first=b>>5, second=b&31;
+            if (!first) return false;
+            starts_[0]|=1u<<(first-1);
+            if (second) starts_[first]|=1u<<(second-1);
+            // One-hot symbol masks. Bit zero marks a missing key.
+            Row thirds=0,fourths=0,last=0;
+            bool valid=true;
+            for (Row i=begin;i<end;++i) {
                 if (!(i%32) && hint(i/32)!=b) return false;
-                if (i+1==n_ && hint((n_+31)/32)!=b) return false;
-                Row k=(b<<10)|suffix(i), ord=order(i), cp=text(i);
-                if (!k || k<lastKey || (k==lastKey && ord<=lastOrder)) return false;
-                if (ord>=n_ || seen[ord]) return false;
-                if (!cp || cp>0x10ffff || (cp>=0xd800 && cp<=0xdfff)) return false;
-                const auto length=detail::length(k);
-                max_length_=std::max(max_length_,length);
-                for (unsigned j=0;j<length;++j) {
-                    auto id=(k>>(15-5*j))&31;
-                    if (!id) return false;
-                    alphabet_|=1u<<(id-1);
-                    if (j==2) starts_[b]|=1u<<(id-1);
-                }
+                const Row w=word(i),v=value(i);
+                const Row low=w>>22,ord=((w>>7)&32767)|((v>>(Overflow ? 30 : 31))<<15),cp=scalar(v);
+                if (ord>=n_) return false;
+                // Suffix and order share one increasing rank within a bucket.
+                const Row rank=low<<17|ord;
+                valid&=i==begin || rank>last;
+                valid&=!seen[ord] && cp-1<0x10ffff && cp-0xd800>=0x800;
+                valid&=!low || low>=32;
                 seen[ord]=true;
-                lastKey=k;lastOrder=ord;
+                last=rank;
+                thirds|=1u<<(low>>5);
+                fourths|=1u<<(low&31);
             }
+            thirds>>=1;fourths>>=1;
+            if (!valid || (thirds && !second)) return false;
+            if (end==n_ && hint((n_+31)/32)!=b) return false;
+            starts_[b]|=thirds;
+            alphabet_|=1u<<(first-1)|(second ? 1u<<(second-1) : 0)|thirds|fourths;
+            max_length_=std::max(max_length_,Row(fourths ? 4 : thirds ? 3 : second ? 2 : 1));
         }
-        seen.reset();
-        Row prev=0;
+        // Strictly increasing (text, length, row) also proves a permutation.
+        std::uint64_t previous=0;
+        bool ordered=true;
         for (Row i=0;i<n_;++i) {
-            const auto a=reverse_row(i);
-            if (a>=n_ || seen[a]) return false;
-            seen[a]=true;
-            if (i) {
-                if (text(prev)>text(a)) return false;
-                if (text(prev)==text(a)) {
-                    const auto x=detail::length(full_key(prev)),y=detail::length(full_key(a));
-                    if (x>y || (x==y && prev>=a)) return false;
-                }
-            }
-            prev=a;
+            const auto a=Overflow ? detail::u32(reverse+4*i) : detail::u16(reverse+2*i);
+            if (a>=n_) return false;
+            const auto rank=std::uint64_t(scalar(value(a)))<<32 | code_length(a)<<20 | a;
+            ordered&=rank>previous;
+            previous=rank;
         }
-        return true;
+        return ordered;
     }
     bool bind(Row descriptor,std::string_view& bytes,bool overflow) noexcept {
         overflow_=overflow;
@@ -205,7 +224,7 @@ class Section {
         reverse_=records_+n_*stride_;
         buckets_=reverse_+n_*width;
         hints_=buckets_+1025*width;
-        if (!validate()) return false;
+        if (!(overflow ? validate<true,8>() : stride_==8 ? validate<false,8>() : validate<false,6>())) return false;
         bytes.remove_prefix(size);
         return true;
     }
