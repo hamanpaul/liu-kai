@@ -162,6 +162,7 @@ internal static class Program
                 Run("密碼欄不攔截：" + field.Name, delegate { Type(field, "a oek "); Expect(field, "a oek "); });
             Run("主控台視窗", Console);
             Run("Edge", Edge);
+            Run("Edge 開頁就停在密碼欄", EdgePassword);
             metrics["hooked_us_per_key"] = Latency(plain);
             Run("改設定後立刻生效", delegate
             {
@@ -286,30 +287,42 @@ internal static class Program
         return 0;
     }
 
-    private static void Edge()
+    private static IntPtr OpenEdge(string name, string body)
     {
         var edge = new[] { Environment.SpecialFolder.ProgramFilesX86, Environment.SpecialFolder.ProgramFiles }
             .Select(delegate(Environment.SpecialFolder f) { return Path.Combine(Environment.GetFolderPath(f), @"Microsoft\Edge\Application\msedge.exe"); })
             .FirstOrDefault(File.Exists);
         if (edge == null) throw new Exception("找不到 Edge");
-        var page = Path.Combine(output, "edge.html");
-        File.WriteAllText(page, "<!doctype html><meta charset=utf-8><title>LK:</title><body style='margin:120px'>" +
-            "<textarea rows=4 cols=40 autofocus></textarea><p><input type=password><script>" +
-            "document.addEventListener('input',e=>document.title='LK:'+e.target.value+'|')</script>", Encoding.UTF8);
+        var page = Path.Combine(output, name + ".html");
+        File.WriteAllText(page, "<!doctype html><meta charset=utf-8><title>" + name + ":</title><body style='margin:120px'>" + body +
+            "<script>document.addEventListener('input',e=>document.title='" + name + ":'+e.target.value+'|')</script>", Encoding.UTF8);
         var profile = Path.Combine(Path.GetTempPath(), "edge-" + Guid.NewGuid().ToString("N"));
         var process = Process.Start(new ProcessStartInfo(edge, "--no-first-run --no-default-browser-check --disable-sync --user-data-dir=\"" + profile +
             "\" --window-position=60,60 --window-size=900,600 --app=\"" + new Uri(page).AbsoluteUri + "\"") { UseShellExecute = false });
         cleanup.Add(delegate { if (!process.HasExited) process.Kill(); });
-        var window = Foreground(delegate(string title) { return title.StartsWith("LK:"); });
+        return Foreground(delegate(string title) { return title.StartsWith(name + ":"); });
+    }
+    private static void Edge()
+    {
+        var window = OpenEdge("LK", "<textarea rows=4 cols=40 autofocus></textarea><p><input type=password>");
         Thread.Sleep(1500);
         Press("a oek oe", 25);
         Titled(window, "LK:對嘸|");
         Anchored(window, "edge");
         Press("%", 25);
         Native.Send(new[] { new ushort[] { 0x09 } }); // Tab 到密碼欄。
-        Thread.Sleep(1000);
+        Thread.Sleep(100); // 人切過去就馬上打字；是不是密碼欄要問 Edge，答案不能太慢。
         Press("a oek ", 25);
         Titled(window, "LK:a oek |");
+        Native.PostMessage(window, 0x10, IntPtr.Zero, IntPtr.Zero);
+    }
+    /// <summary>全新的 Edge 還沒開啟輔助功能，第一次詢問最慢。</summary>
+    private static void EdgePassword()
+    {
+        var window = OpenEdge("PW", "<input type=password autofocus>");
+        Thread.Sleep(300); // 視窗剛出現的瞬間，答案可能還沒回來。
+        Press("a oek ", 100);
+        Titled(window, "PW:a oek |");
         Native.PostMessage(window, 0x10, IntPtr.Zero, IntPtr.Zero);
     }
 

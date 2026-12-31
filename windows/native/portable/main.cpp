@@ -251,7 +251,8 @@ private:
             const std::lock_guard<std::mutex> lock(mutex_);
             if (target != target_) return;
             protected_ = password;
-            left = password && active(); // 答案回來之前已經打了幾個字根。
+            // 答案回來之前打的字根只能捨棄：也可能是上一欄還沒選字就按了 Tab，補送會讓它們跑進密碼。
+            left = password && active();
             if (left) session_.leave();
         }
         if (left) draw();

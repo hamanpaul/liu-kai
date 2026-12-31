@@ -5,5 +5,5 @@ steps:
     action: windows-portable-input
     timeout: 600
 pass_criteria:
-  - {metric: passed, equals: 20}
+  - {metric: passed, equals: 21}
   - {metric: failed, equals: 0}
