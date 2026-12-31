@@ -6,10 +6,10 @@
 
 | 平台 | 正式版、標籤與來源 | 下載檔 | 系統升級身分 |
 | --- | --- | --- | --- |
-| Android | [android-v0.1.5](https://github.com/hamanpaul/liu-kai/releases/tag/android-v0.1.5) | `liu-kai-android-0.1.5.apk` | `com.hamanpaul.liukai`，versionName 0.1.5、versionCode 7；保留相容簽章 |
-| Windows x64 | [windows-v0.1.6](https://github.com/hamanpaul/liu-kai/releases/tag/windows-v0.1.6) | `liu-kai-windows-0.1.6-x64-setup.exe` | MSI／Burn 70.1.8；沿用原 MSI 與 Bundle 的 UpgradeCode |
+| Android | [android-v0.2.0](https://github.com/hamanpaul/liu-kai/releases/tag/android-v0.2.0) | `liu-kai-android-0.2.0.apk` | `com.hamanpaul.liukai`，versionName 0.2.0、versionCode 8；保留相容簽章 |
+| Windows x64 | [windows-v0.2.0](https://github.com/hamanpaul/liu-kai/releases/tag/windows-v0.2.0) | `liu-kai-windows-0.2.0-x64-setup.exe` | MSI／Burn 70.2.2；沿用原 MSI 與 Bundle 的 UpgradeCode |
 
-本表隨發行 PR 更新為目前來源的目標版本，成品是否已公開以對應 GitHub Release 為準。Android 公開版號在 [app/VERSION](app/VERSION)，Android 內部安裝序號在 [app/VERSION_CODE](app/VERSION_CODE)，每個正式版須大於所有已分發 APK 的安裝序號。Windows 公開版號在 [windows/VERSION](windows/VERSION)，安裝版號的換算與驗證見 [Windows 發行說明](windows/RELEASE_FLOW.md)。根層 [VERSION](VERSION) 和無平台前綴的 annotated tag 是 paulsha-conventions 的整合批次，本次為 `v0.1.10`；兩個產品各自使用自己的 lightweight tag 和 GitHub Release。
+本表隨發行 PR 更新為目前來源的目標版本，成品是否已公開以對應 GitHub Release 為準。Android 公開版號在 [app/VERSION](app/VERSION)，Android 內部安裝序號在 [app/VERSION_CODE](app/VERSION_CODE)，每個正式版須大於所有已分發 APK 的安裝序號。Windows 公開版號在 [windows/VERSION](windows/VERSION)，安裝版號的換算與驗證見 [Windows 發行說明](windows/RELEASE_FLOW.md)。根層 [VERSION](VERSION) 和無平台前綴的 annotated tag 是 paulsha-conventions 的整合批次，本次為 `v0.2.0`；兩個產品各自使用自己的 lightweight tag 和 GitHub Release。
 
 ### Android 0.1.1
 
@@ -54,6 +54,14 @@ Android App 端對端覆蓋率為行 98.2%、分支 91.0%，100% gate 仍為 FAI
 整合批次 `0.1.10` 同時更新兩端，內容為 [PR 44](https://github.com/hamanpaul/liu-kai/pull/44)：Doctor 靠索引檔沿用檢查過的紀錄，開啟、匯出與批次寫入變快；輸入分析頁會推測未分類錯字的原因。Android 組字中按 `?123` 會直接輸出字根，並修正輸入欄剛關閉或切換時可能當掉的錯誤。設定與字表格式不變，既有的 Doctor 與輸入分析紀錄可直接沿用。
 
 Android App 端對端測試的行與分支覆蓋率為 100%，重新通過 0.1.1 起未達成的 100% gate，門檻與排除清單沒有更動。Doctor 的單筆寫入與停用沒有變快。Android 的效能只在模擬器量測，沒有實機數字。Windows 收集程式停頓超過五秒（例如電腦睡眠後喚醒）時，部分程式可能停止收集，切換 Doctor 開關即可恢復；先前版本也有這個限制。
+
+兩端成品的來源與雜湊以各自 Release 的 `SOURCE.txt` 和 `SHA256SUMS.txt` 為準。
+
+### Android 0.2.0 與 Windows 0.2.0
+
+整合批次 `0.2.0` 更換兩端的字表來源：發行字表改由共用的 C++17 拆字引擎在建置時產出，打字時仍是查表。原有字碼、候選與順序逐筆不變，規則另外推導出的字碼排在原候選之後，每個字碼最多兩頁。Android 另修正[連接 Android Auto 後輸入法連續閃退](https://github.com/hamanpaul/liu-kai/issues/48)。設定、使用者詞庫、Doctor 與輸入分析紀錄可直接沿用。
+
+使用者決定三個版號都用 0.2.0，標示這次更換引擎。內建字表增加第二層，因此安裝檔變大（Windows 約 4.3 → 5.6 MB、Android 約 1.3 → 3.0 MB），Windows 每個使用輸入法的程式約多用 2.7 MiB 私有記憶體。按鍵延遲與前一版相當，數字來自 Android 模擬器與 Windows 沙盒，沒有實機數字。Android Auto 的閃退以模擬器的私有虛擬螢幕重現並驗證，尚未在實車複測。
 
 兩端成品的來源與雜湊以各自 Release 的 `SOURCE.txt` 和 `SHA256SUMS.txt` 為準。
 
