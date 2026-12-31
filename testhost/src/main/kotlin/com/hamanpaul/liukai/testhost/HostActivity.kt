@@ -5,6 +5,7 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.text.InputType
 import android.view.WindowInsets
+import android.view.WindowManager
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputConnectionWrapper
 import android.view.inputmethod.EditorInfo
@@ -19,6 +20,10 @@ import android.widget.TextView
 class HostActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // 私有螢幕重現流程：取得焦點時不得要求收起鍵盤
+        if (intent.getBooleanExtra("keep_ime", false)) {
+            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED)
+        }
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         fun field(desc: String, type: Int) = object : EditText(this) {
             override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection? {

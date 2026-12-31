@@ -12,6 +12,7 @@ import android.util.Log
 import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.Window
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputMethodManager
@@ -32,6 +33,15 @@ import com.hamanpaul.liukai.settings.SettingsActivity
 import org.json.JSONObject
 import java.io.FileDescriptor
 import java.io.PrintWriter
+
+/** 執行 [configure]；只略過視窗沒有掛載時的 [IllegalArgumentException]，其他失敗照常拋出。 */
+internal fun ignoreUnattachedWindow(win: Window, configure: () -> Unit) {
+    try {
+        configure()
+    } catch (error: IllegalArgumentException) {
+        if (win.decorView.isAttachedToWindow) throw error
+    }
+}
 
 /**
  * liu-kai 輸入法服務：只負責把 Android 事件轉給 [ImeController]，
@@ -78,6 +88,13 @@ class LiuKaiImeService : InputMethodService(), ImeActions {
     /** 橫式全螢幕的編輯區：照官方為純白底（系統預設為淺灰漸層）。 */
     override fun onCreateExtractTextView(): View =
         super.onCreateExtractTextView().apply { setBackgroundColor(Color.WHITE) }
+
+    /**
+     * 系統可能把輸入法綁到它無權存取的螢幕（例如 Android Auto 的私有虛擬螢幕）並拒絕掛載鍵盤視窗。框架之後顯示或隱藏時
+     * 仍會更新這個視窗的版面，因視窗沒有掛載而丟出例外、讓輸入法閃退。新版面已記在視窗屬性，沒有畫面需要更新，可以略過。
+     */
+    override fun onConfigureWindow(win: Window, isFullscreen: Boolean, isCandidatesOnly: Boolean) =
+        ignoreUnattachedWindow(win) { super.onConfigureWindow(win, isFullscreen, isCandidatesOnly) }
 
     /** 框架重建輸入畫面（例如螢幕旋轉）時會再次呼叫：先把 View 從舊的父容器移除再交回。 */
     override fun onCreateInputView(): View {
