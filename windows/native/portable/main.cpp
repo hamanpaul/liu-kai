@@ -20,7 +20,7 @@ using portable::Target;
 
 constexpr const wchar_t* kTitle = L"嘸．改 免安裝版";
 constexpr ULONG_PTR kOwnInput = 0x4c69754b; // 自己送出的字，攔截時要放行。
-constexpr UINT kRefresh = WM_APP + 1, kTray = WM_APP + 2, kExit = 0x7ff0;
+constexpr UINT kRefresh = WM_APP + 1, kTray = WM_APP + 2, kFocus = WM_APP + 3, kExit = 0x7ff0;
 constexpr UINT_PTR kRelocate = 1;
 
 int fail(const std::wstring& message) {
@@ -79,17 +79,16 @@ public:
         WaitForSingleObject(ready.get(), INFINITE);
         const bool hooked = hook_ != nullptr;
         if (hooked) {
-            constexpr DWORD flags = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
-            const HWINEVENTHOOK events[] = {
-                SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr, focus_changed, 0, 0, flags),
-                SetWinEventHook(EVENT_OBJECT_FOCUS, EVENT_OBJECT_FOCUS, nullptr, focus_changed, 0, 0, flags)};
+            const portable::FocusListener listener(window_, kFocus);
+            const HWINEVENTHOOK foreground =
+                SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr, foreground_changed, 0, 0,
+                                WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
             MSG message{};
             while (GetMessageW(&message, nullptr, 0, 0) > 0) {
                 TranslateMessage(&message);
                 DispatchMessageW(&message);
             }
-            for (const auto event : events)
-                if (event) UnhookWinEvent(event);
+            if (foreground) UnhookWinEvent(foreground);
             PostThreadMessageW(thread_id, WM_QUIT, 0, 0);
         }
         WaitForSingleObject(thread.get(), INFINITE);
@@ -201,6 +200,10 @@ private:
         }
         switch (message) {
         case kRefresh: refresh(); return true;
+        case kFocus:
+            drain(kFocus);
+            on_focus();
+            return true;
         case WM_TIMER:
             KillTimer(window_, kRelocate);
             draw();
@@ -215,11 +218,9 @@ private:
         }
         return false;
     }
-    static void CALLBACK focus_changed(HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD) {
-        try {
-            self_->on_focus();
-        } catch (...) {
-        }
+    /** 這裡還在 GetMessage 裡面：若直接詢問其他程式，等待時會吃掉新訊息的旗標，之後的訊息就叫不醒主迴圈。 */
+    static void CALLBACK foreground_changed(HWINEVENTHOOK, DWORD, HWND, LONG, LONG, DWORD, DWORD) {
+        PostMessageW(self_->window_, kFocus, 0, 0);
     }
     void on_focus() {
         reload_settings();
@@ -258,9 +259,13 @@ private:
         if (left) draw();
     }
 
-    void refresh() {
+    /** 同一種通知積了很多則時，處理一次就夠。 */
+    void drain(UINT message) const {
         MSG queued{};
-        while (PeekMessageW(&queued, window_, kRefresh, kRefresh, PM_REMOVE)) {}
+        while (PeekMessageW(&queued, window_, message, message, PM_REMOVE)) {}
+    }
+    void refresh() {
+        drain(kRefresh);
         update_icon();
         draw();
         // 剛送出的字要等對方處理完，游標才會移動；稍後再對一次位置。

@@ -37,6 +37,57 @@ inline bool is_password_edit(HWND window) {
     return edit && (GetWindowLongPtrW(window, GWL_STYLE) & ES_PASSWORD);
 }
 
+/**
+ * 焦點換了就通知視窗。WPF 在同一個視窗裡換焦點時只發 UIA 事件，傳統的 WinEvent 收不到。
+ * UIA 規定訂閱要放在沒有視窗的執行緒，否則可能和自己的選單互相等待。
+ */
+class FocusListener {
+    class Handler final : public com::Object<com::Exposed<IUIAutomationFocusChangedEventHandler,
+                                                          IID_IUIAutomationFocusChangedEventHandler>> {
+        const HWND window_;
+        const UINT message_;
+
+    public:
+        Handler(HWND window, UINT message) : window_(window), message_(message) {}
+        HRESULT STDMETHODCALLTYPE HandleFocusChangedEvent(IUIAutomationElement*) override {
+            PostMessageW(window_, message_, 0, 0);
+            return S_OK;
+        }
+    };
+
+    const HWND window_;
+    const UINT message_;
+    const win32::Handle stop_, thread_;
+
+    static DWORD WINAPI run(void* self) {
+        const auto& listener = *static_cast<FocusListener*>(self);
+        const HANDLE stop = listener.stop_.get();
+        if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) return 1;
+        {
+            com::Ref<IUIAutomation> automation;
+            const auto handler = com::adopt(new Handler(listener.window_, listener.message_));
+            CoCreateInstance(CLSID_CUIAutomation, nullptr, CLSCTX_INPROC_SERVER, IID_IUIAutomation,
+                             reinterpret_cast<void**>(automation.out()));
+            // 從這裡開始不再使用 listener：訂閱可能比主程式結束得還晚。
+            if (automation) automation->AddFocusChangedEventHandler(nullptr, handler);
+            WaitForSingleObject(stop, INFINITE);
+            if (automation) automation->RemoveFocusChangedEventHandler(handler);
+        }
+        CoUninitialize();
+        return 0;
+    }
+
+public:
+    FocusListener(HWND window, UINT message)
+        : window_(window), message_(message), stop_(CreateEventW(nullptr, TRUE, FALSE, nullptr)),
+          thread_(CreateThread(nullptr, 0, run, this, 0, nullptr)) {}
+    ~FocusListener() {
+        SetEvent(stop_.get());
+        // 取消訂閱要等別的程式回應；對方卡住時不陪它等。
+        WaitForSingleObject(thread_.get(), 2000);
+    }
+};
+
 /** 會等待對方程式回答的查詢；只能在畫面執行緒使用，不可在攔截鍵盤時呼叫。 */
 class FocusProbe {
 public:
@@ -88,7 +139,10 @@ private:
     }
     com::Ref<IUIAutomationElement> focused() const {
         com::Ref<IUIAutomationElement> element;
-        if (automation_) automation_->GetFocusedElement(element.out());
+        DWORD process = 0;
+        GetWindowThreadProcessId(GetForegroundWindow(), &process);
+        // 自己的視窗也要由這個執行緒回答，問了會互相等待。
+        if (automation_ && process != GetCurrentProcessId()) automation_->GetFocusedElement(element.out());
         return element;
     }
     template <class Pattern>

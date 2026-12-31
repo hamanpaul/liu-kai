@@ -486,7 +486,7 @@ def windows_portable_input(tmp, output):
     framework = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319"
     runner = packet / "portable_input_tests.exe"
     references = ["WPF/PresentationFramework.dll", "WPF/PresentationCore.dll", "WPF/WindowsBase.dll",
-                  "System.Xaml.dll", "System.Windows.Forms.dll", "System.Drawing.dll"]
+                  "WPF/UIAutomationClient.dll", "WPF/UIAutomationTypes.dll", "System.Xaml.dll", "System.Windows.Forms.dll", "System.Drawing.dll"]
     run(framework / "csc.exe", "/nologo", "/target:exe", "/platform:x64", "/codepage:65001", f"/out:{runner}",
         *(f"/r:{framework / name}" for name in references), tests / "portable_input_tests.cs")
     script = tests / "run-portable-input-tests.ps1"

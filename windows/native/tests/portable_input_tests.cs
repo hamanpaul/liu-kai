@@ -10,6 +10,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using System.Windows.Automation;
 using System.Windows.Forms;
 
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
@@ -158,8 +159,14 @@ internal static class Program
                 Expect(rich, "對");
                 Expect(plain, "");
             });
-            foreach (var field in new[] { forms[2], wpf[1] })
-                Run("密碼欄不攔截：" + field.Name, delegate { Type(field, "a oek "); Expect(field, "a oek "); });
+            foreach (var pair in new[] { new[] { plain, forms[2] }, new[] { wpf[0], wpf[1] } })
+                Run("密碼欄不攔截：" + pair[1].Name, delegate
+                {
+                    // 先停在同一個視窗的文字框；WPF 只會用 UIA 說出視窗裡的焦點換了。
+                    Type(pair[0], "a ");
+                    Type(pair[1], "a oek ");
+                    Expect(pair[1], "a oek ");
+                });
             Run("主控台視窗", Console);
             Run("Edge", Edge);
             Run("Edge 開頁就停在密碼欄", EdgePassword);
@@ -264,7 +271,7 @@ internal static class Program
         var file = Path.Combine(output, "console.txt");
         var self = System.Reflection.Assembly.GetExecutingAssembly().Location;
         // 先開關一個主控台：系統會殘留它的游標，不可以拿來放候選視窗。
-        var earlier = Process.Start(new ProcessStartInfo("conhost.exe", "\"" + self + "\" --console \"" + file + "\"") { UseShellExecute = false });
+        var earlier = Process.Start(new ProcessStartInfo("conhost.exe", "\"" + self + "\" --console \"" + file + ".closed\"") { UseShellExecute = false });
         Foreground(delegate(string title) { return title == "LiuKaiConsole"; });
         Press("a ", 25);
         Thread.Sleep(300);
@@ -276,14 +283,16 @@ internal static class Program
         Press("a oek oe", 25);
         Anchored(window, "console");
         Press("%#", 25);
-        Until(delegate { return File.Exists(file) && File.ReadAllText(file).EndsWith("\n"); }, "主控台沒有收到");
+        Until(delegate { return File.Exists(file); }, "主控台沒有收到");
         Equal("對嘸\n", File.ReadAllText(file));
     }
     private static int ReadConsole(string file)
     {
         System.Console.InputEncoding = Encoding.Unicode;
         System.Console.Title = "LiuKaiConsole";
-        File.WriteAllText(file, System.Console.ReadLine() + "\n");
+        var line = System.Console.ReadLine();
+        File.WriteAllText(file + ".part", line + "\n");
+        File.Move(file + ".part", file); // 測試端看到檔案時內容一定完整。
         return 0;
     }
 
@@ -320,7 +329,10 @@ internal static class Program
     private static void EdgePassword()
     {
         var window = OpenEdge("PW", "<input type=password autofocus>");
-        Thread.Sleep(300); // 視窗剛出現的瞬間，答案可能還沒回來。
+        // 慢的電腦在視窗出現後要半秒以上，Edge 才說得出焦點在密碼欄。
+        Until(delegate { try { return AutomationElement.FocusedElement.Current.IsPassword; } catch (ElementNotAvailableException) { return false; } },
+            "Edge 沒有回報密碼欄");
+        Thread.Sleep(100);
         Press("a oek ", 100);
         Titled(window, "PW:a oek |");
         Native.PostMessage(window, 0x10, IntPtr.Zero, IntPtr.Zero);
