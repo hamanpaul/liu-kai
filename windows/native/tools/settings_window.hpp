@@ -8,6 +8,7 @@ struct SettingsWindowOptions {
     SettingsWindowPage initial_page = SettingsWindowPage::General;
     DoctorSettingsUiHooks doctor{};
     AnalysisSettingsUiHooks analysis{};
+    bool portable = false; // 免安裝版沒有診斷、輸入分析與系統狀態可繼承，這些項目不出現也不執行。
 };
 
 /** 設定視窗。控制項全部列在 kControls；「診斷」與「輸入分析」兩頁另有自己的物件。 */
@@ -75,6 +76,7 @@ private:
     bool initialize() {
         try {
             settings_ = Settings::load(path_);
+            if (options_.portable) settings_.inherit_system = false;
             valid_ = true;
         } catch (...) {
         }
@@ -90,6 +92,7 @@ private:
             *created_control++ = control;
         }
         for (const wchar_t* title : {L"一般", L"輔助/查詢", L"診斷", L"輸入分析"}) {
+            if (options_.portable && TabCtrl_GetItemCount(controls_[0]) == Doctor) break;
             TCITEMW item{};
             item.mask = TCIF_TEXT;
             item.pszText = const_cast<wchar_t*>(title);
@@ -106,14 +109,20 @@ private:
                                                                             : ID_RECOMMENDED;
         CheckRadioButton(hwnd(), ID_RECOMMENDED, ID_ALL, reverse);
         CheckDlgButton(hwnd(), ID_HINT_OUTPUT, !settings_.speed_hint_only);
-        doctor_->initialize();
-        analysis_->initialize();
+        if (options_.portable) {
+            SetWindowTextW(control(ID_GENERAL_DESCRIPTION), L"選擇免安裝版啟動時的預設輸入模式。");
+        } else {
+            doctor_->initialize();
+            analysis_->initialize();
+        }
 
         TabCtrl_SetCurSel(controls_[0], options_.initial_page);
         show_page(options_.initial_page);
         update_general();
-        doctor_->update();
-        analysis_->update();
+        if (!options_.portable) {
+            doctor_->update();
+            analysis_->update();
+        }
         if (!valid_) SetWindowTextW(control(ID_STATUS), L"無法讀取設定檔；請修復後重新開啟。");
         return created;
     }
@@ -127,7 +136,8 @@ private:
         const HWND* control = controls_;
         for (const auto& description : kControls) {
             if (description.page != Always)
-                ShowWindow(*control, description.page == page ? SW_SHOW : SW_HIDE);
+                ShowWindow(*control, description.page == page && !(options_.portable && description.id == ID_INHERIT)
+                                         ? SW_SHOW : SW_HIDE);
             ++control;
         }
         doctor_->show(page == Doctor);

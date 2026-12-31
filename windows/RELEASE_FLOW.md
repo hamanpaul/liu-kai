@@ -37,6 +37,8 @@ Windows workflow 在既有單一 job 的 repo root 跑同一組合並保存 `bui
 
 每次建置使用新輸出目錄。可發布的三個檔案在輸出目錄的 `release/`，其餘為中間產物與驗證所需的 MSI 和檔案清單。
 
+[免安裝版](README.md#免安裝版)的 ZIP 由同一次建置產生，放在輸出目錄的 `portable/`，workflow 另存為 `windows-portable-x64-<commit>`。它還沒有發行，不列入 `release/` 與 `SHA256SUMS.txt`。
+
 ### 安裝器 UI 資源 gate
 
 `native/wix/ui/rtf-theme.xml` 與 `zh-TW.wxl` 是 [WiX 6.0.2 WixStdBA](https://github.com/wixtoolset/wix/tree/v6.0.2/src/ext/Bal/wixstdba) 的最小衍生，共用於 migration 與 development bundle。相鄰 `LICENSE.TXT` 是官方 [WiX 6.0.2 MS-RL](https://github.com/wixtoolset/wix/blob/v6.0.2/LICENSE.TXT)；bundle BA 另嵌入同檔，解出名稱為 `wix-theme-license.txt`。

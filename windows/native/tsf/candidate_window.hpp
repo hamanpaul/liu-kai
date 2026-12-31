@@ -55,10 +55,14 @@ public:
     bool visible() const { return hwnd_ && IsWindowVisible(hwnd_); }
     HWND owner() const { return owner_; }
 
-    /** 有組字時顯示候選清單；沒有組字而有拆碼提示時只顯示提示文字。 */
-    void update(const Outcome& outcome, const RECT& anchor, UINT dpi, const RECT& work) {
+    /**
+     * 有組字時顯示候選清單；沒有組字而有拆碼提示時只顯示提示文字。
+     * 組字不會出現在文件裡的主機（免安裝版）用 show_composition 把字根顯示在候選上方。
+     */
+    void update(const Outcome& outcome, const RECT& anchor, UINT dpi, const RECT& work,
+                bool show_composition = false) {
         if (!hwnd_) return;
-        const bool hint = outcome.composition.empty();
+        const bool hint = outcome.composition.empty(), labelled = hint || show_composition;
         const int work_width = work.right - work.left;
         const int work_height = work.bottom - work.top;
         std::wstring text = win32::to_wide(composition_display(hint ? outcome.hint : outcome.composition));
@@ -72,7 +76,7 @@ public:
         update_font();
         SetWindowTextW(hwnd_, ((hint ? L"嘸蝦米拆碼提示：" : L"嘸蝦米組字：") + text).c_str());
         SetWindowTextW(composition_label_, text.c_str());
-        if (!hint) ShowWindow(composition_label_, SW_HIDE);
+        if (!labelled) ShowWindow(composition_label_, SW_HIDE);
 
         const std::size_t count = hint ? 0 : std::min(outcome.candidates.size(), labels_.size());
         const auto& page_starts = outcome.candidate_page_indices;
@@ -93,7 +97,7 @@ public:
 
         // Candidate frame, or one physical pixel at every monitor scale for a hint.
         const int pad = hint ? px(6) + 1 : px(3);
-        int natural = hint ? measure(text_) + pad * 2 : px(72);
+        int natural = labelled ? std::max(measure(text_) + pad * 2, hint ? 0 : px(72)) : px(72);
         if (!hint)
             for (const Candidate& entry : outcome.layout_candidates ? *outcome.layout_candidates : outcome.candidates)
                 natural = std::max(natural, px(72) + measure(display_text(entry)));
@@ -102,10 +106,10 @@ public:
         const int minimum = px(hint || fast_code_preview ? 72 : 91);
         const int width = std::min(work_width, std::max(minimum, std::min(px(320), natural)));
         row_width_ = std::max(1, width - pad * 2);
-        const int header = hint ? measure(text_, row_width_) + px(3) * 2 : 0;
+        const int header = labelled ? measure(text_, row_width_) + px(3) * 2 : 0;
         const int slots = std::max(outcome.page > 0 ? 10 : 5, static_cast<int>(count));
         int total = measure_rows();
-        const int content = hint ? std::max(px(48), pad * 2 + header) : pad * 2 + std::max(slots * px(24), total) - 1;
+        const int content = hint ? std::max(px(48), pad * 2 + header) : pad * 2 + header + std::max(slots * px(24), total) - 1;
         const int height = std::min(work_height, content);
         if (!hint && (width <= pad * 2 || height <= pad * 2)) return hide();
         viewport_height_ = std::max(0, height - pad * 2 - header);
@@ -138,7 +142,7 @@ public:
         if (!SetWindowPos(hwnd_, HWND_TOPMOST, std::clamp(x, work.left, work.right - width),
                           std::clamp(y, work.top, work.bottom - height), width, height,
                           SWP_NOACTIVATE | SWP_NOOWNERZORDER)) return;
-        if (hint) {
+        if (labelled) {
             MoveWindow(composition_label_, pad, pad, row_width_, header, TRUE);
             ShowWindow(composition_label_, SW_SHOWNOACTIVATE);
         }

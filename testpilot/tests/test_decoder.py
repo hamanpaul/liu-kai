@@ -109,6 +109,23 @@ def test_environment(subject, monkeypatch, tmp_path):
     assert not p.verify_env(cases["contract"], None)
 
 
+def test_keyboard_hook_needs_a_disposable_desktop(subject, monkeypatch, tmp_path):
+    p, cases = subject
+    case = cases["windows-portable-input"]
+    monkeypatch.setattr(decoder.sys, "platform", "win32")
+    monkeypatch.setenv("LIUKAI_WINDOWS_DIST", str(tmp_path))
+    for name in ("GITHUB_ACTIONS", "LIUKAI_WSB"):
+        monkeypatch.delenv(name, raising=False)
+    assert not p.verify_env(case, None)
+    monkeypatch.setenv("LIUKAI_WSB", str(tmp_path))
+    assert not p.verify_env(case, None)
+    monkeypatch.setenv("LIUKAI_WSB", __file__)
+    assert p.verify_env(case, None)
+    monkeypatch.delenv("LIUKAI_WSB")
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    assert p.verify_env(case, None)
+
+
 @pytest.mark.parametrize("missing", [HANT, JA])
 def test_regional_stroke_requirements(subject, monkeypatch, tmp_path, missing):
     p, cases = subject

@@ -205,6 +205,30 @@ jobs:
           $env:PATH = $toolchain + ';' + $env:PATH
           & .\native\tests\wix-retired-msi-tests.ps1 -ToolchainBin $toolchain -WixExe $env:WIX_EXE -WorkDir "$pwd\build\wix-retired-msi-test"
           if ($LASTEXITCODE -ne 0) { throw 'Locked-file MSI rollback test failed.' }
+      - name: Verify the portable edition against the installed one and type on a real desktop
+        shell: pwsh
+        working-directory: ${{ github.workspace }}
+        env:
+          PYTHONUTF8: "1"
+          LIUKAI_WINDOWS_DIST: ${{ github.workspace }}\windows\dist\platform
+        run: |
+          $toolchain = Join-Path '${{ steps.msys.outputs.msys2-location }}' 'mingw64\bin'
+          $env:PATH = $toolchain + ';' + $env:PATH
+          & .\build\testpilot-env\Scripts\testpilot.exe --root build/testpilot liu_kai_decoder --case decoder-windows-portable --case decoder-windows-portable-input
+          exit $LASTEXITCODE
+      - name: Preserve portable input evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-portable-input-${{ github.sha }}
+          path: build/testpilot/**/guest/
+          if-no-files-found: warn
+      - name: Preserve portable edition
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-portable-x64-${{ github.sha }}
+          path: windows/dist/platform/portable/
+          if-no-files-found: error
       - name: Preserve verified Windows installer
         uses: actions/upload-artifact@v4
         with:

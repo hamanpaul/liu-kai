@@ -361,14 +361,18 @@ def windows_sandbox(tmp, output, upgrade=False):
             "focus_shift": int("winforms_textbox-shift_english-focus_away_back" in result["passed"])}
 
 
+def windows_flags():
+    return subprocess.check_output(["pwsh", "-NoProfile", "-NonInteractive", "-File",
+                                    ROOT / "windows/native/windows-target-flags.ps1"], text=True).splitlines()
+
+
 def windows_package(tmp, output):
     root = ROOT / "windows"
     _, dist, runtime, installer = windows_dist()
     package = dist / "source/bundle/package"
     image = runtime / "dictionary.a2"
     tests = root / "native/tests"
-    flags = subprocess.check_output(["pwsh", "-NoProfile", "-NonInteractive", "-File",
-                                     root / "native/windows-target-flags.ps1"], text=True).splitlines()
+    flags = windows_flags()
     (root / "build").mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=root / "build", prefix="decoder-tsf-") as work:
         exe = Path(work) / "test.exe"
@@ -445,6 +449,59 @@ def gradle(*tasks):
     options = ["--offline"] if os.environ.get("LIUKAI_GRADLE_OFFLINE") == "1" else []
     run(wrapper, "--no-daemon", "--max-workers=2", "-Pkotlin.compiler.execution.strategy=in-process",
         "--console=plain", *options, *tasks)
+
+
+def portable_package(tmp):
+    version, dist, runtime, _ = windows_dist()
+    package = dist / "portable" / f"liu-kai-windows-{version}-x64-portable.zip"
+    with zipfile.ZipFile(package) as archive:
+        archive.extractall(tmp / "portable")
+    folder, = (tmp / "portable").iterdir()
+    names = {path.name for path in folder.iterdir()}
+    shared = {path.name for path in runtime.iterdir()
+              if path.name != "BoshiamyTsf.dll" and not path.name.endswith("-source.json")}
+    check(names == shared | {"LiuKaiPortable.exe", "README.txt"}, "unexpected portable files")
+    check(all((folder / name).read_bytes() == (runtime / name).read_bytes() for name in shared),
+          "portable files differ from the installed edition")
+    return package, folder
+
+
+def windows_portable(tmp, output):
+    _, folder = portable_package(tmp)
+    # The parity test loads the packaged tables, never the hook program.
+    binary, result = folder / "parity.exe", output / "parity.json"
+    run(os.environ.get("CXX", "g++"), *windows_flags(), "-std=c++17", "-static", "-municode", "-O1",
+        ROOT / "windows/native/tests/portable_parity_tests.cpp", "-lole32", "-loleaut32", "-luuid",
+        "-lgdi32", "-ladvapi32", "-lbcrypt", "-o", binary)
+    run(binary, result)
+    return {**json.loads(result.read_bytes()), "package": 1}
+
+
+def windows_portable_input(tmp, output):
+    package, _ = portable_package(tmp)
+    packet, guest = tmp / "packet", output / "guest"
+    packet.mkdir()
+    guest.mkdir()
+    tests = ROOT / "windows/native/tests"
+    framework = Path(os.environ["WINDIR"]) / "Microsoft.NET/Framework64/v4.0.30319"
+    runner = packet / "portable_input_tests.exe"
+    references = ["WPF/PresentationFramework.dll", "WPF/PresentationCore.dll", "WPF/WindowsBase.dll",
+                  "WPF/UIAutomationClient.dll", "WPF/UIAutomationTypes.dll", "System.Xaml.dll", "System.Windows.Forms.dll", "System.Drawing.dll"]
+    run(framework / "csc.exe", "/nologo", "/target:exe", "/platform:x64", "/codepage:65001", f"/out:{runner}",
+        *(f"/r:{framework / name}" for name in references), tests / "portable_input_tests.cs")
+    script = tests / "run-portable-input-tests.ps1"
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        # The hosted runner is itself a disposable machine; the script verifies that.
+        run("powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script,
+            "-Package", package, "-OutputDir", guest, "-Runner", runner)
+    else:
+        shutil.copyfile(package, packet / "portable.zip")
+        shutil.copyfile(script, packet / script.name)
+        shutil.copyfile(HERE / "portable-guest.ps1", packet / "guest.ps1")
+        run("pwsh", "-NoProfile", "-File", HERE / "sandbox.ps1", "-Packet", packet, "-Guest", guest)
+    result = json.loads((guest / "result.json").read_bytes())
+    return {"passed": len(result["passed"]), "failed": len(result["failed"]),
+            "hooked_us_per_key": round(result["hooked_us_per_key"])}
 
 
 def windows_gradle_delta(tmp, output):
@@ -1192,6 +1249,10 @@ def main(action, output):
             metrics = windows_events(tmp)
         elif action == "windows-package":
             metrics = windows_package(tmp, output)
+        elif action == "windows-portable":
+            metrics = windows_portable(tmp, output)
+        elif action == "windows-portable-input":
+            metrics = windows_portable_input(tmp, output)
         elif action in ("windows-sandbox", "windows-upgrade"):
             metrics = windows_sandbox(tmp, output, upgrade=action == "windows-upgrade")
         elif action == "windows-delta":
