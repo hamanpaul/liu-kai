@@ -3,6 +3,7 @@
 #include "../doctor_host.hpp"
 #include "../build_info.hpp"
 #include "../doctor_paths.hpp"
+#include "../portable/paths.hpp"
 #include <shellapi.h>
 using namespace boshiamy;
 namespace host = doctor::doctor_host;
@@ -50,9 +51,11 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, LPWSTR, int show) {
     SettingsWindowOptions options;
     if (argc == 2 && option == L"--doctor-settings") options.initial_page = SettingsWindowPage::Doctor;
     if (argc == 2 && option == L"--analysis-settings") options.initial_page = SettingsWindowPage::Analysis;
+    options.portable = argc == 2 && option == portable::kSettingsArgument;
     std::filesystem::path path = option;
     try {
-        if (argc == 1 || options.initial_page != SettingsWindowPage::General) path = settings_file_path();
+        if (options.portable) path = portable::settings_path();
+        else if (argc == 1 || options.initial_page != SettingsWindowPage::General) path = settings_file_path();
     } catch (...) {
         return fail(L"找不到本機設定資料夾。");
     }

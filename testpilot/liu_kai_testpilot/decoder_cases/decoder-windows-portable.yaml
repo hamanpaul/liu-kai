@@ -1,0 +1,12 @@
+id: decoder-windows-portable
+name: 免安裝版與安裝版逐鍵比對吃鍵、出字、組字、候選、提示與模式
+steps:
+  - id: run
+    action: windows-portable
+    timeout: 240
+pass_criteria:
+  - {metric: package, equals: 1}
+  - {metric: events, equals: 67858}
+  - {metric: commits, equals: 4313}
+  - {metric: eaten, equals: 38781}
+  - {metric: verified, equals: 1}

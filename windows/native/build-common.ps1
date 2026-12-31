@@ -3,6 +3,8 @@ $releaseFlags = & "$PSScriptRoot\windows-release-flags.ps1"
 $packageBinaries = 'BoshiamyTsf.dll', 'LiuKaiLookup.exe', 'LiuKaiSettings.exe'
 $packageAssets = 'dictionary.a2', 'overflow.a2', 'readings.tsv', 'recommended-codes.tsv', 'recommended-codes-source.json',
     'phonetic-candidates.tsv', 'phonetic-candidates-source.json', 'THIRD_PARTY_NOTICES.md'
+# 免安裝版沿用安裝版的工具和字表，另加自己的主程式與說明。
+$portableFiles = @('LiuKaiLookup.exe', 'LiuKaiSettings.exe') + @($packageAssets | Where-Object { $_ -notlike '*-source.json' })
 
 function Assert-Build([bool]$Condition, [string]$Message) { if (-not $Condition) { throw $Message } }
 function Invoke-Native([string]$Failure, [scriptblock]$Command) {

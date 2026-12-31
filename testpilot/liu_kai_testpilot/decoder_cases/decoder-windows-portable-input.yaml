@@ -1,0 +1,9 @@
+id: decoder-windows-portable-input
+name: 在拋棄式桌面執行免安裝版，實際打字到輸入框、主控台與 Edge
+steps:
+  - id: run
+    action: windows-portable-input
+    timeout: 600
+pass_criteria:
+  - {metric: passed, equals: 20}
+  - {metric: failed, equals: 0}

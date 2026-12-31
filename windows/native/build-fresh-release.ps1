@@ -70,4 +70,14 @@ try {
     Write-ReleaseManifest $seed $Version
     & "$PSScriptRoot\build-release.ps1" -SourceBundle $seed -InstallerCLI $cli -X64BuildDir $x64 -Version $Version `
         -OutputDir $output -SetupName $SetupName
+    $portable = "$work\portable\liu-kai-$Version-portable"
+    [IO.Directory]::CreateDirectory($portable) | Out-Null
+    # Every key on the desktop waits for this program.
+    Invoke-Compiler "$portable\LiuKaiPortable.exe" 'Compilation failed: LiuKaiPortable.exe' '-O2', '-mwindows',
+        "$PSScriptRoot\portable\main.cpp", $resource,
+        '-lole32', '-loleaut32', '-luuid', '-loleacc', '-lgdi32', '-ladvapi32', '-lshell32'
+    foreach ($name in $portableFiles) { Copy-Item -LiteralPath "$x64\$name" -Destination $portable }
+    Copy-Item -LiteralPath "$PSScriptRoot\portable\README.txt" -Destination $portable
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [IO.Compression.ZipFile]::CreateFromDirectory("$work\portable", "$output\liu-kai-windows-$Version-x64-portable.zip")
 } finally { $env:PATH = $oldPath }

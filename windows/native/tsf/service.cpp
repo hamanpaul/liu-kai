@@ -15,6 +15,7 @@
 #include "../build_info.hpp"
 #include "../doctor_paths.hpp"
 #include "../engine_loader.hpp"
+#include "../key_routing.hpp"
 #include "../keyboard_modes.hpp"
 #include "../settings.hpp"
 #include "../shift_toggle.hpp"
@@ -1188,42 +1189,10 @@ class Service final
 
     // ---- 按鍵 ----
 
-    /** 組字會用到的字元；數字鍵盤與其他按鍵是 0。 */
-    static char input_symbol(WPARAM key) {
-        const bool typing = (key >= '0' && key <= 'Z') || key >= VK_OEM_1;
-        const char symbol = typing ? printable_ascii(key, false, false).value_or(0) : 0;
-        return std::string_view("=`\\<").find(symbol) == std::string_view::npos ? symbol : 0;
-    }
-    static std::optional<Key> control_key(WPARAM key) {
-        static constexpr std::pair<WPARAM, Key> table[] = {
-            {VK_SPACE, Key::Space}, {VK_RETURN, Key::Enter}, {VK_BACK, Key::Backspace}, {VK_ESCAPE, Key::Escape},
-            {VK_PRIOR, Key::PageUp}, {VK_NEXT, Key::PageDown}, {VK_UP, Key::Up}, {VK_DOWN, Key::Down}};
-        for (const auto& [code, action] : table)
-            if (code == key) return action;
-        return std::nullopt;
-    }
+    key_routing::Preferences preferences() const { return {shift_uppercase, shift_lower_symbols}; }
     bool handles_key(WPARAM w, bool shift, bool control, bool alt, const Outcome& state, bool english) const {
-        const bool active = !state.composition.empty(), listed = !state.candidates.empty();
-        if (alt) return false;
-        if (control) return w == VK_SPACE && !shift && !active;
-        if (w == VK_SPACE && shift) return true;
-        if (english) return modes.fullwidth() && printable_ascii(w, shift, false);
-        switch (w) {
-        case VK_SPACE:
-        case VK_RETURN:
-        case VK_BACK:
-        case VK_ESCAPE: return active;
-        case VK_LEFT: return !shift && state.query_preview;
-        case VK_UP:
-        case VK_DOWN: return !shift && listed && state.query == QueryStage::Homophones;
-        case VK_PRIOR:
-        case VK_NEXT: return listed || (active && state.query == QueryStage::None);
-        }
-        const char symbol = input_symbol(w);
-        if (symbol >= '0' && symbol <= '9') return active;
-        if (symbol == ';' || symbol == '/' || symbol == '-') return active && !shift;
-        if (symbol == ',' || symbol == '.') return !shift || listed || shift_lower_symbols;
-        return symbol != 0;
+        return key_routing::handles({static_cast<unsigned>(w), shift, control, alt}, state, modes, english,
+                                    preferences());
     }
     /** 主機的輸入限制在每個按鍵前重查，焦點事件不一定先到。 */
     bool key_available(ITfContext* ctx) {
@@ -1240,33 +1209,9 @@ class Service final
     bool repeats_phonetic_confirmation(ITfContext* ctx, WPARAM key, bool modified) const {
         return !modified && has_focus && owns_phonetic_confirmation_key(ctx, key);
     }
-    static bool finishes_preview(const Outcome& state, WPARAM key, bool modified) {
-        return state.query_preview && !modified && (key == VK_TAB || (key >= '0' && key <= '9'));
-    }
-    /** 一般按鍵在引擎上的結果；呼叫前已確定這個按鍵由輸入法處理。 */
-    Outcome type_key(Engine& next, WPARAM w, bool shift, bool caps, bool observed) const {
-        if (modes.english()) {
-            Outcome out = next.snapshot();
-            out.commit = fullwidth_utf8(w, shift, caps);
-            return out;
-        }
-        if (shift && w >= 'A' && w <= 'Z') {
-            Outcome out = next.key(Key::Escape, false, observed);
-            // Shift requests literal English in Chinese mode. CapsLock still controls
-            // case; the explicit uppercase preference inverts that base consistently.
-            const char literal = *printable_ascii(w, shift_uppercase, caps);
-            if (composing() && !engine->is_phonetic_input())
-                out.commit = composition_display(engine->snapshot().composition) + literal;
-            else if (modes.fullwidth()) out.commit = fullwidth_utf8(w, shift_uppercase, caps);
-            else out.commit.assign(1, literal);
-            return out;
-        }
-        if (const auto action = control_key(w)) return next.key(*action, false, observed);
-        return next.key(input_symbol(w), shift, shift_lower_symbols, observed);
-    }
-    HRESULT finish_query_preview(ITfContext* ctx, bool preserve, OperationId operation) {
-        auto trial = attempt(ctx, operation, [preserve](Engine& next) {
-            return preserve ? next.commit_query_preview() : next.key(Key::Escape);
+    HRESULT finish_query_preview(ITfContext* ctx, WPARAM w, OperationId operation) {
+        auto trial = attempt(ctx, operation, [w](Engine& next) {
+            return key_routing::finish_preview(next, static_cast<unsigned>(w));
         });
         return adopt_now(ctx, std::move(trial), operation);
     }
@@ -1586,7 +1531,8 @@ public:
             const Outcome state = new_document ? Engine(*engine).key(Key::Escape) : engine->snapshot();
             doctor_composing = !state.composition.empty();
             observe_shift_down(ctx, w, flags, control, alt, doctor_composing);
-            if (finishes_preview(state, w, modified)) return finish_query_preview(ctx, w == VK_TAB, operation);
+            if (key_routing::finishes_preview(state, static_cast<unsigned>(w), modified))
+                return finish_query_preview(ctx, w, operation);
             const bool english = new_document && pending_open ? !*pending_open : modes.english();
             *eaten = handles_key(w, shift, control, alt, state, english);
             if (!*eaten) {
@@ -1622,7 +1568,8 @@ public:
                 *eaten = TRUE;
                 return S_OK;
             }
-            if (finishes_preview(current, w, modified)) return finish_query_preview(ctx, w == VK_TAB, operation);
+            if (key_routing::finishes_preview(current, static_cast<unsigned>(w), modified))
+                return finish_query_preview(ctx, w, operation);
             dismiss_learning_hint();
             observe_shift_down(ctx, w, flags, control, alt, active);
             if (!handles_key(w, shift, control, alt, current, modes.english())) {
@@ -1643,7 +1590,8 @@ public:
             }
             const auto capture = begin_analysis_edit(ctx);
             auto trial = attempt(ctx, operation, [&](Engine& next) {
-                return type_key(next, w, shift, caps, capture.permit.valid());
+                return key_routing::type(next, {static_cast<unsigned>(w), shift, control, alt, caps}, modes, preferences(),
+                                         capture.permit.valid());
             });
             const bool previewing = trial.out.query_preview, still_composing = !trial.out.composition.empty();
             const auto edit = edit_request(ctx, std::move(trial), operation, capture);
@@ -1689,12 +1637,9 @@ public:
         if (composing()) {
             // Only live Chinese roots use Enter's raw input. Never replay a retired
             // range, query marker, preview or selected character into the document.
-            const auto& state = engine->snapshot();
-            const bool commit_roots = composition && !modes.english() && state.mode != Mode::Japanese &&
-                state.query == QueryStage::None && state.composition != "'" && !state.query_preview;
-            auto trial = attempt(ctx, operation, [commit_roots](Engine& next) {
-                return next.key(commit_roots ? Key::Enter : Key::Escape);
-            });
+            const Key action =
+                composition ? key_routing::toggle_action(engine->snapshot(), modes.english()) : Key::Escape;
+            auto trial = attempt(ctx, operation, [action](Engine& next) { return next.key(action); });
             const auto edit = edit_request(ctx, std::move(trial), operation);
             if (!edit) return E_OUTOFMEMORY;
             if (FAILED(run_edit(ctx, edit, operation))) return S_OK;

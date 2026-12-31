@@ -74,6 +74,8 @@ REQUIREMENTS = {
     "events": ("JAVA_HOME",),
     "windows-events": (),
     "windows-package": ("LIUKAI_WINDOWS_DIST",),
+    "windows-portable": ("LIUKAI_WINDOWS_DIST",),
+    "windows-portable-input": ("LIUKAI_WINDOWS_DIST",),
     "windows-sandbox": ("LIUKAI_WINDOWS_DIST", "LIUKAI_WSB"),
     "windows-upgrade": ("LIUKAI_WINDOWS_DIST", "LIUKAI_WSB", SETUP, "WIX_EXE", "WIX_BAL"),
     "control": (DATA, REFERENCE, "JAVA_HOME"),
@@ -126,13 +128,16 @@ class Plugin(PluginBase):
             for filename in files:
                 if not (Path(os.environ[DATA]) / filename).is_file():
                     return fail(case, "FailEnv", f"Missing {DATA}/{filename}")
-        if action in ("windows", "windows-layers", "windows-delta", "windows-events", "windows-package", "windows-sandbox",
-                      "windows-upgrade", "layouts") and sys.platform != "win32":
+        if action in ("windows", "windows-layers", "windows-delta", "windows-events", "windows-package", "windows-portable",
+                      "windows-portable-input", "windows-sandbox", "windows-upgrade", "layouts") and sys.platform != "win32":
             return fail(case, "FailEnv", "Windows with MinGW-w64 required")
+        if (action == "windows-portable-input" and os.environ.get("GITHUB_ACTIONS") != "true"
+                and not Path(os.environ.get("LIUKAI_WSB", "")).is_file()):
+            return fail(case, "FailEnv", "The keyboard hook needs a disposable desktop. Set LIUKAI_WSB.")
         if action in (*ENGINE_INPUTS, "contract", "benchmark", "ranking", "demand", "b4", "b4-compare",
                       "a2-compat", "a2-rebuild", "a2-product", "han-scope", "han-extensions", "jni", "windows", "events",
-                      "windows-events", "windows-package", "windows-layers", "windows-sandbox", "windows-upgrade",
-                      "control", "layouts", "shortcuts", "rules", "rules-audit", "rules-compare") and not shutil.which(os.environ.get("CXX", "g++")):
+                      "windows-events", "windows-package", "windows-portable", "windows-layers", "windows-sandbox",
+                      "windows-upgrade", "control", "layouts", "shortcuts", "rules", "rules-audit", "rules-compare") and not shutil.which(os.environ.get("CXX", "g++")):
             return fail(case, "FailEnv", "C++17 compiler not found. Set CXX.")
         if action in ("android", "android-storage", "android-upgrade", "android-profile", "android-layers") and not re.fullmatch(
                 r"emulator-\d+", os.getenv("LIUKAI_EMULATOR", "")):

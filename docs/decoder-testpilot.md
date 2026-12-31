@@ -72,6 +72,8 @@ New-Item -ItemType Directory -Force build/testpilot | Out-Null
 | `decoder-ndk` | 以 CMake 3.22.1、NDK 27.0.12077973、API 30 建置四種 ABI，記錄連結前引用的外部符號與移除偵錯符號前後的大小，兩者都檢查 ELF 架構及 JNI 入口。實際 APK 大小以 `decoder-android-release` 為準 |
 | `decoder-android` | 只在指定且已開機的模擬器用 ART 載入合成資料、DEX 及共享程式庫，執行與桌面相同的 Java 與 Kotlin 逐鍵測試。結束清除暫存檔 |
 | `decoder-kotlin-events` | 在 Kotlin 的 LiuEngine 依序換用原有 CompiledTable 和 JNI 查詢，逐鍵核對上屏、事件消耗、智慧鍵盤、組字、頁面、提示及候選。另驗證讀音排序權重與萬用字 |
+| `decoder-windows-portable` | 免安裝版封裝與安裝版的字表、工具逐檔相同；同一串按鍵（固定案例加六組設定、五種模式的固定亂數）送進真正的 TSF 服務與免安裝版，共 67,858 個事件逐一比對吃鍵、出字、組字、候選、提示與模式 |
+| `decoder-windows-portable-input` | 在拋棄式桌面執行免安裝版：WinForms、RichEdit、WPF、主控台與 Edge 的出字、候選位置、密碼欄、換輸入框、改設定、結束後恢復，以及資料夾外沒有留下檔案或登錄。會攔截整個桌面的鍵盤，所以只接受 GitHub 代管執行機或 `LIUKAI_WSB` 指定的 Windows Sandbox；`wsb` 要從一般權限的終端執行，以系統管理員身分執行時不會回應 |
 | `decoder-windows-events` | Windows 的 InputEngine 分別使用 CodeTable 與二進位索引，跨五種模式比對 3,000 個事件，另跑長英文測試 |
 | `decoder-offline-control` | B3 凍結後才把原版對照資料暫時編成測試索引，逐筆核對 C++ 與 Kotlin 原有查詢。只用於區分資料誤差與查詢誤差，結束即刪除 |
 | `decoder-bundle-identity` | 在本機直接讀取 Android 0.1.5 APK 內建資料，和 Windows 0.1.6 的四區段逐列核對字碼、文字、頻率及原始位置 |

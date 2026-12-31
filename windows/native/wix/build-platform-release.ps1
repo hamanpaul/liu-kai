@@ -34,6 +34,9 @@ try {
         -R64Msi $R64Msi -SourceBundle "$output\source\bundle" -OutputDir "$output\wix" -MsiVersion $msiVersion `
         -PublishBuild
 } finally { $env:PATH = $oldPath }
+# 免安裝版另外放，release/ 維持只有要發行的安裝檔。
+[IO.Directory]::CreateDirectory("$output\portable") | Out-Null
+Copy-Item -LiteralPath "$output\source\liu-kai-windows-$version-x64-portable.zip" -Destination "$output\portable"
 [IO.Directory]::CreateDirectory("$output\release") | Out-Null
 $name = "liu-kai-windows-$version-x64-setup.exe"
 $installer = "$output\release\$name"
