@@ -9,6 +9,7 @@ import re
 ENGINE = Path(__file__).resolve().parent
 READINGS = ENGINE.parents[2] / "windows/assets/THIRD_PARTY_NOTICES.md"
 LICENSES = ENGINE / "licenses"
+WIX_LICENSE = ENGINE.parents[2] / "windows/native/wix/ui/LICENSE.TXT"
 PUBLIC_INPUTS = ENGINE / "public-inputs.json"
 REPOSITORY = "https://github.com/hamanpaul/liu-kai"
 
@@ -68,16 +69,38 @@ python shared/decoder/engine/build_product_index.py --cache build/decoder/public
 """
 
 
+def installer_notice(commit):
+    license = license_text(WIX_LICENSE, "9ec172336af20af64f7344c525bc019cd5c73b1b144e70dcdbd1c9e79e5a5f0b")
+    license = license.replace("\r\n", "\n")
+    return f"""
+## WiX Toolset 6.0.2（Microsoft Reciprocal License）
+
+Windows 安裝程式以 WiX Toolset 6.0.2 建置，內含它的 Burn 引擎與標準安裝介面。安裝保護元件 `LiuKaiInstallerGuard.dll` 使用 WiX 的 SDK 標頭，安裝介面的版面與繁體中文文字改自 WiX。含有 WiX 程式碼的檔案依 MS-RL 授權。輸入法本身不含 WiX。
+
+- [WiX Toolset 6.0.2 原始碼](https://github.com/wixtoolset/wix/tree/v6.0.2)
+- [Liu-Kai 安裝程式原始碼]({REPOSITORY}/tree/{commit}/windows/native/wix)
+
+```text
+Copyright (c) .NET Foundation and contributors.
+
+{license.rstrip()}
+```
+"""
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--commit", required=True, help="full source commit")
     parser.add_argument("--output", type=Path, required=True, help="packaged THIRD_PARTY_NOTICES.md")
+    parser.add_argument("--windows-installer", action="store_true", help="include the WiX Toolset notice")
     args = parser.parse_args()
     try:
         target = args.output.resolve()
         if target in (READINGS.resolve(), PUBLIC_INPUTS.resolve()) or target.is_relative_to(LICENSES.resolve()):
             parser.error("output must differ from the notice sources")
         content = notices(args.commit)
+        if args.windows_installer:
+            content += installer_notice(args.commit)
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(content, encoding="utf-8", newline="\n")
     except (OSError, ValueError) as error:
