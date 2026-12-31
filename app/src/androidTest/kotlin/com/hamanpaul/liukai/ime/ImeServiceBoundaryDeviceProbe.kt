@@ -88,6 +88,15 @@ internal object ImeServiceBoundaryDeviceProbe {
             field = Field(ime)
             start(field)
         }
+        // 視窗已掛載時的版面錯誤是真正的失敗，不得當成掛載被拒而略過
+        onMain(inst) {
+            val window = checkNotNull(service.window.window)
+            check(window.decorView.isAttachedToWindow) { "the keyboard window is not attached" }
+            val error = IllegalArgumentException("synthetic layout failure")
+            check(runCatching { ignoreUnattachedWindow(window) { throw error } }.exceptionOrNull() === error) {
+                "a layout failure on an attached window was hidden"
+            }
+        }
         check(doctor.localReportDraft() == null) { "service boundary probe requires an empty report slot" }
         fun discardDraft() = doctor.localReportDraft()?.let {
             doctor.discardLocalReport(it.draftId, subscription)

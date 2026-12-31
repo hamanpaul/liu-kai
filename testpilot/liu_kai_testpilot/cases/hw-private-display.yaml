@@ -1,0 +1,56 @@
+id: hw-private-display
+name: 私有虛擬螢幕拒絕鍵盤視窗後輸入法不閃退
+description: |
+  模擬 Android Auto：系統把輸入法綁到它無權存取的 1×1 私有螢幕、拒絕掛載鍵盤視窗，再要求隱藏鍵盤。
+  輸入法行程必須存活，回到主螢幕後可再叫出鍵盤、組字與送出中文。
+topology:
+  devices:
+    EMU:
+      role: dut
+      transport: adb
+      note: Android 模擬器（testbed.yaml 的 serial）
+steps:
+- id: private
+  action: shell
+  target: EMU
+  command: 'CLASSPATH=$(pm path com.hamanpaul.liukai.testhost | cut -d: -f2) app_process / com.hamanpaul.liukai.testhost.PrivateDisplay'
+- id: host
+  action: launch_host
+  target: EMU
+- id: tap
+  action: tap_field
+  target: EMU
+  field: plain
+- id: bound
+  action: await_bound
+  target: EMU
+- id: shown
+  action: ime_window
+  target: EMU
+  expect: true
+- id: type
+  action: keys
+  target: EMU
+  keys:
+  - q
+  - SPACE
+- id: read
+  action: read_field
+  target: EMU
+  field: plain
+pass_criteria:
+- field: private.output
+  operator: contains
+  value: rejected=true
+- field: private.output
+  operator: contains
+  value: hide_requested=true
+- field: private.output
+  operator: contains
+  value: ime_survived=true
+- field: shown.visible
+  operator: equals
+  value: true
+- field: read.text
+  operator: equals
+  value: 中
