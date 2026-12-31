@@ -26,6 +26,18 @@ static void reseal(std::string& data) {
     auto crc=detail::checksum(data);
     for (unsigned i=0;i<4;++i) data[28+i]=static_cast<char>(crc>>(i*8));
 }
+static void check_checksum(std::string_view data) {
+    // Every block remainder must match the plain bitwise CRC-32.
+    for (std::size_t size=32;size<=data.size() && size<32+50;++size) {
+        Row expected=0xffffffffu;
+        for (std::size_t i=0;i<size;++i) {
+            if (i>=28 && i<32) continue;
+            expected^=static_cast<unsigned char>(data[i]);
+            for (unsigned j=0;j<8;++j) expected=(expected>>1)^((expected&1)?0xedb88320u:0u);
+        }
+        assert(detail::checksum(data.substr(0,size))==~expected);
+    }
+}
 static void reject_resealed(std::string data) {
     reseal(data);
     reject(data);
@@ -232,6 +244,11 @@ int main(int argc, char** argv) {
     for (auto n: {10u,reverse,buckets,buckets+2048u,buckets+2050u}) {
         auto bad=bytes; bad[n]=static_cast<char>(255); reject_resealed(bad);
     }
+    check_checksum(bytes);
+    // Every row must appear exactly once in each order.
+    auto repeated=bytes;
+    repeated.replace(reverse+2,2,repeated,reverse,2);
+    reject_resealed(repeated);
     auto surrogate=bytes;
     surrogate[37]=static_cast<char>(0xd8);
     reject_resealed(surrogate);
