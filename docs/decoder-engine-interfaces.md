@@ -155,10 +155,10 @@ Derivations generate_tw_simplified(const Derivations& traditional,
 |---|---|---|
 | 主線（凍結） | `types.hpp`、`docs/decoder-engine-interfaces.md`、`testpilot/liu_kai_testpilot/decoder.py`、`testpilot/tests/test_decoder.py`、workload 的 `run.py` | 變動前先協調，指定單一修改者 |
 | 主線 | `gen.cpp`、規則標頭、`data/roots*`、`data/components*`、既有 `shared/decoder/{formula,primary,terminal}.hpp` | 產表、取根、筆跡重採樣、規則、字根與部件，整合下列模組 |
-| 主線 | `rules.py`、上表主線四個 workload、`testpilot/tests/test_engine_main_*.py`、`docs/decoder-testpilot.md`、`changelog.d/46-engine-step0.md` 與 `changelog.d/46-engine-main-*.md` | S3、S4、S5、S7 與整合驗證 |
+| 主線 | `rules.py`、上表主線四個 workload、`testpilot/tests/test_engine_main_*.py`、`docs/decoder-testpilot.md`與主線的 changelog fragment（已彙整進 `CHANGELOG.md` 0.2.0） | S3、S4、S5、S7 與整合驗證 |
 | 第二線 | `scope.hpp`、`nonhan.hpp`、`conversion.hpp`、`order.cpp`、`compare.py` | 三個模組的實作、排序與比對。凍結的函式簽名變動前須協調 |
 | 第二線 | `data/{scope,shortcuts,literal,exclude,order}.tsv` | 四模式收字、例外與排序資料。例外由主線提案、使用者簽核後才寫入 |
 | 第二線 | `testpilot/liu_kai_testpilot/decoder_cases/decoder-engine-*.yaml`、上表第二線五個 workload、`testpilot/tests/test_engine_second_*.py` | S1 管線與編譯、S2、S6、S8。只有使用者裁決後才能改期望值 |
-| 第二線 | 外部資料下載與查核工具、編譯案的 CI 設定、`docs/decoder-engine-second-*.md`、`changelog.d/46-engine-second-*.md` | 公開資料、授權、工具鏈與驗收文件 |
+| 第二線 | 外部資料下載與查核工具、編譯案的 CI 設定、`docs/decoder-engine-second-*.md`與第二線的 changelog fragment（已彙整進 `CHANGELOG.md` 0.2.0） | 公開資料、授權、工具鏈與驗收文件 |
 
 兩條線各用自己的 worktree、TestPilot 虛擬環境與報告目錄，先核對外掛及 workload 來源。共用資料只讀。S1 由主線交付 `gen`、第二線交付 `order` 和 `compare`。S6 由第二線先以合成資料測試，再用 S4、S5 成果共同驗收。S8 由第二線驗收，缺陷交還該檔擁有者。產品啟用、平台整合與刪除舊表均在本步驟範圍之外。
