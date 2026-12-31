@@ -85,6 +85,16 @@ class NoticeTests(unittest.TestCase):
                 self.assertNotEqual(self.build(commit).returncode, 0)
                 self.assertFalse(self.output.exists())
 
+    def test_wix_license_source_is_never_overwritten(self):
+        source = ROOT / "windows/native/wix/ui/LICENSE.TXT"
+        before = source.read_bytes()
+        self.output = source
+        try:
+            self.assertNotEqual(self.build(COMMIT, "--windows-installer").returncode, 0)
+            self.assertEqual(source.read_bytes(), before)
+        finally:
+            source.write_bytes(before)
+
     def test_tampered_license_is_rejected(self):
         source = self.work / "truncated.txt"
         source.write_bytes(b"GNU GENERAL PUBLIC LICENSE")

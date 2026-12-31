@@ -96,7 +96,7 @@ def main():
     args = parser.parse_args()
     try:
         target = args.output.resolve()
-        if target in (READINGS.resolve(), PUBLIC_INPUTS.resolve()) or target.is_relative_to(LICENSES.resolve()):
+        if target in (READINGS.resolve(), PUBLIC_INPUTS.resolve(), WIX_LICENSE.resolve()) or target.is_relative_to(LICENSES.resolve()):
             parser.error("output must differ from the notice sources")
         content = notices(args.commit)
         if args.windows_installer:
