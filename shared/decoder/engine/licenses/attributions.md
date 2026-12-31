@@ -1,8 +1,10 @@
 ## 字表的資料來源與授權
 
+第二層產表時參考下列拆字與筆畫資料，成品不含這些資料的內容。`overflow.a2` 每筆只記錄字碼、Unicode 碼位與順序，字頻欄位固定為 0，未收錄 IDS 拆字式或筆畫路徑。引擎未使用上游程式碼。下列來源聲明、致謝與授權全文隨產品附上。這是專案判斷，不是法律意見。
+
 ### Unicode Unihan Database 17.0.0
 
-字表使用 `Unihan.zip` 內的筆畫數、Big5 對應、讀音、字頻和簡繁對應資料。打繁出簡依 `kSimplifiedVariant` 轉換。此資料適用上列 [Unicode License v3](https://www.unicode.org/license.txt)。
+產表時使用 `Unihan.zip` 內的筆畫數、Big5 對應、讀音、字頻和簡繁對應資料。打繁出簡依 `kSimplifiedVariant` 轉換。此資料適用上列 [Unicode License v3](https://www.unicode.org/license.txt)。
 
 ```text
 Unicode Character Database
@@ -13,7 +15,7 @@ For terms of use and license, see https://www.unicode.org/terms_of_use.html
 
 ### CHISE／CJKVI（GPL-2.0-or-later）
 
-字表使用 CJKVI 的 `ids.txt` 判斷漢字結構。[CJKVI 授權說明](https://github.com/cjkvi/cjkvi-ids/blob/86b4d16159f0079437870408f0ca186e529015db/README.md#licenses) 指定此檔沿用 CHISE 的授權條款。以下保留原檔聲明與 [CHISE-IDS 的授權和致謝](https://github.com/chise/ids/blob/705448fa48702f98de8a23bd69349028270c9814/README.md#license)，GNU General Public License 第 2 版全文附於後方。
+產表時參考 CJKVI 的 `ids.txt` 判斷漢字結構。[CJKVI 授權說明](https://github.com/cjkvi/cjkvi-ids/blob/86b4d16159f0079437870408f0ca186e529015db/README.md#licenses) 指定此檔沿用 CHISE 的授權條款。以下保留原檔聲明與 [CHISE-IDS 的授權和致謝](https://github.com/chise/ids/blob/705448fa48702f98de8a23bd69349028270c9814/README.md#license)，GNU General Public License 第 2 版全文附於後方。
 
 ```text
 # Copyright (c) 2014-2017 CJKVI Database
@@ -46,7 +48,7 @@ Taipei, Taiwan.
 
 ### AnimCJK 與 Make Me a Hanzi（Arphic Public License）
 
-繁中和日文字表取用 AnimCJK 的 `graphicsZhHant.txt`、`graphicsJa.txt`，簡中字表取用 Make Me a Hanzi 的 `graphics.txt`。以下摘錄 [AnimCJK 聲明](https://github.com/parsimonhi/animCJK/blob/5bcfadee2ecdea8f87bea22fef6985017b116191/licenses/COPYING.txt) 和 [Make Me a Hanzi 聲明](https://github.com/skishore/makemeahanzi/blob/bddc96d41bef78427ed0e034e9f7e31d71fd1b92/COPYING) 的筆畫資料來源與授權，Arphic Public License 全文附於後方。
+產生繁中和日文字表時參考 AnimCJK 的 `graphicsZhHant.txt`、`graphicsJa.txt`，產生簡中字表時參考 Make Me a Hanzi 的 `graphics.txt`。以下摘錄 [AnimCJK 聲明](https://github.com/parsimonhi/animCJK/blob/5bcfadee2ecdea8f87bea22fef6985017b116191/licenses/COPYING.txt) 和 [Make Me a Hanzi 聲明](https://github.com/skishore/makemeahanzi/blob/bddc96d41bef78427ed0e034e9f7e31d71fd1b92/COPYING) 的筆畫資料來源與授權，Arphic Public License 全文附於後方。
 
 ```text
 AnimCJK project - Copyright 2016-2026 - FM&SH
