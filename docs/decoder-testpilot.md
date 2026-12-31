@@ -303,7 +303,7 @@ python shared/decoder/engine/build_product_index.py --cache build/decoder/public
 
 Linux 可使用 `python3`。指令依[固定公開輸入清單](../shared/decoder/engine/public-inputs.json)下載、核對 SHA-256，並以核對過的原始檔填入本機快取。再次執行會重驗快取；缺檔才下載，雜湊不符會停止，移除損壞檔後可重跑。產表和排序在輸出目錄下的暫存目錄執行，完成後只留下通過核准雜湊 `3f1de18e3e25524d14e71602272f21d95a039af905664f571647283415b07e6a` 的第一層索引、同目錄的第二層索引和公開輸入快取。產品生成無須 `windows/assets/dictionary.tsv`、私有資料或相容重建例外表。
 
-兩端封裝的 `compile_index.py product --overflow` 會再核對兩個雜湊。第二層 `overflow.a2` 的 SHA-256 為 `cad1a0331dbe6852c40e2ba38a52cf1735e1060ebffd6fa057fe95420c5a22b5`。兩端隨附的 `THIRD_PARTY_NOTICES.md` 由 `build_notices.py` 依提交、固定輸入和授權原文產生。
+兩端封裝的 `compile_index.py product --overflow` 會再核對兩個雜湊。第二層 `overflow.a2` 的 SHA-256 為 `cad1a0331dbe6852c40e2ba38a52cf1735e1060ebffd6fa057fe95420c5a22b5`。兩端隨附的 `THIRD_PARTY_NOTICES.md` 由 `build_notices.py` 依提交、固定輸入和授權原文產生。Windows 建置另加 `--windows-installer`，在共用內容後附上 WiX Toolset 的授權與原始碼位置，Android 不含這一段。
 
 兩層合計每碼至多 20 字。繁中 `a` 依序列出「對、奪」，`aby` 可輸出「坐」。原有輔選優先。第二層缺失或損壞時仍可使用第一層，Windows 發出偵錯訊息，Android 在字表報告說明。共用契約資料見 [layers.tsv](../shared/testdata/decoder/layers.tsv)，`decoder-engine-release` 另核對全表與選字。
 

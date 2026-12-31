@@ -21,9 +21,9 @@ class NoticeTests(unittest.TestCase):
         self.work = Path(temporary.name)
         self.output = self.work / "assets/THIRD_PARTY_NOTICES.md"
 
-    def build(self, commit=COMMIT):
+    def build(self, commit=COMMIT, *options):
         return subprocess.run(
-            [sys.executable, "-I", "-S", "-B", "-X", "utf8", SCRIPT, "--commit", commit, "--output", self.output],
+            [sys.executable, "-I", "-S", "-B", "-X", "utf8", SCRIPT, "--commit", commit, "--output", self.output, *options],
             cwd=self.work, capture_output=True, encoding="utf-8",
         )
 
@@ -62,11 +62,38 @@ class NoticeTests(unittest.TestCase):
                        "AnimCJK project - Copyright", "Make Me a Hanzi", "Arphic PL UKai"):
             self.assertIn(marker, text)
 
+    def test_only_the_windows_installer_carries_the_wix_notice(self):
+        self.assertEqual(self.build().returncode, 0)
+        shared = self.output.read_text(encoding="utf-8")
+        self.assertNotIn("WiX", shared)
+        result = self.build(COMMIT, "--windows-installer")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        text = self.output.read_text(encoding="utf-8")
+        self.assertTrue(text.startswith(shared))
+        wix = text.removeprefix(shared)
+        license = (ROOT / "windows/native/wix/ui/LICENSE.TXT").read_text(encoding="utf-8")
+        for marker in (license.rstrip(), "Copyright (c) .NET Foundation and contributors. All rights reserved.",
+                       "https://github.com/wixtoolset/wix/tree/v6.0.2",
+                       f"https://github.com/hamanpaul/liu-kai/tree/{COMMIT}/windows/native/wix"):
+            self.assertIn(marker, wix)
+        script = (ROOT / "windows/native/build-fresh-release.ps1").read_text(encoding="utf-8")
+        self.assertIn('build_notices.py" --windows-installer --commit', script)
+
     def test_short_or_invalid_commit_writes_nothing(self):
         for commit in (COMMIT[:7], COMMIT.upper(), COMMIT + "\n", "g" * 40):
             with self.subTest(commit=commit):
                 self.assertNotEqual(self.build(commit).returncode, 0)
                 self.assertFalse(self.output.exists())
+
+    def test_wix_license_source_is_never_overwritten(self):
+        source = ROOT / "windows/native/wix/ui/LICENSE.TXT"
+        before = source.read_bytes()
+        self.output = source
+        try:
+            self.assertNotEqual(self.build(COMMIT, "--windows-installer").returncode, 0)
+            self.assertEqual(source.read_bytes(), before)
+        finally:
+            source.write_bytes(before)
 
     def test_tampered_license_is_rejected(self):
         source = self.work / "truncated.txt"
