@@ -6,7 +6,7 @@
 
 - 上游整份資料與生成字表均不提交至 Git。發行建置取得固定版本的公開原檔並核對 SHA-256，快取命中時也重驗雜湊。
 - 第一層與 repo 已公開的字表相同。改由引擎生成第一層不增加新的散布內容。
-- 第二層產表時參考上游的拆字與筆畫資料，成品不含這些資料的內容。`overflow.a2` 每筆只記錄字碼、Unicode 碼位、字頻與順序，未收錄 IDS 拆字式或筆畫路徑。引擎未使用上游程式碼。Windows 安裝檔與 Android APK 均隨附 CHISE／CJKVI（GPL-2.0-or-later）、Arphic Public License、Unicode License 的來源聲明、致謝與授權全文，並列出發行 commit 和固定輸入。兩端封裝時由 [build_notices.py](../shared/decoder/engine/build_notices.py) 產生同一份聲明。
+- 第二層產表時參考上游的拆字與筆畫資料，成品不含這些資料的內容。`overflow.a2` 每筆只記錄字碼、Unicode 碼位與順序，字頻欄位固定為 0，未收錄 IDS 拆字式或筆畫路徑。引擎未使用上游程式碼。Windows 安裝檔與 Android APK 均隨附 CHISE／CJKVI（GPL-2.0-or-later）、Arphic Public License、Unicode License 的來源聲明、致謝與授權全文，並列出發行 commit 和固定輸入。兩端封裝時由 [build_notices.py](../shared/decoder/engine/build_notices.py) 產生同一份聲明。
 - 擴充字檔不進產品。
 - 專案程式碼授權（根目錄 `LICENSE`）在本次裁決範圍之外，待使用者決定。
 
@@ -41,7 +41,7 @@ TestPilot 的路徑相對於 `LIUKAI_BENCH_DATA/inputs/`。產品建置把 U、I
 - **CJKVI／CHISE** 的 IDS 拆字資料受上游條款約束。CJKVI 固定版 README 對 `ids.txt` 指向 CHISE。CHISE 固定版的套件聲明是 GPL 第 2 版或更新版，並說明部分 `IDS-UCS*` 資料源自 CDP。CDP 的逐筆來源與額外權利屬未查核。GPL 第 2 版第 0 節規定，程式輸出僅在內容本身構成基於原作的作品時受 GPL 約束。該授權也涵蓋依 GPL 發布的非程式作品，重製或改編 IDS 受保護的內容後散布，仍須依選用的 GPL 版本提供對應來源與授權。 [CJKVI 固定版 README](https://github.com/cjkvi/cjkvi-ids/tree/86b4d16159f0079437870408f0ca186e529015db#licenses) · [CHISE 固定版 README](https://github.com/chise/ids/blob/705448fa48702f98de8a23bd69349028270c9814/README.md#license) · [GPL 第 2 版](https://www.gnu.org/licenses/old-licenses/gpl-2.0.html)
 - **AnimCJK／Make Me a Hanzi** 的三份筆畫檔皆由各自固定版的 `COPYING` 指定 Arphic Public License。Arphic 條款將字形修改及格式轉換納入衍生字型。散布受其約束的修改版須保留授權、在每份修改檔顯著標明修改內容與時間，並提供適用同條款的完整修改版。產表時參考筆畫中線與幾何資料，第二層成品只收錄推算出的字碼及排序所需資料，未收錄上游筆畫路徑或字形。 [AnimCJK 固定版 COPYING](https://github.com/parsimonhi/animCJK/blob/5bcfadee2ecdea8f87bea22fef6985017b116191/licenses/COPYING.txt) · [Arphic Public License](https://github.com/parsimonhi/animCJK/blob/5bcfadee2ecdea8f87bea22fef6985017b116191/licenses/APL/english/ARPHICPL.TXT) · [Make Me a Hanzi 固定版 COPYING](https://github.com/skishore/makemeahanzi/blob/bddc96d41bef78427ed0e034e9f7e31d71fd1b92/COPYING)
 
-台灣《著作權法》第 10-1 條的保護範圍限於著作的表達，概念、原理及操作方法不在此範圍內。自由軟體基金會的 GPL FAQ 說明，程式把輸入轉成另一種形式時，輸出沿用輸入的著作權狀態。本專案判斷該說明不適用於這裡的 IDS 產碼，因為字碼無法還原原始拆字式。目前未找到直接處理此類字碼資料的判例。 [著作權法第 10-1 條](https://law.moj.gov.tw/LawClass/LawSingle.aspx?pcode=J0070017&flno=10.1) · [GPL FAQ](https://www.gnu.org/licenses/gpl-faq.html#GPLOutput)
+台灣《著作權法》第 10-1 條的保護範圍限於著作的表達，概念、原理及操作方法不在此範圍內。自由軟體基金會的 GPL FAQ 說明，程式把輸入轉成另一種形式時，輸出沿用輸入的著作權狀態。本專案的解讀是，成品只有推算出的字碼，沒有保留 IDS 的內容，因此不沿用其著作權狀態。FAQ 並未明文列出這種情況，這項解讀仍未確定。目前也未找到直接處理此類字碼資料的判例。 [著作權法第 10-1 條](https://law.moj.gov.tw/LawClass/LawSingle.aspx?pcode=J0070017&flno=10.1) · [GPL FAQ](https://www.gnu.org/licenses/gpl-faq.html#GPLOutput)
 
 ## 工作程式讀取的資料
 
