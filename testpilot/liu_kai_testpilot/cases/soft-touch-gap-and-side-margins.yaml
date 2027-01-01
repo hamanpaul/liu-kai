@@ -31,7 +31,7 @@ steps:
   target: EMU
   key: q
   screen_x: 54
-  screen_y: 1592
+  screen_y: 1529
   ack: false
 - id: q-slot-gap
   action: tap_point
@@ -56,14 +56,14 @@ steps:
   target: EMU
   key: q
   screen_x: 300
-  screen_y: 1769
+  screen_y: 1706
   ack: false
 - id: candidate-bar
   action: tap_point
   target: EMU
   key: q
   screen_x: 500
-  screen_y: 1550
+  screen_y: 1487
   ack: false
 - id: trace
   action: touch_trace

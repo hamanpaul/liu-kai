@@ -38,7 +38,7 @@ steps:
   target: EMU
   key: q
   screen_x: 54
-  screen_y: 1592
+  screen_y: 1529
   duration_ms: 700
 - id: restore-traditional-space-swipe
   action: swipe_key
