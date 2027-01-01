@@ -2134,6 +2134,15 @@ static int test_report_summary_and_two_entry_zip() {
     CHECK(h.enabled(SettingsWindow::ID_DOCTOR_REPORT_SAVE));
     CHECK(h.text(SettingsWindow::ID_DOCTOR_REPORT_SUMMARY) == summary);
 
+    // 選到草稿暫存檔本身：擋下，內容不變。
+    h.doctor.queue_picker(h.draft_file());
+    CHECK(click(h.ctl(SettingsWindow::ID_DOCTOR_REPORT_SAVE)));
+    CHECK(pump_messages_until(h.hwnd, [&] { return h.doctor.picker_calls() == 4; }));
+    CHECK(pump_probe(h.hwnd));
+    CHECK(contains(h.text(SettingsWindow::ID_DOCTOR_RESULT), L"請另選位置"));
+    CHECK(read_bytes(h.draft_file()) == zip);
+    CHECK(h.enabled(SettingsWindow::ID_DOCTOR_REPORT_SAVE));
+
     // 同一份草稿另存成功。
     const fs::path report = h.temp.path() / L"report.zip";
     h.doctor.queue_picker(report);
