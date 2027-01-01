@@ -49,7 +49,10 @@ internal class RuleReportSection(
         // 以 application context 寫檔，Activity 因旋轉重建後仍能完成；畫面已銷毀則不更新文字。
         val context = activity.applicationContext
         background({
-            RuleReportHeader.export(context.assets.open(asset), context.contentResolver.openOutputStream(uri, "wt"))
+            // 輸出端開不起來時，也要關閉已開啟的來源。
+            context.assets.open(asset).use {
+                RuleReportHeader.export(it, context.contentResolver.openOutputStream(uri, "wt"))
+            }
         }) { result ->
             message.text = result.fold(
                 { "差異清單已匯出。" },

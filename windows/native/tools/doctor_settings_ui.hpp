@@ -373,6 +373,9 @@ private:
         const auto destination = hooks_.pick_save_path(window_);
         modal_ = false;
         if (!destination) return show_result(L"已取消另存；本機錯誤回報草稿仍保留。");
+        // 存成功後會刪除草稿暫存檔，選到同一個檔案等於把回報刪掉。
+        if (std::error_code error; std::filesystem::equivalent(*destination, draft_->file, error))
+            return show_result(L"這個檔案是草稿的暫存檔，請另選位置；草稿仍保留。");
         std::string doctor_zip;
         if (!read_draft(&doctor_zip)) {
             discard_draft(L"回報草稿的暫存檔已遺失或被更動，已清除草稿；原始 Doctor 診斷仍保留，請重新匯出。");
