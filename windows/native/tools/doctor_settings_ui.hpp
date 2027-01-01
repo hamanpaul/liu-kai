@@ -298,7 +298,9 @@ private:
                 runtime_report_ = false;
                 runtime_notice_ = L"選取的時間範圍內沒有對應的診斷記錄，未產生本機錯誤回報。";
                 restore_user_mark();
-                return void(send(Command::Cancel));
+                // 送不出取消時不留下過時說明。
+                if (!send(Command::Cancel)) runtime_notice_.clear();
+                return;
             }
             return runtime_report_ ? store_report_draft() : save_or_cancel();
         } else if (succeeded && command == Command::Cancel && !runtime_notice_.empty()) {
