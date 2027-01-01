@@ -71,14 +71,15 @@ related_enter_space=0
 '@, $utf8)
 if (-not (Get-Process ctfmon -ErrorAction SilentlyContinue)) { Start-Process ctfmon.exe; Start-Sleep 2 }
 
-$settingsExe = (Get-ChildItem $env:ProgramFiles -Recurse -Filter LiuKaiSettings.exe | Select-Object -First 1).FullName
+$settingsExe = (Get-ChildItem (Join-Path $env:ProgramFiles 'LiuKai') -Recurse -Filter LiuKaiSettings.exe | Select-Object -First 1).FullName
 $wtExe = $null
 $sessionRoot = New-Item -ItemType Directory -Force (Join-Path $Downloads 'session')
 
 function Wait-For([string]$what, [scriptblock]$test, [int]$seconds = 20) {
     for ($i = 0; $i -lt $seconds * 5; $i++) {
         $value = & $test
-        if ($value -and $value -ne [IntPtr]::Zero) { return $value }
+        # [bool][IntPtr]::Zero 是 True，布林值也不能直接和 IntPtr 比較，所以只對 IntPtr 排除零值。
+        if ($value -and -not ($value -is [IntPtr] -and $value -eq [IntPtr]::Zero)) { return $value }
         Start-Sleep -Milliseconds 200
     }
     throw "逾時：$what"
@@ -183,6 +184,7 @@ function Wait-ImeLoaded([string[]]$names) {
     if (-not (& $loaded)) {   # 新程序尚未載入時，在前景重新啟用一次並重查
         [TerminalKeys]::Activate($clsid, $profile) | Out-Null
         Start-Sleep 2
+        $process.Refresh()   # 模組清單會快取
         if (-not (& $loaded)) { throw "輸入法沒有載入 $($process.ProcessName)" }
     }
 }
