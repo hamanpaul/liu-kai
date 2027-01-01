@@ -7,7 +7,12 @@ import android.widget.TextView
 import java.util.concurrent.Executors
 
 /** 拆字規則與字表差異：只查閱與匯出，與 Doctor 收集開關無關。 */
-internal class RuleReportSection(private val activity: Activity, root: LinearLayout) {
+internal class RuleReportSection(
+    private val activity: Activity,
+    root: LinearLayout,
+    private val asset: String = RuleReportHeader.ASSET,
+    private val chooser: () -> Unit = { activity.createDocument(FILE_NAME, EXPORT_REQUEST, MIME_TYPE) },
+) {
     private val io = Executors.newSingleThreadExecutor()
     private val summary: TextView
     private val message: TextView
@@ -19,7 +24,7 @@ internal class RuleReportSection(private val activity: Activity, root: LinearLay
         root.label("差異清單只供查閱，不含你的輸入內容")
         root.button("匯出差異清單") {
             try {
-                activity.createDocument(FILE_NAME, EXPORT_REQUEST, MIME_TYPE)
+                chooser()
             } catch (_: RuntimeException) {
                 message.text = "無法開啟儲存位置，請稍後重試。"
             }
@@ -27,7 +32,7 @@ internal class RuleReportSection(private val activity: Activity, root: LinearLay
         message = root.label()
         message.setTextIsSelectable(true)
         background({
-            activity.assets.open(RuleReportHeader.ASSET).use(RuleReportHeader::read)
+            activity.assets.open(asset).use(RuleReportHeader::read)
         }) { loaded ->
             summary.text = loaded.getOrNull()?.joinToString("\n") ?: "找不到內建的差異報告"
         }
@@ -44,7 +49,7 @@ internal class RuleReportSection(private val activity: Activity, root: LinearLay
         // 以 application context 寫檔，Activity 因旋轉重建後仍能完成；畫面已銷毀則不更新文字。
         val context = activity.applicationContext
         background({
-            RuleReportHeader.export(context.assets.open(RuleReportHeader.ASSET), context.contentResolver.openOutputStream(uri, "wt"))
+            RuleReportHeader.export(context.assets.open(asset), context.contentResolver.openOutputStream(uri, "wt"))
         }) { result ->
             message.text = result.fold(
                 { "差異清單已匯出。" },
@@ -65,7 +70,7 @@ internal class RuleReportSection(private val activity: Activity, root: LinearLay
         activity.runOnUiThread { if (!detached) show(result) }
     }
 
-    private companion object {
+    internal companion object {
         const val EXPORT_REQUEST = 4
         const val FILE_NAME = "liu-kai-rule-report.tsv"
         const val MIME_TYPE = "text/tab-separated-values"

@@ -34,6 +34,8 @@ import com.hamanpaul.liukai.doctor.DoctorUiResult
 import com.hamanpaul.liukai.settings.DoctorLocalReportSection
 import com.hamanpaul.liukai.settings.DoctorSettingsSection
 import com.hamanpaul.liukai.settings.PerformanceSettingsSection
+import com.hamanpaul.liukai.settings.RuleReportHeader
+import com.hamanpaul.liukai.settings.RuleReportSection
 import com.hamanpaul.liukai.settings.SettingsActivity
 
 /** 設定頁診斷區塊與鍵盤狀態列遇到失效草稿、取消選檔、畫面已關閉時的行為；草稿都是合成的，不寫出任何檔案。 */
@@ -68,8 +70,80 @@ internal object SettingsBoundaryDeviceProbe {
             inst.runOnMainSync { activity.finish() }
             inst.waitForIdleSync()
         }
+        checks += ruleReport(inst)
         checks += SettingsRaceDeviceProbe.run(inst)
         return "Settings boundaries verified: checks=$checks."
+    }
+
+    /** 規則差異報告：取消、無 Uri、成功、寫入失敗、選檔啟動失敗、缺檔、detach 後仍寫完；檔案只寫進 app 快取目錄。 */
+    private fun ruleReport(inst: Instrumentation): Int {
+        val context = inst.targetContext
+        val expected = context.assets.open(RuleReportHeader.ASSET).use { it.readBytes() }
+        val activity = inst.startActivitySync(
+            Intent(context, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK),
+        ) as SettingsActivity
+        var checks = 0
+        fun <T> main(block: () -> T): T { var out: Any? = null; inst.runOnMainSync { out = block() }; @Suppress("UNCHECKED_CAST") return out as T }
+        fun await(page: Page, text: String) {
+            val end = System.currentTimeMillis() + 10_000
+            while (System.currentTimeMillis() < end) {
+                if (main { runCatching { page.expect(text) }.isSuccess }) { checks++; return }
+                Thread.sleep(50)
+            }
+            error("timeout waiting for \"$text\"")
+        }
+        val dir = java.io.File(context.cacheDir, "rule-report-probe").apply { mkdirs() }
+        try {
+            // 解析：缺檔頭與 CRLF。
+            check(RuleReportHeader.parse("# a\n# b") == null)
+            check(RuleReportHeader.parse((1..7).joinToString("\r\n") { "# L$it" })?.size == 5)
+            check(runCatching { RuleReportHeader.export(null, java.io.ByteArrayOutputStream()) }.isFailure)
+            check(runCatching { RuleReportHeader.export(java.io.ByteArrayInputStream(ByteArray(0)), null) }.isFailure)
+            checks += 4
+
+            val page = Page(activity)
+            val section = main { RuleReportSection(activity, page.root) }
+            await(page, "覆蓋率")
+            check(main { !section.onActivityResult(RuleReportSection.EXPORT_REQUEST + 100, Activity.RESULT_OK, picked) })
+            check(main { section.onActivityResult(RuleReportSection.EXPORT_REQUEST, Activity.RESULT_CANCELED, null) })
+            page.expect("已取消匯出")
+            check(main { section.onActivityResult(RuleReportSection.EXPORT_REQUEST, Activity.RESULT_OK, null) })
+            page.expect("已取消匯出")
+
+            val okFile = java.io.File(dir, "ok.tsv")
+            check(main { section.onActivityResult(RuleReportSection.EXPORT_REQUEST, Activity.RESULT_OK, Intent().setData(Uri.fromFile(okFile))) })
+            await(page, "差異清單已匯出。")
+            check(okFile.readBytes().contentEquals(expected))
+
+            val bad = Uri.fromFile(java.io.File(dir, "no-such-dir/x.tsv"))
+            check(main { section.onActivityResult(RuleReportSection.EXPORT_REQUEST, Activity.RESULT_OK, Intent().setData(bad)) })
+            await(page, "匯出失敗")
+            checks += 5
+
+            // detach 後已送出的寫入仍寫完，且不再更新畫面。
+            val lateFile = java.io.File(dir, "late.tsv")
+            main {
+                section.onActivityResult(RuleReportSection.EXPORT_REQUEST, Activity.RESULT_OK, Intent().setData(Uri.fromFile(lateFile)))
+                section.detach()
+            }
+            val end = System.currentTimeMillis() + 10_000
+            while (System.currentTimeMillis() < end && !(lateFile.exists() && lateFile.length() == expected.size.toLong())) Thread.sleep(50)
+            check(lateFile.readBytes().contentEquals(expected))
+            checks++
+
+            // 選檔啟動失敗與內建報告缺檔。
+            val page2 = Page(activity)
+            main { RuleReportSection(activity, page2.root, "missing-rule-report.tsv") { throw IllegalStateException("no picker") } }
+            await(page2, "找不到內建的差異報告")
+            main { page2.click("匯出差異清單") }
+            page2.expect("無法開啟儲存位置")
+            checks++
+        } finally {
+            dir.deleteRecursively()
+            inst.runOnMainSync { activity.finish() }
+            inst.waitForIdleSync()
+        }
+        return checks
     }
 
     private fun localReport(activity: Activity, doctor: AndroidDoctorController): Int {
