@@ -1676,6 +1676,71 @@ static int test_queue_drain_uses_canonical_codec_and_suppresses_private_input() 
     return 0;
 }
 
+static EventRecord edit_event(
+    const ManualDoctorClock &clock, Event event, ScopeClass scope,
+    std::uint64_t operation, std::int32_t result) {
+    auto record = queue_event(
+        clock, event, scope, operation, DoctorCallbackSource::SlotForward);
+    record.result_code = result;
+    return record;
+}
+
+static int test_only_ordinary_applied_failure_is_remembered_and_taken_once() {
+    TempDirectory temporary;
+    ManualDoctorClock clock;
+    ProcessProducer producer;
+    CHECK(producer.ensure());
+    auto opened = DoctorRuntimeHolder::open(
+        temporary.path() / "store", kBuild, clock, DoctorStoreLimits::defaults());
+    CHECK(opened.ok());
+    auto &runtime = *opened.holder;
+    CHECK(runtime.attach(GetCurrentProcessId(), producer.process_creation()).ok());
+    CHECK(runtime.enable().ok());
+    const auto operation = producer.begin_per_key_operation(ScopeClass::Ordinary);
+    CHECK(operation != 0);
+    const auto failed = static_cast<std::int32_t>(E_FAIL);
+    const auto drain = [&](const EventRecord &record) {
+        CHECK(producer.try_write(record) == WriteResult::Written);
+        CHECK(runtime.drain().ok());
+        return 0;
+    };
+
+    // 沒有任何失敗時沒有資料。
+    CHECK(!runtime.take_edit_failure());
+    // 只有 EditRequest 失敗不算。
+    CHECK(drain(edit_event(clock, Event::EditRequest, ScopeClass::Ordinary, operation, failed)) == 0);
+    CHECK(!runtime.take_edit_failure());
+    // EditApplied 成功、被拒絕（Rejected）或無法使用都不算。
+    CHECK(drain(edit_event(clock, Event::EditApplied, ScopeClass::Ordinary, operation, S_OK)) == 0);
+    CHECK(drain(edit_event(clock, Event::EditApplied, ScopeClass::Ordinary, operation, E_ABORT)) == 0);
+    CHECK(drain(edit_event(clock, Event::EditApplied, ScopeClass::Ordinary, operation, E_NOTIMPL)) == 0);
+    // 敏感欄位的事件不會被收集，也就不會被記住。
+    CHECK(drain(edit_event(clock, Event::EditApplied, ScopeClass::Sensitive, 77, failed)) == 0);
+    CHECK(!runtime.take_edit_failure());
+    // 其他事件的失敗不算。
+    CHECK(drain(edit_event(clock, Event::KeyDown, ScopeClass::Ordinary, operation, failed)) == 0);
+    CHECK(!runtime.take_edit_failure());
+
+    // Ordinary + EditApplied + Failed 會被記住，取出即清除；較新的取代較舊的。
+    clock.advance(5);
+    CHECK(drain(edit_event(clock, Event::EditApplied, ScopeClass::Ordinary, operation,
+                           static_cast<std::int32_t>(E_UNEXPECTED))) == 0);
+    const auto wall = clock.wall_utc_ms();
+    clock.advance(5);
+    CHECK(drain(edit_event(clock, Event::EditApplied, ScopeClass::Ordinary, operation, failed)) == 0);
+    const auto taken = runtime.take_edit_failure();
+    CHECK(taken);
+    CHECK(taken->result == failed);
+    CHECK(taken->time_ms > wall);
+    CHECK(!runtime.take_edit_failure());
+
+    // 資料期次換過（清除資料）後，舊的失敗不再回報。
+    CHECK(drain(edit_event(clock, Event::EditApplied, ScopeClass::Ordinary, operation, failed)) == 0);
+    CHECK(runtime.clear().ok());
+    CHECK(!runtime.take_edit_failure());
+    return 0;
+}
+
 static int check_dictionary_load_mapping(
     const fs::path &root,
     std::int32_t platform_result,
@@ -2295,6 +2360,7 @@ constexpr TestCase kTests[] = {
         test_dictionary_load_mapping_and_gate,
     },
     {"phase-event-mapping", test_phase_events_share_operation_and_mapping},
+    {"edit-failure-remembered-once", test_only_ordinary_applied_failure_is_remembered_and_taken_once},
     {
         "disable-discards-queue",
         test_disable_discards_pending_queue_and_preserves_history,

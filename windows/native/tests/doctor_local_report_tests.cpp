@@ -55,6 +55,15 @@ int test_summary_has_fixed_fields_in_order() {
     auto facts = sample_facts();
     facts.result_code = 0;
     CHECK(win32::to_wide(build_local_report_summary(facts)).find(L"(0x") == std::wstring::npos);
+    // 錯誤說明可帶入三種；沒有帶入時維持匯出儲存失敗。
+    for (const auto *description :
+         {kLocalReportExportFailure, kLocalReportCollectionInterrupted, kLocalReportEditFailure}) {
+        facts.description = description;
+        CHECK(win32::to_wide(build_local_report_summary(facts)).find(std::wstring(L"錯誤說明：") + description + L"\r\n") !=
+            std::wstring::npos);
+    }
+    facts = sample_facts();
+    CHECK(facts.description == kLocalReportExportFailure);
     // 超過 16 KiB 不產生摘要。
     facts.reason.assign(kLocalReportMaximumSummaryBytes, L'x');
     CHECK(build_local_report_summary(facts).empty());

@@ -22,9 +22,15 @@ namespace boshiamy::doctor {
 inline constexpr std::size_t kLocalReportMaximumSummaryBytes = 16 * 1024;
 inline constexpr char kLocalReportSummaryEntry[] = "summary.txt";
 
+inline constexpr const wchar_t kLocalReportExportFailure[] = L"匯出儲存失敗";
+inline constexpr const wchar_t kLocalReportCollectionInterrupted[] = L"診斷收集中斷";
+inline constexpr const wchar_t kLocalReportEditFailure[] = L"文字寫入失敗";
+
 /** 摘要的內容；全是固定欄位，不含輸入文字、字碼、候選字、座標或任何路徑。 */
 struct LocalReportFacts {
-    std::wstring reason;            // 儲存失敗的原因說明。
+    // 錯誤說明：匯出儲存失敗、診斷收集中斷、文字寫入失敗三選一。
+    std::wstring description = kLocalReportExportFailure;
+    std::wstring reason;            // 失敗的原因說明。
     std::int32_t result_code = 0;   // 原因的 HRESULT；0 表示沒有。
     std::wstring issue_time;        // 問題時間（本機時間）。
     std::int64_t epoch = 0;         // 資料期次。
@@ -108,7 +114,7 @@ inline std::string build_local_report_summary(const LocalReportFacts& facts) {
         text += label + L"：" + value + L"\r\n";
     };
     text += L"嘸．改 本機錯誤回報\r\n";
-    line(L"錯誤說明", L"匯出儲存失敗");
+    line(L"錯誤說明", facts.description);
     line(L"原因與 HRESULT", reason);
     line(L"問題時間", facts.issue_time);
     line(L"資料期次", std::to_wstring(facts.epoch));
