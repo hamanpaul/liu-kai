@@ -38,7 +38,7 @@ try {
     $env:PATH = (Split-Path -Parent $compiler) + ';' + $oldPath
     & $compiler @windowsTargetFlags `
         -std=c++17 -O2 -static -municode `
-        $source -lole32 -loleaut32 -luuid -ladvapi32 -o $exe
+        $source -lole32 -loleaut32 -luuid -ladvapi32 -lbcrypt -lcomdlg32 -o $exe
     if ($LASTEXITCODE -ne 0) {
         throw 'WiX BAFunctions fixture compilation failed.'
     }
