@@ -562,6 +562,8 @@ static SettingsWindowOptions doctor_options(FakeDoctor &doctor) {
     SettingsWindowOptions options;
     options.initial_page = SettingsWindowPage::Doctor;
     options.doctor = doctor.hooks();
+    // 收集中斷與文字寫入失敗的偵測會多送要求；只有專門的案例開啟。
+    options.doctor.runtime_report_offers = false;
     // 沒有要測回報的案例也不碰使用者真正的暫存位置。
     options.doctor.report_directory = []() -> std::optional<fs::path> {
         return fs::temp_directory_path() / L"liu-kai-doctor-settings-tests-unused-report";
@@ -1950,11 +1952,17 @@ struct ReportHarness {
     fs::path report_dir = temp.path() / L"report-draft";
     std::unique_ptr<SettingsWindow> window;
     HWND hwnd = nullptr;
+    bool runtime_offers = false;
+    bool no_report_directory = false;
 
     bool open() {
         auto options = doctor_options(doctor);
+        options.doctor.runtime_report_offers = runtime_offers;
         options.doctor.report_directory =
-            [dir = report_dir]() -> std::optional<fs::path> { return dir; };
+            [dir = report_dir, none = no_report_directory]() -> std::optional<fs::path> {
+                if (none) return std::nullopt;
+                return dir;
+            };
         window = std::make_unique<SettingsWindow>(
             GetModuleHandleW(nullptr), temp.path() / L"settings.conf",
             SettingsWindow::CloseCallback{}, options);
@@ -2264,12 +2272,522 @@ static int test_report_not_created_when_private_temp_fails() {
     return 0;
 }
 
+
+// ---- 規則對照 ----
+
+static const std::string kRuleReportFixture =
+    "# 規則與現行字表差異報告：測試用。\n"
+    "# 繁中：字碼列數 10、規則推得 8、符號清單 1、例外 1、多產 1、覆蓋率 80.0%、準確率 90.0%\n"
+    "# 簡中：字碼列數 20、規則推得 16、符號清單 2、例外 2、多產 2、覆蓋率 80.0%、準確率 87.5%\n"
+    "# 打繁出簡：字碼列數 30、規則推得 24、符號清單 3、例外 3、多產 3、覆蓋率 80.0%、準確率 87.5%\n"
+    "# 日文：字碼列數 40、規則推得 32、符號清單 4、例外 4、多產 4、覆蓋率 80.0%、準確率 87.5%\n"
+    "# 合計：字碼列數 100、規則推得 80、符號清單 10、例外 10、多產 10、覆蓋率 80.0%、準確率 88.0%\n"
+    "# 口徑：測試用口徑說明。\n"
+    "type\tsection\tcode\ttext\treason\n"
+    "exception\t繁中\tabc\t嘸\tliteral\n"
+    "overproduce\t簡中\tdef\t蝦\trule\n";
+
+static std::wstring rule_line(const std::string &report, int index) {
+    std::size_t start = 0;
+    for (int row = 0; row < index; ++row) start = report.find('\n', start) + 1;
+    const std::size_t end = report.find('\n', start);
+    return win32::to_wide(report.substr(start + 2, end - start - 2));
+}
+
+static SettingsWindowOptions rule_options(SettingsWindowPage page = SettingsWindowPage::RuleReport) {
+    SettingsWindowOptions options;
+    options.initial_page = page;
+    options.rule_report.load = [] { return std::optional<std::string>(kRuleReportFixture); };
+    return options;
+}
+
+static bool rule_visible(const SettingsWindow &window, int id) {
+    return (GetWindowLongPtrW(window.control(id), GWL_STYLE) & WS_VISIBLE) != 0;
+}
+
+static bool export_and_wait(SettingsWindow &window) {
+    SetWindowTextW(window.control(SettingsWindow::ID_RULE_RESULT), L"");
+    return click(window.control(SettingsWindow::ID_RULE_EXPORT)) &&
+        pump_messages_until(window.hwnd(), [&] {
+            return !control_text(window.control(SettingsWindow::ID_RULE_RESULT)).empty();
+        });
+}
+
+static int test_rule_report_shows_header_lines() {
+    OwnedTempDirectory temp;
+    SettingsWindow window(GetModuleHandleW(nullptr), temp.path() / L"settings.conf", {}, rule_options());
+    CHECK(window.create());
+    CHECK(TabCtrl_GetCurSel(window.control(SettingsWindow::ID_TAB)) == static_cast<int>(SettingsWindowPage::RuleReport));
+    CHECK(control_text(window.control(SettingsWindow::ID_RULE_TITLE)) == L"拆字規則與字表差異");
+    for (int index = 0; index < 5; ++index)
+        CHECK(control_text(window.control(SettingsWindow::ID_RULE_LINE_1 + index)) == rule_line(kRuleReportFixture, index + 1));
+    CHECK(control_text(window.control(SettingsWindow::ID_RULE_LINE_5)).rfind(L"合計：", 0) == 0);
+    CHECK(control_text(window.control(SettingsWindow::ID_RULE_NOTE)) == L"差異清單只供查閱，不含你的輸入內容");
+    CHECK(control_text(window.control(SettingsWindow::ID_RULE_EXPORT)) == L"匯出差異清單");
+    CHECK(IsWindowEnabled(window.control(SettingsWindow::ID_RULE_EXPORT)));
+    CHECK(rule_visible(window, SettingsWindow::ID_RULE_EXPORT));
+    CHECK(!rule_visible(window, SettingsWindow::ID_DEFAULT_ENGLISH));
+
+    // 報告缺少或檔頭不合時，不顯示數字、也不能匯出。
+    auto broken = rule_options();
+    broken.rule_report.load = [] { return std::optional<std::string>("type\tsection\n"); };
+    SettingsWindow missing(GetModuleHandleW(nullptr), temp.path() / L"settings.conf", {}, broken);
+    CHECK(missing.create());
+    CHECK(!IsWindowEnabled(missing.control(SettingsWindow::ID_RULE_EXPORT)));
+    CHECK(contains(control_text(missing.control(SettingsWindow::ID_RULE_LINE_1)), L"找不到"));
+    return 0;
+}
+
+static int test_rule_report_export_is_byte_identical() {
+    OwnedTempDirectory temp;
+    const fs::path destination = temp.path() / L"liu-kai-rule-report.tsv";
+    auto options = rule_options();
+    options.rule_report.pick_save_path = [&](HWND) { return std::optional<fs::path>(destination); };
+    SettingsWindow window(GetModuleHandleW(nullptr), temp.path() / L"settings.conf", {}, options);
+    CHECK(window.create());
+    CHECK(export_and_wait(window));
+    CHECK(read_bytes(destination) == kRuleReportFixture);
+    CHECK(contains(control_text(window.control(SettingsWindow::ID_RULE_RESULT)), L"已匯出"));
+    return 0;
+}
+
+static int test_rule_report_embedded_resource_matches_source() {
+    // 內嵌資源必須與 shared/decoder/rule-report.tsv 位元組相同；原始檔路徑由測試腳本以環境變數提供。
+    const wchar_t *source = _wgetenv(L"LIUKAI_RULE_REPORT_SOURCE");
+    CHECK(source && *source);
+    const auto embedded = load_embedded_rule_report();
+    CHECK(embedded.has_value());
+    CHECK(*embedded == read_bytes(fs::path(source)));
+    return 0;
+}
+
+static int test_rule_report_cancel_writes_nothing() {
+    OwnedTempDirectory temp;
+    int writes = 0;
+    auto options = rule_options();
+    options.rule_report.pick_save_path = [](HWND) { return std::optional<fs::path>(); };
+    options.rule_report.write = [&](const fs::path &, std::string_view) {
+        ++writes;
+        return DoctorStoreActionResult{};
+    };
+    SettingsWindow window(GetModuleHandleW(nullptr), temp.path() / L"settings.conf", {}, options);
+    CHECK(window.create());
+    CHECK(export_and_wait(window));
+    CHECK(writes == 0);
+    CHECK(contains(control_text(window.control(SettingsWindow::ID_RULE_RESULT)), L"已取消"));
+    CHECK(!contains(control_text(window.control(SettingsWindow::ID_RULE_RESULT)), L"已匯出"));
+    return 0;
+}
+
+static int test_rule_report_write_failure_is_reported() {
+    OwnedTempDirectory temp;
+    // 注入的寫入失敗。
+    auto options = rule_options();
+    options.rule_report.pick_save_path = [&](HWND) { return std::optional<fs::path>(temp.path() / L"a.tsv"); };
+    options.rule_report.write = [](const fs::path &, std::string_view) {
+        return DoctorStoreActionResult{DoctorStoreFailure::DiskFull, static_cast<std::int32_t>(0x80070070)};
+    };
+    SettingsWindow window(GetModuleHandleW(nullptr), temp.path() / L"settings.conf", {}, options);
+    CHECK(window.create());
+    CHECK(export_and_wait(window));
+    CHECK(contains(control_text(window.control(SettingsWindow::ID_RULE_RESULT)), L"失敗"));
+    CHECK(!contains(control_text(window.control(SettingsWindow::ID_RULE_RESULT)), L"已匯出"));
+    // 預設寫入到不存在的資料夾：真的失敗，也沒有留下檔案。
+    const fs::path missing = temp.path() / L"no-such-dir" / L"a.tsv";
+    auto real = rule_options();
+    real.rule_report.pick_save_path = [&](HWND) { return std::optional<fs::path>(missing); };
+    SettingsWindow second(GetModuleHandleW(nullptr), temp.path() / L"settings.conf", {}, real);
+    CHECK(second.create());
+    CHECK(export_and_wait(second));
+    CHECK(contains(control_text(second.control(SettingsWindow::ID_RULE_RESULT)), L"失敗"));
+    CHECK(!fs::exists(missing));
+    return 0;
+}
+
+static void switch_tab(SettingsWindow &window, int tab) {
+    HWND tabs = window.control(SettingsWindow::ID_TAB);
+    TabCtrl_SetCurSel(tabs, tab);
+    NMHDR header{tabs, static_cast<UINT_PTR>(SettingsWindow::ID_TAB), TCN_SELCHANGE};
+    SendMessageW(window.hwnd(), WM_NOTIFY, SettingsWindow::ID_TAB, reinterpret_cast<LPARAM>(&header));
+}
+
+static int test_rule_report_tab_switch_keeps_other_pages() {
+    OwnedTempDirectory temp;
+    SettingsWindow window(GetModuleHandleW(nullptr), temp.path() / L"settings.conf", {},
+                          rule_options(SettingsWindowPage::General));
+    CHECK(window.create());
+    CHECK(TabCtrl_GetItemCount(window.control(SettingsWindow::ID_TAB)) == 5);
+    const bool shift = IsDlgButtonChecked(window.hwnd(), SettingsWindow::ID_SHIFT) == BST_CHECKED;
+    SendMessageW(window.control(SettingsWindow::ID_SHIFT), BM_SETCHECK, shift ? BST_UNCHECKED : BST_CHECKED, 0);
+    SendMessageW(window.control(SettingsWindow::ID_DEFAULT_ENGLISH), CB_SETCURSEL, 1, 0);
+    switch_tab(window, static_cast<int>(SettingsWindowPage::RuleReport));
+    CHECK(rule_visible(window, SettingsWindow::ID_RULE_EXPORT));
+    CHECK(!rule_visible(window, SettingsWindow::ID_SHIFT));
+    CHECK(!rule_visible(window, SettingsWindow::ID_DOCTOR_TOGGLE));
+    CHECK(!rule_visible(window, SettingsWindow::ID_ANALYSIS_TOGGLE));
+    switch_tab(window, static_cast<int>(SettingsWindowPage::General));
+    CHECK(!rule_visible(window, SettingsWindow::ID_RULE_EXPORT));
+    CHECK(rule_visible(window, SettingsWindow::ID_SHIFT));
+    CHECK((IsDlgButtonChecked(window.hwnd(), SettingsWindow::ID_SHIFT) == BST_CHECKED) == !shift);
+    CHECK(SendMessageW(window.control(SettingsWindow::ID_DEFAULT_ENGLISH), CB_GETCURSEL, 0, 0) == 1);
+    CHECK(control_text(window.control(SettingsWindow::ID_RULE_LINE_5)) == rule_line(kRuleReportFixture, 5));
+
+    // 免安裝版沒有診斷與輸入分析，規則對照仍在，且排在第三個分頁籤。
+    auto portable = rule_options(SettingsWindowPage::General);
+    portable.portable = true;
+    SettingsWindow small(GetModuleHandleW(nullptr), temp.path() / L"portable.conf", {}, portable);
+    CHECK(small.create());
+    CHECK(TabCtrl_GetItemCount(small.control(SettingsWindow::ID_TAB)) == 3);
+    switch_tab(small, 2);
+    CHECK(rule_visible(small, SettingsWindow::ID_RULE_EXPORT));
+    CHECK(!rule_visible(small, SettingsWindow::ID_DOCTOR_TOGGLE));
+    CHECK(IsWindowEnabled(small.control(SettingsWindow::ID_RULE_EXPORT)));
+    return 0;
+}
+
+// ---- 收集中斷與文字寫入失敗的本機錯誤回報 ----
+
+static constexpr std::int64_t kEditFailureTimeMs = 1'800'000'123'000;
+static constexpr std::int32_t kEditFailureCode = static_cast<std::int32_t>(0x80004005);
+
+static DoctorHostClientResult edit_failure_reply(std::int64_t time_ms, std::int32_t code) {
+    DoctorHostClientResult result;
+    result.reply.status = doctor_state(true, true);
+    result.reply.mark.selected_issue_time_ms = time_ms;
+    result.reply.platform_result_code = code;
+    return result;
+}
+
+static DoctorStoreState interrupted_state(DoctorStoreFailure failure = DoctorStoreFailure::DiskFull) {
+    auto state = doctor_state(true, false);
+    state.failure = failure;
+    state.platform_result_code = static_cast<std::int32_t>(0x80070070);
+    state.has_retained_range = true;
+    state.oldest_retained_ms = 1'799'000'000'000;
+    state.newest_retained_ms = 1'800'000'000'000;
+    return state;
+}
+
+/** 同意建立後的 Mark → Prepare → Preview → 私有暫存 Save。 */
+static void queue_runtime_flow(
+    FakeDoctor &doctor, const fs::path &draft_file, const std::string &zip, std::uint64_t record_count = 12) {
+    doctor.queue_confirmation(DoctorSettingsConfirmation::CreateReport, true);
+    doctor.queue(DoctorHostCommand::Mark, [](const DoctorHostRequest &request) {
+        DoctorHostClientResult result;
+        result.reply.mark = request.mark;
+        result.reply.mark.epoch = kEpoch;
+        result.reply.mark.action_time_ms = kMarkActionTimeMs;
+        return result;
+    });
+    DoctorHostClientResult prepared;
+    prepared.reply.snapshot = {kEpoch, kSnapshotHandle};
+    doctor.queue(DoctorHostCommand::Prepare, prepared);
+    DoctorHostClientResult previewed;
+    previewed.reply.preview = DoctorExportPreview{kEpoch, record_count, 3, 17'000, 29'000};
+    doctor.queue(DoctorHostCommand::Preview, previewed);
+    if (!record_count) return;
+    doctor.queue(DoctorHostCommand::Save, [draft_file, zip](const DoctorHostRequest &request) {
+        if (request.destination == draft_file.wstring()) {
+            std::ofstream file(draft_file, std::ios::binary);
+            file.write(zip.data(), static_cast<std::streamsize>(zip.size()));
+        }
+        return status_reply(doctor_state(true, true));
+    });
+}
+
+static bool tick(ReportHarness &h) {
+    SendMessageW(h.hwnd, WM_TIMER, SettingsWindow::ID_DOCTOR_STATUS_TIMER, 0);
+    return true;
+}
+
+static int test_runtime_edit_failure_asks_and_builds_draft() {
+    ReportHarness h;
+    h.runtime_offers = true;
+    h.doctor.queue(DoctorHostCommand::Status, status_reply(doctor_state(true, true)));
+    h.doctor.queue(DoctorHostCommand::TakeEditFailure, edit_failure_reply(kEditFailureTimeMs, kEditFailureCode));
+    queue_runtime_flow(h.doctor, h.draft_file(), fake_doctor_zip());
+    CHECK(h.open());
+    CHECK(h.wait_requests(6));
+    CHECK(pump_messages_until(h.hwnd, [&] { return h.enabled(SettingsWindow::ID_DOCTOR_REPORT_SAVE); }));
+    const auto kinds = h.doctor.confirmation_kinds();
+    CHECK(kinds.size() == 1 && kinds[0] == DoctorSettingsConfirmation::CreateReport);
+    const auto requests = h.doctor.requests();
+    CHECK(requests[1].command == DoctorHostCommand::TakeEditFailure);
+    CHECK(requests[2].command == DoctorHostCommand::Mark);
+    // 以失敗時間為問題時間、前 300 秒後 0 秒。
+    CHECK(requests[2].mark.selected_issue_time_ms == kEditFailureTimeMs);
+    CHECK(requests[2].mark.before_ms == 300'000 && requests[2].mark.after_ms == 0);
+    CHECK(requests[5].command == DoctorHostCommand::Save && requests[5].destination == h.draft_file().wstring());
+    const auto summary = h.text(SettingsWindow::ID_DOCTOR_REPORT_SUMMARY);
+    CHECK(contains(summary, L"錯誤說明：文字寫入失敗"));
+    CHECK(contains(summary, L"(0x80004005)"));
+    CHECK(!contains(summary, L"匯出儲存失敗"));
+    CHECK(contains(summary, L"筆數：12"));
+    // 只有固定欄位：沒有路徑。
+    CHECK(!contains(summary, L"\\"));
+    CHECK(contains(h.text(SettingsWindow::ID_DOCTOR_RESULT), L"已建立本機錯誤回報草稿"));
+    // 之後使用者自己匯出不會沿用回報的標記。
+    CHECK(h.doctor.valid());
+    return 0;
+}
+
+static int test_runtime_edit_failure_declined_is_not_asked_again() {
+    ReportHarness h;
+    h.runtime_offers = true;
+    h.doctor.queue(DoctorHostCommand::Status, status_reply(doctor_state(true, true)));
+    h.doctor.queue(DoctorHostCommand::TakeEditFailure, edit_failure_reply(kEditFailureTimeMs, kEditFailureCode));
+    h.doctor.queue_confirmation(DoctorSettingsConfirmation::CreateReport, false);
+    // 收集程式取出即清除：下一次沒有失敗（問題時間為零），不再詢問。
+    h.doctor.queue(DoctorHostCommand::Status, status_reply(doctor_state(true, true)));
+    h.doctor.queue(DoctorHostCommand::TakeEditFailure, edit_failure_reply(0, 0));
+    CHECK(h.open());
+    CHECK(h.wait_requests(2));
+    CHECK(pump_probe(h.hwnd));
+    CHECK(h.doctor.confirmation_kinds().size() == 1);
+    CHECK(!fs::exists(h.draft_file()));
+    CHECK(!h.enabled(SettingsWindow::ID_DOCTOR_REPORT_SAVE));
+    CHECK(tick(h));
+    CHECK(h.wait_requests(4));
+    CHECK(h.doctor.confirmation_kinds().size() == 1);
+    CHECK(h.text(SettingsWindow::ID_DOCTOR_REPORT_SUMMARY) == L"尚無本機錯誤回報草稿。");
+    CHECK(h.doctor.valid());
+    return 0;
+}
+
+static int test_runtime_old_collector_rejecting_command_is_silent() {
+    ReportHarness h;
+    h.runtime_offers = true;
+    h.doctor.queue(DoctorHostCommand::Status, status_reply(doctor_state(true, true)));
+    DoctorHostClientResult rejected;
+    rejected.failure = DoctorHostClientFailure::ProtocolRejected;
+    rejected.reply.protocol_failure = DoctorHostProtocolFailure::Command;
+    h.doctor.queue(DoctorHostCommand::TakeEditFailure, rejected);
+    // 之後不再送新命令。
+    h.doctor.queue(DoctorHostCommand::Status, status_reply(doctor_state(true, true)));
+    CHECK(h.open());
+    CHECK(h.wait_requests(2));
+    const auto before = h.text(SettingsWindow::ID_DOCTOR_RESULT);
+    CHECK(pump_probe(h.hwnd));
+    CHECK(h.doctor.confirmation_kinds().empty());
+    CHECK(h.text(SettingsWindow::ID_DOCTOR_RESULT) == before);
+    CHECK(!contains(h.text(SettingsWindow::ID_DOCTOR_RESULT), L"失敗"));
+    CHECK(tick(h));
+    CHECK(h.wait_requests(3));
+    CHECK(h.doctor.requests()[2].command == DoctorHostCommand::Status);
+    CHECK(h.doctor.valid());
+    return 0;
+}
+
+static int test_runtime_interruption_asks_once_and_builds_draft() {
+    ReportHarness h;
+    h.runtime_offers = true;
+    const auto state = interrupted_state();
+    h.doctor.queue(DoctorHostCommand::Status, status_reply(state));
+    queue_runtime_flow(h.doctor, h.draft_file(), fake_doctor_zip());
+    CHECK(h.open());
+    CHECK(h.wait_requests(5));
+    CHECK(pump_messages_until(h.hwnd, [&] { return h.enabled(SettingsWindow::ID_DOCTOR_REPORT_SAVE); }));
+    const auto requests = h.doctor.requests();
+    CHECK(requests[1].command == DoctorHostCommand::Mark);
+    CHECK(requests[1].mark.selected_issue_time_ms == state.newest_retained_ms);
+    CHECK(requests[1].mark.before_ms == 300'000 && requests[1].mark.after_ms == 0);
+    const auto summary = h.text(SettingsWindow::ID_DOCTOR_REPORT_SUMMARY);
+    CHECK(contains(summary, L"錯誤說明：診斷收集中斷"));
+    CHECK(contains(summary, L"磁碟空間不足 (0x80070070)"));
+    // 同一個視窗不再問：處理完草稿後狀態仍中斷也不會再問。
+    h.doctor.queue(DoctorHostCommand::Status, status_reply(state));
+    CHECK(click(h.ctl(SettingsWindow::ID_DOCTOR_REPORT_DISCARD)));
+    CHECK(tick(h));
+    CHECK(h.wait_requests(6));
+    CHECK(h.doctor.confirmation_kinds().size() == 1);
+    CHECK(h.doctor.valid());
+    return 0;
+}
+
+static int test_runtime_interruption_declined_asks_only_once() {
+    ReportHarness h;
+    h.runtime_offers = true;
+    h.doctor.queue(DoctorHostCommand::Status, status_reply(interrupted_state(DoctorStoreFailure::IoError)));
+    h.doctor.queue_confirmation(DoctorSettingsConfirmation::CreateReport, false);
+    h.doctor.queue(DoctorHostCommand::Status, status_reply(interrupted_state(DoctorStoreFailure::IoError)));
+    CHECK(h.open());
+    CHECK(h.wait_requests(1));
+    CHECK(pump_probe(h.hwnd));
+    CHECK(tick(h));
+    CHECK(h.wait_requests(2));
+    CHECK(h.doctor.confirmation_kinds().size() == 1);
+    CHECK(h.doctor.valid());
+    return 0;
+}
+
+static int test_runtime_no_offer_for_other_states() {
+    // 沒同意、非儲存類失敗、沒有可讀記錄、清除未完成：都不問；沒有在收集時也不取文字寫入失敗。
+    auto not_consented = interrupted_state();
+    not_consented.enabled = false;
+    auto other_failure = interrupted_state(DoctorStoreFailure::InvalidSchema);
+    auto no_records = interrupted_state();
+    no_records.has_retained_range = false;
+    no_records.oldest_retained_ms = no_records.newest_retained_ms = 0;
+    auto pending_clear = interrupted_state();
+    pending_clear.pending_clear = true;
+    for (const auto &state : {not_consented, other_failure, no_records, pending_clear}) {
+        ReportHarness h;
+        h.runtime_offers = true;
+        h.doctor.queue(DoctorHostCommand::Status, status_reply(state));
+        CHECK(h.open());
+        CHECK(h.wait_requests(1));
+        CHECK(pump_probe(h.hwnd));
+        CHECK(h.doctor.confirmation_kinds().empty());
+        CHECK(h.doctor.valid());
+    }
+    return 0;
+}
+
+static int test_runtime_no_offer_while_preview_exists() {
+    ReportHarness h;
+    h.runtime_offers = true;
+    // 使用者自己的匯出停在預覽（儲存失敗但不是儲存類）：狀態中斷與文字寫入失敗都不詢問。
+    auto readable = doctor_state(true, false);
+    readable.raw_bytes = 1;
+    h.doctor.queue(DoctorHostCommand::Status, status_reply(readable));
+    queue_export_through_preview(h.doctor);
+    h.doctor.queue_confirmation(DoctorSettingsConfirmation::SaveExport, true);
+    h.doctor.queue_picker(h.temp.path() / L"user.zip");
+    h.doctor.queue(DoctorHostCommand::Save, storage_failure_reply(DoctorStoreFailure::ExportLimit, 0));
+    h.doctor.queue(DoctorHostCommand::Status, status_reply(interrupted_state()));
+    CHECK(h.open());
+    CHECK(click(h.ctl(SettingsWindow::ID_DOCTOR_EXPORT)));
+    CHECK(h.wait_requests(5));
+    CHECK(pump_probe(h.hwnd));
+    CHECK(tick(h));
+    CHECK(h.wait_requests(6));
+    CHECK(pump_probe(h.hwnd));
+    const auto kinds = h.doctor.confirmation_kinds();
+    CHECK(kinds.size() == 1 && kinds[0] == DoctorSettingsConfirmation::SaveExport);
+    CHECK(h.text(SettingsWindow::ID_DOCTOR_PREVIEW) != L"尚未建立匯出預覽。");
+    CHECK(h.doctor.valid());
+    return 0;
+}
+
+static int test_runtime_no_matching_records_makes_no_report() {
+    ReportHarness h;
+    h.runtime_offers = true;
+    h.doctor.queue(DoctorHostCommand::Status, status_reply(doctor_state(true, true)));
+    h.doctor.queue(DoctorHostCommand::TakeEditFailure, edit_failure_reply(kEditFailureTimeMs, kEditFailureCode));
+    queue_runtime_flow(h.doctor, h.draft_file(), fake_doctor_zip(), 0);
+    h.doctor.queue(DoctorHostCommand::Cancel, status_reply(doctor_state(true, true)));
+    CHECK(h.open());
+    CHECK(h.wait_requests(6));
+    CHECK(pump_probe(h.hwnd));
+    CHECK(contains(h.text(SettingsWindow::ID_DOCTOR_RESULT), L"沒有對應的診斷記錄"));
+    CHECK(!h.enabled(SettingsWindow::ID_DOCTOR_REPORT_SAVE));
+    CHECK(!fs::exists(h.draft_file()));
+    CHECK(h.text(SettingsWindow::ID_DOCTOR_REPORT_SUMMARY) == L"尚無本機錯誤回報草稿。");
+    CHECK(h.doctor.valid());
+    return 0;
+}
+
+static int test_runtime_step_failure_shows_reason_and_makes_no_report() {
+    ReportHarness h;
+    h.runtime_offers = true;
+    h.doctor.queue(DoctorHostCommand::Status, status_reply(doctor_state(true, true)));
+    h.doctor.queue(DoctorHostCommand::TakeEditFailure, edit_failure_reply(kEditFailureTimeMs, kEditFailureCode));
+    h.doctor.queue_confirmation(DoctorSettingsConfirmation::CreateReport, true);
+    h.doctor.queue(DoctorHostCommand::Mark, storage_failure_reply(DoctorStoreFailure::IoError, 0x80070057));
+    CHECK(h.open());
+    CHECK(h.wait_requests(3));
+    CHECK(pump_probe(h.hwnd));
+    CHECK(contains(h.text(SettingsWindow::ID_DOCTOR_RESULT), L"建立本機錯誤回報失敗"));
+    CHECK(contains(h.text(SettingsWindow::ID_DOCTOR_RESULT), L"資料存取失敗"));
+    CHECK(!h.enabled(SettingsWindow::ID_DOCTOR_REPORT_SAVE));
+    CHECK(!fs::exists(h.draft_file()));
+    CHECK(h.doctor.valid());
+    return 0;
+}
+
+static int test_runtime_storage_unavailable_then_user_mark_makes_no_report() {
+    ReportHarness h;
+    h.runtime_offers = true;
+    h.no_report_directory = true;
+    h.doctor.queue(DoctorHostCommand::Status, status_reply(doctor_state(true, true)));
+    h.doctor.queue(DoctorHostCommand::TakeEditFailure, edit_failure_reply(kEditFailureTimeMs, kEditFailureCode));
+    h.doctor.queue_confirmation(DoctorSettingsConfirmation::CreateReport, true);
+    h.doctor.queue(DoctorHostCommand::Mark, [](const DoctorHostRequest &request) {
+        DoctorHostClientResult result;
+        result.reply.mark = request.mark;
+        result.reply.mark.epoch = kEpoch;
+        result.reply.mark.action_time_ms = kMarkActionTimeMs;
+        return result;
+    });
+    DoctorHostClientResult prepared;
+    prepared.reply.snapshot = {kEpoch, kSnapshotHandle};
+    h.doctor.queue(DoctorHostCommand::Prepare, prepared);
+    DoctorHostClientResult previewed;
+    previewed.reply.preview = DoctorExportPreview{kEpoch, 12, 3, 17'000, 29'000};
+    h.doctor.queue(DoctorHostCommand::Preview, previewed);
+    CHECK(h.open());
+    CHECK(h.wait_requests(5));
+    CHECK(pump_probe(h.hwnd));
+    CHECK(contains(h.text(SettingsWindow::ID_DOCTOR_RESULT), L"無法決定暫存位置"));
+    // 使用者放掉預覽後自己標記：不得自動走回報流程。
+    h.doctor.queue(DoctorHostCommand::Cancel, status_reply(doctor_state(true, true)));
+    CHECK(click(h.ctl(SettingsWindow::ID_DOCTOR_EXPORT_CANCEL)));
+    CHECK(h.wait_requests(6));
+    h.doctor.queue(DoctorHostCommand::Mark, [](const DoctorHostRequest &request) {
+        DoctorHostClientResult result;
+        result.reply.mark = request.mark;
+        result.reply.mark.epoch = kEpoch;
+        result.reply.mark.action_time_ms = kMarkActionTimeMs;
+        return result;
+    });
+    CHECK(click(h.ctl(SettingsWindow::ID_DOCTOR_MARK)));
+    CHECK(h.wait_requests(7));
+    CHECK(pump_probe(h.hwnd));
+    CHECK(h.doctor.requests().size() == 7);
+    CHECK(h.doctor.confirmation_kinds().size() == 1);
+    CHECK(h.text(SettingsWindow::ID_DOCTOR_REPORT_SUMMARY) == L"尚無本機錯誤回報草稿。");
+    CHECK(h.doctor.valid());
+    return 0;
+}
+
+static int test_runtime_background_take_preserves_issue_editing() {
+    ReportHarness h;
+    h.runtime_offers = true;
+    h.doctor.queue(DoctorHostCommand::Status, status_reply(doctor_state(true, true)));
+    const auto take = h.doctor.queue(DoctorHostCommand::TakeEditFailure, edit_failure_reply(0, 0), true);
+    auto options = doctor_options(h.doctor);
+    options.doctor.runtime_report_offers = true;
+    h.window = std::make_unique<SettingsWindow>(
+        GetModuleHandleW(nullptr), h.temp.path() / L"settings.conf", SettingsWindow::CloseCallback{}, options);
+    CHECK(h.window->create());
+    h.hwnd = h.window->hwnd();
+    h.doctor.expect_owner(h.hwnd);
+    CHECK(pump_messages_until(h.hwnd, [&] { return WaitForSingleObject(take->entered, 0) == WAIT_OBJECT_0; }));
+    CHECK(pump_probe(h.hwnd));
+    // 取回進行中，問題時間與前後秒數仍可編輯，不被每次輪詢打斷。
+    for (const int id : {SettingsWindow::ID_DOCTOR_MARK_RECENT, SettingsWindow::ID_DOCTOR_MARK_SPECIFIC,
+                         SettingsWindow::ID_DOCTOR_ISSUE_DATE, SettingsWindow::ID_DOCTOR_ISSUE_TIME,
+                         SettingsWindow::ID_DOCTOR_BEFORE_SECONDS, SettingsWindow::ID_DOCTOR_AFTER_SECONDS})
+        CHECK(h.enabled(id));
+    SetEvent(take->release);
+    CHECK(WaitForSingleObject(take->completed, kPumpTimeoutMs) == WAIT_OBJECT_0);
+    CHECK(pump_messages_until(h.hwnd, [&] { return h.idle(); }));
+    CHECK(h.doctor.valid());
+    return 0;
+}
+
 struct TestCase {
     const char *name;
     int (*run)();
 };
 
 constexpr TestCase kTests[] = {
+    {"rule-report-header-lines", test_rule_report_shows_header_lines},
+    {"rule-report-export-bytes", test_rule_report_export_is_byte_identical},
+    {"rule-report-embedded-resource", test_rule_report_embedded_resource_matches_source},
+    {"rule-report-cancel-writes-nothing", test_rule_report_cancel_writes_nothing},
+    {"rule-report-write-failure", test_rule_report_write_failure_is_reported},
+    {"rule-report-tab-switch", test_rule_report_tab_switch_keeps_other_pages},
     {"report-asked-only-for-storage-failures", test_report_asked_only_for_storage_failures},
     {"report-declined-keeps-retry", test_report_declined_keeps_retry},
     {"report-summary-and-two-entry-zip", test_report_summary_and_two_entry_zip},
@@ -2277,6 +2795,17 @@ constexpr TestCase kTests[] = {
     {"report-failure-message-follows-snapshot-state", test_report_failure_message_follows_snapshot_state},
     {"report-cleared-with-doctor-data", test_report_cleared_with_doctor_data},
     {"report-not-created-when-private-temp-fails", test_report_not_created_when_private_temp_fails},
+    {"runtime-edit-failure-asks-and-builds-draft", test_runtime_edit_failure_asks_and_builds_draft},
+    {"runtime-edit-failure-declined-not-asked-again", test_runtime_edit_failure_declined_is_not_asked_again},
+    {"runtime-old-collector-silent", test_runtime_old_collector_rejecting_command_is_silent},
+    {"runtime-interruption-asks-once", test_runtime_interruption_asks_once_and_builds_draft},
+    {"runtime-interruption-declined-once", test_runtime_interruption_declined_asks_only_once},
+    {"runtime-no-offer-other-states", test_runtime_no_offer_for_other_states},
+    {"runtime-no-offer-with-preview", test_runtime_no_offer_while_preview_exists},
+    {"runtime-no-matching-records", test_runtime_no_matching_records_makes_no_report},
+    {"runtime-step-failure", test_runtime_step_failure_shows_reason_and_makes_no_report},
+    {"runtime-storage-unavailable-user-mark", test_runtime_storage_unavailable_then_user_mark_makes_no_report},
+    {"runtime-background-take-preserves-editing", test_runtime_background_take_preserves_issue_editing},
     {"status-refresh-observes-collector-failure", test_status_refresh_observes_collector_failure},
     {
         "background-status-preserves-issue-editing",

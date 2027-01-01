@@ -438,6 +438,19 @@ public:
         return drained.ok() ? reaped : drained;
     }
 
+    /** 最近一次一般欄位的文字寫入失敗（只在記憶體）。 */
+    struct EditFailure {
+        std::int64_t time_ms = 0;
+        std::int32_t result = 0;
+    };
+    /** 取出最近一次文字寫入失敗並清除，同一次失敗只會取到一次；沒有、或資料期次已換過時回傳空值。 */
+    std::optional<EditFailure> take_edit_failure() {
+        const std::lock_guard lock(command_mutex_);
+        const auto failure = std::exchange(edit_failure_, {});
+        if (!failure || failure->epoch != status_locked().epoch) return std::nullopt;
+        return EditFailure{failure->time_ms, failure->result};
+    }
+
     DoctorStoreActionResult sample_resources() {
         const std::lock_guard lock(command_mutex_);
         const auto state = status_locked();
@@ -780,11 +793,21 @@ private:
                 event.timezone_offset_minutes = *timezone;
                 const auto appended = store_->append(event);
                 if (!appended.ok()) return appended;
+                remember_edit_failure_locked(event);
                 // 淘汰舊分段時可能發現檔案損壞而停止收集。
                 if (!store_->collecting()) return {};
             }
         }
         return {};
+    }
+
+    /** 只記住一般欄位的 EditApplied 失敗；EditRequest 失敗無法分辨宿主拒絕時機，不算。 */
+    void remember_edit_failure_locked(const DoctorEventRecord &event) {
+        if (event.event_code != DoctorEventCode::EditApplied || event.scope != DoctorInputScope::Ordinary ||
+            event.result_code != DoctorResultCode::Failed)
+            return;
+        edit_failure_ = StoredEditFailure{event.epoch, event.wall_utc_ms,
+                                          event.platform_result_code.value_or(E_FAIL)};
     }
 
     /** 紀錄檔裡每種事件的回呼來源與階段；組字中的階段可能不同。 */
@@ -906,6 +929,11 @@ private:
     std::size_t maximum_attachments_;
     bool producer_limit_reached_ = false;
     std::int64_t cold_load_epoch_start_ns_ = -1;
+    struct StoredEditFailure {
+        std::int64_t epoch, time_ms;
+        std::int32_t result;
+    };
+    std::optional<StoredEditFailure> edit_failure_;
     std::int64_t last_health_ns_;
     std::int64_t health_producer_id_;
     std::int64_t health_session_id_ = 1;

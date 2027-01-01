@@ -3,7 +3,11 @@
 #include <unknwn.h>
 #include <msiquery.h>
 
+#include <cstdint>
 #include <cstdio>
+#include <map>
+#include <stdexcept>
+#include <utility>
 #include <cwchar>
 #include <iterator>
 #include <new>
@@ -39,6 +43,7 @@
 #endif
 
 #include "../wix/installer-session-guard.hpp"
+#include "../wix/installer-local-report.hpp"
 
 namespace {
 constexpr DWORD kWait = 15'000;
@@ -473,6 +478,9 @@ bool callback_unpublished(
     return false;
 }
 
+bool proc_is_inert(
+    const char* test, const BA_FUNCTIONS_CREATE_RESULTS& results);
+
 bool callback_succeeded(
     const char* test, const BA_FUNCTIONS_CREATE_RESULTS& results) {
     if (!results.pfnBAFunctionsProc ||
@@ -485,7 +493,7 @@ bool callback_succeeded(
     const HRESULT callback_hr = results.pfnBAFunctionsProc(
         BA_FUNCTIONS_MESSAGE_ONCREATE, nullptr, nullptr,
         results.pvBAFunctionsProcContext);
-    if (callback_hr == S_OK) return true;
+    if (callback_hr == S_OK) return proc_is_inert(test, results);
     fail(test, "published callback", win32(callback_hr), callback_hr);
     return false;
 }
@@ -886,8 +894,416 @@ bool keeper_cycle(
     return mutex_absent("keeper-cleanup");
 }
 
+// ---- 安裝失敗本機回報（installer-local-report.hpp） ----
+namespace report_tests {
+namespace rp = liukai::installer::report;
+
+struct FakeVariables final : rp::Variables {
+    std::map<std::wstring, std::wstring> values;
+    bool throws{};
+    bool Get(const wchar_t* name, std::wstring* value) override {
+        if (throws) throw std::runtime_error("variables");
+        const auto at = values.find(name);
+        if (at == values.end()) return false;
+        *value = at->second;
+        return true;
+    }
+};
+
+struct FakeUi final : rp::Ui {
+    bool confirm{true};
+    bool throw_on_confirm{};
+    std::vector<std::wstring> paths;  // 依序回傳；用完視為取消。
+    std::vector<bool> retries;        // 依序回傳；用完視為否。
+    int confirms{}, picks{}, retry_asks{};
+    std::vector<std::pair<std::wstring, bool>> told;
+    std::wstring screen;
+    bool ConfirmReport(const std::wstring& text) override {
+        ++confirms;
+        screen = text;
+        if (throw_on_confirm) throw std::runtime_error("ui");
+        return confirm;
+    }
+    bool PickPath(std::wstring* path) override {
+        ++picks;
+        if (paths.empty()) return false;
+        *path = paths.front();
+        paths.erase(paths.begin());
+        return true;
+    }
+    void Tell(const std::wstring& text, bool error) override { told.emplace_back(text, error); }
+    bool ConfirmRetry(const std::wstring&) override {
+        ++retry_asks;
+        if (retries.empty()) return false;
+        const bool answer = retries.front();
+        retries.erase(retries.begin());
+        return answer;
+    }
+    bool told_success() const {
+        for (const auto& item : told) if (!item.second) return true;
+        return false;
+    }
+    bool told_error() const {
+        for (const auto& item : told) if (item.second) return true;
+        return false;
+    }
+};
+
+struct Workspace {
+    std::wstring root;
+    Workspace() {
+        wchar_t temp[MAX_PATH]{};
+        GetTempPathW(MAX_PATH, temp);
+        root = std::wstring(temp) + L"liukai-report-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
+            std::to_wstring(GetTickCount64());
+        CreateDirectoryW(root.c_str(), nullptr);
+    }
+    ~Workspace() {
+        WIN32_FIND_DATAW data{};
+        const HANDLE find = FindFirstFileW((root + L"\\*").c_str(), &data);
+        if (find != INVALID_HANDLE_VALUE) {
+            do {
+                if (std::wcscmp(data.cFileName, L".") && std::wcscmp(data.cFileName, L".."))
+                    DeleteFileW((root + L"\\" + data.cFileName).c_str());
+            } while (FindNextFileW(find, &data));
+            FindClose(find);
+        }
+        RemoveDirectoryW(root.c_str());
+    }
+    std::wstring path(const wchar_t* name) const { return root + L"\\" + name; }
+    std::vector<std::wstring> files() const {
+        std::vector<std::wstring> names;
+        WIN32_FIND_DATAW data{};
+        const HANDLE find = FindFirstFileW((root + L"\\*").c_str(), &data);
+        if (find == INVALID_HANDLE_VALUE) return names;
+        do {
+            if (!(data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) names.emplace_back(data.cFileName);
+        } while (FindNextFileW(find, &data));
+        FindClose(find);
+        return names;
+    }
+};
+
+bool write_bytes(const std::wstring& path, const std::string& bytes) {
+    Handle file(CreateFileW(path.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS,
+                            FILE_ATTRIBUTE_NORMAL, nullptr));
+    if (file.value == INVALID_HANDLE_VALUE) { file.value = nullptr; return false; }
+    DWORD wrote = 0;
+    return WriteFile(file.value, bytes.data(), static_cast<DWORD>(bytes.size()), &wrote, nullptr) &&
+        wrote == bytes.size();
+}
+
+bool read_bytes(const std::wstring& path, std::string* bytes) {
+    bytes->clear();
+    Handle file(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                            FILE_ATTRIBUTE_NORMAL, nullptr));
+    if (file.value == INVALID_HANDLE_VALUE) { file.value = nullptr; return false; }
+    char chunk[4096];
+    DWORD got = 0;
+    while (ReadFile(file.value, chunk, sizeof(chunk), &got, nullptr) && got) bytes->append(chunk, got);
+    return true;
+}
+
+std::uint32_t crc32_bitwise(const std::string& bytes) {
+    std::uint32_t crc = 0xFFFFFFFFU;
+    for (const char byte : bytes) {
+        crc ^= static_cast<unsigned char>(byte);
+        for (int bit = 0; bit < 8; ++bit) crc = crc & 1 ? 0xEDB88320U ^ (crc >> 1) : crc >> 1;
+    }
+    return ~crc;
+}
+
+std::uint32_t le(const std::string& data, std::size_t at, int bytes) {
+    std::uint32_t value = 0;
+    for (int i = 0; i < bytes; ++i) value |= static_cast<std::uint32_t>(static_cast<unsigned char>(data[at + i])) << (8 * i);
+    return value;
+}
+
+/** 獨立的 ZIP 讀取：只接受「存放」，逐項檢查 CRC、本地標頭與中央目錄一致。 */
+bool read_zip(const std::string& zip, std::map<std::string, std::string>* entries) {
+    entries->clear();
+    if (zip.size() < 22 || le(zip, zip.size() - 22, 4) != 0x06054B50U) return false;
+    const auto count = le(zip, zip.size() - 12, 2);
+    const auto size = le(zip, zip.size() - 10, 4);
+    std::size_t at = le(zip, zip.size() - 6, 4);
+    if (at + size + 22 != zip.size()) return false;
+    for (std::uint32_t i = 0; i < count; ++i) {
+        if (le(zip, at, 4) != 0x02014B50U || le(zip, at + 10, 2) != 0) return false;
+        const auto crc = le(zip, at + 16, 4);
+        const auto bytes = le(zip, at + 20, 4);
+        const auto name_size = le(zip, at + 28, 2);
+        const auto local = le(zip, at + 42, 4);
+        const std::string name = zip.substr(at + 46, name_size);
+        if (le(zip, local, 4) != 0x04034B50U || le(zip, local + 18, 4) != bytes || le(zip, local + 14, 4) != crc ||
+            zip.substr(local + 30, le(zip, local + 26, 2)) != name)
+            return false;
+        const std::string data = zip.substr(local + 30 + name_size, bytes);
+        if (data.size() != bytes || crc32_bitwise(data) != crc) return false;
+        if (!entries->emplace(name, data).second) return false;
+        at += 46 + name_size + le(zip, at + 30, 2) + le(zip, at + 32, 2);
+    }
+    return true;
+}
+
+std::string utf8(const std::wstring& text) { return rp::ToUtf8(text); }
+
+bool contains(const std::wstring& text, const wchar_t* part) { return text.find(part) != std::wstring::npos; }
+
+constexpr HRESULT kFailure = HRESULT_FROM_WIN32(ERROR_INSTALL_FAILURE);
+constexpr auto kInstall = BOOTSTRAPPER_ACTION_INSTALL;
+constexpr auto kFull = BOOTSTRAPPER_DISPLAY_FULL;
+
+bool expect(bool ok, const char* stage) {
+    if (!ok) fail("report", stage);
+    return ok;
+}
+
+struct Fixture {
+    Workspace work;
+    FakeVariables variables;
+    FakeUi ui;
+    std::string bundle_log = std::string("bundle\r\n\0\xff\xfe log 中文\n", 22);
+    std::string msi_log = std::string("MSI (s) \0 line\r\nend", 19);
+    Fixture(bool with_msi = true) {
+        write_bytes(work.path(L"bundle.log"), bundle_log);
+        variables.values[rp::kBundleLogVariable] = work.path(L"bundle.log");
+        variables.values[rp::kVersionVariable] = L"1.2.3";
+        if (with_msi) {
+            write_bytes(work.path(L"msi.log"), msi_log);
+            variables.values[rp::kMsiLogVariable] = work.path(L"msi.log");
+        }
+    }
+    void run(HRESULT status = kFailure, BOOTSTRAPPER_ACTION action = kInstall, BOOTSTRAPPER_DISPLAY display = kFull) {
+        rp::HandleApplyComplete(status, action, display, L"1.2.3", &variables, &ui);
+    }
+};
+
+bool run_all() {
+    // 1. 完整介面的真正失敗才詢問。
+    {
+        Fixture f;
+        f.ui.confirm = false;
+        f.run();
+        if (!expect(f.ui.confirms == 1, "failure asks once")) return false;
+        const auto& text = f.ui.screen;
+        if (!expect(contains(text, L"0x80070643") && contains(text, L"安裝") && contains(text, L"1.2.3") &&
+                        contains(text, L"bundle.log（22 bytes）") && contains(text, L"msi.log（19 bytes）") &&
+                        contains(text, L"安裝記錄可能含有帳號名稱與資料夾路徑；只會存到你選的位置，不會上傳"),
+                    "screen lists contents and warning"))
+            return false;
+    }
+    const struct { HRESULT status; BOOTSTRAPPER_DISPLAY display; const char* name; } quiet[] = {
+        {S_OK, kFull, "success"},
+        {HRESULT_FROM_WIN32(ERROR_INSTALL_USEREXIT), kFull, "user cancel"},
+        {HRESULT_FROM_WIN32(ERROR_SUCCESS_REBOOT_REQUIRED), kFull, "reboot required"},
+        {HRESULT_FROM_WIN32(ERROR_SUCCESS_REBOOT_INITIATED), kFull, "reboot initiated"},
+        {static_cast<HRESULT>(3010), kFull, "raw 3010"},
+        {static_cast<HRESULT>(1641), kFull, "raw 1641"},
+        {kFailure, BOOTSTRAPPER_DISPLAY_NONE, "none"},
+        {kFailure, BOOTSTRAPPER_DISPLAY_PASSIVE, "passive"},
+        {kFailure, BOOTSTRAPPER_DISPLAY_EMBEDDED, "embedded"},
+    };
+    for (const auto& item : quiet) {
+        Fixture f;
+        f.run(item.status, kInstall, item.display);
+        if (!expect(f.ui.confirms == 0 && f.ui.picks == 0 && f.ui.told.empty(), item.name)) return false;
+    }
+    for (const auto action : {BOOTSTRAPPER_ACTION_MODIFY, BOOTSTRAPPER_ACTION_REPAIR, BOOTSTRAPPER_ACTION_UNINSTALL}) {
+        Fixture f;
+        f.ui.confirm = false;
+        f.run(kFailure, action);
+        if (!expect(f.ui.confirms == 1, "other actions ask")) return false;
+    }
+    // 1b. 實際動作以 WixBundleAction 為準（command 是安裝、實際為修復或解除安裝）。
+    for (const auto& item : {std::make_pair(BOOTSTRAPPER_ACTION_REPAIR, L"修復"),
+                             std::make_pair(BOOTSTRAPPER_ACTION_UNINSTALL, L"解除安裝"),
+                             std::make_pair(BOOTSTRAPPER_ACTION_MODIFY, L"修改")}) {
+        Fixture f;
+        f.ui.confirm = false;
+        f.variables.values[rp::kActionVariable] = std::to_wstring(static_cast<int>(item.first));
+        f.run(kFailure, kInstall);
+        if (!expect(f.ui.confirms == 1 && contains(f.ui.screen, item.second), "planned action wins")) return false;
+    }
+    for (const wchar_t* bad : {L"", L"abc", L"999", L"0"}) {
+        Fixture f;
+        f.ui.confirm = false;
+        f.variables.values[rp::kActionVariable] = bad;
+        f.run(kFailure, BOOTSTRAPPER_ACTION_REPAIR);
+        if (!expect(f.ui.confirms == 1 && contains(f.ui.screen, L"修復"), "bad planned action falls back")) return false;
+    }
+    // 2. 選否：不寫任何檔案，原記錄檔保留。
+    {
+        Fixture f;
+        f.ui.confirm = false;
+        f.ui.paths = {f.work.path(L"out.zip")};
+        f.run();
+        std::string back;
+        if (!expect(f.ui.picks == 0 && f.work.files().size() == 2 && read_bytes(f.work.path(L"bundle.log"), &back) &&
+                        back == f.bundle_log && f.ui.told.empty(),
+                    "decline writes nothing"))
+            return false;
+    }
+    // 3. 選是：ZIP 內容與位元組；同時檔案被別的程序開著（共用讀寫）仍可讀。
+    {
+        Fixture f;
+        Handle holder(CreateFileW(f.work.path(L"bundle.log").c_str(), GENERIC_READ | GENERIC_WRITE,
+                                  FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL,
+                                  nullptr));
+        if (!expect(holder.value != INVALID_HANDLE_VALUE, "hold log open")) { holder.value = nullptr; return false; }
+        f.ui.paths = {f.work.path(L"out.zip")};
+        f.run();
+        std::string zip;
+        std::map<std::string, std::string> entries;
+        if (!expect(f.ui.told_success() && !f.ui.told_error() && read_bytes(f.work.path(L"out.zip"), &zip) &&
+                        read_zip(zip, &entries) && entries.size() == 3,
+                    "zip written and readable"))
+            return false;
+        if (!expect(entries["logs/bundle.log"] == f.bundle_log && entries["logs/msi.log"] == f.msi_log,
+                    "log bytes unchanged"))
+            return false;
+        const std::string& summary = entries["summary.txt"];
+        const auto sha_bundle = rp::Sha256Hex(f.bundle_log);
+        const auto sha_msi = rp::Sha256Hex(f.msi_log);
+        if (!expect(!sha_bundle.empty() && summary.find(sha_bundle) != std::string::npos &&
+                        summary.find(sha_msi) != std::string::npos &&
+                        summary.find(utf8(L"錯誤碼：0x80070643\r\n")) != std::string::npos &&
+                        summary.find(utf8(L"動作：安裝\r\n")) != std::string::npos &&
+                        summary.find(utf8(L"產品版本：1.2.3\r\n")) != std::string::npos &&
+                        summary.find(utf8(L"Windows 版本：")) != std::string::npos &&
+                        summary.find(utf8(L"時間：")) != std::string::npos && summary.find("\r\n") != std::string::npos &&
+                        summary.find_first_of('\n') == summary.find("\r\n") + 1,
+                    "summary fields"))
+            return false;
+        // 螢幕欄位全部出現在 summary。
+        std::wstring screen_fields = f.ui.screen;
+        for (const wchar_t* key : {L"錯誤碼：0x80070643", L"動作：安裝", L"產品版本：1.2.3",
+                                   L"記錄檔 1：bundle.log（22 bytes）", L"記錄檔 2：msi.log（19 bytes）"})
+            if (!expect(contains(screen_fields, key) && summary.find(utf8(key).substr(0, utf8(key).find("（"))) != std::string::npos,
+                        "screen matches summary"))
+                return false;
+        if (!expect(f.work.files().size() == 3, "no stray files")) return false;
+    }
+    // 4. 缺 MSI 記錄：照實寫明沒有。
+    {
+        Fixture f(false);
+        f.ui.paths = {f.work.path(L"out.zip")};
+        f.run();
+        std::string zip;
+        std::map<std::string, std::string> entries;
+        if (!expect(read_bytes(f.work.path(L"out.zip"), &zip) && read_zip(zip, &entries) && entries.size() == 2 &&
+                        entries["summary.txt"].find(utf8(L"記錄檔 2：沒有")) != std::string::npos &&
+                        contains(f.ui.screen, L"記錄檔 2：沒有"),
+                    "missing msi log stated"))
+            return false;
+    }
+    // 5. 超過 32 MiB：說明並停止，不截斷、不詢問、不寫檔。
+    {
+        Fixture f;
+        {
+            Handle big(CreateFileW(f.work.path(L"big.log").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                                   FILE_ATTRIBUTE_NORMAL, nullptr));
+            LARGE_INTEGER size{};
+            size.QuadPart = static_cast<LONGLONG>(rp::kMaximumLogBytes) - static_cast<LONGLONG>(f.bundle_log.size()) + 1;
+            if (!expect(big.value != INVALID_HANDLE_VALUE && SetFilePointerEx(big.value, size, nullptr, FILE_BEGIN) &&
+                            SetEndOfFile(big.value),
+                        "create oversize log"))
+                return false;
+        }
+        f.variables.values[rp::kMsiLogVariable] = f.work.path(L"big.log");
+        f.ui.paths = {f.work.path(L"out.zip")};
+        f.run();
+        if (!expect(f.ui.confirms == 0 && f.ui.picks == 0 && f.ui.told_error() && !f.ui.told_success() &&
+                        contains(f.ui.told[0].first, L"32 MiB") && f.work.files().size() == 3,
+                    "oversize stops"))
+            return false;
+    }
+    // 6. 寫入失敗：說明原因、可另選位置重試、不留半成品、不誤報成功。
+    {
+        Fixture f;
+        f.ui.paths = {f.work.path(L"no-such-dir\\out.zip"), f.work.path(L"good.zip")};
+        f.ui.retries = {true};
+        f.run();
+        std::string zip;
+        std::map<std::string, std::string> entries;
+        if (!expect(f.ui.retry_asks == 1 && f.ui.picks == 2 && f.ui.told_success() && !f.ui.told_error() &&
+                        read_bytes(f.work.path(L"good.zip"), &zip) && read_zip(zip, &entries) &&
+                        f.work.files().size() == 3,
+                    "retry after write failure"))
+            return false;
+    }
+    {
+        Fixture f;
+        f.ui.paths = {f.work.path(L"no-such-dir\\out.zip")};
+        f.ui.retries = {false};
+        f.run();
+        if (!expect(f.ui.retry_asks == 1 && f.ui.told.empty() && f.work.files().size() == 2, "declined retry leaves nothing"))
+            return false;
+    }
+    {
+        // 目的地被當成資料夾佔用：換名失敗時暫存檔必須清掉。
+        Fixture f;
+        CreateDirectoryW(f.work.path(L"taken.zip").c_str(), nullptr);
+        f.ui.paths = {f.work.path(L"taken.zip")};
+        f.run();
+        const bool clean = f.work.files().size() == 2 && !f.ui.told_success() && f.ui.retry_asks == 1;
+        RemoveDirectoryW(f.work.path(L"taken.zip").c_str());
+        if (!expect(clean, "rename failure leaves no temp file")) return false;
+    }
+    // 7. 回報流程出錯：例外不逸出，也不誤報。
+    {
+        Fixture f;
+        f.ui.throw_on_confirm = true;
+        f.run();
+        Fixture g;
+        g.variables.throws = true;
+        g.run();
+        if (!expect(f.ui.confirms == 1 && g.ui.confirms == 0 && !f.ui.told_success(), "errors contained")) return false;
+    }
+    // 8. 使用者取消選檔：沒有檔案。
+    {
+        Fixture f;
+        f.run();
+        if (!expect(f.ui.picks == 1 && f.ui.told.empty() && f.work.files().size() == 2, "cancel pick writes nothing"))
+            return false;
+    }
+    return true;
+}
+} // namespace report_tests
+
+/** 透過實際 DLL 匯出的 proc 驗證：只在完整介面的失敗才會進入回報；其餘情況回傳值與 results 不變。 */
+bool proc_is_inert(const char* test, const BA_FUNCTIONS_CREATE_RESULTS& results) {
+    BA_ONAPPLYCOMPLETE_ARGS args{};
+    args.dwApiVersion = WIX_5_BOOTSTRAPPER_APPLICATION_API_VERSION;
+    BA_ONAPPLYCOMPLETE_RESULTS out{};
+    out.dwApiVersion = WIX_5_BOOTSTRAPPER_APPLICATION_API_VERSION;
+    out.action = BOOTSTRAPPER_APPLYCOMPLETE_ACTION_RESTART;
+    const HRESULT quiet[] = {S_OK, HRESULT_FROM_WIN32(ERROR_INSTALL_USEREXIT),
+                             HRESULT_FROM_WIN32(ERROR_SUCCESS_REBOOT_REQUIRED),
+                             HRESULT_FROM_WIN32(ERROR_SUCCESS_REBOOT_INITIATED)};
+    for (const HRESULT status : quiet) {
+        args.hrStatus = status;
+        out.action = BOOTSTRAPPER_APPLYCOMPLETE_ACTION_RESTART;
+        if (results.pfnBAFunctionsProc(BA_FUNCTIONS_MESSAGE_ONAPPLYCOMPLETE, &args, &out,
+                                       results.pvBAFunctionsProcContext) != S_OK ||
+            out.action != BOOTSTRAPPER_APPLYCOMPLETE_ACTION_RESTART)
+            return fail(test, "apply-complete quiet", ERROR_INVALID_STATE, E_UNEXPECTED) == 0;
+    }
+    // 結構版本低於標頭定義的最低版本時一律忽略，即使是失敗也不開視窗。
+    args.hrStatus = E_FAIL;
+    args.dwApiVersion = 0;
+    if (results.pfnBAFunctionsProc(BA_FUNCTIONS_MESSAGE_ONAPPLYCOMPLETE, &args, &out,
+                                   results.pvBAFunctionsProcContext) != S_OK ||
+        results.pfnBAFunctionsProc(BA_FUNCTIONS_MESSAGE_ONAPPLYCOMPLETE, nullptr, &out,
+                                   results.pvBAFunctionsProcContext) != S_OK ||
+        results.pfnBAFunctionsProc(BA_FUNCTIONS_MESSAGE_ONAPPLYCOMPLETE, &args, nullptr,
+                                   results.pvBAFunctionsProcContext) != S_OK)
+        return fail(test, "apply-complete malformed", ERROR_INVALID_STATE, E_UNEXPECTED) == 0;
+    return true;
+}
+
 int controller(const wchar_t* dll_path) {
     constexpr const char kTest[] = "controller";
+    if (!report_tests::run_all()) return 1;
     if (!mutex_absent("environment-busy")) {
         std::fputs("environment_busy=1\n", stdout);
         return 1;
@@ -933,7 +1349,7 @@ int controller(const wchar_t* dll_path) {
     std::puts(
         "component-observed=true; "
         "official_entries=BAFunctionsCreate+BAFunctionsDestroy; "
-        "keeper_cycles=3; call_cases=19; "
+        "keeper_cycles=3; call_cases=19; report_cases=ok; "
         "installer_runs=0; msi_actions=0; "
         "real_msi_burn_interruption_recovery=not_tested");
     return 0;

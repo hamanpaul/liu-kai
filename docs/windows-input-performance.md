@@ -126,3 +126,41 @@ RC2 測試安裝包（`diagnostics/wix-rc2-20261202-01`）在同一沙盒、同�
 `Start` 會在沙盒內啟動獨立背景程序並立即回傳；可由 `sandbox-control.py exec` 的每次 600 秒上限分次呼叫 `Status`，直到 `soak-result.json` 的 `outcome` 為 `PASS`、`FAIL`、`STOPPED` 或 `NOT_COVERED`。需要中止時呼叫 `-Action Stop` 並持續查 `Status`；它會在當前案例結束後停止，不會強制結束其他程式。`cases.jsonl` 記錄每案原始 receipt 路徑及資源樣本數，`resources.jsonl` 保留各次資源採樣；`soak-result.json` 提供心跳、工作負載起點與經過秒數、已完成回合與案例及錯誤。一小時計時從 DLL／契約／完整狀態預檢完成後才開始；每案邊界只核對同帳戶的即時控制標頭，結束時再完整核對狀態收據。工作程序消失而結果仍是 `RUNNING` 時，`Status` 顯示 `CRASHED`。少於一小時的試跑只會得到 `NOT_COVERED`，不構成發版驗收。可在本機執行 `-Action SelfTest` 檢查收據拒絕漏字與時長判定；該測試不會啟動沙盒或送鍵。
 
 每案 fixture 會重新啟動，因此這份資料能觀察重複啟用／輸入的資源趨勢與持續存在的程序，不能單憑不同 PID 的記憶體數值證明或排除同一宿主程序內的長期洩漏。`PASS` 表示一小時輸入與每案最低資源採樣覆蓋；記憶體／handle 成長及容量是否可接受，仍須先固定判定方法後分析原始趨勢，不能以 `PASS` 代替。正式判定仍需對照 Doctor／Analysis 的獨立 live OFF／ON 狀態證據、負載條件與完整矩陣；觀察程序不代替這些驗證。
+
+## Windows Terminal 與 WSL 真實宿主
+
+[#13](https://github.com/hamanpaul/liu-kai/issues/13) 的最後缺口：用已發布的安裝檔，在真正的 Windows Terminal 裡可重複地量測 PowerShell 分頁與 WSL 分頁的輸入效能與文字正確性，並能做長時間的記憶體與資源觀測。
+
+### 怎麼觸發
+
+`.github/workflows/windows-terminal-hosts.yml` 在 GitHub 代管的 `windows-latest` 執行：
+
+- **手動**（`workflow_dispatch`）：`tag` 為要測的 Windows 發行標籤，留空表示最新的 `windows-v*`；`minutes` 為長跑分鐘數，預設 `0` 只跑短測，上限 330。`minutes` 大於 0 時只跑長跑，不含短測，才能放進 GitHub 單次工作 360 分鐘的上限；單次執行必須連續，不把兩次拼成一次。
+- **pull_request**：只在此 workflow、`windows/native/tests/run-terminal-hosts.ps1`、`terminal_hosts_*` 輔助程式或 `scripts/windows-terminal-hosts.py` 變更時，跑短測。
+
+安裝檔以該發行附的 `SHA256SUMS.txt` 驗證；Windows Terminal 1.25.3551.0 與 Alpine minirootfs 3.22.1 固定版本並固定 SHA-256。結果（`summary.json`、每個宿主與間隔的 Doctor ZIP、`resources.csv`）上傳為 artifact。量測腳本開頭檢查 `GITHUB_ACTIONS` 與 `RUNNER_ENVIRONMENT=github-hosted`，不符就拒絕執行，避免在個人電腦安裝輸入法或送鍵。
+
+### 量什麼
+
+短測的宿主共四個：Terminal 的 PowerShell 分頁、Terminal 的 WSL 分頁、記事本（#13 指定的比較對象），以及宣告為一般欄位的文字框（`terminal_hosts_textbox.cs`，欄位種類為 `IS_ALPHANUMERIC_HALFWIDTH`），作為延遲對照。執行機是 Windows Server，數字不能和上文沙盒的舊數字直接相比，所以對照組是必要的。
+
+- 每個宿主各測 100 ms 與 30 ms 兩種按鍵間隔，每種 1,080 次按鍵（至少 1,000 個 keyDown，讓 p99 有足夠樣本）。
+- 宿主讀回的全文與預期逐字比對，任何一字不同即失敗。
+- 每個宿主與間隔的 Doctor 資料先清除再測、測完分開匯出，以 `scripts/analyze-windows-input-performance.py` 驗證並摘要（`scripts/windows-terminal-hosts.py` 只做彙整與判定）。Doctor 匯出沒有 keyDown、序列缺漏、宣告缺段或丟筆時明確失敗，不當成零延遲。
+- 依 Doctor 的 `producerId`，每個程序的前 10 個 keyDown 列為「啟動段」逐筆列出耗時，其餘再算 p50／p95／p99／最大值。Terminal 第一個分頁的前幾鍵曾出現 26243、554、9650、27314、29056 µs，之後最大 2128 µs，所以只切第一鍵不夠。
+- 記事本沒有宣告欄位種類，Doctor 不留每鍵資料：只驗全文正確，摘要標明沒有延遲資料。
+
+長跑在同一個 Terminal 程序內連續進行：每分鐘輸入一小批並逐字比對；每分鐘記錄 WindowsTerminal、ctfmon 與 Doctor 收集程序（`LiuKaiSettings`）的 private bytes、handles、累計 CPU 時間成 `resources.csv`，結束時列出首末十分鐘中位數。Doctor 記錄上限 32 MiB，所以只匯出最後 900 秒。任何程序中途消失、pid 改變或取樣不連續都記錄並失敗。
+
+### 邊界
+
+- 按鍵由 `SendInput` 產生，不是實體鍵盤。
+- 不量畫面 paint；Doctor 的 keyDown 是同步 TSF 回呼耗時，不是出字延遲。
+- WSL 是 WSL1（Alpine），不是 WSL2。
+- 執行機為 Windows Server，且為共用的虛擬機，背景變動可能影響 p99。
+- Terminal 需在 `settings.json` 設 `defaultInputScope` 為 `alphanumericHalfWidth`，Doctor 才會記錄每鍵資料；預設的 Terminal 欄位種類不會留下每鍵資料。
+- 輸入法以一般完整性等級執行（Doctor 收集程式只接受該身分），由 `terminal_hosts_medium.cpp` 啟動。
+
+### 數據
+
+待實跑；由後續提交補上（含發行標籤、執行機映像版本、各宿主與間隔的啟動段、其餘 p50／p95／p99／最大值，以及長跑首末十分鐘中位數）。

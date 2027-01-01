@@ -62,6 +62,8 @@ enum class DoctorHostCommand : std::uint32_t {
     StopForUpgrade = 10,
     StopForRemoval = 11,
     ResumeForUpgrade = 12,
+    // 新增於舊版之後；舊收集程式會以 Command 協定失敗拒絕。
+    TakeEditFailure = 13,
 };
 
 using DoctorHostClientFailure = analysis::HostClientFailure;
@@ -259,7 +261,9 @@ inline bool pipe_security_valid(HANDLE pipe, const std::wstring &user_sid) {
     return expected.create(user_sid) && doctor_runtime_detail::last_dacl_matches(pipe, expected.descriptor, true);
 }
 
-inline bool maintenance_host_command(DoctorHostCommand command) { return command >= DoctorHostCommand::StopForUpgrade; }
+inline bool maintenance_host_command(DoctorHostCommand command) {
+    return command >= DoctorHostCommand::StopForUpgrade && command <= DoctorHostCommand::ResumeForUpgrade;
+}
 
 template <typename T>
 bool all_zero(const T &value) {
@@ -277,7 +281,7 @@ inline DoctorHostProtocolFailure request_failure(const DoctorHostWireRequest &wi
     if (wire.header.total_bytes != sizeof(wire)) return DoctorHostProtocolFailure::Size;
     if (wire.header.reserved || wire.reserved || wire.destination_reserved) return DoctorHostProtocolFailure::Reserved;
     const auto command = static_cast<DoctorHostCommand>(wire.command);
-    if (command < DoctorHostCommand::Status || command > DoctorHostCommand::ResumeForUpgrade)
+    if (command < DoctorHostCommand::Status || command > DoctorHostCommand::TakeEditFailure)
         return DoctorHostProtocolFailure::Command;
 
     // 只有 Save 帶路徑。
@@ -869,6 +873,13 @@ private:
             break;
         case DoctorHostCommand::ResumeForUpgrade:
             resume_after_upgrade(reply);
+            break;
+        case DoctorHostCommand::TakeEditFailure:
+            // 用既有欄位回覆：mark 的問題時間是失敗時間、platform_result_code 是 HRESULT；沒有時 mark 為零。
+            if (const auto failure = holder_->take_edit_failure()) {
+                reply->mark.selected_issue_time_ms = failure->time_ms;
+                reply->platform_result_code = failure->result;
+            }
             break;
         case DoctorHostCommand::Mark: {
             const auto marked = holder_->mark(mark.selected_issue_time_ms, mark.before_ms, mark.after_ms);

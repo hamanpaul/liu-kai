@@ -32,7 +32,7 @@ R60 新增明確的 x64 機器層級 COM 註冊，與使用者層級一起處理
 
 - 它常駐在工作列並攔截鍵盤，沒有向 Windows 註冊輸入法。防毒軟體可能因此提出警告。
 - 輸入中的字根顯示在候選視窗上方，選字後才送到文件。
-- 設定存在程式旁邊的 `settings.conf`，不寫入登錄或使用者資料夾。沒有 Doctor 與輸入分析。
+- 設定存在程式旁邊的 `settings.conf`，不寫入登錄或使用者資料夾。沒有 Doctor 與輸入分析，但保留「規則對照」頁。
 - 不能把字送進以系統管理員身分執行的程式，除非免安裝版也用同樣身分執行。
 - 中文模式下在網頁密碼欄打字會原樣送出。瀏覽器剛開、頁面還沒載入完時，程式還不知道那是密碼欄，這時打的字可能不見或變成中文；等頁面出現再打，或先切到英文模式。
 - 對方沒有回報游標位置時，候選視窗固定在螢幕左下角。
@@ -88,6 +88,8 @@ R60 歷史封裝入口為 `native/package-windows.ps1` 與 .NET Framework 外殼
 匯出儲存失敗（磁碟已滿、無權限或讀寫失敗）時，「診斷」頁會詢問是否建立本機錯誤回報：預覽固定摘要後另存成含 `summary.txt` 與原 Doctor ZIP 的兩項 ZIP，暫存在目前使用者的 `%LOCALAPPDATA%\LiuKai\doctor\report-draft`，不上傳；見[本機問題回報](../docs/local-error-report.md#windows)。
 設定畫面與 WiX 安裝流程已整合；Windows 產品版號以 [VERSION](VERSION) 為準。Doctor 首次正式版 0.1.1 已完成沙盒安裝／卸載、本機 R70 升級、Search／Store 及 Terminal／WSL 輸入與實體 Shift 驗證；該版的測試範圍、成品 SHA 與 Terminal 限制見 [驗證紀錄](VALIDATION.md) 及 [發行驗證計畫](../docs/superpowers/plans/2026-11-27-doctor-windows-release.md)。本次輸入分析、效能與啟用修正的驗證另見 [目前驗收紀錄](../docs/windows-input-reliability-validation.md)，不沿用舊版結果宣稱新版已通過。
 
+設定視窗的「規則對照」頁（第五個分頁，免安裝版為第三個）顯示拆字規則與現行字表的差異：四個模式與合計的字碼列數、覆蓋率與準確率，逐字取自內嵌報告的檔頭，程式不重算。按「匯出差異清單」可把整份報告原樣另存（預設檔名 `liu-kai-rule-report.tsv`）；只供查閱，不含任何輸入內容，與 Doctor 是否啟用無關。報告即 [`shared/decoder/rule-report.tsv`](../shared/decoder/rule-report.tsv)，建置時以 `native/tools/rule_report.rc` 內嵌進 `LiuKaiSettings.exe`，安裝版與免安裝版共用同一個執行檔。
+
 ## 輸入分析
 
 設定視窗的「輸入分析」頁可另外啟用本機錯字與組字失敗分析。此功能預設關閉，需獨立同意；Doctor 的開關不會代替這份同意。
@@ -132,6 +134,7 @@ $toolchain = 'C:\tools\w64devkit\bin'
 ```
 
 儲存、背景收集、設定畫面與安裝維護測試由 `native/run-doctor-tests.ps1` 串行執行，使用獨立輸出及暫存目錄。
+真實 Windows Terminal（PowerShell 與 WSL1 分頁）、記事本與文字框宿主的輸入量測及長跑資源觀測，只在 GitHub 代管執行機由 `native/tests/run-terminal-hosts.ps1` 與 `.github/workflows/windows-terminal-hosts.yml` 執行，見 [Windows Terminal 與 WSL 真實宿主](../docs/windows-input-performance.md#windows-terminal-與-wsl-真實宿主)。
 這些測試需要一般使用者權限；GitHub 的管理員 runner 透過明確的 `-DoctorEphemeralTestUser` 選項，
 在暫建的一般測試帳號中執行並於結束後移除帳號，不放寬產品的權限檢查。
 
@@ -154,6 +157,12 @@ $toolchain = 'C:\tools\w64devkit\bin'
 4. 確認舊版已移除後，重新執行正式版 EXE，並測試 `a`＋空白鍵與 `oek`＋空白鍵是否分別輸出「對」與「嘸」。
 
 維護者可在已核對來源的原版安裝目錄內，以 `LiuKaiInstaller.exe --status --machine-com-x64` 唯讀檢查機器層及使用者層狀態。請先備份，再核對原安裝帳號、產品擁有權、安裝根目錄、兩種位元架構及共用類別。`LiuKaiRegister.exe --unregister` 遇到機器層 COM 會拒絕操作。原版 `LiuKaiInstaller.exe --uninstall-x64 <原版 x64 DLL 的完整路徑> --machine-com-x64` 僅適用於已核對的受管理註冊，無法保證清掉其他架構或所有類別。若交易驗證失敗或仍有不明項目，請保留原狀逐項查核。
+
+### 安裝失敗時存成本機回報
+
+在完整介面（非靜默、非被動）下，安裝、修改、修復或解除安裝失敗時，安裝程式會詢問是否把這次的安裝記錄存成本機回報。畫面列出錯誤碼、動作、產品版本，以及每個記錄檔的檔名與大小，並提醒：安裝記錄可能含有帳號名稱與資料夾路徑，只會存到你選的位置，不會上傳。選「否」不寫任何檔案，原記錄檔保留。
+
+選「是」後選擇位置，寫出一個 ZIP：`summary.txt`（與畫面相同的欄位，另加每個記錄檔的 SHA-256、時間與 Windows 版本）與 `logs/` 下位元組不變的原始記錄檔。MSI 沒有執行到時沒有第二個記錄檔，摘要會寫明。記錄檔合計超過 32 MiB 時不會只存一部分，而是說明原因並停止。寫入失敗會顯示原因並可另選位置重試，不會顯示成功，也不會留下半成品。使用者自行取消與需要重新啟動不算失敗，不會詢問。
 
 ## R60 系列舊安裝器的解除安裝方式
 

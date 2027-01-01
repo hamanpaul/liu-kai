@@ -24,6 +24,8 @@ struct DoctorPageTraits : SettingsControls {
                          kPreview = ID_DOCTOR_PREVIEW;
     /** 詢問是否建立本機回報時附上的儲存失敗原因；只在設定視窗的執行緒使用。 */
     static inline std::wstring report_reason;
+    /** 詢問時的問題名稱（與摘要的「錯誤說明」對應）；report_message 不為空時取代預設的詢問內容。 */
+    static inline std::wstring report_subject = L"Doctor 匯出儲存失敗", report_message;
     static constexpr const wchar_t* kCannotStart = L"無法啟動背景 Doctor 作業，請稍後再試。";
     // 以 DoctorHostCommand 的數值為索引。
     static constexpr HostCommandText kCommands[] = {
@@ -39,8 +41,12 @@ struct DoctorPageTraits : SettingsControls {
         {ID_DOCTOR_EXPORT_CANCEL, L"取消預覽中…", L"已取消 Doctor 匯出預覽。", L"取消 Doctor 匯出失敗：",
          L" 預覽仍未確認清除。"},
         {ID_DOCTOR_CLEAR, L"清除資料中…", L"Doctor 資料已清除。", L"清除 Doctor 資料失敗："},
+        {},  // StopForUpgrade：只給安裝程式使用。
+        {},  // StopForRemoval
+        {},  // ResumeForUpgrade
+        {ID_DOCTOR_TOGGLE, L"讀取 Doctor 狀態中…"},  // TakeEditFailure：背景取回，不顯示結果。
     };
-    static_assert(static_cast<int>(doctor::DoctorHostCommand::Clear) + 1 == std::size(kCommands));
+    static_assert(static_cast<int>(doctor::DoctorHostCommand::TakeEditFailure) + 1 == std::size(kCommands));
     // 以 DoctorSettingsConfirmation 的數值為索引。
     static constexpr HostQuestion kQuestions[] = {
         {L"嘸．改 Doctor",
@@ -79,13 +85,19 @@ struct DoctorPageHooks : HostPageHooks<DoctorPageTraits> {
         }
     };
 
+    /** 是否偵測收集中斷與文字寫入失敗並詢問建立回報；測試可關閉以固定要求次數。 */
+    bool runtime_report_offers = true;
+
     DoctorPageHooks() {
         const auto generic = confirm;
         // 建立回報的詢問要說明這次儲存失敗的原因。
         confirm = [generic](HWND owner, DoctorSettingsConfirmation kind) {
             if (kind != DoctorSettingsConfirmation::CreateReport) return generic(owner, kind);
             const auto& [title, message] = DoctorPageTraits::kQuestions[static_cast<int>(kind)];
-            const std::wstring text = join(L"Doctor 匯出儲存失敗：", DoctorPageTraits::report_reason, L"。\n", message);
+            const std::wstring text = join(DoctorPageTraits::report_subject, L"：", DoctorPageTraits::report_reason,
+                                           L"。\n",
+                                           DoctorPageTraits::report_message.empty() ? std::wstring(message)
+                                                                                    : DoctorPageTraits::report_message);
             return MessageBoxW(owner, text.c_str(), title, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES;
         };
     }
@@ -137,8 +149,8 @@ public:
         const bool ready = known_ && !busy_;
         const bool readable = known_ && status_.failure == Failure::None &&
             !status_.pending_clear && (status_.collecting || status_.has_retained_range || status_.raw_bytes);
-        // 背景讀取狀態時仍可編輯，否則每次輪詢都會打斷輸入。
-        enable(readable && !has_preview_ && (!busy_ || command_ == Command::Status),
+        // 背景讀取狀態或取回文字寫入失敗時仍可編輯，否則每次輪詢都會打斷輸入。
+        enable(readable && !has_preview_ && (!busy_ || command_ == Command::Status || command_ == Command::TakeEditFailure),
                {ID_DOCTOR_MARK_RECENT, ID_DOCTOR_MARK_SPECIFIC, ID_DOCTOR_ISSUE_DATE, ID_DOCTOR_ISSUE_TIME,
                 ID_DOCTOR_BEFORE_SECONDS, ID_DOCTOR_AFTER_SECONDS});
         enable(ready, {ID_DOCTOR_TOGGLE});
@@ -170,6 +182,10 @@ private:
     doctor::LocalReportFacts facts_;          // 詢問當下固定下來的摘要內容。
     std::filesystem::path pending_file_;      // 正在寫入的私有暫存檔。
     bool collecting_report_ = false;          // 目前的 Save 是為了建立回報。
+    bool runtime_report_ = false;             // 目前的 Mark → Save 流程是為了收集中斷或文字寫入失敗的回報。
+    bool interruption_asked_ = false;         // 這個設定視窗已經問過收集中斷。
+    bool edit_take_unsupported_ = false;      // 舊收集程式不認得取回文字寫入失敗的命令。
+    std::wstring runtime_notice_;             // 流程中止時要顯示的說明（例如選窗內沒有記錄）。
     doctor::DoctorExportPreview preview_info_{};
 
     void show_result(const std::wstring& text) override { set_text(ID_DOCTOR_RESULT, text); }
@@ -241,13 +257,23 @@ private:
         if (completion.released) clear_preview(L"尚未建立匯出預覽。");
         const bool collecting = command == Command::Save && std::exchange(collecting_report_, false);
         if (collecting) {
+            runtime_report_ = false;
             collect_report(completion);
+        } else if (command == Command::TakeEditFailure) {
+            // 背景取回；舊收集程式會拒絕新命令，當成沒有資料，不顯示錯誤。
+            if (!completion.replied && completion.result.failure == doctor::DoctorHostClientFailure::ProtocolRejected)
+                edit_take_unsupported_ = true;
         } else if (command == Command::Status) {
             if (!succeeded) {
                 requested_ = false;
                 known_ = false;
                 set_text(ID_DOCTOR_STATUS, L"無法確認 Doctor 狀態：" + error_text(completion));
             }
+        } else if (succeeded && command == Command::Mark && runtime_report_) {
+            // 回報流程自己的標記，不讓之後使用者的匯出沿用。
+            mark_ = reply.mark;
+            has_mark_ = false;
+            return prepare();
         } else if (succeeded && command == Command::Mark) {
             mark_ = reply.mark;
             has_mark_ = mark_.epoch == status_.epoch && mark_.action_time_ms;
@@ -261,13 +287,25 @@ private:
             preview_ready_ = true;
             preview_info_ = reply.preview;
             render_preview(reply.preview);
-            return save_or_cancel();
+            if (runtime_report_ && !reply.preview.record_count) {
+                // 選窗內沒有記錄：不產生空回報，放掉預覽並說明。
+                runtime_report_ = false;
+                runtime_notice_ = L"選取的時間範圍內沒有對應的診斷記錄，未產生本機錯誤回報。";
+                return void(send(Command::Cancel));
+            }
+            return runtime_report_ ? store_report_draft() : save_or_cancel();
+        } else if (succeeded && command == Command::Cancel && !runtime_notice_.empty()) {
+            show_result(std::exchange(runtime_notice_, {}));
         } else if (succeeded && *text_for(command).done) {
             if (command == Command::Clear) {
                 forget_mark();
                 discard_draft(nullptr);
             }
             show_result(text_for(command).done);
+        } else if (runtime_report_) {
+            runtime_report_ = false;
+            show_result(join(L"建立本機錯誤回報失敗：", succeeded ? L"預覽期次不一致" : error_text(completion),
+                             has_preview_ ? L" 未產生回報；預覽保留，可重試或明確取消。" : L" 未產生回報。"));
         } else {
             show_result(join(command == Command::Mark && exporting_ ? L"建立匯出標記失敗：" : text_for(command).failed,
                              succeeded ? L"預覽期次不一致" : error_text(completion),
@@ -284,6 +322,9 @@ private:
         }
         update();
         if (command == Command::Save && !collecting && !succeeded) offer_report(completion);
+        if (command == Command::Status && completion.replied) offer_runtime_report();
+        if (command == Command::TakeEditFailure && completion.succeeded && reply.mark.selected_issue_time_ms > 0)
+            offer_edit_failure(reply.mark.selected_issue_time_ms, reply.platform_result_code);
     }
 
     /** 儲存失敗的原因，附上 HRESULT（沒有時省略）。 */
@@ -311,6 +352,15 @@ private:
         facts_ = {};
         facts_.reason = store_failure_text(reply.failure);
         facts_.result_code = reply.platform_result_code;
+        DoctorPageTraits::report_reason = failure_text(reply.failure, reply.platform_result_code);
+        DoctorPageTraits::report_subject = L"Doctor 匯出儲存失敗";
+        DoctorPageTraits::report_message.clear();
+        if (!confirm(Consent::CreateReport) || !has_preview_ || busy_) return;
+        store_report_draft();
+    }
+
+    /** 固定欄位；問題時間、期次與選窗取自目前的標記與快照，筆數取自預覽。 */
+    void fill_report_facts() {
         facts_.issue_time = format_epoch_ms(mark_.selected_issue_time_ms);
         facts_.epoch = snapshot_.epoch;
         facts_.product_version = win32::to_wide(build_info::product_version);
@@ -319,9 +369,65 @@ private:
         facts_.window = preview_window_text();
         facts_.record_count = preview_info_.record_count;
         facts_.sequence_gap = preview_info_.sequence_gap;
-        DoctorPageTraits::report_reason = failure_text(reply.failure, reply.platform_result_code);
-        if (!confirm(Consent::CreateReport) || !has_preview_ || busy_) return;
-        // 以同一份固定快照存到私有暫存，再讀回；不增加協定命令。
+    }
+
+    /** 收集中斷與文字寫入失敗都在背景偵測到，沒有預覽也沒有草稿時才詢問。 */
+    bool can_offer_runtime_report() const {
+        return hooks_.runtime_report_offers && known_ && !busy_ && !modal_ && !has_preview_ && !draft_ &&
+            !runtime_report_ && !collecting_report_;
+    }
+
+    /** 最新狀態：已同意收集但因儲存問題中斷、且仍有可讀記錄時問一次；否則取回最近一次文字寫入失敗。 */
+    void offer_runtime_report() {
+        if (!can_offer_runtime_report()) return;
+        const bool readable = status_.has_retained_range && !status_.pending_clear && status_.oldest_retained_ms >= 0 &&
+            status_.newest_retained_ms >= status_.oldest_retained_ms;
+        if (status_.enabled && storage_failure(status_.failure) && readable) {
+            if (interruption_asked_) return;
+            interruption_asked_ = true;
+            facts_ = {};
+            facts_.description = doctor::kLocalReportCollectionInterrupted;
+            facts_.reason = store_failure_text(status_.failure);
+            facts_.result_code = status_.platform_result_code;
+            DoctorPageTraits::report_reason = failure_text(status_.failure, status_.platform_result_code);
+            // 中斷的確切時間未知，以最後一筆可讀記錄的時間為問題時間。
+            return begin_runtime_report(L"Doctor 診斷收集中斷", status_.newest_retained_ms);
+        }
+        if (status_.enabled && status_.collecting && !edit_take_unsupported_) send(Command::TakeEditFailure);
+    }
+
+    void offer_edit_failure(std::int64_t failure_time_ms, std::int32_t code) {
+        if (!can_offer_runtime_report()) return;
+        facts_ = {};
+        facts_.description = doctor::kLocalReportEditFailure;
+        facts_.reason = L"文字未能寫入輸入欄位";
+        facts_.result_code = code;
+        DoctorPageTraits::report_reason = code ? facts_.reason + L" (" + doctor::format_result_code(code) + L")"
+                                               : facts_.reason;
+        begin_runtime_report(L"文字寫入失敗", failure_time_ms);
+    }
+
+    /** 詢問；同意才以問題時間、前 300 秒後 0 秒走 Mark → Prepare → Preview → Save（私有暫存）。選否就不再問這一次。 */
+    void begin_runtime_report(const wchar_t* subject, std::int64_t issue_time_ms) {
+        DoctorPageTraits::report_subject = subject;
+        DoctorPageTraits::report_message =
+            L"要建立本機錯誤回報嗎？\n回報會先在畫面預覽固定內容，只會存到你選的位置，不會上傳。\n"
+            L"選「否」則不再詢問這一次，Doctor 診斷資料保留。";
+        const bool yes = confirm(Consent::CreateReport);
+        DoctorPageTraits::report_subject = L"Doctor 匯出儲存失敗";
+        DoctorPageTraits::report_message.clear();
+        if (!yes || busy_ || has_preview_ || draft_) return;
+        runtime_notice_.clear();
+        runtime_report_ = true;
+        exporting_ = false;
+        if (!send(Command::Mark, {{}, {0, 0, issue_time_ms, 300'000, 0}})) runtime_report_ = false;
+    }
+
+    /** 以同一份固定快照存到私有暫存，再讀回；不增加協定命令。 */
+    void store_report_draft() {
+        // 已經同意並走到這裡；之後不論成敗都不得讓使用者自己的標記被當成回報流程。
+        runtime_report_ = false;
+        fill_report_facts();
         const auto directory = hooks_.report_directory();
         std::error_code error;
         if (!directory) return report_failed(L"無法決定暫存位置。");

@@ -39,7 +39,7 @@ struct SettingsControl {
 
 struct SettingsControls {
     /** 分頁；數值就是分頁籤的位置。 */
-    enum Page { Always = -1, General, Auxiliary, Doctor, Analysis };
+    enum Page { Always = -1, General, Auxiliary, Doctor, Analysis, RuleReport };
     enum {
         ID_OK = 1,
         ID_CANCEL,
@@ -95,6 +95,15 @@ struct SettingsControls {
         ID_ANALYSIS_CLEAR,
         ID_ANALYSIS_PREVIEW,
         ID_ANALYSIS_RESULT,
+        ID_RULE_TITLE = 3300,
+        ID_RULE_LINE_1,
+        ID_RULE_LINE_2,
+        ID_RULE_LINE_3,
+        ID_RULE_LINE_4,
+        ID_RULE_LINE_5,
+        ID_RULE_NOTE,
+        ID_RULE_EXPORT,
+        ID_RULE_RESULT,
     };
 
     /** 依建立順序排列，也就是 Tab 鍵的順序。 */
@@ -170,6 +179,16 @@ struct SettingsControls {
         {Analysis, kButton, L"清除並停用", 504, 496, 130, 28, ID_ANALYSIS_CLEAR},
         {Analysis, kReadOnly, L"尚未建立固定 TSV 預覽。", 24, 532, 650, 72, ID_ANALYSIS_PREVIEW},
         {Analysis, kLabel, L"", 24, 610, 650, 32, ID_ANALYSIS_RESULT},
+
+        {RuleReport, kLabel, L"拆字規則與字表差異", 24, 44, 650, 24, ID_RULE_TITLE},
+        {RuleReport, kLabel, L"", 24, 80, 650, 40, ID_RULE_LINE_1},
+        {RuleReport, kLabel, L"", 24, 124, 650, 40, ID_RULE_LINE_2},
+        {RuleReport, kLabel, L"", 24, 168, 650, 40, ID_RULE_LINE_3},
+        {RuleReport, kLabel, L"", 24, 212, 650, 40, ID_RULE_LINE_4},
+        {RuleReport, kLabel, L"", 24, 256, 650, 40, ID_RULE_LINE_5},
+        {RuleReport, kLabel, L"差異清單只供查閱，不含你的輸入內容", 24, 306, 650, 24, ID_RULE_NOTE},
+        {RuleReport, kButton, L"匯出差異清單", 24, 340, 150, 28, ID_RULE_EXPORT},
+        {RuleReport, kLabel, L"", 24, 380, 650, 60, ID_RULE_RESULT},
 
         {Always, kLabel, L"", 16, 660, 380, 38, ID_STATUS},
         {Always, kDefaultButton, L"確定", 430, 666, 82, 28, ID_OK},
