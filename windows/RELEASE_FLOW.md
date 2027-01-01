@@ -12,7 +12,7 @@ WiX 的 MSI 與 Burn 依數字版號決定能否原地升級。舊版使用過 `
 
 1. 更新 Windows 的 `VERSION` 及版本文件，合併通過檢查的變更。首次整合及之後的跨平台功能在同一張 issue 記錄兩端結果。
 2. 從目標 commit 建立 `windows-vX.Y.Z` tag。根目錄的 [Windows installer workflow](../.github/workflows/windows-installer.yml) 讀取 `windows/VERSION`，執行既有測試與套件核對。它也能由 GitHub Actions 手動啟動；對正在審查的 PR 會自動執行。
-3. 下載該 workflow 的 `windows-x64-<commit>` 成品，內含 EXE、`SOURCE.txt` 及 `SHA256SUMS.txt`。將這三個檔案放進同版號的草稿 Release。依照下一節用草稿下載的檔案實測、比對 SHA-256，通過後才公開。已發版的 tag 與檔案保留原狀。
+3. 下載該 workflow 的 `windows-x64-<commit>` 成品，內含 EXE、免安裝版 ZIP、`SOURCE.txt` 及 `SHA256SUMS.txt`。將這四個檔案放進同版號的草稿 Release。依照下一節用草稿下載的檔案實測、比對 SHA-256，通過後才公開。已發版的 tag 與檔案保留原狀。
 
 ### 封裝前讀音資料 gate
 
@@ -35,9 +35,9 @@ Windows workflow 在既有單一 job 的 repo root 跑同一組合並保存 `bui
 .\native\wix\build-platform-release.ps1 -WixExe $wix -BalExtension $bal -ToolchainBin $mingw -R64Msi $r64 -OutputDir "$PWD\dist\platform" -Tag 'windows-v0.1.0'
 ```
 
-每次建置使用新輸出目錄。可發布的三個檔案在輸出目錄的 `release/`，其餘為中間產物與驗證所需的 MSI 和檔案清單。
+每次建置使用新輸出目錄。可發布的四個檔案在輸出目錄的 `release/`，其餘為中間產物與驗證所需的 MSI 和檔案清單。
 
-[免安裝版](README.md#免安裝版)的 ZIP 由同一次建置產生，放在輸出目錄的 `portable/`，workflow 另存為 `windows-portable-x64-<commit>`。它還沒有發行，不列入 `release/` 與 `SHA256SUMS.txt`。
+[免安裝版](README.md#免安裝版)的 ZIP 由同一次建置產生，從 0.2.1 起和安裝檔一起發行。實際打字的驗收是 `decoder-windows-portable-input`，只能在沙盒或 GitHub 執行機跑。
 
 ### 安裝器 UI 資源 gate
 

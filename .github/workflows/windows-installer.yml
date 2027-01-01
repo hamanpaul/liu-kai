@@ -223,13 +223,7 @@ jobs:
           name: windows-portable-input-${{ github.sha }}
           path: build/testpilot/**/guest/
           if-no-files-found: warn
-      - name: Preserve portable edition
-        uses: actions/upload-artifact@v4
-        with:
-          name: windows-portable-x64-${{ github.sha }}
-          path: windows/dist/platform/portable/
-          if-no-files-found: error
-      - name: Preserve verified Windows installer
+      - name: Preserve verified Windows release
         uses: actions/upload-artifact@v4
         with:
           name: windows-x64-${{ github.sha }}

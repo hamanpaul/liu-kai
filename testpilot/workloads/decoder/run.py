@@ -335,8 +335,8 @@ def windows_sandbox(tmp, output, upgrade=False):
     expected = {"version": version, "image": PRODUCT_SHA256,
                 "setup": hashlib.sha256((packet / "setup.exe").read_bytes()).hexdigest(),
                 "dll": hashlib.sha256((runtime / "BoshiamyTsf.dll").read_bytes()).hexdigest()}
-    check((dist / "release/SHA256SUMS.txt").read_text().strip().split() ==
-          [expected["setup"], installer.name], "release setup mismatch")
+    check(f"{expected['setup']}  {installer.name}" in (dist / "release/SHA256SUMS.txt").read_text().splitlines(),
+          "release setup mismatch")
     if upgrade:
         check(tuple(map(int, version.split("."))) > (0, 1, 6), "expected a newer version")
         previous = packet / "previous.exe"
@@ -453,7 +453,9 @@ def gradle(*tasks):
 
 def portable_package(tmp):
     version, dist, runtime, _ = windows_dist()
-    package = dist / "portable" / f"liu-kai-windows-{version}-x64-portable.zip"
+    package = dist / "release" / f"liu-kai-windows-{version}-x64-portable.zip"
+    check(f"{hashlib.sha256(package.read_bytes()).hexdigest()}  {package.name}" in
+          (dist / "release/SHA256SUMS.txt").read_text().splitlines(), "release portable mismatch")
     with zipfile.ZipFile(package) as archive:
         archive.extractall(tmp / "portable")
     folder, = (tmp / "portable").iterdir()

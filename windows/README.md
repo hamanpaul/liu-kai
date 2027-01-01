@@ -4,7 +4,7 @@
 
 原生 Windows TSF 輸入法，使用 Android 手 key 字表與無改圖示。字碼以原字根表為準；品牌保持彩色，另有獨立中／英狀態。不包含自訂字詞、關聯詞或品牌灰階切換。
 
-Windows 新發行線從 **0.1.0** 開始；本次發行目標為 **0.2.0**，公開狀態以 Release 為準。請使用 EXE 安裝或原地升級；再次開啟同一支安裝檔可選擇解除安裝。[下載 Windows 0.2.0 安裝檔](https://github.com/hamanpaul/liu-kai/releases/download/windows-v0.2.0/liu-kai-windows-0.2.0-x64-setup.exe) · [版本與 SHA-256](https://github.com/hamanpaul/liu-kai/releases/tag/windows-v0.2.0) · [先前 R70 發行紀錄](https://github.com/hamanpaul/liu-kai_win/releases/tag/r70)
+Windows 新發行線從 **0.1.0** 開始；本次發行目標為 **0.2.1**，公開狀態以 Release 為準。請使用 EXE 安裝或原地升級；再次開啟同一支安裝檔可選擇解除安裝。[下載 Windows 0.2.1 安裝檔](https://github.com/hamanpaul/liu-kai/releases/download/windows-v0.2.1/liu-kai-windows-0.2.1-x64-setup.exe) · [下載免安裝版](https://github.com/hamanpaul/liu-kai/releases/download/windows-v0.2.1/liu-kai-windows-0.2.1-x64-portable.zip) · [版本與 SHA-256](https://github.com/hamanpaul/liu-kai/releases/tag/windows-v0.2.1) · [先前 R70 發行紀錄](https://github.com/hamanpaul/liu-kai_win/releases/tag/r70)
 
 ## R60 歷史驗收紀錄
 
@@ -22,7 +22,7 @@ R60 新增明確的 x64 機器層級 COM 註冊，與使用者層級一起處理
 
 ## 免安裝版
 
-解開 ZIP 就能用，不需要系統管理員權限，可以放在隨身碟。目前只有建置產物，尚未發行。
+解開 ZIP 就能用，不需要系統管理員權限，可以放在隨身碟。[下載免安裝版](https://github.com/hamanpaul/liu-kai/releases/download/windows-v0.2.1/liu-kai-windows-0.2.1-x64-portable.zip)。
 
 1. 把 Windows 的輸入法切到英文鍵盤，再執行 `LiuKaiPortable.exe`。
 2. 工作列右下角出現「英」或「中」圖示。Windows 11 會先收進「^」，拖到工作列上就能一直看到目前模式。
