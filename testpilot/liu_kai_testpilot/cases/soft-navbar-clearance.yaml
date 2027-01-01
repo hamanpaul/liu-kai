@@ -65,6 +65,9 @@ pass_criteria:
   value: '
 
 '
+- field: win.visible
+  operator: equals
+  value: true
 - field: cur.ime
   operator: equals
   value: com.hamanpaul.liukai/.ime.LiuKaiImeService
