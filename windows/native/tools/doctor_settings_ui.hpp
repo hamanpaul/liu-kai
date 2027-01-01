@@ -166,6 +166,10 @@ public:
 private:
     doctor::DoctorHostMark mark_{};
     bool has_mark_ = false;     // mark_ 屬於目前的資料期次，可以直接匯出。
+    struct SavedMark {          // 回報流程期間暫存的使用者標記，流程結束後還原。
+        doctor::DoctorHostMark mark;
+        bool valid = false;
+    } saved_mark_;
     bool mark_recent_ = true;   // 標記時選的是「剛才」。
     bool mark_dirty_ = false;
     bool exporting_ = false;    // 標記成功後接著匯出。
@@ -254,6 +258,8 @@ private:
         const Command command = completion.command;
         const bool succeeded = completion.succeeded;
         const auto& reply = completion.result.reply;
+        // 取消失敗時不留下舊說明，之後使用者自己取消才會顯示正常訊息。
+        if (command == Command::Cancel && !succeeded) runtime_notice_.clear();
         if (completion.released) clear_preview(L"尚未建立匯出預覽。");
         const bool collecting = command == Command::Save && std::exchange(collecting_report_, false);
         if (collecting) {
@@ -291,7 +297,10 @@ private:
                 // 選窗內沒有記錄：不產生空回報，放掉預覽並說明。
                 runtime_report_ = false;
                 runtime_notice_ = L"選取的時間範圍內沒有對應的診斷記錄，未產生本機錯誤回報。";
-                return void(send(Command::Cancel));
+                restore_user_mark();
+                // 送不出取消時不留下過時說明。
+                if (!send(Command::Cancel)) runtime_notice_.clear();
+                return;
             }
             return runtime_report_ ? store_report_draft() : save_or_cancel();
         } else if (succeeded && command == Command::Cancel && !runtime_notice_.empty()) {
@@ -320,6 +329,7 @@ private:
             known_ = true;
             render_status();
         }
+        restore_user_mark();
         update();
         if (command == Command::Save && !collecting && !succeeded) offer_report(completion);
         if (command == Command::Status && completion.replied) offer_runtime_report();
@@ -340,6 +350,7 @@ private:
         show_result(join(L"建立本機錯誤回報失敗：", why,
                          kept ? L" 未產生回報；預覽保留，可重試或明確取消。"
                               : L" 未產生回報；固定預覽已失效，請重新匯出。"));
+        restore_user_mark();
         update();
     }
 
@@ -420,7 +431,21 @@ private:
         runtime_notice_.clear();
         runtime_report_ = true;
         exporting_ = false;
-        if (!send(Command::Mark, {{}, {0, 0, issue_time_ms, 300'000, 0}})) runtime_report_ = false;
+        // 回報流程會暫時換掉 mark_；先留下使用者的標記，流程結束後還原。
+        saved_mark_ = {mark_, has_mark_};
+        if (!send(Command::Mark, {{}, {0, 0, issue_time_ms, 300'000, 0}})) {
+            runtime_report_ = false;
+            saved_mark_ = {};
+        }
+    }
+
+    /** 回報流程結束後還原使用者的標記；期次已改變就照既有規則忘記。固定預覽仍保留時先不還原，以免預覽與標記脫鉤。 */
+    void restore_user_mark() {
+        if (!saved_mark_.valid || runtime_report_ || collecting_report_ || has_preview_) return;
+        const auto saved = std::exchange(saved_mark_, {});
+        if (!saved.mark.epoch || saved.mark.epoch != status_.epoch) return forget_mark();
+        mark_ = saved.mark;
+        has_mark_ = true;
     }
 
     /** 以同一份固定快照存到私有暫存，再讀回；不增加協定命令。 */
@@ -438,7 +463,10 @@ private:
         Request request;
         request.destination = pending_file_.wstring();
         collecting_report_ = true;
-        if (!send(Command::Save, std::move(request))) collecting_report_ = false;
+        if (!send(Command::Save, std::move(request))) {
+            collecting_report_ = false;
+            restore_user_mark();
+        }
     }
 
     /** 暫存的 Save 回來後：成功就算大小與 SHA-256、顯示摘要；失敗不產生任何回報。 */
@@ -530,6 +558,7 @@ private:
         for (const auto& file : stale) remove_file(file);
     }
     void forget_mark() {
+        saved_mark_ = {};
         has_mark_ = false;
         mark_ = {};
     }
