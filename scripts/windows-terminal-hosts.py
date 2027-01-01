@@ -60,6 +60,13 @@ def _doctor_failures(report, key_count, min_keys):
     for field in ("sequenceGaps", "declaredGapCount", "dropCount", "knownMissingCount"):
         if report["events"][field]:
             failures.append(f"Doctor 事件 {field}={report['events'][field]}")
+    manifest = report["events"].get("zipManifest")
+    if not isinstance(manifest, dict):
+        failures.append("Doctor 匯出缺少 manifest，無法確認沒有丟筆")
+    else:
+        for field in ("sequenceGap", "ignoredLines"):
+            if manifest.get(field, 0):
+                failures.append(f"Doctor manifest {field}={manifest[field]}")
     return failures
 
 
