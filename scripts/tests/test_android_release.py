@@ -2,6 +2,7 @@ import importlib.util
 import os
 from pathlib import Path
 import tempfile
+import zipfile
 import unittest
 from unittest.mock import patch
 
@@ -40,3 +41,29 @@ class AndroidReleaseTests(unittest.TestCase):
                         field + digest + "\nSigner #2 certificate SHA-256 digest: MALFORMED"):
             with self.subTest(invalid=invalid), self.assertRaisesRegex(SystemExit, "signer"):
                 release.check_signer(invalid)
+
+    def test_rule_report_must_be_one_byte_identical_copy(self):
+        name = "assets/rule-report.tsv"
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "rule-report.tsv"
+            source.write_bytes("# 用途\ntype\tsection\n".encode("utf-8"))
+
+            def archive(*entries):
+                path = Path(directory) / "test.zip"
+                with zipfile.ZipFile(path, "w") as created:
+                    for entry, data in entries:
+                        created.writestr(entry, data)
+                return zipfile.ZipFile(path)
+
+            with archive((name, source.read_bytes())) as good:
+                release.check_rule_report(good, source)
+            cases = {
+                "exactly one": [],
+                "differs": [(name, b"changed")],
+                "exactly one ": [(name, source.read_bytes()), (name, source.read_bytes())],
+                "differs ": [(name, source.read_bytes().replace(b"\n", b"\r\n"))],
+            }
+            for pattern, entries in cases.items():
+                with self.subTest(pattern=pattern), archive(*entries) as bad:
+                    with self.assertRaisesRegex(SystemExit, pattern.strip()):
+                        release.check_rule_report(bad, source)

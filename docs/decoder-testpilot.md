@@ -307,7 +307,7 @@ Linux 可使用 `python3`。指令依[固定公開輸入清單](../shared/decode
 
 ### 規則差異報告
 
-產表後，`build_product_index.py` 以第一層 `rows.tsv`、`sources.tsv` 及 `data/exclude.tsv` 重新產生 [`shared/decoder/rule-report.tsv`](../shared/decoder/rule-report.tsv)，並與 repo 內的檔案逐位元組比對。報告過期或不存在時，腳本以訊息失敗且不寫出 a2。規則、字表或排除清單變動後，加上 `--update-report` 重跑，並把更新後的報告一併提交；只有這個旗標會改寫 repo 內的檔案。
+產表後，`build_product_index.py` 以第一層 `rows.tsv`、`sources.tsv` 及 `data/exclude.tsv` 重新產生 [`shared/decoder/rule-report.tsv`](../shared/decoder/rule-report.tsv)，並與 repo 內的檔案逐位元組比對。只差換行（CRLF 與 LF）不算過期。報告過期或不存在時，腳本以訊息失敗且不寫出 a2。規則、字表或排除清單變動後，加上 `--update-report` 重跑，並把更新後的報告一併提交；只有這個旗標會改寫 repo 內的檔案。
 
 報告以 `# ` 開頭的摘要行起頭（一行說明、繁中、簡中、打繁出簡、日文各一行、合計、口徑說明），之後是以 Tab 分隔的差異清單，欄名為 `type`、`section`、`code`、`text`、`reason`。口徑如下：
 

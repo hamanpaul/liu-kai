@@ -29,6 +29,7 @@ internal class DoctorSettingsSection(
     private val actions: List<Button>
     private val localReports: DoctorLocalReportSection
     private val performanceSettings: PerformanceSettingsSection
+    private val ruleReport: RuleReportSection
 
     init {
         root.label("Doctor 診斷", 18f)
@@ -55,6 +56,7 @@ internal class DoctorSettingsSection(
         message.setTextIsSelectable(true)
         localReports = DoctorLocalReportSection(activity, root, savedState, controller, subscription)
         performanceSettings = PerformanceSettingsSection(activity, root, savedState)
+        ruleReport = RuleReportSection(activity, root)
         if (prepared != null && !choosingDestination) root.post { preview() }
     }
 
@@ -193,6 +195,7 @@ internal class DoctorSettingsSection(
     fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
         if (localReports.onActivityResult(requestCode, resultCode, data)) return true
         if (performanceSettings.onActivityResult(requestCode, resultCode, data)) return true
+        if (ruleReport.onActivityResult(requestCode, resultCode, data)) return true
         if (requestCode != EXPORT_REQUEST) return false
         choosingDestination = false
         val snapshot = prepared
@@ -254,6 +257,7 @@ internal class DoctorSettingsSection(
     fun detach(changingConfiguration: Boolean) {
         localReports.detach()
         performanceSettings.detach(changingConfiguration)
+        ruleReport.detach()
         subscription.detach()
         dialog?.dismiss()
         if (!changingConfiguration && !choosingDestination) cancelPrepared()

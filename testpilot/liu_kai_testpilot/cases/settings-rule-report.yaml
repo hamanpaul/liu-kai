@@ -1,0 +1,57 @@
+id: settings-rule-report
+name: 拆字規則與字表差異：查閱與匯出
+description: 設定頁捲到「拆字規則與字表差異」，確認畫面顯示報告檔頭的數字，按「匯出差異清單」在系統選檔畫面儲存並出現成功訊息。未啟用 Doctor 也可使用。
+topology:
+  devices:
+    EMU:
+      role: dut
+      transport: adb
+      note: Android 模擬器（testbed.yaml 的 serial）
+preconditions:
+  launch: settings
+steps:
+- id: scroll1
+  action: shell
+  target: EMU
+  command: input swipe 540 1800 540 300 400
+- id: scroll2
+  action: shell
+  target: EMU
+  command: input swipe 540 1800 540 300 400
+- id: scroll3
+  action: shell
+  target: EMU
+  command: input swipe 540 1800 540 300 400
+- id: title
+  action: wait_text
+  target: EMU
+  contains: 拆字規則與字表差異
+- id: summary
+  action: wait_text
+  target: EMU
+  contains: 繁中：字碼列數
+- id: coverage
+  action: wait_text
+  target: EMU
+  contains: 覆蓋率
+- id: export
+  action: tap_text
+  target: EMU
+  text: 匯出差異清單
+  until: SAVE
+- id: save_doc
+  action: tap_text
+  target: EMU
+  text: SAVE
+  until: 差異清單已匯出。
+- id: done
+  action: read_text
+  target: EMU
+  contains: 差異清單已匯出。
+pass_criteria:
+- field: done.text
+  operator: contains
+  value: 差異清單已匯出。
+cleanup:
+- action: shell
+  command: rm -f /sdcard/Download/liu-kai-rule-report.tsv
