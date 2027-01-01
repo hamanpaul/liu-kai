@@ -6,7 +6,7 @@ steps:
     timeout: 600
 pass_criteria:
   - {metric: events, equals: 396}
-  - {metric: prefixes, equals: 86}
+  - {metric: prefixes, equals: 138}
   - {metric: reverse, equals: 11}
   - {metric: absent, equals: 12}
   - {metric: keys, equals: 13}

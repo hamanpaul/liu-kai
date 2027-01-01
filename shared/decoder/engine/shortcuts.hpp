@@ -164,6 +164,20 @@ inline void append_projections(Derivations& rows, const ShortcutRules& rules, co
     }
 }
 
+// 主讀法只有一個字根且該字根就是整字本身時，第一層清單不會啟用的 alt.opt.cut.tree
+// 仍可依結構逐根取碼。新碼只進第二層，清單已列的字由 append_projections 處理。
+inline void append_root_cut(Derivations* overflow, const ShortcutRules& rules, const RuleData& data,
+                            StructureReader& reader, char32_t form, const Reading& reading,
+                            const std::string& primary) {
+    static const std::string id = "alt.opt.cut.tree";
+    if (!overflow || reading.parts.size() != 1 || reading.parts.front() != form) return;
+    const auto listed = rules.projections.find(form);
+    if (listed != rules.projections.end() && listed->second.count(id)) return;
+    const auto code = projection::code(data, reader, form, reading, id);
+    if (!valid_code(code) || code == primary) return;
+    overflow->push_back({rules.mode, code, form, rules.mode, form, Kind::alternate, Origin::native, id + ".root"});
+}
+
 inline std::string style_code(std::string_view style, const std::string& keys,
                               const std::string& full, char tail, bool optional = false) {
     require(!keys.empty(), "empty shortcut input");

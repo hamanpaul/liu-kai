@@ -1,0 +1,24 @@
+id: hw-vrsf-selects-sixth
+name: VRSF 選第六候選
+description: a 後按 w：aw 不是任何字碼前綴、a 是完整碼，w 選第 6 候選。
+topology:
+  devices:
+    EMU:
+      role: dut
+      transport: adb
+      note: Android 模擬器（testbed.yaml 的 serial）
+steps:
+- id: type
+  action: keys
+  target: EMU
+  keys:
+  - a
+  - w
+- id: read
+  action: read_field
+  target: EMU
+  field: plain
+pass_criteria:
+- field: read.text
+  operator: equals
+  value: 己

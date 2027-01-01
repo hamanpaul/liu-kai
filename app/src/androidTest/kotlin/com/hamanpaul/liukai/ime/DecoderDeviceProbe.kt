@@ -57,7 +57,7 @@ internal object DecoderDeviceProbe {
             check(builtIn.traditional.hasSelectionPrefix("pyy"))
             check(builtIn.traditional.hasSelectionPrefix("ve"))
             check(!builtIn.traditional.hasSelectionPrefix("q999"))
-            check(builtIn.traditional.candidates("pyy").isEmpty())
+            check(builtIn.traditional.candidates("pyy") == listOf("力", "佳"))
             check(builtIn.traditional.hasPrefix("pyy"))
             check(!builtIn.traditional.hasPrefix("q999"))
             check(builtIn.traditional.candidates("ve") == listOf("佳", "隹", "雚"))
@@ -82,7 +82,7 @@ internal object DecoderDeviceProbe {
                 UserPhrase("a", "佳"), UserPhrase("z", "𠮷"),
             ))
             val custom = checkNotNull(TableStore.load(context)).traditional
-            check(custom.candidates("pyy") == listOf("首選", "佳"))
+            check(custom.candidates("pyy") == listOf("首選", "佳", "力"))
             check(custom.candidates("ve") == listOf("佳", "隹", "雚"))
             check(custom.isCode("q123456") && custom.hasPrefix("q123") && '4' in custom.nextChars("q123"))
             check(custom.selectionCount("pyy") == 2 && custom.selectionCount("ve") == 2)
@@ -114,9 +114,9 @@ internal object DecoderDeviceProbe {
             old.writeText("damaged user import")
             check(runCatching { TableStore.load(context) }.isFailure)
             TableStore.clear(context)
-            check(TableStore.load(context)!!.traditional.candidates("pyy") == listOf("首選", "佳"))
+            check(TableStore.load(context)!!.traditional.candidates("pyy") == listOf("首選", "佳", "力"))
             UserPhraseStore.save(context, emptyList())
-            check(TableStore.load(context)!!.traditional.candidates("pyy").isEmpty())
+            check(TableStore.load(context)!!.traditional.candidates("pyy") == listOf("力", "佳"))
             return "A2 migration, custom phrases, import and reset verified."
         } finally {
             TableStore.clear(context)
