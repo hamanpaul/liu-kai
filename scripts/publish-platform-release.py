@@ -58,7 +58,7 @@ def stage(tag, files, commit):
                         if platform == "android" else "Windows x64。下載 EXE 安裝或升級，再次開啟同一支 EXE 可解除安裝；"
                         "portable.zip 是免安裝版，解開就能用。")
         title = f"Liu-Kai {platform.capitalize()} {version}"
-        notes = f"{instructions}\n\n來源提交 `{commit}`。SHA256SUMS.txt 可用於核對安裝檔。"
+        notes = f"{instructions}\n\n來源提交 `{commit}`。SHA256SUMS.txt 可用於核對下載檔。"
         run("gh","release","create",tag,"-R",REPO,"--draft","--verify-tag","--title",title,"--notes",notes)
         info = release(tag)
     present = {asset["name"] for asset in info["assets"]}
