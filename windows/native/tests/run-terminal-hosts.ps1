@@ -154,9 +154,12 @@ function Prepare-Terminal {
     if ($LASTEXITCODE) { throw 'wsl --import 失敗' }
     Log "WSL：$(& wsl.exe -d $distro -- uname -r)"
 }
-function Stop-Hosts {   # 執行機自己的主控台也是 Terminal，只關掉本次啟動的
+function Test-OwnHost($process) {   # 執行機自己的主控台也是 Terminal（且權限較高、讀不到路徑），只認本次啟動的
+    return $process.Name -eq 'notepad' -or $process.Path -like "$Downloads*"
+}
+function Stop-Hosts {
     Get-Process WindowsTerminal, notepad, terminal_hosts_textbox -ErrorAction SilentlyContinue |
-        Where-Object { $_.Path -like "$Downloads*" -or $_.Name -eq 'notepad' } | Stop-Process -Force
+        Where-Object { Test-OwnHost $_ } | Stop-Process -Force
     Start-Sleep 1
 }
 function Start-Host([string]$host_name, [string]$result, [int]$lines) {
@@ -178,14 +181,14 @@ function Start-Host([string]$host_name, [string]$result, [int]$lines) {
 }
 function Wait-ImeLoaded([string[]]$names) {
     $front = { $p = Get-Process -Id ([TerminalKeys]::ForegroundPid()) -ErrorAction SilentlyContinue
-        if ($p -and $names -contains $p.ProcessName) { $p } }
+        if ($p -and $names -contains $p.ProcessName -and (Test-OwnHost $p)) { $p } }
     $process = Wait-For "前景宿主 $names" $front 30
-    $loaded = { [bool]($process.Modules | Where-Object FileName -match 'LiuKai') }
+    $loaded = { $process.Refresh()   # 模組清單會快取；程序剛啟動時可能是空值
+        [bool](@($process.Modules) | Where-Object { $_ -and $_.FileName -match 'LiuKai' }) }
     Start-Sleep 3
     if (-not (& $loaded)) {   # 新程序尚未載入時，在前景重新啟用一次並重查
         [TerminalKeys]::Activate($clsid, $profile) | Out-Null
         Start-Sleep 2
-        $process.Refresh()   # 模組清單會快取
         if (-not (& $loaded)) { throw "輸入法沒有載入 $($process.ProcessName)" }
     }
 }
