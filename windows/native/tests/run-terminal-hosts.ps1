@@ -32,6 +32,7 @@ function Log([string]$text) {
     [IO.File]::AppendAllText("$Output\log.txt", $line + "`n", $utf8)
 }
 
+Add-Type -Path (Join-Path $PSScriptRoot 'terminal_hosts_native.cs')
 if ($Stage -eq 'Setup') {
     $setup = (Get-ChildItem $Downloads -Filter '*setup.exe').FullName
     $installer = Start-Process $setup -ArgumentList "/install /quiet /norestart /log $Output\setup.log" -PassThru -Wait
@@ -43,6 +44,9 @@ if ($Stage -eq 'Setup') {
     $list[0].InputMethodTips.Add($tip)
     Set-WinUserLanguageList $list -Force
     Set-WinDefaultInputMethodOverride -InputTip $tip
+    # 只有提升權限的這個階段能啟用；一般完整性等級呼叫固定回傳 E_FAIL，輸入法是否可用改由 Wait-ImeLoaded 判定。
+    $activated = [TerminalKeys]::Activate($clsid, $profile)
+    if ($activated -ne 0) { throw ('ActivateProfile failed: 0x{0:X8}' -f $activated) }
     Stop-Process -Name ctfmon -Force -ErrorAction SilentlyContinue
     # Doctor 收集程式只接受一般完整性等級的身分，所以後續工作交給 medium 啟動器。
     & (Join-Path $Downloads 'terminal_hosts_medium.exe') powershell.exe -NoProfile -ExecutionPolicy Bypass `
@@ -50,7 +54,6 @@ if ($Stage -eq 'Setup') {
     exit $LASTEXITCODE
 }
 
-Add-Type -Path (Join-Path $PSScriptRoot 'terminal_hosts_native.cs')
 $conf = New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\LiuKai"
 [IO.File]::WriteAllText("$conf\settings.conf", @'
 version=1
@@ -67,7 +70,6 @@ related_enter_space=0
 
 '@, $utf8)
 if (-not (Get-Process ctfmon -ErrorAction SilentlyContinue)) { Start-Process ctfmon.exe; Start-Sleep 2 }
-if ([TerminalKeys]::Activate($clsid, $profile) -ne 0) { throw 'ActivateProfile failed' }
 
 $settingsExe = (Get-ChildItem $env:ProgramFiles -Recurse -Filter LiuKaiSettings.exe | Select-Object -First 1).FullName
 $wtExe = $null
