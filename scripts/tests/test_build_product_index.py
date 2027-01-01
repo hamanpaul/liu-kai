@@ -1,6 +1,7 @@
 import hashlib
 import importlib.util
 import json
+import shutil
 from pathlib import Path
 import struct
 import sys
@@ -70,6 +71,71 @@ class ProductIndexTests(unittest.TestCase):
     def test_base_cannot_replace_the_overflow_image(self):
         with self.assertRaisesRegex(ValueError, "overflow.a2"):
             self.builder.build_product(self.cache, self.work / "overflow.a2")
+
+
+class RuleReportCheckTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.work = Path(temporary.name)
+        spec = importlib.util.spec_from_file_location("build_product_index", ENGINE / "build_product_index.py")
+        self.builder = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.builder)
+        self.out = self.work / "out"
+        self.out.mkdir()
+        (self.out / "rows.tsv").write_text("section\tcode\ttext\nTRADITIONAL\ta\t甲\n", encoding="utf-8")
+        (self.out / "sources.tsv").write_text(
+            "section\tcode\ttext\tinput_section\tinput_form\tkind\torigin\trule_id\n"
+            "TRADITIONAL\ta\t甲\tTRADITIONAL\t甲\tprimary\tnative\tbaseline.root\n", encoding="utf-8")
+        self.report = self.work / "rule-report.tsv"
+        self.builder.RULE_REPORT = self.report
+        self.exclude = (ENGINE / "data/exclude.tsv").read_bytes()
+
+    def test_missing_or_stale_report_fails_and_is_not_rewritten(self):
+        with self.assertRaisesRegex(ValueError, "--update-report"):
+            self.builder.check_report(self.out, False)
+        self.assertFalse(self.report.exists())
+        self.report.write_bytes(b"stale")
+        with self.assertRaisesRegex(ValueError, "過期"):
+            self.builder.check_report(self.out, False)
+        self.assertEqual(self.report.read_bytes(), b"stale")
+
+    def test_update_report_rewrites_then_check_passes(self):
+        self.report.write_bytes(b"stale")
+        self.builder.check_report(self.out, True)
+        self.assertNotEqual(self.report.read_bytes(), b"stale")
+        self.builder.check_report(self.out, False)
+
+    def test_crlf_report_is_not_stale(self):
+        self.builder.check_report(self.out, True)
+        self.report.write_bytes(self.report.read_bytes().replace(b"\n", b"\r\n"))
+        self.builder.check_report(self.out, False)
+
+    def test_different_content_is_still_stale_with_crlf(self):
+        self.builder.check_report(self.out, True)
+        self.report.write_bytes(self.report.read_bytes().replace(b"\n", b"\r\n").replace("甲".encode(), "乙".encode()))
+        with self.assertRaisesRegex(ValueError, "過期"):
+            self.builder.check_report(self.out, False)
+
+    def test_stale_report_blocks_a2_output(self):
+        def fake_run(command, **kwargs):
+            name = Path(str(command[0])).name
+            if name.startswith("gen"):
+                shutil.copyfile(self.out / "rows.tsv", kwargs["cwd"] / "out/rows.tsv")
+                shutil.copyfile(self.out / "sources.tsv", kwargs["cwd"] / "out/sources.tsv")
+            return None
+
+        pins = self.work / "public-inputs.json"
+        pins.write_text("{}", encoding="utf-8")
+        self.builder.PUBLIC_INPUTS = pins
+        self.report.write_bytes(b"stale")
+        output = self.work / "dictionary.a2"
+        with patch.object(self.builder, "build", return_value=[Path("gen")]), \
+                patch.object(self.builder.subprocess, "run", side_effect=fake_run):
+            with self.assertRaisesRegex(ValueError, "未寫出 a2"):
+                self.builder.build_product(self.work / "cache", output)
+        self.assertFalse(output.exists())
+        self.assertFalse((self.work / "overflow.a2").exists())
 
 
 class ProductCompilerTests(unittest.TestCase):

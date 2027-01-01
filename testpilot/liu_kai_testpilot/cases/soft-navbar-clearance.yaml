@@ -1,0 +1,73 @@
+id: soft-navbar-clearance
+name: 手勢導覽下最下排不與系統圖示重疊
+description: 模擬器須為手勢導覽。點最下排「?123」與 Enter 的下緣（y_ratio 0.95）仍須由按鍵處理，不得被輸入法視窗內系統畫的收起鍵盤／切換輸入法圖示吃掉；切換鍵層前後字母層的列位置相同，鍵盤不會在使用中跳動。
+topology:
+  devices:
+    EMU:
+      role: dut
+      transport: adb
+      note: Android 模擬器（testbed.yaml 的 serial），須為手勢導覽
+preconditions:
+  field: multiline
+  keyboard: soft
+steps:
+- id: en
+  action: tap_key
+  target: EMU
+  key: toggle_english
+- id: before
+  action: ime_state
+  target: EMU
+- id: sym-bottom
+  action: tap_point
+  target: EMU
+  key: symbols
+  y_ratio: 0.95
+- id: sym
+  action: ime_state
+  target: EMU
+- id: back
+  action: tap_key
+  target: EMU
+  key: symbols
+- id: after
+  action: ime_state
+  target: EMU
+- id: enter-bottom
+  action: tap_point
+  target: EMU
+  key: enter
+  y_ratio: 0.95
+- id: read
+  action: read_field
+  target: EMU
+  field: multiline
+- id: win
+  action: ime_window
+  target: EMU
+  expect: true
+- id: cur
+  action: current_ime
+  target: EMU
+- id: zh
+  action: tap_key
+  target: EMU
+  key: toggle_english
+pass_criteria:
+- field: sym.layer
+  operator: equals
+  value: symbols
+- field: after.row_rects
+  operator: equals_field
+  value: before.row_rects
+- field: read.text
+  operator: equals
+  value: '
+
+'
+- field: win.visible
+  operator: equals
+  value: true
+- field: cur.ime
+  operator: equals
+  value: com.hamanpaul.liukai/.ime.LiuKaiImeService

@@ -162,3 +162,7 @@ Derivations generate_tw_simplified(const Derivations& traditional,
 | 第二線 | 外部資料下載與查核工具、編譯案的 CI 設定、`docs/decoder-engine-second-*.md`與第二線的 changelog fragment（已彙整進 `CHANGELOG.md` 0.2.0） | 公開資料、授權、工具鏈與驗收文件 |
 
 兩條線各用自己的 worktree、TestPilot 虛擬環境與報告目錄，先核對外掛及 workload 來源。共用資料只讀。S1 由主線交付 `gen`、第二線交付 `order` 和 `compare`。S6 由第二線先以合成資料測試，再用 S4、S5 成果共同驗收。S8 由第二線驗收，缺陷交還該檔擁有者。產品啟用、平台整合與刪除舊表均在本步驟範圍之外。
+
+## 規則差異報告
+
+`rule_report.py` 提供純函式 `build_report(rows, sources, exclude)`，輸入第一層 `rows.tsv`、`sources.tsv` 與 `data/exclude.tsv` 的內容，回傳 UTF-8、LF、無 BOM 的報告位元組。第一層有列沒有來源、區段未知或欄名不符時拋出 `ValueError`。`build_product_index.py` 產表後以此比對 `shared/decoder/rule-report.tsv`，過期時失敗且不寫出 a2；加上 `--update-report` 才改寫該檔。分類口徑與欄位見[規則差異報告](decoder-testpilot.md#規則差異報告)。

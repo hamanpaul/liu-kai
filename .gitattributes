@@ -1,4 +1,5 @@
 * text=auto
+/shared/decoder/rule-report.tsv text eol=lf
 /gradlew text eol=lf
 /testpilot/workloads/decoder/b3/*.py text eol=lf
 /testpilot/workloads/decoder/b4/* text eol=lf

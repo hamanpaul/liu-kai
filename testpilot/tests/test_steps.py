@@ -1020,3 +1020,38 @@ def test_picker_scroll_tap_rejects_filename_substring(ex, adb):
     adb.shell_outputs[UI_DUMP] = [wrong, right]
     assert run(ex, action="tap_text", text="target.txt", scroll=True)["success"] is True
     assert adb.of("tap") == [("tap", 540, 350)]
+
+
+API36_BOUND = (
+    "  mCurId=com.hamanpaul.liukai/.ime.LiuKaiImeService\n"
+    "  mHaveConnection=true\n"
+    "  mBoundToMethod=true\n"
+    "    packageName=com.hamanpaul.liukai.testhost autofillId=1073741826 fieldId=3\n"
+)
+IME = "com.hamanpaul.liukai/.ime.LiuKaiImeService"
+
+
+def test_ime_bound_accepts_api36_format_with_fields_on_separate_lines(ex, adb):
+    adb.queue("dumpsys input_method", API36_BOUND)
+    assert ex.ime_bound(IME) is True
+
+
+def test_ime_bound_accepts_component_at_end_of_dump(ex, adb):
+    adb.queue("dumpsys input_method", "mBoundToMethod=true\npackageName=com.hamanpaul.liukai.testhost\nmCurId=" + IME)
+    assert ex.ime_bound(IME) is True
+
+
+def test_ime_bound_rejects_component_with_same_prefix(ex, adb):
+    adb.queue("dumpsys input_method", API36_BOUND.replace("LiuKaiImeService\n", "LiuKaiImeServiceX\n"))
+    assert ex.ime_bound(IME) is False
+    adb.queue("dumpsys input_method", API36_BOUND.replace("LiuKaiImeService\n", "LiuKaiImeServiceX mBoundToMethod=true\n"))
+    assert ex.ime_bound(IME) is False
+
+
+def test_ime_bound_rejects_unbound_or_other_host(ex, adb):
+    adb.queue("dumpsys input_method", API36_BOUND.replace("mBoundToMethod=true", "mBoundToMethod=false"))
+    assert ex.ime_bound(IME) is False
+    adb.queue("dumpsys input_method", API36_BOUND.replace("testhost autofillId", "otherhost autofillId"))
+    assert ex.ime_bound(IME) is False
+    adb.queue("dumpsys input_method", API36_BOUND.replace("testhost autofillId", "testhostX autofillId"))
+    assert ex.ime_bound(IME) is False

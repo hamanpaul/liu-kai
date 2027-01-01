@@ -223,7 +223,12 @@ class StepExecutor:
         """`dumpsys input_method`：目前輸入法為 component，且已接上 testhost 的輸入欄。"""
         dump = self.adb.shell("dumpsys input_method")
         host = self.config.host_component.split("/")[0]
-        return f"mCurId={component} " in dump and "mBoundToMethod=true" in dump and f"packageName={host} " in dump
+        # API 35 把欄位印在同一行，API 36 的 mCurId、mBoundToMethod 各佔一行；
+        # 元件名稱須完整相符（後面只能是空白、換行或結尾），避免 LiuKaiImeServiceX 誤判。
+        def has(token: str) -> bool:
+            return re.search(rf"(?<!\S){re.escape(token)}(?!\S)", dump) is not None
+
+        return has(f"mCurId={component}") and has("mBoundToMethod=true") and has(f"packageName={host}")
 
     def _do_await_bound(self, step):
         """等系統把 testhost 的輸入欄接上 liu-kai：App 剛啟動時輸入法還沒接上，這時的按鍵送不到輸入法。"""
