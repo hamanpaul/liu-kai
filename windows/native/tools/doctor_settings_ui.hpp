@@ -437,9 +437,9 @@ private:
         }
     }
 
-    /** 回報流程結束後還原使用者的標記；期次已改變就照既有規則忘記。 */
+    /** 回報流程結束後還原使用者的標記；期次已改變就照既有規則忘記。固定預覽仍保留時先不還原，以免預覽與標記脫鉤。 */
     void restore_user_mark() {
-        if (!saved_mark_.valid || runtime_report_ || collecting_report_) return;
+        if (!saved_mark_.valid || runtime_report_ || collecting_report_ || has_preview_) return;
         const auto saved = std::exchange(saved_mark_, {});
         if (!saved.mark.epoch || saved.mark.epoch != status_.epoch) return forget_mark();
         mark_ = saved.mark;

@@ -2852,6 +2852,57 @@ static int test_runtime_no_records_cancel_failure_leaves_no_stale_notice() {
     return 0;
 }
 
+static int test_runtime_report_retained_preview_keeps_report_issue_time() {
+    ReportHarness h;
+    h.runtime_offers = true;
+    h.doctor.queue(DoctorHostCommand::Status, status_reply(doctor_state(true, true)));
+    h.doctor.queue(DoctorHostCommand::TakeEditFailure, edit_failure_reply(0, 0));
+    h.doctor.queue(DoctorHostCommand::Mark, echo_mark_reply);
+    h.doctor.queue(DoctorHostCommand::Status, status_reply(doctor_state(true, true)));
+    h.doctor.queue(DoctorHostCommand::TakeEditFailure, edit_failure_reply(kEditFailureTimeMs, kEditFailureCode));
+    // 回報流程：暫存的 Save 因磁碟已滿失敗，預覽保留。
+    h.doctor.queue_confirmation(DoctorSettingsConfirmation::CreateReport, true);
+    h.doctor.queue(DoctorHostCommand::Mark, echo_mark_reply);
+    DoctorHostClientResult prepared;
+    prepared.reply.snapshot = {kEpoch, kSnapshotHandle};
+    h.doctor.queue(DoctorHostCommand::Prepare, prepared);
+    DoctorHostClientResult previewed;
+    previewed.reply.preview = DoctorExportPreview{kEpoch, 12, 3, 17'000, 29'000};
+    h.doctor.queue(DoctorHostCommand::Preview, previewed);
+    h.doctor.queue(DoctorHostCommand::Save,
+                   storage_failure_reply(DoctorStoreFailure::DiskFull, static_cast<std::int32_t>(0x80070070)));
+    CHECK(h.open());
+    CHECK(click(h.ctl(SettingsWindow::ID_DOCTOR_MARK)));
+    CHECK(h.wait_requests(3));
+    const auto user_issue = h.doctor.requests()[2].mark.selected_issue_time_ms;
+    CHECK(user_issue > 0 && user_issue != kEditFailureTimeMs);
+    CHECK(tick(h));
+    CHECK(h.wait_requests(9));
+    CHECK(pump_probe(h.hwnd));
+    CHECK(h.enabled(SettingsWindow::ID_DOCTOR_EXPORT_CANCEL));
+    // 使用者儲存預覽也因磁碟錯誤失敗，同意建立回報：摘要仍用回報自己的問題時間。
+    h.doctor.queue_confirmation(DoctorSettingsConfirmation::SaveExport, true);
+    h.doctor.queue_picker(h.temp.path() / L"user.zip");
+    h.doctor.queue(DoctorHostCommand::Save,
+                   storage_failure_reply(DoctorStoreFailure::DiskFull, static_cast<std::int32_t>(0x80070070)));
+    h.doctor.queue_confirmation(DoctorSettingsConfirmation::CreateReport, true);
+    h.doctor.queue(DoctorHostCommand::Save, [draft = h.draft_file(), zip = fake_doctor_zip()](const DoctorHostRequest &request) {
+        if (request.destination == draft.wstring()) {
+            std::ofstream file(draft, std::ios::binary);
+            file.write(zip.data(), static_cast<std::streamsize>(zip.size()));
+        }
+        return status_reply(doctor_state(true, true));
+    });
+    CHECK(click(h.ctl(SettingsWindow::ID_DOCTOR_EXPORT)));
+    CHECK(h.wait_requests(11));
+    CHECK(pump_messages_until(h.hwnd, [&] { return h.enabled(SettingsWindow::ID_DOCTOR_REPORT_SAVE); }));
+    const auto summary = h.text(SettingsWindow::ID_DOCTOR_REPORT_SUMMARY);
+    CHECK(contains(summary, format_epoch_ms(kEditFailureTimeMs)));
+    CHECK(!contains(summary, format_epoch_ms(user_issue)));
+    CHECK(h.doctor.valid());
+    return 0;
+}
+
 static int test_runtime_background_take_preserves_issue_editing() {
     ReportHarness h;
     h.runtime_offers = true;
@@ -2910,6 +2961,7 @@ constexpr TestCase kTests[] = {
     {"runtime-report-keeps-user-mark", test_runtime_report_keeps_user_mark_for_export},
     {"runtime-report-without-user-mark", test_runtime_report_without_user_mark_is_unchanged},
     {"runtime-no-records-cancel-failure", test_runtime_no_records_cancel_failure_leaves_no_stale_notice},
+    {"runtime-report-retained-preview-issue-time", test_runtime_report_retained_preview_keeps_report_issue_time},
     {"runtime-background-take-preserves-editing", test_runtime_background_take_preserves_issue_editing},
     {"status-refresh-observes-collector-failure", test_status_refresh_observes_collector_failure},
     {
