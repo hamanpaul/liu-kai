@@ -83,7 +83,7 @@ function Wait-For([string]$what, [scriptblock]$test, [int]$seconds = 20) {
 }
 
 # ---- Doctor 設定視窗（控制項編號見 windows/native/tools/settings_controls.hpp）----
-$doctorToggle = 3001; $doctorStatus = 3002; $doctorBefore = 3007; $doctorAfter = 3008
+$doctorToggle = 3001; $doctorStatus = 3002; $doctorResult = 3015; $doctorBefore = 3007; $doctorAfter = 3008
 $doctorExport = 3010; $doctorClear = 3012; $yes = 6
 function Open-Doctor {
     $script:doctor = Start-Process $settingsExe '--doctor-settings' -PassThru
@@ -114,7 +114,7 @@ function Clear-Doctor {
     [SettingsWindow]::Click([SettingsWindow]::Child($top, $doctorClear, $null))
     Answer-Dialog $yes | Out-Null           # 一定會有確認對話框；沒出現就逾時失敗
     $status = $top
-    Wait-For 'Doctor 資料已清除。' { [SettingsWindow]::Text([SettingsWindow]::Child($status, $doctorStatus, $null)) -ceq 'Doctor 資料已清除。' } | Out-Null
+    Wait-For 'Doctor 資料已清除。' { [SettingsWindow]::Text([SettingsWindow]::Child($status, $doctorResult, $null)) -ceq 'Doctor 資料已清除。' } | Out-Null
     Close-Doctor
 }
 function Export-Doctor([string]$zip) {
