@@ -1,4 +1,4 @@
-# 在真正的 Windows Terminal（PowerShell 與 WSL1 分頁）、記事本與文字框宿主，用已發布的安裝檔量測輸入。
+﻿# 在真正的 Windows Terminal（PowerShell 與 WSL1 分頁）、記事本與文字框宿主，用已發布的安裝檔量測輸入。
 # 會安裝輸入法、改語言清單並送出系統按鍵，只能在 GitHub 代管的拋棄式執行機執行。
 # 只負責安裝、送鍵、操作設定視窗與取樣；彙整與判定由 scripts/windows-terminal-hosts.py 在 Linux 也能測的邏輯完成。
 param(
@@ -11,6 +11,7 @@ if (-not ($env:GITHUB_ACTIONS -ceq 'true' -and $env:RUNNER_ENVIRONMENT -ceq 'git
     throw 'Requires a GitHub-hosted runner.'
 }
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'   # 一般完整性階段沒有可讀的主控台，顯示進度列會失敗
 Set-StrictMode -Version 2
 
 $clsid = '{5D7C4291-2B34-4CE8-8A11-39627105C42E}'
@@ -32,6 +33,7 @@ function Log([string]$text) {
     [IO.File]::AppendAllText("$Output\log.txt", $line + "`n", $utf8)
 }
 
+Add-Type -Path (Join-Path $PSScriptRoot 'terminal_hosts_native.cs')
 if ($Stage -eq 'Setup') {
     $setup = (Get-ChildItem $Downloads -Filter '*setup.exe').FullName
     $installer = Start-Process $setup -ArgumentList "/install /quiet /norestart /log $Output\setup.log" -PassThru -Wait
@@ -43,6 +45,9 @@ if ($Stage -eq 'Setup') {
     $list[0].InputMethodTips.Add($tip)
     Set-WinUserLanguageList $list -Force
     Set-WinDefaultInputMethodOverride -InputTip $tip
+    # 只有提升權限的這個階段能啟用；一般完整性等級呼叫固定回傳 E_FAIL，輸入法是否可用改由 Wait-ImeLoaded 判定。
+    $activated = [TerminalKeys]::Activate($clsid, $profile)
+    if ($activated -ne 0) { throw ('ActivateProfile failed: 0x{0:X8}' -f $activated) }
     Stop-Process -Name ctfmon -Force -ErrorAction SilentlyContinue
     # Doctor 收集程式只接受一般完整性等級的身分，所以後續工作交給 medium 啟動器。
     & (Join-Path $Downloads 'terminal_hosts_medium.exe') powershell.exe -NoProfile -ExecutionPolicy Bypass `
@@ -50,7 +55,6 @@ if ($Stage -eq 'Setup') {
     exit $LASTEXITCODE
 }
 
-Add-Type -Path (Join-Path $PSScriptRoot 'terminal_hosts_native.cs')
 $conf = New-Item -ItemType Directory -Force "$env:LOCALAPPDATA\LiuKai"
 [IO.File]::WriteAllText("$conf\settings.conf", @'
 version=1
@@ -67,23 +71,23 @@ related_enter_space=0
 
 '@, $utf8)
 if (-not (Get-Process ctfmon -ErrorAction SilentlyContinue)) { Start-Process ctfmon.exe; Start-Sleep 2 }
-if ([TerminalKeys]::Activate($clsid, $profile) -ne 0) { throw 'ActivateProfile failed' }
 
-$settingsExe = (Get-ChildItem $env:ProgramFiles -Recurse -Filter LiuKaiSettings.exe | Select-Object -First 1).FullName
+$settingsExe = (Get-ChildItem (Join-Path $env:ProgramFiles 'LiuKai') -Recurse -Filter LiuKaiSettings.exe | Select-Object -First 1).FullName
 $wtExe = $null
 $sessionRoot = New-Item -ItemType Directory -Force (Join-Path $Downloads 'session')
 
 function Wait-For([string]$what, [scriptblock]$test, [int]$seconds = 20) {
     for ($i = 0; $i -lt $seconds * 5; $i++) {
         $value = & $test
-        if ($value -and $value -ne [IntPtr]::Zero) { return $value }
+        # [bool][IntPtr]::Zero 是 True，布林值也不能直接和 IntPtr 比較，所以只對 IntPtr 排除零值。
+        if ($value -and -not ($value -is [IntPtr] -and $value -eq [IntPtr]::Zero)) { return $value }
         Start-Sleep -Milliseconds 200
     }
     throw "逾時：$what"
 }
 
 # ---- Doctor 設定視窗（控制項編號見 windows/native/tools/settings_controls.hpp）----
-$doctorToggle = 3001; $doctorStatus = 3002; $doctorResult = 3015; $doctorBefore = 3007; $doctorAfter = 3008
+$doctorToggle = 3001; $doctorStatus = 3002; $doctorResult = 3014; $doctorBefore = 3007; $doctorAfter = 3008
 $doctorExport = 3010; $doctorClear = 3012; $yes = 6
 function Open-Doctor {
     $script:doctor = Start-Process $settingsExe '--doctor-settings' -PassThru
@@ -150,9 +154,12 @@ function Prepare-Terminal {
     if ($LASTEXITCODE) { throw 'wsl --import 失敗' }
     Log "WSL：$(& wsl.exe -d $distro -- uname -r)"
 }
-function Stop-Hosts {   # 執行機自己的主控台也是 Terminal，只關掉本次啟動的
+function Test-OwnHost($process) {   # 執行機自己的主控台也是 Terminal（且權限較高、讀不到路徑），只認本次啟動的
+    return $process.Name -eq 'notepad' -or $process.Path -like "$Downloads*"
+}
+function Stop-Hosts {
     Get-Process WindowsTerminal, notepad, terminal_hosts_textbox -ErrorAction SilentlyContinue |
-        Where-Object { $_.Path -like "$Downloads*" -or $_.Name -eq 'notepad' } | Stop-Process -Force
+        Where-Object { Test-OwnHost $_ } | Stop-Process -Force
     Start-Sleep 1
 }
 function Start-Host([string]$host_name, [string]$result, [int]$lines) {
@@ -174,9 +181,10 @@ function Start-Host([string]$host_name, [string]$result, [int]$lines) {
 }
 function Wait-ImeLoaded([string[]]$names) {
     $front = { $p = Get-Process -Id ([TerminalKeys]::ForegroundPid()) -ErrorAction SilentlyContinue
-        if ($p -and $names -contains $p.ProcessName) { $p } }
+        if ($p -and $names -contains $p.ProcessName -and (Test-OwnHost $p)) { $p } }
     $process = Wait-For "前景宿主 $names" $front 30
-    $loaded = { [bool]($process.Modules | Where-Object FileName -match 'LiuKai') }
+    $loaded = { $process.Refresh()   # 模組清單會快取；程序剛啟動時可能是空值
+        [bool](@($process.Modules) | Where-Object { $_ -and $_.FileName -match 'LiuKai' }) }
     Start-Sleep 3
     if (-not (& $loaded)) {   # 新程序尚未載入時，在前景重新啟用一次並重查
         [TerminalKeys]::Activate($clsid, $profile) | Out-Null
