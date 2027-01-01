@@ -2500,6 +2500,12 @@ static bool tick(ReportHarness &h) {
     return true;
 }
 
+/** 回報草稿還在時不能匯出；先捨棄，等匯出按鈕可按。 */
+static bool discard_report(ReportHarness &h) {
+    return click(h.ctl(SettingsWindow::ID_DOCTOR_REPORT_DISCARD)) &&
+        pump_messages_until(h.hwnd, [&] { return h.enabled(SettingsWindow::ID_DOCTOR_EXPORT); });
+}
+
 static int test_runtime_edit_failure_asks_and_builds_draft() {
     ReportHarness h;
     h.runtime_offers = true;
@@ -2780,6 +2786,7 @@ static int test_runtime_report_keeps_user_mark_for_export() {
     // 回報自己的標記與使用者的不同，摘要用回報的時間。
     CHECK(h.doctor.requests()[5].mark.selected_issue_time_ms == kEditFailureTimeMs);
     CHECK(issue != kEditFailureTimeMs);
+    CHECK(discard_report(h));
     // 使用者匯出：沿用原標記，不重新標記。
     h.doctor.queue_confirmation(DoctorSettingsConfirmation::SaveExport, false);
     h.doctor.queue(DoctorHostCommand::Prepare, [] {
@@ -2809,6 +2816,7 @@ static int test_runtime_report_without_user_mark_is_unchanged() {
     CHECK(h.open());
     CHECK(h.wait_requests(6));
     CHECK(pump_messages_until(h.hwnd, [&] { return h.enabled(SettingsWindow::ID_DOCTOR_REPORT_SAVE); }));
+    CHECK(discard_report(h));
     // 沒有使用者標記：匯出要重新標記，而不是沿用回報的標記。
     h.doctor.queue_confirmation(DoctorSettingsConfirmation::SaveExport, false);
     h.doctor.queue(DoctorHostCommand::Mark, echo_mark_reply);
