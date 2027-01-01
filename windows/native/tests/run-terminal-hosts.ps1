@@ -112,8 +112,9 @@ function Enable-Doctor {
 function Clear-Doctor {
     Open-Doctor
     [SettingsWindow]::Click([SettingsWindow]::Child($top, $doctorClear, $null))
-    try { Answer-Dialog $yes 3 | Out-Null } catch { }   # 沒有確認對話框時直接往下
-    Start-Sleep 2
+    Answer-Dialog $yes | Out-Null           # 一定會有確認對話框；沒出現就逾時失敗
+    $status = $top
+    Wait-For 'Doctor 資料已清除。' { [SettingsWindow]::Text([SettingsWindow]::Child($status, $doctorStatus, $null)) -ceq 'Doctor 資料已清除。' } | Out-Null
     Close-Doctor
 }
 function Export-Doctor([string]$zip) {

@@ -14,7 +14,8 @@ def key_down(producer, sequence, duration):
 
 
 def clean_report(**overrides):
-    events = {"N": 0, "sequenceGaps": 0, "declaredGapCount": 0, "dropCount": 0, "knownMissingCount": 0}
+    events = {"N": 0, "sequenceGaps": 0, "declaredGapCount": 0, "dropCount": 0, "knownMissingCount": 0,
+              "zipManifest": {"sequenceGap": 0, "ignoredLines": 0}}
     events.update(overrides)
     return {"events": events}
 
@@ -73,6 +74,18 @@ class ShortRunTest(unittest.TestCase):
         for field in ("sequenceGaps", "declaredGapCount", "dropCount", "knownMissingCount"):
             result = self.summarize(keys(1, 20), clean_report(**{field: 1}))
             self.assertTrue(any(field in f for f in result["failures"]), field)
+
+    def test_manifest_sequence_gap_and_ignored_lines_fail(self):
+        for field in ("sequenceGap", "ignoredLines"):
+            report = clean_report()
+            report["events"]["zipManifest"][field] = 3
+            result = self.summarize(keys(1, 20), report)
+            self.assertTrue(any(field in f for f in result["failures"]), field)
+
+    def test_missing_manifest_fails(self):
+        report = clean_report()
+        del report["events"]["zipManifest"]
+        self.assertTrue(any("manifest" in f for f in self.summarize(keys(1, 20), report)["failures"]))
 
     def test_doctor_unreadable_fails(self):
         result = hosts.summarize_run(run(), None, [])
