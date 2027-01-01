@@ -1,4 +1,4 @@
-# 在真正的 Windows Terminal（PowerShell 與 WSL1 分頁）、記事本與文字框宿主，用已發布的安裝檔量測輸入。
+﻿# 在真正的 Windows Terminal（PowerShell 與 WSL1 分頁）、記事本與文字框宿主，用已發布的安裝檔量測輸入。
 # 會安裝輸入法、改語言清單並送出系統按鍵，只能在 GitHub 代管的拋棄式執行機執行。
 # 只負責安裝、送鍵、操作設定視窗與取樣；彙整與判定由 scripts/windows-terminal-hosts.py 在 Linux 也能測的邏輯完成。
 param(
