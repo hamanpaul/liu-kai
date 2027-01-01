@@ -149,8 +149,8 @@ public:
         const bool ready = known_ && !busy_;
         const bool readable = known_ && status_.failure == Failure::None &&
             !status_.pending_clear && (status_.collecting || status_.has_retained_range || status_.raw_bytes);
-        // 背景讀取狀態時仍可編輯，否則每次輪詢都會打斷輸入。
-        enable(readable && !has_preview_ && (!busy_ || command_ == Command::Status),
+        // 背景讀取狀態或取回文字寫入失敗時仍可編輯，否則每次輪詢都會打斷輸入。
+        enable(readable && !has_preview_ && (!busy_ || command_ == Command::Status || command_ == Command::TakeEditFailure),
                {ID_DOCTOR_MARK_RECENT, ID_DOCTOR_MARK_SPECIFIC, ID_DOCTOR_ISSUE_DATE, ID_DOCTOR_ISSUE_TIME,
                 ID_DOCTOR_BEFORE_SECONDS, ID_DOCTOR_AFTER_SECONDS});
         enable(ready, {ID_DOCTOR_TOGGLE});
@@ -425,6 +425,8 @@ private:
 
     /** 以同一份固定快照存到私有暫存，再讀回；不增加協定命令。 */
     void store_report_draft() {
+        // 已經同意並走到這裡；之後不論成敗都不得讓使用者自己的標記被當成回報流程。
+        runtime_report_ = false;
         fill_report_facts();
         const auto directory = hooks_.report_directory();
         std::error_code error;

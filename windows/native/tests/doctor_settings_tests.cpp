@@ -1953,12 +1953,16 @@ struct ReportHarness {
     std::unique_ptr<SettingsWindow> window;
     HWND hwnd = nullptr;
     bool runtime_offers = false;
+    bool no_report_directory = false;
 
     bool open() {
         auto options = doctor_options(doctor);
         options.doctor.runtime_report_offers = runtime_offers;
         options.doctor.report_directory =
-            [dir = report_dir]() -> std::optional<fs::path> { return dir; };
+            [dir = report_dir, none = no_report_directory]() -> std::optional<fs::path> {
+                if (none) return std::nullopt;
+                return dir;
+            };
         window = std::make_unique<SettingsWindow>(
             GetModuleHandleW(nullptr), temp.path() / L"settings.conf",
             SettingsWindow::CloseCallback{}, options);
@@ -2520,6 +2524,77 @@ static int test_runtime_step_failure_shows_reason_and_makes_no_report() {
     return 0;
 }
 
+static int test_runtime_storage_unavailable_then_user_mark_makes_no_report() {
+    ReportHarness h;
+    h.runtime_offers = true;
+    h.no_report_directory = true;
+    h.doctor.queue(DoctorHostCommand::Status, status_reply(doctor_state(true, true)));
+    h.doctor.queue(DoctorHostCommand::TakeEditFailure, edit_failure_reply(kEditFailureTimeMs, kEditFailureCode));
+    h.doctor.queue_confirmation(DoctorSettingsConfirmation::CreateReport, true);
+    h.doctor.queue(DoctorHostCommand::Mark, [](const DoctorHostRequest &request) {
+        DoctorHostClientResult result;
+        result.reply.mark = request.mark;
+        result.reply.mark.epoch = kEpoch;
+        result.reply.mark.action_time_ms = kMarkActionTimeMs;
+        return result;
+    });
+    DoctorHostClientResult prepared;
+    prepared.reply.snapshot = {kEpoch, kSnapshotHandle};
+    h.doctor.queue(DoctorHostCommand::Prepare, prepared);
+    DoctorHostClientResult previewed;
+    previewed.reply.preview = DoctorExportPreview{kEpoch, 12, 3, 17'000, 29'000};
+    h.doctor.queue(DoctorHostCommand::Preview, previewed);
+    CHECK(h.open());
+    CHECK(h.wait_requests(5));
+    CHECK(pump_probe(h.hwnd));
+    CHECK(contains(h.text(SettingsWindow::ID_DOCTOR_RESULT), L"無法決定暫存位置"));
+    // 使用者放掉預覽後自己標記：不得自動走回報流程。
+    h.doctor.queue(DoctorHostCommand::Cancel, status_reply(doctor_state(true, true)));
+    CHECK(click(h.ctl(SettingsWindow::ID_DOCTOR_EXPORT_CANCEL)));
+    CHECK(h.wait_requests(6));
+    h.doctor.queue(DoctorHostCommand::Mark, [](const DoctorHostRequest &request) {
+        DoctorHostClientResult result;
+        result.reply.mark = request.mark;
+        result.reply.mark.epoch = kEpoch;
+        result.reply.mark.action_time_ms = kMarkActionTimeMs;
+        return result;
+    });
+    CHECK(click(h.ctl(SettingsWindow::ID_DOCTOR_MARK)));
+    CHECK(h.wait_requests(7));
+    CHECK(pump_probe(h.hwnd));
+    CHECK(h.doctor.requests().size() == 7);
+    CHECK(h.doctor.confirmation_kinds().size() == 1);
+    CHECK(h.text(SettingsWindow::ID_DOCTOR_REPORT_SUMMARY) == L"尚無本機錯誤回報草稿。");
+    CHECK(h.doctor.valid());
+    return 0;
+}
+
+static int test_runtime_background_take_preserves_issue_editing() {
+    ReportHarness h;
+    h.runtime_offers = true;
+    h.doctor.queue(DoctorHostCommand::Status, status_reply(doctor_state(true, true)));
+    const auto take = h.doctor.queue(DoctorHostCommand::TakeEditFailure, edit_failure_reply(0, 0), true);
+    auto options = doctor_options(h.doctor);
+    options.doctor.runtime_report_offers = true;
+    h.window = std::make_unique<SettingsWindow>(
+        GetModuleHandleW(nullptr), h.temp.path() / L"settings.conf", SettingsWindow::CloseCallback{}, options);
+    CHECK(h.window->create());
+    h.hwnd = h.window->hwnd();
+    h.doctor.expect_owner(h.hwnd);
+    CHECK(pump_messages_until(h.hwnd, [&] { return WaitForSingleObject(take->entered, 0) == WAIT_OBJECT_0; }));
+    CHECK(pump_probe(h.hwnd));
+    // 取回進行中，問題時間與前後秒數仍可編輯，不被每次輪詢打斷。
+    for (const int id : {SettingsWindow::ID_DOCTOR_MARK_RECENT, SettingsWindow::ID_DOCTOR_MARK_SPECIFIC,
+                         SettingsWindow::ID_DOCTOR_ISSUE_DATE, SettingsWindow::ID_DOCTOR_ISSUE_TIME,
+                         SettingsWindow::ID_DOCTOR_BEFORE_SECONDS, SettingsWindow::ID_DOCTOR_AFTER_SECONDS})
+        CHECK(h.enabled(id));
+    SetEvent(take->release);
+    CHECK(WaitForSingleObject(take->completed, kPumpTimeoutMs) == WAIT_OBJECT_0);
+    CHECK(pump_messages_until(h.hwnd, [&] { return h.idle(); }));
+    CHECK(h.doctor.valid());
+    return 0;
+}
+
 struct TestCase {
     const char *name;
     int (*run)();
@@ -2542,6 +2617,8 @@ constexpr TestCase kTests[] = {
     {"runtime-no-offer-with-preview", test_runtime_no_offer_while_preview_exists},
     {"runtime-no-matching-records", test_runtime_no_matching_records_makes_no_report},
     {"runtime-step-failure", test_runtime_step_failure_shows_reason_and_makes_no_report},
+    {"runtime-storage-unavailable-user-mark", test_runtime_storage_unavailable_then_user_mark_makes_no_report},
+    {"runtime-background-take-preserves-editing", test_runtime_background_take_preserves_issue_editing},
     {"status-refresh-observes-collector-failure", test_status_refresh_observes_collector_failure},
     {
         "background-status-preserves-issue-editing",
