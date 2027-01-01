@@ -87,7 +87,7 @@ function Wait-For([string]$what, [scriptblock]$test, [int]$seconds = 20) {
 }
 
 # ---- Doctor 設定視窗（控制項編號見 windows/native/tools/settings_controls.hpp）----
-$doctorToggle = 3001; $doctorStatus = 3002; $doctorResult = 3015; $doctorBefore = 3007; $doctorAfter = 3008
+$doctorToggle = 3001; $doctorStatus = 3002; $doctorResult = 3014; $doctorBefore = 3007; $doctorAfter = 3008
 $doctorExport = 3010; $doctorClear = 3012; $yes = 6
 function Open-Doctor {
     $script:doctor = Start-Process $settingsExe '--doctor-settings' -PassThru
