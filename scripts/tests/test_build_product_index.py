@@ -106,6 +106,17 @@ class RuleReportCheckTests(unittest.TestCase):
         self.assertNotEqual(self.report.read_bytes(), b"stale")
         self.builder.check_report(self.out, False)
 
+    def test_crlf_report_is_not_stale(self):
+        self.builder.check_report(self.out, True)
+        self.report.write_bytes(self.report.read_bytes().replace(b"\n", b"\r\n"))
+        self.builder.check_report(self.out, False)
+
+    def test_different_content_is_still_stale_with_crlf(self):
+        self.builder.check_report(self.out, True)
+        self.report.write_bytes(self.report.read_bytes().replace(b"\n", b"\r\n").replace("甲".encode(), "乙".encode()))
+        with self.assertRaisesRegex(ValueError, "過期"):
+            self.builder.check_report(self.out, False)
+
     def test_stale_report_blocks_a2_output(self):
         def fake_run(command, **kwargs):
             name = Path(str(command[0])).name

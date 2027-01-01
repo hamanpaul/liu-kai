@@ -84,3 +84,13 @@ def test_sorted_and_reproducible():
         ["多產", T, "a", "乙"], ["例外", S, "b", "乙"],
     ]
     assert first.endswith("\n") and "\r" not in first and not first.startswith("\ufeff")
+
+
+def test_crlf_inputs_match_lf_bytes():
+    row_text = "section\tcode\ttext\n" + "".join(f"{s}\t{c}\t{t}\n" for s, c, t in SAMPLE_ROWS)
+    exclude_text = "section\tcode\ttext\treason\n" + "".join("\t".join(e) + "\n" for e in SAMPLE_EXCLUDE)
+    sources = SOURCE_HEADER + "".join(SAMPLE_SOURCES)
+    lf = rule_report.build_report(row_text, sources, exclude_text)
+    crlf = rule_report.build_report(*(x.replace("\n", "\r\n").encode() for x in (row_text, sources, exclude_text)))
+    assert lf == crlf
+    assert b"\r" not in crlf

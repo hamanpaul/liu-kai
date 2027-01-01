@@ -17,7 +17,7 @@ HEADER = ("type", "section", "code", "text", "reason")
 
 def _records(payload, columns, name):
     text = payload.decode("utf-8") if isinstance(payload, (bytes, bytearray)) else payload
-    lines = text.split("\n")
+    lines = text.replace("\r\n", "\n").split("\n")
     if lines and lines[-1] == "":
         lines.pop()
     if not lines or lines[0].split("\t") != list(columns):
@@ -48,7 +48,6 @@ def build_report(rows, sources, exclude):
     for source in source_list:
         by_row.setdefault((source["section"], source["code"], source["text"]), []).append(source)
 
-    kinds = {}
     diffs = []
     counts = {section: Counter() for section, _ in MODES}
     for row in row_list:
@@ -61,7 +60,6 @@ def build_report(rows, sources, exclude):
         counter = counts[row["section"]]
         counter["rows"] += 1
         if any(item["kind"] != "literal" for item in origin):
-            kinds[key] = "rule"
             counter["rule"] += 1
         elif any(item["rule_id"] == SYMBOL_RULE for item in origin):
             counter["symbol"] += 1

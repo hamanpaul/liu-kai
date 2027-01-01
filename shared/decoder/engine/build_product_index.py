@@ -110,7 +110,8 @@ def check_report(out, update_report):
     report = build_report((out / "rows.tsv").read_bytes(), (out / "sources.tsv").read_bytes(),
                           (ENGINE / "data/exclude.tsv").read_bytes())
     current = RULE_REPORT.read_bytes() if RULE_REPORT.is_file() else None
-    if current == report:
+    # 只有換行不同（例如 Windows 以 CRLF 取出）不算過期。
+    if current is not None and current.replace(b"\r\n", b"\n") == report:
         return
     if not update_report:
         raise ValueError("規則差異報告已過期或不存在，未寫出 a2；"
