@@ -39,6 +39,11 @@ try {
     Invoke-Native 'TSF resource compilation failed.' {
         & $windres -I "$repo\assets" "$PSScriptRoot\tsf\resources.rc" -O coff -F pe-x86-64 -o $resource
     }
+    # 規則對照報告只內嵌進設定程式；安裝版與免安裝版用的是同一個 LiuKaiSettings.exe。
+    $ruleReport = "$work\rule_report.o"
+    Invoke-Native 'Rule report resource compilation failed.' {
+        & $windres -I "$repo\..\shared\decoder" "$PSScriptRoot\tools\rule_report.rc" -O coff -F pe-x86-64 -o $ruleReport
+    }
     # Hosts load this DLL into every process and call it for every key.
     Invoke-Compiler "$x64\BoshiamyTsf.dll" 'TSF DLL compilation failed.' '-O2', '-shared',
         "$PSScriptRoot\tsf\service.cpp", "$PSScriptRoot\tsf\service.def", $resource,
@@ -47,7 +52,7 @@ try {
     Invoke-Compiler "$x64\LiuKaiLookup.exe" 'Compilation failed: LiuKaiLookup.exe' (
         @('-mwindows', "$PSScriptRoot\tools\lookup_main.cpp", $resource) + $toolLibraries)
     Invoke-Compiler "$x64\LiuKaiSettings.exe" 'Compilation failed: LiuKaiSettings.exe' (
-        @('-mwindows', "$PSScriptRoot\tools\settings_main.cpp", $resource) + $toolLibraries + '-lmsctfmonitor')
+        @('-mwindows', "$PSScriptRoot\tools\settings_main.cpp", $resource, $ruleReport) + $toolLibraries + '-lmsctfmonitor')
     $cli = "$work\LiuKaiInstaller.exe"
     Invoke-Compiler $cli 'Installer CLI compilation failed.' "$PSScriptRoot\installer\lifecycle_main.cpp",
         '-lole32', '-loleaut32', '-luuid', '-ladvapi32', '-lbcrypt', '-lshlwapi'

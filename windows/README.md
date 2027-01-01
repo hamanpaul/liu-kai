@@ -32,7 +32,7 @@ R60 新增明確的 x64 機器層級 COM 註冊，與使用者層級一起處理
 
 - 它常駐在工作列並攔截鍵盤，沒有向 Windows 註冊輸入法。防毒軟體可能因此提出警告。
 - 輸入中的字根顯示在候選視窗上方，選字後才送到文件。
-- 設定存在程式旁邊的 `settings.conf`，不寫入登錄或使用者資料夾。沒有 Doctor 與輸入分析。
+- 設定存在程式旁邊的 `settings.conf`，不寫入登錄或使用者資料夾。沒有 Doctor 與輸入分析，但保留「規則對照」頁。
 - 不能把字送進以系統管理員身分執行的程式，除非免安裝版也用同樣身分執行。
 - 中文模式下在網頁密碼欄打字會原樣送出。瀏覽器剛開、頁面還沒載入完時，程式還不知道那是密碼欄，這時打的字可能不見或變成中文；等頁面出現再打，或先切到英文模式。
 - 對方沒有回報游標位置時，候選視窗固定在螢幕左下角。
@@ -87,6 +87,8 @@ R60 歷史封裝入口為 `native/package-windows.ps1` 與 .NET Framework 外殼
 標記、預覽、儲存、清除與資料範圍見 [Doctor 使用說明](../docs/doctor.md)。
 匯出儲存失敗（磁碟已滿、無權限或讀寫失敗）時，「診斷」頁會詢問是否建立本機錯誤回報：預覽固定摘要後另存成含 `summary.txt` 與原 Doctor ZIP 的兩項 ZIP，暫存在目前使用者的 `%LOCALAPPDATA%\LiuKai\doctor\report-draft`，不上傳；見[本機問題回報](../docs/local-error-report.md#windows)。
 設定畫面與 WiX 安裝流程已整合；Windows 產品版號以 [VERSION](VERSION) 為準。Doctor 首次正式版 0.1.1 已完成沙盒安裝／卸載、本機 R70 升級、Search／Store 及 Terminal／WSL 輸入與實體 Shift 驗證；該版的測試範圍、成品 SHA 與 Terminal 限制見 [驗證紀錄](VALIDATION.md) 及 [發行驗證計畫](../docs/superpowers/plans/2026-11-27-doctor-windows-release.md)。本次輸入分析、效能與啟用修正的驗證另見 [目前驗收紀錄](../docs/windows-input-reliability-validation.md)，不沿用舊版結果宣稱新版已通過。
+
+設定視窗的「規則對照」頁（第五個分頁，免安裝版為第三個）顯示拆字規則與現行字表的差異：四個模式與合計的字碼列數、覆蓋率與準確率，逐字取自內嵌報告的檔頭，程式不重算。按「匯出差異清單」可把整份報告原樣另存（預設檔名 `liu-kai-rule-report.tsv`）；只供查閱，不含任何輸入內容，與 Doctor 是否啟用無關。報告即 [`shared/decoder/rule-report.tsv`](../shared/decoder/rule-report.tsv)，建置時以 `native/tools/rule_report.rc` 內嵌進 `LiuKaiSettings.exe`，安裝版與免安裝版共用同一個執行檔。
 
 ## 輸入分析
 

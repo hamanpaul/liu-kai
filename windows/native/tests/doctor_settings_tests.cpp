@@ -2264,6 +2264,178 @@ static int test_report_not_created_when_private_temp_fails() {
 }
 
 
+// ---- 規則對照 ----
+
+static const std::string kRuleReportFixture =
+    "# 規則與現行字表差異報告：測試用。\n"
+    "# 繁中：字碼列數 10、規則推得 8、符號清單 1、例外 1、多產 1、覆蓋率 80.0%、準確率 90.0%\n"
+    "# 簡中：字碼列數 20、規則推得 16、符號清單 2、例外 2、多產 2、覆蓋率 80.0%、準確率 87.5%\n"
+    "# 打繁出簡：字碼列數 30、規則推得 24、符號清單 3、例外 3、多產 3、覆蓋率 80.0%、準確率 87.5%\n"
+    "# 日文：字碼列數 40、規則推得 32、符號清單 4、例外 4、多產 4、覆蓋率 80.0%、準確率 87.5%\n"
+    "# 合計：字碼列數 100、規則推得 80、符號清單 10、例外 10、多產 10、覆蓋率 80.0%、準確率 88.0%\n"
+    "# 口徑：測試用口徑說明。\n"
+    "type\tsection\tcode\ttext\treason\n"
+    "exception\t繁中\tabc\t嘸\tliteral\n"
+    "overproduce\t簡中\tdef\t蝦\trule\n";
+
+static std::wstring rule_line(const std::string &report, int index) {
+    std::size_t start = 0;
+    for (int row = 0; row < index; ++row) start = report.find('\n', start) + 1;
+    const std::size_t end = report.find('\n', start);
+    return win32::to_wide(report.substr(start + 2, end - start - 2));
+}
+
+static SettingsWindowOptions rule_options(SettingsWindowPage page = SettingsWindowPage::RuleReport) {
+    SettingsWindowOptions options;
+    options.initial_page = page;
+    options.rule_report.load = [] { return std::optional<std::string>(kRuleReportFixture); };
+    return options;
+}
+
+static bool rule_visible(const SettingsWindow &window, int id) {
+    return (GetWindowLongPtrW(window.control(id), GWL_STYLE) & WS_VISIBLE) != 0;
+}
+
+static bool export_and_wait(SettingsWindow &window) {
+    SetWindowTextW(window.control(SettingsWindow::ID_RULE_RESULT), L"");
+    return click(window.control(SettingsWindow::ID_RULE_EXPORT)) &&
+        pump_messages_until(window.hwnd(), [&] {
+            return !control_text(window.control(SettingsWindow::ID_RULE_RESULT)).empty();
+        });
+}
+
+static int test_rule_report_shows_header_lines() {
+    OwnedTempDirectory temp;
+    SettingsWindow window(GetModuleHandleW(nullptr), temp.path() / L"settings.conf", {}, rule_options());
+    CHECK(window.create());
+    CHECK(TabCtrl_GetCurSel(window.control(SettingsWindow::ID_TAB)) == static_cast<int>(SettingsWindowPage::RuleReport));
+    CHECK(control_text(window.control(SettingsWindow::ID_RULE_TITLE)) == L"拆字規則與字表差異");
+    for (int index = 0; index < 5; ++index)
+        CHECK(control_text(window.control(SettingsWindow::ID_RULE_LINE_1 + index)) == rule_line(kRuleReportFixture, index + 1));
+    CHECK(control_text(window.control(SettingsWindow::ID_RULE_LINE_5)).rfind(L"合計：", 0) == 0);
+    CHECK(control_text(window.control(SettingsWindow::ID_RULE_NOTE)) == L"差異清單只供查閱，不含你的輸入內容");
+    CHECK(control_text(window.control(SettingsWindow::ID_RULE_EXPORT)) == L"匯出差異清單");
+    CHECK(IsWindowEnabled(window.control(SettingsWindow::ID_RULE_EXPORT)));
+    CHECK(rule_visible(window, SettingsWindow::ID_RULE_EXPORT));
+    CHECK(!rule_visible(window, SettingsWindow::ID_DEFAULT_ENGLISH));
+
+    // 報告缺少或檔頭不合時，不顯示數字、也不能匯出。
+    auto broken = rule_options();
+    broken.rule_report.load = [] { return std::optional<std::string>("type\tsection\n"); };
+    SettingsWindow missing(GetModuleHandleW(nullptr), temp.path() / L"settings.conf", {}, broken);
+    CHECK(missing.create());
+    CHECK(!IsWindowEnabled(missing.control(SettingsWindow::ID_RULE_EXPORT)));
+    CHECK(contains(control_text(missing.control(SettingsWindow::ID_RULE_LINE_1)), L"找不到"));
+    return 0;
+}
+
+static int test_rule_report_export_is_byte_identical() {
+    OwnedTempDirectory temp;
+    const fs::path destination = temp.path() / L"liu-kai-rule-report.tsv";
+    auto options = rule_options();
+    options.rule_report.pick_save_path = [&](HWND) { return std::optional<fs::path>(destination); };
+    SettingsWindow window(GetModuleHandleW(nullptr), temp.path() / L"settings.conf", {}, options);
+    CHECK(window.create());
+    CHECK(export_and_wait(window));
+    CHECK(read_bytes(destination) == kRuleReportFixture);
+    CHECK(contains(control_text(window.control(SettingsWindow::ID_RULE_RESULT)), L"已匯出"));
+    return 0;
+}
+
+static int test_rule_report_embedded_resource_matches_source() {
+    // 內嵌資源必須與 shared/decoder/rule-report.tsv 位元組相同；原始檔路徑由測試腳本以環境變數提供。
+    const wchar_t *source = _wgetenv(L"LIUKAI_RULE_REPORT_SOURCE");
+    CHECK(source && *source);
+    const auto embedded = load_embedded_rule_report();
+    CHECK(embedded.has_value());
+    CHECK(*embedded == read_bytes(fs::path(source)));
+    return 0;
+}
+
+static int test_rule_report_cancel_writes_nothing() {
+    OwnedTempDirectory temp;
+    int writes = 0;
+    auto options = rule_options();
+    options.rule_report.pick_save_path = [](HWND) { return std::optional<fs::path>(); };
+    options.rule_report.write = [&](const fs::path &, std::string_view) {
+        ++writes;
+        return DoctorStoreActionResult{};
+    };
+    SettingsWindow window(GetModuleHandleW(nullptr), temp.path() / L"settings.conf", {}, options);
+    CHECK(window.create());
+    CHECK(export_and_wait(window));
+    CHECK(writes == 0);
+    CHECK(contains(control_text(window.control(SettingsWindow::ID_RULE_RESULT)), L"已取消"));
+    CHECK(!contains(control_text(window.control(SettingsWindow::ID_RULE_RESULT)), L"已匯出"));
+    return 0;
+}
+
+static int test_rule_report_write_failure_is_reported() {
+    OwnedTempDirectory temp;
+    // 注入的寫入失敗。
+    auto options = rule_options();
+    options.rule_report.pick_save_path = [&](HWND) { return std::optional<fs::path>(temp.path() / L"a.tsv"); };
+    options.rule_report.write = [](const fs::path &, std::string_view) {
+        return DoctorStoreActionResult{DoctorStoreFailure::DiskFull, static_cast<std::int32_t>(0x80070070)};
+    };
+    SettingsWindow window(GetModuleHandleW(nullptr), temp.path() / L"settings.conf", {}, options);
+    CHECK(window.create());
+    CHECK(export_and_wait(window));
+    CHECK(contains(control_text(window.control(SettingsWindow::ID_RULE_RESULT)), L"失敗"));
+    CHECK(!contains(control_text(window.control(SettingsWindow::ID_RULE_RESULT)), L"已匯出"));
+    // 預設寫入到不存在的資料夾：真的失敗，也沒有留下檔案。
+    const fs::path missing = temp.path() / L"no-such-dir" / L"a.tsv";
+    auto real = rule_options();
+    real.rule_report.pick_save_path = [&](HWND) { return std::optional<fs::path>(missing); };
+    SettingsWindow second(GetModuleHandleW(nullptr), temp.path() / L"settings.conf", {}, real);
+    CHECK(second.create());
+    CHECK(export_and_wait(second));
+    CHECK(contains(control_text(second.control(SettingsWindow::ID_RULE_RESULT)), L"失敗"));
+    CHECK(!fs::exists(missing));
+    return 0;
+}
+
+static void switch_tab(SettingsWindow &window, int tab) {
+    HWND tabs = window.control(SettingsWindow::ID_TAB);
+    TabCtrl_SetCurSel(tabs, tab);
+    NMHDR header{tabs, static_cast<UINT_PTR>(SettingsWindow::ID_TAB), TCN_SELCHANGE};
+    SendMessageW(window.hwnd(), WM_NOTIFY, SettingsWindow::ID_TAB, reinterpret_cast<LPARAM>(&header));
+}
+
+static int test_rule_report_tab_switch_keeps_other_pages() {
+    OwnedTempDirectory temp;
+    SettingsWindow window(GetModuleHandleW(nullptr), temp.path() / L"settings.conf", {},
+                          rule_options(SettingsWindowPage::General));
+    CHECK(window.create());
+    CHECK(TabCtrl_GetItemCount(window.control(SettingsWindow::ID_TAB)) == 5);
+    const bool shift = IsDlgButtonChecked(window.hwnd(), SettingsWindow::ID_SHIFT) == BST_CHECKED;
+    SendMessageW(window.control(SettingsWindow::ID_SHIFT), BM_SETCHECK, shift ? BST_UNCHECKED : BST_CHECKED, 0);
+    SendMessageW(window.control(SettingsWindow::ID_DEFAULT_ENGLISH), CB_SETCURSEL, 1, 0);
+    switch_tab(window, static_cast<int>(SettingsWindowPage::RuleReport));
+    CHECK(rule_visible(window, SettingsWindow::ID_RULE_EXPORT));
+    CHECK(!rule_visible(window, SettingsWindow::ID_SHIFT));
+    CHECK(!rule_visible(window, SettingsWindow::ID_DOCTOR_TOGGLE));
+    CHECK(!rule_visible(window, SettingsWindow::ID_ANALYSIS_TOGGLE));
+    switch_tab(window, static_cast<int>(SettingsWindowPage::General));
+    CHECK(!rule_visible(window, SettingsWindow::ID_RULE_EXPORT));
+    CHECK(rule_visible(window, SettingsWindow::ID_SHIFT));
+    CHECK((IsDlgButtonChecked(window.hwnd(), SettingsWindow::ID_SHIFT) == BST_CHECKED) == !shift);
+    CHECK(SendMessageW(window.control(SettingsWindow::ID_DEFAULT_ENGLISH), CB_GETCURSEL, 0, 0) == 1);
+    CHECK(control_text(window.control(SettingsWindow::ID_RULE_LINE_5)) == rule_line(kRuleReportFixture, 5));
+
+    // 免安裝版沒有診斷與輸入分析，規則對照仍在，且排在第三個分頁籤。
+    auto portable = rule_options(SettingsWindowPage::General);
+    portable.portable = true;
+    SettingsWindow small(GetModuleHandleW(nullptr), temp.path() / L"portable.conf", {}, portable);
+    CHECK(small.create());
+    CHECK(TabCtrl_GetItemCount(small.control(SettingsWindow::ID_TAB)) == 3);
+    switch_tab(small, 2);
+    CHECK(rule_visible(small, SettingsWindow::ID_RULE_EXPORT));
+    CHECK(!rule_visible(small, SettingsWindow::ID_DOCTOR_TOGGLE));
+    CHECK(IsWindowEnabled(small.control(SettingsWindow::ID_RULE_EXPORT)));
+    return 0;
+}
+
 // ---- 收集中斷與文字寫入失敗的本機錯誤回報 ----
 
 static constexpr std::int64_t kEditFailureTimeMs = 1'800'000'123'000;
@@ -2601,6 +2773,12 @@ struct TestCase {
 };
 
 constexpr TestCase kTests[] = {
+    {"rule-report-header-lines", test_rule_report_shows_header_lines},
+    {"rule-report-export-bytes", test_rule_report_export_is_byte_identical},
+    {"rule-report-embedded-resource", test_rule_report_embedded_resource_matches_source},
+    {"rule-report-cancel-writes-nothing", test_rule_report_cancel_writes_nothing},
+    {"rule-report-write-failure", test_rule_report_write_failure_is_reported},
+    {"rule-report-tab-switch", test_rule_report_tab_switch_keeps_other_pages},
     {"report-asked-only-for-storage-failures", test_report_asked_only_for_storage_failures},
     {"report-declined-keeps-retry", test_report_declined_keeps_retry},
     {"report-summary-and-two-entry-zip", test_report_summary_and_two_entry_zip},
