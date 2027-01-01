@@ -24,7 +24,37 @@ class PublishTests(unittest.TestCase):
             binary.write_bytes(b"candidate B")
             with self.assertRaisesRegex(SystemExit, "installation tests"):
                 publish.check_acceptance([("android-v0.1.1", {binary.name: binary}, "commit")],
-                                         {"android": "a" * 64})
+                                         {"android": ["a" * 64]})
+
+    def test_windows_release_needs_the_tested_portable_edition(self):
+        with tempfile.TemporaryDirectory() as directory:
+            files = {name: Path(directory) / name for name in ("setup.exe", "portable.zip", "SOURCE.txt")}
+            for name, path in files.items():
+                path.write_bytes(name.encode())
+            packages = [("windows-v0.2.1", files, "commit")]
+            setup, portable = publish.digest(files["setup.exe"]), publish.digest(files["portable.zip"])
+            with self.assertRaisesRegex(SystemExit, "installation tests"):
+                publish.check_acceptance(packages, {"windows": [setup]})
+            publish.check_acceptance(packages, {"windows": [portable.upper(), setup]})
+
+    def test_windows_checksums_must_cover_both_downloads(self):
+        version = (publish.ROOT / "windows/VERSION").read_text().strip()
+        tag, names = f"windows-v{version}", [f"liu-kai-windows-{version}-x64-{kind}" for kind in ("setup.exe", "portable.zip")]
+
+        def run(*args):
+            return "commit" if args[0] == "git" else '{"object": {"type": "commit", "sha": "commit"}}'
+
+        with tempfile.TemporaryDirectory() as directory, patch.object(publish, "run", run):
+            folder = Path(directory)
+            for name in names:
+                (folder / name).write_bytes(name.encode())
+            (folder / "SOURCE.txt").write_text(f"source_commit=commit\ntag={tag}\npackage_version={version}\n")
+            lines = [f"{publish.digest(folder / name)}  {name}\n" for name in names]
+            (folder / "SHA256SUMS.txt").write_text(lines[0])
+            with self.assertRaisesRegex(SystemExit, "checksum"):
+                publish.prepare("windows", folder)
+            (folder / "SHA256SUMS.txt").write_text("".join(lines))
+            self.assertEqual(set(publish.prepare("windows", folder)[1]), {*names, "SOURCE.txt", "SHA256SUMS.txt"})
 
     def test_download_mismatch_blocks_release(self):
         with tempfile.TemporaryDirectory() as directory:

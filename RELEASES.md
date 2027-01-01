@@ -7,9 +7,9 @@
 | 平台 | 正式版、標籤與來源 | 下載檔 | 系統升級身分 |
 | --- | --- | --- | --- |
 | Android | [android-v0.2.0](https://github.com/hamanpaul/liu-kai/releases/tag/android-v0.2.0) | `liu-kai-android-0.2.0.apk` | `com.hamanpaul.liukai`，versionName 0.2.0、versionCode 8；保留相容簽章 |
-| Windows x64 | [windows-v0.2.0](https://github.com/hamanpaul/liu-kai/releases/tag/windows-v0.2.0) | `liu-kai-windows-0.2.0-x64-setup.exe` | MSI／Burn 70.2.2；沿用原 MSI 與 Bundle 的 UpgradeCode |
+| Windows x64 | [windows-v0.2.1](https://github.com/hamanpaul/liu-kai/releases/tag/windows-v0.2.1) | `liu-kai-windows-0.2.1-x64-setup.exe`、免安裝版 `liu-kai-windows-0.2.1-x64-portable.zip` | MSI／Burn 70.2.3；沿用原 MSI 與 Bundle 的 UpgradeCode。免安裝版不註冊到系統 |
 
-本表隨發行 PR 更新為目前來源的目標版本，成品是否已公開以對應 GitHub Release 為準。Android 公開版號在 [app/VERSION](app/VERSION)，Android 內部安裝序號在 [app/VERSION_CODE](app/VERSION_CODE)，每個正式版須大於所有已分發 APK 的安裝序號。Windows 公開版號在 [windows/VERSION](windows/VERSION)，安裝版號的換算與驗證見 [Windows 發行說明](windows/RELEASE_FLOW.md)。根層 [VERSION](VERSION) 和無平台前綴的 annotated tag 是 paulsha-conventions 的整合批次，本次為 `v0.2.0`；兩個產品各自使用自己的 lightweight tag 和 GitHub Release。
+本表隨發行 PR 更新為目前來源的目標版本，成品是否已公開以對應 GitHub Release 為準。Android 公開版號在 [app/VERSION](app/VERSION)，Android 內部安裝序號在 [app/VERSION_CODE](app/VERSION_CODE)，每個正式版須大於所有已分發 APK 的安裝序號。Windows 公開版號在 [windows/VERSION](windows/VERSION)，安裝版號的換算與驗證見 [Windows 發行說明](windows/RELEASE_FLOW.md)。根層 [VERSION](VERSION) 和無平台前綴的 annotated tag 是 paulsha-conventions 的整合批次，本次為 `v0.2.1`；兩個產品各自使用自己的 lightweight tag 和 GitHub Release。
 
 ### Android 0.1.1
 
@@ -65,12 +65,20 @@ Android App 端對端測試的行與分支覆蓋率為 100%，重新通過 0.1.1
 
 兩端成品的來源與雜湊以各自 Release 的 `SOURCE.txt` 和 `SHA256SUMS.txt` 為準。
 
+### Windows 0.2.1
+
+整合批次 `0.2.1` 新增 Windows [免安裝版](windows/README.md#免安裝版)：解開 ZIP 就能用，不需要系統管理員權限，也不寫入登錄。字表、引擎、候選視窗與按鍵判斷都和安裝版共用。安裝版只把按鍵判斷抽成共用程式，輸入行為、設定與資料格式不變。Android 維持已發布的 `0.2.0`，本批不重新封裝 APK。
+
+免安裝版常駐並攔截鍵盤，沒有向 Windows 註冊輸入法，也沒有 Doctor 與輸入分析。Windows Terminal、Office 與遊戲沒有實測。使用者於 2027-01-01 試用建置產物後決定發行。
+
+成品的來源與雜湊以 Release 的 `SOURCE.txt` 和 `SHA256SUMS.txt` 為準。
+
 ### 發行流程
 
 1. 更新要發行的平台版號、安裝序號與本表。整合 PR 通過雙端 CI 後，以正式提交建立批次 annotated tag 及該平台的 lightweight tag。首版的兩個平台標籤指向同一提交。只有一端升版時，只新增該端的產品標籤。
-2. 從同一提交製作及實測成品。Android 在有核准字表與原簽署身分的環境執行 `python3 scripts/android-release.py build <輸出目錄>`；Windows 使用 [Windows 發行入口](windows/RELEASE_FLOW.md)。各端均會輸出安裝檔、`SOURCE.txt`（來源 SHA 與版號）及 `SHA256SUMS.txt`。以成品做離線輸入、升級與資料保留驗收，將結果附在對應 issue。
+2. 從同一提交製作及實測成品。Android 在有核准字表與原簽署身分的環境執行 `python3 scripts/android-release.py build <輸出目錄>`；Windows 使用 [Windows 發行入口](windows/RELEASE_FLOW.md)，另附免安裝版 ZIP。各端均會輸出安裝檔、`SOURCE.txt`（來源 SHA 與版號）及 `SHA256SUMS.txt`。以成品做離線輸入、升級與資料保留驗收，將結果附在對應 issue。
 3. 在該提交執行 `python3 scripts/publish-platform-release.py --android <APK輸出目錄> --windows <EXE發布目錄>`。程式把兩端已測成品放入各自的草稿，並下載核對。只有一端發版時只給該平台參數。
-4. 實測通過後以相同參數加 `--publish`，另從安裝驗收紀錄傳入 `--accepted-android-sha256` 及／或 `--accepted-windows-sha256`。首版須同時提供兩端；後續只需提供本次發布的平台。所有草稿均通過後才開始公開，GitHub 對每份 Release 各執行一次公開操作。中斷時重跑同一命令，它會讀回原草稿／已公開狀態，核對既有檔案與雜湊，再補完剩餘步驟。修正已發出的程式時增加版本，保留原下載。
+4. 實測通過後以相同參數加 `--publish`，另從安裝驗收紀錄傳入 `--accepted-android-sha256` 及／或 `--accepted-windows-sha256`（安裝檔與免安裝版各一個雜湊）。首版須同時提供兩端；後續只需提供本次發布的平台。所有草稿均通過後才開始公開，GitHub 對每份 Release 各執行一次公開操作。中斷時重跑同一命令，它會讀回原草稿／已公開狀態，核對既有檔案與雜湊，再補完剩餘步驟。修正已發出的程式時增加版本，保留原下載。
 
 ## 歷史 Android 版本
 

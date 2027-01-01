@@ -34,13 +34,11 @@ try {
         -R64Msi $R64Msi -SourceBundle "$output\source\bundle" -OutputDir "$output\wix" -MsiVersion $msiVersion `
         -PublishBuild
 } finally { $env:PATH = $oldPath }
-# 免安裝版另外放，release/ 維持只有要發行的安裝檔。
-[IO.Directory]::CreateDirectory("$output\portable") | Out-Null
-Copy-Item -LiteralPath "$output\source\liu-kai-windows-$version-x64-portable.zip" -Destination "$output\portable"
 [IO.Directory]::CreateDirectory("$output\release") | Out-Null
-$name = "liu-kai-windows-$version-x64-setup.exe"
-$installer = "$output\release\$name"
-Copy-Item -LiteralPath "$output\wix\LiuKai-win-setup.exe" -Destination $installer
-[IO.File]::WriteAllText("$output\release\SHA256SUMS.txt", "$(Get-Sha256 $installer)  $name`n")
+$setup, $portable = 'setup.exe', 'portable.zip' | ForEach-Object { "liu-kai-windows-$version-x64-$_" }
+Copy-Item -LiteralPath "$output\wix\LiuKai-win-setup.exe" -Destination "$output\release\$setup"
+Copy-Item -LiteralPath "$output\source\$portable" -Destination "$output\release"
+[IO.File]::WriteAllText("$output\release\SHA256SUMS.txt",
+    -join ($setup, $portable | ForEach-Object { "$(Get-Sha256 "$output\release\$_")  $_`n" }))
 [IO.File]::WriteAllLines("$output\release\SOURCE.txt", [string[]]("source_commit=$commit", "tag=$expectedTag",
     "package_version=$version", "msi_version=$msiVersion", 'wix=6.0.2'))

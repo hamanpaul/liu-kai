@@ -5,6 +5,19 @@
 格式基於 [Keep a Changelog 1.1.0](https://keepachangelog.com/zh-TW/1.1.0/)，
 本專案遵循 hamanpaul project policy v1.0.19。未發行的變更以 `changelog.d/` fragment 累積。
 
+## [0.2.1] - 2027-01-01
+
+本批次包含 Windows 0.2.1（MSI／Burn 70.2.3）。Android 維持 0.2.0。
+
+### Added
+
+- 新增 Windows 免安裝版：解開 ZIP 就能用，不需要系統管理員權限，也不寫入登錄，設定存在程式旁邊。選字、同音字、注音查詢與各種模式都和安裝版相同，不含 Doctor 與輸入分析。
+- TestPilot 加入免安裝版的測例：與安裝版逐鍵比對，以及在拋棄式桌面實際打字。
+
+### Changed
+
+- Windows 安裝版與免安裝版共用同一份按鍵判斷，安裝版的輸入行為不變。
+
 ## [0.2.0] - 2026-12-31
 
 本批次包含 Android 0.2.0（versionCode 8）與 Windows 0.2.0（MSI／Burn 70.2.2）。
