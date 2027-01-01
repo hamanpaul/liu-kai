@@ -15,7 +15,6 @@ from pathlib import Path
 # 會另開 Python 子程序的測試檔，PR 的 CI 仍跑全部測試。
 SPAWNS_PYTHON = (
     "test_engine_s4_traditional.py",
-    "test_engine_second_layers.py",
     "test_engine_second_pipeline.py",
 )
 GRADLE_TASKS = (":core:check", ":cli:check", ":app:testDebugUnitTest", ":app:assembleDebug")
