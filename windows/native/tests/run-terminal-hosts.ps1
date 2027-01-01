@@ -11,6 +11,7 @@ if (-not ($env:GITHUB_ACTIONS -ceq 'true' -and $env:RUNNER_ENVIRONMENT -ceq 'git
     throw 'Requires a GitHub-hosted runner.'
 }
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'   # 一般完整性階段沒有可讀的主控台，顯示進度列會失敗
 Set-StrictMode -Version 2
 
 $clsid = '{5D7C4291-2B34-4CE8-8A11-39627105C42E}'
