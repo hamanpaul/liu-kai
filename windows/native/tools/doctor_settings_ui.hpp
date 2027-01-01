@@ -4,6 +4,7 @@
 #include "../doctor_host.hpp"
 #include "../doctor_local_report.hpp"
 #include "settings_host_page.hpp"
+#include <vector>
 
 namespace boshiamy {
 enum class DoctorSettingsConfirmation { Enable, SaveExport, Clear, CreateReport };
@@ -122,7 +123,10 @@ public:
             break;
         case ID_DOCTOR_EXPORT_CANCEL: send(Command::Cancel); break;
         case ID_DOCTOR_REPORT_SAVE: save_report(); break;
-        case ID_DOCTOR_REPORT_DISCARD: discard_draft(L"已捨棄本機錯誤回報草稿；原始 Doctor 診斷仍保留。"); break;
+        case ID_DOCTOR_REPORT_DISCARD:
+            discard_draft(L"已捨棄本機錯誤回報草稿；原始 Doctor 診斷仍保留。");
+            update();
+            break;
         case ID_DOCTOR_CLEAR:
             if (confirm(Consent::Clear)) send(Command::Clear);
             else show_result(L"已取消清除；Doctor 資料未變更。");
@@ -291,7 +295,11 @@ private:
         return failure == Failure::DiskFull || failure == Failure::PermissionDenied || failure == Failure::IoError;
     }
     void report_failed(const std::wstring& why) {
-        show_result(join(L"建立本機錯誤回報失敗：", why, L" 未產生回報；預覽保留，可重試或明確取消。"));
+        const bool kept = has_preview_ && DoctorPageTraits::valid(snapshot_);
+        show_result(join(L"建立本機錯誤回報失敗：", why,
+                         kept ? L" 未產生回報；預覽保留，可重試或明確取消。"
+                              : L" 未產生回報；固定預覽已失效，請重新匯出。"));
+        update();
     }
 
     /** 只在儲存失敗、且固定快照仍有效時詢問；選否就維持原狀。 */
@@ -395,7 +403,22 @@ private:
     }
     /** 上次遺留的暫存檔（例如程序中途結束）在重新開啟設定時清掉。 */
     void remove_leftover_draft() const {
-        if (const auto directory = hooks_.report_directory()) remove_file(*directory / kDraftFileName);
+        const auto directory = hooks_.report_directory();
+        if (!directory) return;
+        remove_file(*directory / kDraftFileName);
+        // 程式中途結束時，原子寫入留下的 local-report-draft.zip.doctor-*.tmp 也一併清掉；不遞迴。
+        const std::wstring prefix = std::wstring(kDraftFileName) + L".doctor-", suffix = L".tmp";
+        std::error_code error;
+        std::vector<std::filesystem::path> stale;
+        for (std::filesystem::directory_iterator it(*directory, error), end; !error && it != end; it.increment(error)) {
+            const auto name = it->path().filename().wstring();
+            std::error_code type_error;
+            if (name.size() > prefix.size() + suffix.size() && name.compare(0, prefix.size(), prefix) == 0 &&
+                name.compare(name.size() - suffix.size(), suffix.size(), suffix) == 0 &&
+                it->is_regular_file(type_error) && !it->is_symlink(type_error))
+                stale.push_back(it->path());
+        }
+        for (const auto& file : stale) remove_file(file);
     }
     void forget_mark() {
         has_mark_ = false;

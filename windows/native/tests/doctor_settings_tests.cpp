@@ -2152,7 +2152,18 @@ static int test_report_discard_and_leftover_cleanup() {
     ReportHarness h;
     fs::create_directories(h.report_dir);
     { std::ofstream(h.draft_file(), std::ios::binary) << "stale"; }
+    // 程式中途結束留下的原子寫入暫存檔也要清；樣式不符的檔案與子目錄內的檔案不得動。
+    const fs::path stale_tmp = h.report_dir / L"local-report-draft.zip.doctor-abc123.tmp";
+    const fs::path other_file = h.report_dir / L"other.tmp";
+    const fs::path other_prefix = h.report_dir / L"local-report-draft.zip.doctor-abc123.bak";
+    const fs::path nested = h.report_dir / L"nested" / L"local-report-draft.zip.doctor-x.tmp";
+    const fs::path outside = h.temp.path() / L"local-report-draft.zip.doctor-y.tmp";
+    fs::create_directories(nested.parent_path());
+    for (const auto& file : {stale_tmp, other_file, other_prefix, nested, outside})
+        std::ofstream(file, std::ios::binary) << "x";
     CHECK(reach_draft(h, fake_doctor_zip(), 0x80070070));
+    CHECK(!fs::exists(stale_tmp));
+    CHECK(fs::exists(other_file) && fs::exists(other_prefix) && fs::exists(nested) && fs::exists(outside));
     // 開啟設定時遺留檔已清掉，現在的檔案是這次的草稿。
     CHECK(read_bytes(h.draft_file()) == fake_doctor_zip());
     CHECK(click(h.ctl(SettingsWindow::ID_DOCTOR_REPORT_DISCARD)));
@@ -2162,6 +2173,26 @@ static int test_report_discard_and_leftover_cleanup() {
     CHECK(contains(h.text(SettingsWindow::ID_DOCTOR_RESULT), L"已捨棄"));
     CHECK(!h.enabled(SettingsWindow::ID_DOCTOR_REPORT_SAVE));
     CHECK(h.doctor.request_count() == 6);
+    CHECK(h.doctor.valid());
+    return 0;
+}
+
+static int test_report_failure_message_follows_snapshot_state() {
+    // 暫存的 Save 回報固定快照已過期：不得再說「預覽保留」。
+    ReportHarness h;
+    queue_failed_save(h.doctor, h.temp.path() / L"user.zip", DoctorStoreFailure::IoError, 0x80070057);
+    h.doctor.queue_confirmation(DoctorSettingsConfirmation::CreateReport, true);
+    h.doctor.queue(DoctorHostCommand::Save,
+                   storage_failure_reply(DoctorStoreFailure::ExportExpired, 0));
+    CHECK(h.open());
+    CHECK(click(h.ctl(SettingsWindow::ID_DOCTOR_EXPORT)));
+    CHECK(h.wait_requests(6));
+    CHECK(pump_probe(h.hwnd));
+    CHECK(contains(h.text(SettingsWindow::ID_DOCTOR_RESULT), L"建立本機錯誤回報失敗"));
+    CHECK(contains(h.text(SettingsWindow::ID_DOCTOR_RESULT), L"已失效"));
+    CHECK(!contains(h.text(SettingsWindow::ID_DOCTOR_RESULT), L"預覽保留"));
+    CHECK(!h.enabled(SettingsWindow::ID_DOCTOR_REPORT_SAVE));
+    CHECK(!fs::exists(h.draft_file()));
     CHECK(h.doctor.valid());
     return 0;
 }
@@ -2234,6 +2265,7 @@ constexpr TestCase kTests[] = {
     {"report-declined-keeps-retry", test_report_declined_keeps_retry},
     {"report-summary-and-two-entry-zip", test_report_summary_and_two_entry_zip},
     {"report-discard-and-leftover-cleanup", test_report_discard_and_leftover_cleanup},
+    {"report-failure-message-follows-snapshot-state", test_report_failure_message_follows_snapshot_state},
     {"report-cleared-with-doctor-data", test_report_cleared_with_doctor_data},
     {"report-not-created-when-private-temp-fails", test_report_not_created_when_private_temp_fails},
     {"status-refresh-observes-collector-failure", test_status_refresh_observes_collector_failure},
