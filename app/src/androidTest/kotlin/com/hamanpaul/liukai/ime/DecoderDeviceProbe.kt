@@ -114,7 +114,7 @@ internal object DecoderDeviceProbe {
             old.writeText("damaged user import")
             check(runCatching { TableStore.load(context) }.isFailure)
             TableStore.clear(context)
-            check(TableStore.load(context)!!.traditional.candidates("pyy") == listOf("首選", "佳"))
+            check(TableStore.load(context)!!.traditional.candidates("pyy") == listOf("首選", "佳", "力"))
             UserPhraseStore.save(context, emptyList())
             check(TableStore.load(context)!!.traditional.candidates("pyy") == listOf("力", "佳"))
             return "A2 migration, custom phrases, import and reset verified."
