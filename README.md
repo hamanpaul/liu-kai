@@ -90,6 +90,8 @@ Android 開發候選另提供「輸入分析」設定頁，預設關閉、獨立
 
 Android 端對端測試由 `liu_kai` 執行。案例位於 `testpilot/liu_kai_testpilot/cases/*.yaml`，以 adb 驅動模擬器上的 liu-kai 與 testhost，報告輸出到 `testpilot/reports/<時間>/report.{md,json}`。測試環境設定見 `testpilot/liu_kai_testpilot/testbed.yaml.example`（`scripts/emulator-e2e.sh` 會依此範本自動產生實際使用的設定檔）。`real-*` 案例需要 `~/prj_pri/liu-kai-data/` 內的真實字表。
 
+Thala 派工的出貨檢查定義在 `.thala/gates/integration.json`，執行 pytest 子集與 Gradle 檢查。它不含模擬器、Windows 建置和另開 Python 的測試，這些仍以 GitHub CI 與發版驗收為準。
+
 `liu-kai-cli` 指令說明：
 
 ```text
