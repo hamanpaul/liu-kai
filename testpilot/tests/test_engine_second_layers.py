@@ -191,3 +191,64 @@ def test_release_caps_each_exact_code_in_existing_order(tmp_path):
                       for text in ranked[:remaining]]
     assert keys("overflow-dictionary.tsv") == second
     assert set(keys("overflow-sources.tsv")) == set(second)
+
+
+def test_release_single_root_form_adds_component_cut_to_second_layer_only(tmp_path):
+    data, inputs = tmp_path / "data", tmp_path / "inputs"
+    data.mkdir()
+    inputs.mkdir()
+    (inputs / "animcjk-5bcfade").mkdir()
+    # 佳、位：單根字且結構明確；立：同樣單根但該碼的兩頁已被第一層與字面列占滿；
+    # 來：含未知根；隹：查無結構；林：多根字。
+    fillers = [chr(0x5C00 + offset) for offset in range(20)]
+    forms = "佳位立來隹林" + "".join(fillers)
+    ids = {"佳": "⿰亻主", "位": "⿰亻主", "立": "⿰木亻", "來": "⿰木未", "林": "⿰木木"}
+    files = {
+        data / "scope.tsv": "section\ttext\n" + "".join(f"{SECTION}\t{form}\n" for form in forms)
+        + f"{CONVERTED}\t佳\n",
+        data / "roots.tsv": "root\tkey\tending\trole\n木\tt\tn\t-\n亻\tp\ti\t-\n主\tz\tn\t-\n"
+        "佳\tv\te\t-\n位\tu\te\t-\n立\tg\te\t-\n來\tl\tn\t-\n隹\tw\te\t-\n",
+        data / "components.tsv": "component\tparts\n",
+        data / "mappings.tsv": "rule_id\troots\tkeys\ttail\tposition\tmodes\n",
+        data / "readings.tsv": "section\ttext\trule_id\n",
+        data / "literal.tsv": "section\tcode\ttext\treason\n"
+        f"{SECTION}\tpzn\t位\tfixture\n"
+        + "".join(f"{SECTION}\ttpi\t{form}\tfixture\n" for form in fillers),
+        data / "order.tsv": "section\tcode\top\ttext\trank\tcount\tvalue\n",
+        inputs / "ids.txt": "".join(f"U+{ord(form):04X}\t{form}\t{shape}\n" for form, shape in ids.items()),
+        inputs / "Unihan_IRGSources.txt": "U+4F73\tkTotalStrokes\t8\n",
+        inputs / "Unihan_OtherMappings.txt": "U+4F73\tkBigFive\tA441\n",
+        inputs / "Unihan_Variants.txt": "",
+        inputs / "Unihan_Readings.txt": "",
+    }
+    for name in ("animcjk-5bcfade/graphicsZhHant.txt", "graphics-bddc96d.txt",
+                 "animcjk-5bcfade/graphicsJa.txt"):
+        files[inputs / name] = '{"character":"一","medians":[[[0,0],[100,0]]]}\n'
+    for path, content in files.items():
+        path.write_text(content, encoding="utf-8", newline="\n")
+
+    env = PIPELINE["clean_environment"]()
+    gen = PIPELINE["build"](PIPELINE["ENGINE"] / "gen.cpp", tmp_path, env)
+    output = tmp_path / "out"
+    subprocess.run([*gen, "--target", "release", "--inputs", inputs, "--data", data,
+                    "--out", output], cwd=tmp_path, env=env, check=True, capture_output=True)
+
+    def rows(name):
+        return [line.split("\t") for line in (output / name).read_text(encoding="utf-8").splitlines()[1:]]
+
+    first, second, sources = rows("rows.tsv"), rows("overflow-rows.tsv"), rows("overflow-sources.tsv")
+    assert ["佳"] == [row[2] for row in first if row[:2] == [SECTION, "ve"]]
+    # 第一層不因新規則多出任何拆根碼。
+    assert not any(row[1] == "pzn" and row[2] == "佳" for row in first)
+    assert [SECTION, "pzn", "佳"] in [row[:3] for row in second]
+    assert [SECTION, "pzn", "佳", SECTION, "佳", "alternate", "native", "alt.opt.cut.tree.root"] in sources
+    assert [CONVERTED, "pzn", "佳", SECTION, "佳", "alternate", "converted", "alt.opt.cut.tree.root"] in sources
+    # 與第一層同一筆的列不重複進第二層。
+    assert [SECTION, "pzn", "位"] in [row[:3] for row in first]
+    assert [SECTION, "pzn", "位"] not in [row[:3] for row in second]
+    # 多根字、查無結構、含未知根者不產生。
+    for text in "林隹來":
+        assert not any(row[2] == text and row[-1].startswith("alt.opt.cut.tree") for row in sources)
+    # 兩頁上限仍有效：該碼已有 20 字，立不得再進第二層。
+    assert len([row for row in first + second if row[:2] == [SECTION, "tpi"]]) == 20
+    assert not any(row[2] == "立" for row in second)

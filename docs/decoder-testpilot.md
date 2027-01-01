@@ -89,7 +89,7 @@ New-Item -ItemType Directory -Force build/testpilot | Out-Null
 | `decoder-release-parity` | 純公式取代的必要條件。原有字碼的候選與順序須完全一致，也不能擅自占用原先的空碼 |
 | `decoder-b4-formula` | 以部件再拆與末筆推導兩種 B4。核對兩次生成、繁中佳的結構碼、全鍵空間及與 B3 同輸出的速度 |
 | `decoder-b4-compare` | 兩個版本全數凍結後才比較原表。分開統計新增命中、失去的候選、純排序差異、額外字碼 |
-| `decoder-b4-release-parity` | 純公式研究對照，單獨計算繁中 `pyy → 佳` 的推導結果。產品不採用此新增碼 |
+| `decoder-b4-release-parity` | 純公式研究對照，單獨計算繁中 `pyy → 佳` 的推導結果。此研究對照本身不改變第一層；產品以第二層的單根字拆根碼收錄該碼 |
 
 `decoder-android` 使用 `ANDROID_HOME` 下的 build-tools 35.0.0、platforms/android-35、platform-tools，以及上述 NDK 和 CMake。另需 `JAVA_HOME`。以 `LIUKAI_EMULATOR` 指定 adb 列出的單一 `emulator-<port>`，不接受實體裝置。測例不會開新模擬器、安裝 APK 或更換預設輸入法。裝置與桌面皆以同一個三候選合成碼暖機，九批各十萬次，保留 `jni-batches-ns.json`。完整 Android IME 的端對端測試仍由 `liu_kai` 外掛及 `scripts/emulator-e2e.sh` 執行。
 
@@ -305,11 +305,11 @@ python shared/decoder/engine/build_product_index.py --cache build/decoder/public
 
 Linux 可使用 `python3`。指令依[固定公開輸入清單](../shared/decoder/engine/public-inputs.json)下載、核對 SHA-256，並以核對過的原始檔填入本機快取。再次執行會重驗快取；缺檔才下載，雜湊不符會停止，移除損壞檔後可重跑。產表和排序在輸出目錄下的暫存目錄執行，完成後只留下通過核准雜湊 `3f1de18e3e25524d14e71602272f21d95a039af905664f571647283415b07e6a` 的第一層索引、同目錄的第二層索引和公開輸入快取。產品生成無須 `windows/assets/dictionary.tsv`、私有資料或相容重建例外表。
 
-兩端封裝的 `compile_index.py product --overflow` 會再核對兩個雜湊。第二層 `overflow.a2` 的 SHA-256 為 `cad1a0331dbe6852c40e2ba38a52cf1735e1060ebffd6fa057fe95420c5a22b5`。兩端隨附的 `THIRD_PARTY_NOTICES.md` 由 `build_notices.py` 依提交、固定輸入和授權原文產生。Windows 建置另加 `--windows-installer`，在共用內容後附上 WiX Toolset 的授權與原始碼位置，Android 不含這一段。
+兩端封裝的 `compile_index.py product --overflow` 會再核對兩個雜湊。第二層 `overflow.a2` 的 SHA-256 為 `9eec8c7aa0c8893fb3328768456f61d1e3d28950074ac5703a2a54ca2917f7f8`。兩端隨附的 `THIRD_PARTY_NOTICES.md` 由 `build_notices.py` 依提交、固定輸入和授權原文產生。Windows 建置另加 `--windows-installer`，在共用內容後附上 WiX Toolset 的授權與原始碼位置，Android 不含這一段。
 
 兩層合計每碼至多 20 字。繁中 `a` 依序列出「對、奪」，`aby` 可輸出「坐」。原有輔選優先。第二層缺失或損壞時仍可使用第一層，Windows 發出偵錯訊息，Android 在字表報告說明。共用契約資料見 [layers.tsv](../shared/testdata/decoder/layers.tsv)，`decoder-engine-release` 另核對全表與選字。
 
-`decoder-a2-product` 另以唯讀的 `windows/assets/dictionary.tsv` 獨立編譯，逐位元組驗收。繁中 `pyy` 保留為無候選的合法前綴，「佳」仍只反查到 `ve`。
+`decoder-a2-product` 另以唯讀的 `windows/assets/dictionary.tsv` 獨立編譯，逐位元組驗收。繁中 `pyy` 在第二層依序列出「力、佳」（單根字的拆根碼），「佳」仍只反查到 `ve`。
 
 ```powershell
 $env:LIUKAI_A2_BASE = (Resolve-Path 'build/decoder/dictionary.a2').Path
