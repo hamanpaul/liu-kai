@@ -2750,6 +2750,108 @@ static int test_runtime_storage_unavailable_then_user_mark_makes_no_report() {
     return 0;
 }
 
+static DoctorHostClientResult echo_mark_reply(const DoctorHostRequest &request) {
+    DoctorHostClientResult result;
+    result.reply.mark = request.mark;
+    result.reply.mark.epoch = kEpoch;
+    result.reply.mark.action_time_ms = kMarkActionTimeMs;
+    return result;
+}
+
+/** 使用者先按「標記」，再由背景回報流程走完；回傳使用者標記的問題時間。 */
+static std::int64_t user_mark_then_runtime_report(ReportHarness &h) {
+    h.runtime_offers = true;
+    h.doctor.queue(DoctorHostCommand::Status, status_reply(doctor_state(true, true)));
+    h.doctor.queue(DoctorHostCommand::TakeEditFailure, edit_failure_reply(0, 0));
+    h.doctor.queue(DoctorHostCommand::Mark, echo_mark_reply);
+    h.doctor.queue(DoctorHostCommand::Status, status_reply(doctor_state(true, true)));
+    h.doctor.queue(DoctorHostCommand::TakeEditFailure, edit_failure_reply(kEditFailureTimeMs, kEditFailureCode));
+    queue_runtime_flow(h.doctor, h.draft_file(), fake_doctor_zip());
+    if (!h.open() || !click(h.ctl(SettingsWindow::ID_DOCTOR_MARK)) || !h.wait_requests(3)) return -1;
+    const auto issue = h.doctor.requests()[2].mark.selected_issue_time_ms;
+    if (!tick(h) || !h.wait_requests(9)) return -1;
+    return pump_messages_until(h.hwnd, [&] { return h.enabled(SettingsWindow::ID_DOCTOR_REPORT_SAVE); }) ? issue : -1;
+}
+
+static int test_runtime_report_keeps_user_mark_for_export() {
+    ReportHarness h;
+    const auto issue = user_mark_then_runtime_report(h);
+    CHECK(issue > 0);
+    // 回報自己的標記與使用者的不同，摘要用回報的時間。
+    CHECK(h.doctor.requests()[5].mark.selected_issue_time_ms == kEditFailureTimeMs);
+    CHECK(issue != kEditFailureTimeMs);
+    // 使用者匯出：沿用原標記，不重新標記。
+    h.doctor.queue_confirmation(DoctorSettingsConfirmation::SaveExport, false);
+    h.doctor.queue(DoctorHostCommand::Prepare, [] {
+        DoctorHostClientResult prepared;
+        prepared.reply.snapshot = {kEpoch, kSnapshotHandle};
+        return prepared;
+    }());
+    DoctorHostClientResult previewed;
+    previewed.reply.preview = DoctorExportPreview{kEpoch, 12, 3, 17'000, 29'000};
+    h.doctor.queue(DoctorHostCommand::Preview, previewed);
+    h.doctor.queue(DoctorHostCommand::Cancel, status_reply(doctor_state(true, true)));
+    CHECK(click(h.ctl(SettingsWindow::ID_DOCTOR_EXPORT)));
+    CHECK(h.wait_requests(12));
+    const auto requests = h.doctor.requests();
+    CHECK(requests[9].command == DoctorHostCommand::Prepare);
+    CHECK(requests[9].mark.selected_issue_time_ms == issue);
+    CHECK(h.doctor.valid());
+    return 0;
+}
+
+static int test_runtime_report_without_user_mark_is_unchanged() {
+    ReportHarness h;
+    h.runtime_offers = true;
+    h.doctor.queue(DoctorHostCommand::Status, status_reply(doctor_state(true, true)));
+    h.doctor.queue(DoctorHostCommand::TakeEditFailure, edit_failure_reply(kEditFailureTimeMs, kEditFailureCode));
+    queue_runtime_flow(h.doctor, h.draft_file(), fake_doctor_zip());
+    CHECK(h.open());
+    CHECK(h.wait_requests(6));
+    CHECK(pump_messages_until(h.hwnd, [&] { return h.enabled(SettingsWindow::ID_DOCTOR_REPORT_SAVE); }));
+    // 沒有使用者標記：匯出要重新標記，而不是沿用回報的標記。
+    h.doctor.queue_confirmation(DoctorSettingsConfirmation::SaveExport, false);
+    h.doctor.queue(DoctorHostCommand::Mark, echo_mark_reply);
+    DoctorHostClientResult prepared;
+    prepared.reply.snapshot = {kEpoch, kSnapshotHandle};
+    h.doctor.queue(DoctorHostCommand::Prepare, prepared);
+    DoctorHostClientResult previewed;
+    previewed.reply.preview = DoctorExportPreview{kEpoch, 12, 3, 17'000, 29'000};
+    h.doctor.queue(DoctorHostCommand::Preview, previewed);
+    h.doctor.queue(DoctorHostCommand::Cancel, status_reply(doctor_state(true, true)));
+    CHECK(click(h.ctl(SettingsWindow::ID_DOCTOR_EXPORT)));
+    CHECK(h.wait_requests(10));
+    const auto requests = h.doctor.requests();
+    CHECK(requests[6].command == DoctorHostCommand::Mark);
+    CHECK(requests[6].mark.selected_issue_time_ms != kEditFailureTimeMs);
+    CHECK(h.doctor.valid());
+    return 0;
+}
+
+static int test_runtime_no_records_cancel_failure_leaves_no_stale_notice() {
+    ReportHarness h;
+    h.runtime_offers = true;
+    h.doctor.queue(DoctorHostCommand::Status, status_reply(doctor_state(true, true)));
+    h.doctor.queue(DoctorHostCommand::TakeEditFailure, edit_failure_reply(kEditFailureTimeMs, kEditFailureCode));
+    queue_runtime_flow(h.doctor, h.draft_file(), fake_doctor_zip(), 0);
+    h.doctor.queue(DoctorHostCommand::Cancel, storage_failure_reply(DoctorStoreFailure::IoError, 0x80070057));
+    CHECK(h.open());
+    CHECK(h.wait_requests(6));
+    CHECK(pump_probe(h.hwnd));
+    CHECK(!contains(h.text(SettingsWindow::ID_DOCTOR_RESULT), L"沒有對應的診斷記錄"));
+    CHECK(h.enabled(SettingsWindow::ID_DOCTOR_EXPORT_CANCEL));
+    // 使用者自己取消預覽：顯示正常的取消訊息。
+    h.doctor.queue(DoctorHostCommand::Cancel, status_reply(doctor_state(true, true)));
+    CHECK(click(h.ctl(SettingsWindow::ID_DOCTOR_EXPORT_CANCEL)));
+    CHECK(h.wait_requests(7));
+    CHECK(pump_probe(h.hwnd));
+    const auto result = h.text(SettingsWindow::ID_DOCTOR_RESULT);
+    CHECK(contains(result, L"已取消 Doctor 匯出預覽"));
+    CHECK(!contains(result, L"沒有對應的診斷記錄"));
+    CHECK(h.doctor.valid());
+    return 0;
+}
+
 static int test_runtime_background_take_preserves_issue_editing() {
     ReportHarness h;
     h.runtime_offers = true;
@@ -2805,6 +2907,9 @@ constexpr TestCase kTests[] = {
     {"runtime-no-matching-records", test_runtime_no_matching_records_makes_no_report},
     {"runtime-step-failure", test_runtime_step_failure_shows_reason_and_makes_no_report},
     {"runtime-storage-unavailable-user-mark", test_runtime_storage_unavailable_then_user_mark_makes_no_report},
+    {"runtime-report-keeps-user-mark", test_runtime_report_keeps_user_mark_for_export},
+    {"runtime-report-without-user-mark", test_runtime_report_without_user_mark_is_unchanged},
+    {"runtime-no-records-cancel-failure", test_runtime_no_records_cancel_failure_leaves_no_stale_notice},
     {"runtime-background-take-preserves-editing", test_runtime_background_take_preserves_issue_editing},
     {"status-refresh-observes-collector-failure", test_status_refresh_observes_collector_failure},
     {
