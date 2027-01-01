@@ -143,7 +143,8 @@ class LiuEngineTest {
 
     @Test
     fun `VRSFWLCB：候選不足時 w l c b 仍當字根附加`() {
-        val engine = engineOf(manyCodes("q", 5) + "wlcb".map { TableEntry("q${it}z", "字") })
+        // w l c b 各自是獨立字碼且 q 加上它們都不是任何字碼的前綴；zzz 讓最長碼大於 2，只有候選數不足擋下選字
+        val engine = engineOf(manyCodes("q", 5) + "wlcb".map { TableEntry("$it", "字") } + TableEntry("zzz", "字"))
         for (key in "wlcb") {
             engine.handle(ImeEvent.Escape)
             engine.handle(Key('q'))
