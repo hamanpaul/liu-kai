@@ -1,22 +1,28 @@
 #ifndef BOSHIAMY_WINDOWS_DOCTOR_SETTINGS_UI_HPP
 #define BOSHIAMY_WINDOWS_DOCTOR_SETTINGS_UI_HPP
+#include "../build_info.hpp"
 #include "../doctor_host.hpp"
+#include "../doctor_local_report.hpp"
 #include "settings_host_page.hpp"
 
 namespace boshiamy {
-enum class DoctorSettingsConfirmation { Enable, SaveExport, Clear };
+enum class DoctorSettingsConfirmation { Enable, SaveExport, Clear, CreateReport };
+
+struct DoctorPageHooks;
 
 struct DoctorPageTraits : SettingsControls {
     using Request = doctor::DoctorHostRequest;
     using Result = doctor::DoctorHostClientResult;
     using Status = doctor::DoctorStoreState;
-    using Hooks = HostPageHooks<DoctorPageTraits>;
+    using Hooks = DoctorPageHooks;
     using Consent = DoctorSettingsConfirmation;
     using Failure = doctor::DoctorStoreFailure;
     static constexpr UINT kCompletionMessage = WM_APP + 0x51;
     static constexpr Page kPage = Doctor;
     static constexpr int kTimer = ID_DOCTOR_STATUS_TIMER, kToggle = ID_DOCTOR_TOGGLE, kExport = ID_DOCTOR_EXPORT,
                          kPreview = ID_DOCTOR_PREVIEW;
+    /** 詢問是否建立本機回報時附上的儲存失敗原因；只在設定視窗的執行緒使用。 */
+    static inline std::wstring report_reason;
     static constexpr const wchar_t* kCannotStart = L"無法啟動背景 Doctor 作業，請稍後再試。";
     // 以 DoctorHostCommand 的數值為索引。
     static constexpr HostCommandText kCommands[] = {
@@ -42,6 +48,9 @@ struct DoctorPageTraits : SettingsControls {
          L"資料最多保留 32 MiB 或 7 天；此選擇會保留，下次登入時繼續收集。確定要啟用 Doctor 嗎？"},
         {L"嘸．改 Doctor", L"預覽已固定。要選擇位置並儲存這份 Doctor ZIP 嗎？"},
         {L"清除 Doctor 資料", L"確定要清除目前可用的 Doctor 資料嗎？\n此操作無法復原。"},
+        {L"建立本機錯誤回報",
+         L"要建立本機錯誤回報嗎？\n回報會先在畫面預覽固定內容，只會存到你選的位置，不會上傳。\n"
+         L"選「否」則維持原狀，預覽保留，可重試或取消。"},
     };
     static constexpr const wchar_t *kSaveFilter = L"ZIP 壓縮檔 (*.zip)\0*.zip\0所有檔案 (*.*)\0*.*\0",
                                    *kSaveExtension = L"zip", *kSaveTitle = L"儲存 Doctor 匯出";
@@ -57,7 +66,31 @@ struct DoctorPageTraits : SettingsControls {
     static bool valid(const doctor::DoctorHostSnapshot& snapshot) { return snapshot.handle != 0; }
 };
 
-using DoctorSettingsUiHooks = HostPageHooks<DoctorPageTraits>;
+/** 正式行為的預設值；測試可以逐項替換。 */
+struct DoctorPageHooks : HostPageHooks<DoctorPageTraits> {
+    /** 回報草稿的暫存目錄，放在目前使用者的 Doctor 資料夾下；無法決定時回傳空值。 */
+    std::function<std::optional<std::filesystem::path>()> report_directory =
+        []() -> std::optional<std::filesystem::path> {
+        try {
+            return doctor::doctor_directory() / L"report-draft";
+        } catch (...) {
+            return std::nullopt;
+        }
+    };
+
+    DoctorPageHooks() {
+        const auto generic = confirm;
+        // 建立回報的詢問要說明這次儲存失敗的原因。
+        confirm = [generic](HWND owner, DoctorSettingsConfirmation kind) {
+            if (kind != DoctorSettingsConfirmation::CreateReport) return generic(owner, kind);
+            const auto& [title, message] = DoctorPageTraits::kQuestions[static_cast<int>(kind)];
+            const std::wstring text = join(L"Doctor 匯出儲存失敗：", DoctorPageTraits::report_reason, L"。\n", message);
+            return MessageBoxW(owner, text.c_str(), title, MB_YESNO | MB_ICONQUESTION | MB_DEFBUTTON2) == IDYES;
+        };
+    }
+};
+
+using DoctorSettingsUiHooks = DoctorPageHooks;
 
 /** 「診斷」頁：同意收集、標記問題時間、匯出與清除 Doctor 資料。 */
 class DoctorPage final : public HostPage<DoctorPageTraits> {
@@ -71,6 +104,7 @@ public:
         for (const int id : {ID_DOCTOR_ISSUE_DATE, ID_DOCTOR_ISSUE_TIME})
             send_message(control(id), DTM_SETSYSTEMTIME, GDT_VALID, &now);
         CheckDlgButton(window_, ID_DOCTOR_MARK_RECENT, BST_CHECKED);
+        remove_leftover_draft();
     }
     /** 問題時間被改過，已標記的時間不能再沿用。 */
     void mark_changed() { mark_dirty_ = true; }
@@ -87,6 +121,8 @@ public:
             else send(Command::Preview);
             break;
         case ID_DOCTOR_EXPORT_CANCEL: send(Command::Cancel); break;
+        case ID_DOCTOR_REPORT_SAVE: save_report(); break;
+        case ID_DOCTOR_REPORT_DISCARD: discard_draft(L"已捨棄本機錯誤回報草稿；原始 Doctor 診斷仍保留。"); break;
         case ID_DOCTOR_CLEAR:
             if (confirm(Consent::Clear)) send(Command::Clear);
             else show_result(L"已取消清除；Doctor 資料未變更。");
@@ -102,8 +138,10 @@ public:
                {ID_DOCTOR_MARK_RECENT, ID_DOCTOR_MARK_SPECIFIC, ID_DOCTOR_ISSUE_DATE, ID_DOCTOR_ISSUE_TIME,
                 ID_DOCTOR_BEFORE_SECONDS, ID_DOCTOR_AFTER_SECONDS});
         enable(ready, {ID_DOCTOR_TOGGLE});
-        enable(ready && readable && !has_preview_, {ID_DOCTOR_MARK});
-        enable(ready && (readable || has_preview_), {ID_DOCTOR_EXPORT});
+        // 同時只有一份回報草稿；處理完（另存或捨棄）才能再匯出。
+        enable(ready && readable && !has_preview_ && !draft_, {ID_DOCTOR_MARK});
+        enable(ready && (readable || has_preview_) && !draft_, {ID_DOCTOR_EXPORT});
+        enable(ready && draft_.has_value(), {ID_DOCTOR_REPORT_SAVE, ID_DOCTOR_REPORT_DISCARD});
         enable(ready && has_preview_, {ID_DOCTOR_EXPORT_CANCEL});
         enable(ready && !has_preview_, {ID_DOCTOR_CLEAR});
         update_buttons();
@@ -115,6 +153,20 @@ private:
     bool mark_recent_ = true;   // 標記時選的是「剛才」。
     bool mark_dirty_ = false;
     bool exporting_ = false;    // 標記成功後接著匯出。
+
+    /** 已建立、等使用者另存或捨棄的本機回報；Doctor ZIP 在私有暫存檔，摘要與畫面相同。 */
+    struct ReportDraft {
+        std::filesystem::path file;
+        std::string summary, sha256;
+        std::uint64_t bytes = 0;
+    };
+    static constexpr const wchar_t* kDraftFileName = L"local-report-draft.zip";
+    static constexpr const wchar_t* kNoDraftText = L"尚無本機錯誤回報草稿。";
+    std::optional<ReportDraft> draft_;
+    doctor::LocalReportFacts facts_;          // 詢問當下固定下來的摘要內容。
+    std::filesystem::path pending_file_;      // 正在寫入的私有暫存檔。
+    bool collecting_report_ = false;          // 目前的 Save 是為了建立回報。
+    doctor::DoctorExportPreview preview_info_{};
 
     void show_result(const std::wstring& text) override { set_text(ID_DOCTOR_RESULT, text); }
 
@@ -183,7 +235,10 @@ private:
         const bool succeeded = completion.succeeded;
         const auto& reply = completion.result.reply;
         if (completion.released) clear_preview(L"尚未建立匯出預覽。");
-        if (command == Command::Status) {
+        const bool collecting = command == Command::Save && std::exchange(collecting_report_, false);
+        if (collecting) {
+            collect_report(completion);
+        } else if (command == Command::Status) {
             if (!succeeded) {
                 requested_ = false;
                 known_ = false;
@@ -200,10 +255,14 @@ private:
             return preview(reply.snapshot);
         } else if (succeeded && command == Command::Preview && reply.preview.epoch == snapshot_.epoch) {
             preview_ready_ = true;
+            preview_info_ = reply.preview;
             render_preview(reply.preview);
             return save_or_cancel();
         } else if (succeeded && *text_for(command).done) {
-            if (command == Command::Clear) forget_mark();
+            if (command == Command::Clear) {
+                forget_mark();
+                discard_draft(nullptr);
+            }
             show_result(text_for(command).done);
         } else {
             show_result(join(command == Command::Mark && exporting_ ? L"建立匯出標記失敗：" : text_for(command).failed,
@@ -220,19 +279,139 @@ private:
             render_status();
         }
         update();
+        if (command == Command::Save && !collecting && !succeeded) offer_report(completion);
+    }
+
+    /** 儲存失敗的原因，附上 HRESULT（沒有時省略）。 */
+    static std::wstring failure_text(Failure failure, std::int32_t code) {
+        std::wstring text = store_failure_text(failure);
+        return code ? text + L" (" + doctor::format_result_code(code) + L")" : text;
+    }
+    static bool storage_failure(Failure failure) {
+        return failure == Failure::DiskFull || failure == Failure::PermissionDenied || failure == Failure::IoError;
+    }
+    void report_failed(const std::wstring& why) {
+        show_result(join(L"建立本機錯誤回報失敗：", why, L" 未產生回報；預覽保留，可重試或明確取消。"));
+    }
+
+    /** 只在儲存失敗、且固定快照仍有效時詢問；選否就維持原狀。 */
+    void offer_report(const Completion& completion) {
+        const auto& reply = completion.result.reply;
+        if (!completion.replied || !storage_failure(reply.failure) || completion.released || !has_preview_ ||
+            !DoctorPageTraits::valid(snapshot_) || draft_)
+            return;
+        facts_ = {};
+        facts_.reason = store_failure_text(reply.failure);
+        facts_.result_code = reply.platform_result_code;
+        facts_.issue_time = format_epoch_ms(mark_.selected_issue_time_ms);
+        facts_.epoch = snapshot_.epoch;
+        facts_.product_version = win32::to_wide(build_info::product_version);
+        facts_.build_id = win32::to_wide(build_info::source_commit);
+        facts_.windows_version = doctor::windows_version_text();
+        facts_.window = preview_window_text();
+        facts_.record_count = preview_info_.record_count;
+        facts_.sequence_gap = preview_info_.sequence_gap;
+        DoctorPageTraits::report_reason = failure_text(reply.failure, reply.platform_result_code);
+        if (!confirm(Consent::CreateReport) || !has_preview_ || busy_) return;
+        // 以同一份固定快照存到私有暫存，再讀回；不增加協定命令。
+        const auto directory = hooks_.report_directory();
+        std::error_code error;
+        if (!directory) return report_failed(L"無法決定暫存位置。");
+        std::filesystem::create_directories(*directory, error);
+        pending_file_ = *directory / kDraftFileName;
+        std::filesystem::remove(pending_file_, error);
+        if (error || std::filesystem::exists(pending_file_, error)) return report_failed(L"無法寫入私有暫存。");
+        Request request;
+        request.destination = pending_file_.wstring();
+        collecting_report_ = true;
+        if (!send(Command::Save, std::move(request))) collecting_report_ = false;
+    }
+
+    /** 暫存的 Save 回來後：成功就算大小與 SHA-256、顯示摘要；失敗不產生任何回報。 */
+    void collect_report(const Completion& completion) {
+        std::string bytes;
+        std::optional<std::string> sha;
+        const bool stored = completion.succeeded &&
+            doctor::doctor_store_detail::read_file_bounded(pending_file_, doctor::DoctorStoreLimits{}.max_export_bytes,
+                                                           &bytes) &&
+            !bytes.empty() && (sha = doctor::sha256_hex(bytes));
+        if (!stored) {
+            remove_file(pending_file_);
+            return report_failed(completion.succeeded ? L"暫存的 Doctor ZIP 無法讀取。" : error_text(completion));
+        }
+        facts_.archive_name = doctor::local_report_archive_name(*sha);
+        facts_.archive_bytes = bytes.size();
+        facts_.archive_sha256 = *sha;
+        auto summary = doctor::build_local_report_summary(facts_);
+        if (summary.empty()) {
+            remove_file(pending_file_);
+            return report_failed(L"無法建立回報摘要。");
+        }
+        set_text(ID_DOCTOR_REPORT_SUMMARY, win32::to_wide(summary));
+        draft_ = ReportDraft{pending_file_, std::move(summary), *sha, bytes.size()};
+        show_result(L"已建立本機錯誤回報草稿。請確認下方摘要，再按「另存回報」選擇位置，或按「捨棄回報」。");
+    }
+
+    /** 讀回暫存的 Doctor ZIP，確認與摘要記錄的完全相同。 */
+    bool read_draft(std::string* bytes) const {
+        return doctor::doctor_store_detail::read_file_bounded(draft_->file, doctor::DoctorStoreLimits{}.max_export_bytes,
+                                                              bytes) &&
+            bytes->size() == draft_->bytes && doctor::sha256_hex(*bytes) == draft_->sha256;
+    }
+    /** 取消或失敗時草稿與原始診斷都保留，可用同一份再存。 */
+    void save_report() {
+        if (!draft_ || busy_) return;
+        modal_ = true;
+        const auto destination = hooks_.pick_save_path(window_);
+        modal_ = false;
+        if (!destination) return show_result(L"已取消另存；本機錯誤回報草稿仍保留。");
+        std::string doctor_zip;
+        if (!read_draft(&doctor_zip)) {
+            discard_draft(L"回報草稿的暫存檔已遺失或被更動，已清除草稿；原始 Doctor 診斷仍保留，請重新匯出。");
+            return update();
+        }
+        const auto report = doctor::make_local_report_zip(draft_->summary, doctor::local_report_archive_name(draft_->sha256),
+                                                          doctor_zip);
+        const auto stored = report.empty()
+            ? doctor::DoctorStoreActionResult{Failure::IoError, E_FAIL}
+            : doctor::doctor_store_detail::replace_file_atomic(*destination, report);
+        if (!stored)
+            return show_result(join(L"另存本機錯誤回報失敗：", failure_text(stored.failure, stored.platform_result_code),
+                                    L"。草稿仍保留，可另選位置重試。"));
+        discard_draft(L"本機錯誤回報已另存；內容沒有上傳。");
+        update();
+    }
+    /** 清掉草稿與暫存檔；text 不為空時顯示。 */
+    void discard_draft(const wchar_t* text) {
+        if (draft_) remove_file(draft_->file);
+        remove_file(pending_file_);
+        draft_.reset();
+        set_text(ID_DOCTOR_REPORT_SUMMARY, kNoDraftText);
+        if (text) show_result(text);
+    }
+    static void remove_file(const std::filesystem::path& file) {
+        std::error_code error;
+        if (!file.empty()) std::filesystem::remove(file, error);
+    }
+    /** 上次遺留的暫存檔（例如程序中途結束）在重新開啟設定時清掉。 */
+    void remove_leftover_draft() const {
+        if (const auto directory = hooks_.report_directory()) remove_file(*directory / kDraftFileName);
     }
     void forget_mark() {
         has_mark_ = false;
         mark_ = {};
     }
 
-    void render_preview(const doctor::DoctorExportPreview& preview) const {
+    /** 匯出涵蓋的時間範圍（選窗）。 */
+    std::wstring preview_window_text() const {
         const std::int64_t issue = mark_.selected_issue_time_ms;
         const std::int64_t room = std::numeric_limits<std::int64_t>::max() - issue;
+        return join(format_epoch_ms(std::max<std::int64_t>(0, issue - mark_.before_ms)), L" 至 ",
+                    format_epoch_ms(issue + std::min(mark_.after_ms, room)));
+    }
+    void render_preview(const doctor::DoctorExportPreview& preview) const {
         set_text(ID_DOCTOR_PREVIEW,
-                 join(L"固定預覽：", preview.record_count, L" 筆；區間：",
-                      format_epoch_ms(std::max<std::int64_t>(0, issue - mark_.before_ms)), L" 至 ",
-                      format_epoch_ms(issue + std::min(mark_.after_ms, room)), L"；前端缺少 ",
+                 join(L"固定預覽：", preview.record_count, L" 筆；區間：", preview_window_text(), L"；前端缺少 ",
                       preview.missing_before_ms, L" ms；後端缺少 ", preview.missing_after_ms, L" ms；序列缺漏 ",
                       preview.sequence_gap, L"。"));
     }

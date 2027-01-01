@@ -85,6 +85,7 @@ R60 歷史封裝入口為 `native/package-windows.ps1` 與 .NET Framework 外殼
 背景記錄與停用後的標記、匯出、清除沿用 `LiuKaiSettings.exe` 的同一份儲存處理，只有取得寫入權的程序能操作資料。
 初始為關閉，開啟後才設定這個使用者的登入續記。原始紀錄保留上限為 32 MiB／7 天；敏感與未知欄位只有健康狀態及生命週期。
 標記、預覽、儲存、清除與資料範圍見 [Doctor 使用說明](../docs/doctor.md)。
+匯出儲存失敗（磁碟已滿、無權限或讀寫失敗）時，「診斷」頁會詢問是否建立本機錯誤回報：預覽固定摘要後另存成含 `summary.txt` 與原 Doctor ZIP 的兩項 ZIP，暫存在目前使用者的 `%LOCALAPPDATA%\LiuKai\doctor\report-draft`，不上傳；見[本機問題回報](../docs/local-error-report.md#windows)。
 設定畫面與 WiX 安裝流程已整合；Windows 產品版號以 [VERSION](VERSION) 為準。Doctor 首次正式版 0.1.1 已完成沙盒安裝／卸載、本機 R70 升級、Search／Store 及 Terminal／WSL 輸入與實體 Shift 驗證；該版的測試範圍、成品 SHA 與 Terminal 限制見 [驗證紀錄](VALIDATION.md) 及 [發行驗證計畫](../docs/superpowers/plans/2026-11-27-doctor-windows-release.md)。本次輸入分析、效能與啟用修正的驗證另見 [目前驗收紀錄](../docs/windows-input-reliability-validation.md)，不沿用舊版結果宣稱新版已通過。
 
 ## 輸入分析
