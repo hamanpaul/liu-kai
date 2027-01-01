@@ -97,7 +97,7 @@ fun main(args: Array<String>) {
             for (code in codes) {
                 check(table.candidates(code) == native.candidates(code))
                 for (i in 1..code.length) allPrefixes.add(code.take(i))
-                for (suffix in "vrsf") allPrefixes.add(code + suffix)
+                for (suffix in "vrsfwlcb") allPrefixes.add(code + suffix)
                 keys++
             }
             for (prefix in allPrefixes) {

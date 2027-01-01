@@ -8,8 +8,8 @@ import com.hamanpaul.liukai.decoder.NativeIndex
 import com.hamanpaul.liukai.decoder.NativeTable
 import java.io.File
 
-// Exercise the full shared key set without changing Android's default VRSF mapping.
-private val allKeys = EngineConfig(vrsf = "vrsfwlcb".mapIndexed { i, key -> key to i + 1 }.toMap())
+// Android 預設選字鍵已與共用的 vrsfwlcb 一致，直接使用預設設定。
+private val allKeys = EngineConfig()
 
 private fun LiuEngine.type(code: String): String? {
     reset()

@@ -86,7 +86,7 @@ class LiuEngineTest {
     }
 
     @Test
-    fun `VRSF：碼加鍵非任何字碼前綴且碼為完整碼時選第 2 到 5 候選`() {
+    fun `VRSF：碼加鍵非任何字碼前綴且碼為完整碼時選第 2 到 9 候選`() {
         type("ba")
         assertEquals(EngineResult(true, "月"), e.handle(Key('v')))
         type("c")
@@ -119,6 +119,60 @@ class LiuEngineTest {
         assertEquals(emptySet(), e.nextKeys)
         assertEquals(EngineResult.CONSUMED, e.handle(Key('v')))
         assertEquals("qzyv", e.composing)
+    }
+
+    private fun engineOf(entries: List<TableEntry>) = LiuEngine(CompiledTable.build(entries), Readings.EMPTY)
+
+    private fun manyCodes(code: String, count: Int) =
+        "甲乙丙丁戊己庚辛壬癸子丑".take(count).map { TableEntry(code, it.toString()) }
+
+    @Test
+    fun `VRSFWLCB：v r s f w l c b 依序選第 2 到 9 個候選，與 Windows 對照一致`() {
+        for ((i, key) in "vrsfwlc".withIndex()) {
+            e.handle(ImeEvent.Escape)
+            type("a")
+            assertEquals(EngineResult(true, "乙丙丁戊己庚辛"[i].toString()), e.handle(Key(key)), "key $key")
+        }
+        val engine = engineOf(manyCodes("q", 12) + TableEntry("m", "字"))
+        for ((i, key) in "vrsfwlcb".withIndex()) {
+            engine.handle(ImeEvent.Escape)
+            engine.handle(Key('q'))
+            assertEquals(EngineResult(true, "乙丙丁戊己庚辛壬"[i].toString()), engine.handle(Key(key)), "key $key")
+        }
+    }
+
+    @Test
+    fun `VRSFWLCB：候選不足時 w l c b 仍當字根附加`() {
+        val engine = engineOf(manyCodes("q", 5) + "wlcb".map { TableEntry("q${it}z", "字") })
+        for (key in "wlcb") {
+            engine.handle(ImeEvent.Escape)
+            engine.handle(Key('q'))
+            assertEquals(EngineResult.CONSUMED, engine.handle(Key(key)))
+            assertEquals("q$key", engine.composing)
+        }
+    }
+
+    @Test
+    fun `VRSFWLCB：智慧鍵盤依候選數加入可選的新增鍵`() {
+        val engine = engineOf(manyCodes("q", 9) + manyCodes("p", 6))
+        engine.handle(Key('q'))
+        assertEquals(setOf('v', 'r', 's', 'f', 'w', 'l', 'c', 'b'), engine.nextKeys)
+        engine.handle(ImeEvent.Escape)
+        engine.handle(Key('p'))
+        assertEquals(setOf('v', 'r', 's', 'f', 'w'), engine.nextKeys)
+    }
+
+    @Test
+    fun `VRSFWLCB：第二層有碼加 w 的續碼時 w 仍選第一層候選`() {
+        val base = manyCodes("q", 7)
+        val primary = CompiledTable.build(base)
+        val both = CompiledTable.build(base + TableEntry("qw", "層"))
+        val engine = LiuEngine(object : CodeLookup by both {
+            override fun hasSelectionPrefix(prefix: String) = primary.hasPrefix(prefix)
+            override fun selectionCount(code: String) = primary.candidates(code).size
+        }, Readings.EMPTY)
+        engine.handle(Key('q'))
+        assertEquals(EngineResult(true, "己"), engine.handle(Key('w')))
     }
 
     @Test

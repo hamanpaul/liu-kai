@@ -52,7 +52,8 @@ data class EngineResult(val consumed: Boolean, val commit: String? = null) {
 data class EngineConfig(
     val pageSize: Int = 10,
     val wildcardLimit: Int = 200,
-    val vrsf: Map<Char, Int> = mapOf('v' to 1, 'r' to 2, 's' to 3, 'f' to 4),
+    /** 選字鍵：v r s f w l c b 依序選第 2～9 個候選（索引 1～8），與 Windows 的 vrsfwlcb 對照一致。 */
+    val vrsf: Map<Char, Int> = "vrsfwlcb".mapIndexed { i, key -> key to i + 1 }.toMap(),
     /** 萬用字元：比對零到多個字根。 */
     val wildcard: Char = '*',
     val homophoneKey: Char = '`',
