@@ -372,7 +372,8 @@ internal object AnalysisServiceDeviceProbe {
         private fun clearField(field: String) {
             // 欄位本來就空時不做 ACTION_SET_TEXT：平台不保證此時會重新連接，硬等可能逾時。
             if (fieldText(field) == "") return
-            val startsBefore = imeState()?.optLong("inputStartCount") ?: 0L
+            val startsBefore = checkNotNull(imeState()) { "stage=analysis_service_${field}_state_before_clear" }
+                .optLong("inputStartCount")
             val arguments = Bundle().apply {
                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "")
             }
