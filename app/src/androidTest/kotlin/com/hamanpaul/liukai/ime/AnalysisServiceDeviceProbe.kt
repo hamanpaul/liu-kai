@@ -370,6 +370,9 @@ internal object AnalysisServiceDeviceProbe {
         }
 
         private fun clearField(field: String) {
+            // 欄位本來就空時不做 ACTION_SET_TEXT：平台不保證此時會重新連接，硬等可能逾時。
+            if (fieldText(field) == "") return
+            val startsBefore = imeState()?.optLong("inputStartCount") ?: 0L
             val arguments = Bundle().apply {
                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "")
             }
@@ -377,6 +380,8 @@ internal object AnalysisServiceDeviceProbe {
                 "stage=analysis_service_${field}_clear_field"
             }
             await("${field}_empty_field") { fieldText(field) == "" }
+            // 清空會讓系統重新連接輸入欄；等輸入法處理完這一次（計數超過清空前）才送下一個鍵。
+            await("${field}_input_restart") { (imeState()?.optLong("inputStartCount") ?: 0L) > startsBefore }
         }
 
         private fun focus(field: String, scope: String) {
