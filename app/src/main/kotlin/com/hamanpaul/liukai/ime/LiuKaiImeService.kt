@@ -56,6 +56,9 @@ class LiuKaiImeService : InputMethodService(), ImeActions {
     private var settings = KeyboardSettings()
     private lateinit var doctor: AndroidDoctorController
     private var doctorEditor: DoctorEditorState? = null
+
+    /** 已處理完的 onStartInput 次數；只由主執行緒遞增，唯讀，僅供診斷輸出讓測試確認重新連接已處理完。 */
+    @Volatile private var inputStartCount = 0L
     private lateinit var analysis: AndroidAnalysisController
 
     override fun onCreate() {
@@ -128,6 +131,7 @@ class LiuKaiImeService : InputMethodService(), ImeActions {
                 doctor.recordInputStarted()
             }
         }
+        inputStartCount++
     }
 
     private fun editorFocused(info: EditorInfo, newField: Boolean) {
@@ -423,6 +427,7 @@ class LiuKaiImeService : InputMethodService(), ImeActions {
                 "languages" to state.languages.map { it.name },
                 "codeHint" to state.codeHint?.let(view::hintText),
                 "doctorInputScope" to doctorEditor.doctorInputScope().name,
+                "inputStartCount" to inputStartCount,
             ),
         )
         view.describe(json)

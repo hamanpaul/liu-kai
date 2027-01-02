@@ -157,9 +157,19 @@ internal object InputPerformanceMatrixDeviceProbe {
                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "")
             }
             // The IME window can briefly cover the field after focus or a layer change.
-            check(awaitNode("clear-plain", "plain").performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, text))
+            val node = awaitNode("clear-plain", "plain")
+            // 欄位本來就空時不做 ACTION_SET_TEXT：平台不保證此時會重新連接，硬等可能逾時。
+            // 空欄位的 text 是 null，不代表讀不到。
+            if ((node.text?.toString() ?: "").isEmpty()) {
+                waitFor("empty-composition") { stateOrNull()?.optString("composing") == "" }
+                return
+            }
+            val startsBefore = state().getLong("inputStartCount")
+            check(node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, text))
             inst.waitForIdleSync()
             exactText("")
+            // 清空會讓系統重新連接輸入欄；等輸入法處理完這一次（計數超過清空前）才送下一個鍵。
+            waitFor("input-restart") { (stateOrNull()?.optLong("inputStartCount") ?: 0L) > startsBefore }
             waitFor("empty-composition") { stateOrNull()?.optString("composing") == "" }
         }
         fun control(operation: DoctorUiOperation, action: () -> Unit) {
