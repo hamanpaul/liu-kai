@@ -159,11 +159,12 @@ internal object InputPerformanceMatrixDeviceProbe {
             // The IME window can briefly cover the field after focus or a layer change.
             val node = awaitNode("clear-plain", "plain")
             // 欄位本來就空時不做 ACTION_SET_TEXT：平台不保證此時會重新連接，硬等可能逾時。
+            // 空欄位的 text 是 null，不代表讀不到。
             if ((node.text?.toString() ?: "").isEmpty()) {
                 waitFor("empty-composition") { stateOrNull()?.optString("composing") == "" }
                 return
             }
-            val startsBefore = state().optLong("inputStartCount")
+            val startsBefore = state().getLong("inputStartCount")
             check(node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, text))
             inst.waitForIdleSync()
             exactText("")
