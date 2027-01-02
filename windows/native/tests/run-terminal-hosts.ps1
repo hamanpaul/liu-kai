@@ -258,6 +258,14 @@ function Sample-Processes([int]$minute) {
         [IO.File]::AppendAllText("$Output\resources.csv", $row + "`n", $utf8)
     }
 }
+# 以允許對方同時寫入的方式讀回檔案；只回傳以換行結尾的完整行，寫到一半的行留待下次輪詢。
+function Read-CompleteLines([string]$path) {
+    $stream = New-Object IO.FileStream($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+    try { $text = (New-Object IO.StreamReader($stream, $utf8)).ReadToEnd() } finally { $stream.Dispose() }
+    $end = $text.LastIndexOf("`n")
+    if ($end -ge 0) { $text.Substring(0, $end).Split("`n") }
+}
+
 function Invoke-LongRun {
     $result = Join-Path $sessionRoot 'long.txt'
     Remove-Item $result -ErrorAction SilentlyContinue
@@ -278,7 +286,7 @@ function Invoke-LongRun {
         $lines = @()
         for ($i = 0; $i -lt 50 -and $lines.Count -le $minute; $i++) {
             Start-Sleep -Milliseconds 200
-            if (Test-Path $result) { $lines = @([IO.File]::ReadAllLines($result, $utf8)) }
+            if (Test-Path $result) { $lines = @(Read-CompleteLines $result) }
         }
         $batches += [ordered]@{ minute = $minute; expected = $expected; actual = $(if ($lines.Count -gt $minute) { $lines[$minute] } else { '' }) }
         Sample-Processes $minute
